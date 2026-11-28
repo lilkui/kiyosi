@@ -4,7 +4,6 @@ import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from itertools import repeat
-from struct import calcsize
 
 import pytest
 from kiyosi import (
@@ -105,7 +104,7 @@ def test_duplicate_arithmetic_strikes_share_the_path_work_budget():
 
 
 def test_arithmetic_strike_batch_stops_reading_at_workspace_limit():
-    limit = (1 << 30) // (calcsize("P") + 2 * calcsize("d"))
+    limit = 1 << 24
 
     def strikes():
         yield from repeat(100.0, limit + 1)

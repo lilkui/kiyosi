@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import repeat
-from struct import calcsize
 
 import pytest
 from kiyosi import (
@@ -66,7 +65,7 @@ def test_zero_volatility_strike_batch_caps_deterministic_exercise_work():
 
 
 def test_american_strike_batch_stops_reading_at_workspace_limit():
-    limit = (1 << 30) // (calcsize("P") + 2 * calcsize("d"))
+    limit = 1 << 24
 
     def strikes():
         yield from repeat(100.0, limit + 1)

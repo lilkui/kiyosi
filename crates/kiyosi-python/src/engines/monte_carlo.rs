@@ -415,7 +415,7 @@ sampling_settings!(
         ) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
             let strikes = strike_batch(strikes)?;
             let instrument = &instrument.0;
-            let prices = domain(crate::cancellation::run(py, || {
+            let prices = domain(crate::cancellation::run(py, move || {
                 self.0.price_strikes(instrument, &context.0, &strikes)
             })?)?;
             crate::conversions::python_tuple(py, prices, Ok)
@@ -612,7 +612,7 @@ sampling_settings!(
         ) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
             let strikes = strike_batch(strikes)?;
             let instrument = &instrument.0;
-            let prices = domain(crate::cancellation::run(py, || {
+            let prices = domain(crate::cancellation::run(py, move || {
                 self.0.price_strikes(instrument, &context.0, &strikes)
             })?)?;
             crate::conversions::python_tuple(py, prices, Ok)

@@ -60,8 +60,11 @@ pub use digital::MonteCarloDigitalEngine;
 /// Returns [`Error::InvalidInput`] if the strike count exceeds the workspace limit.
 #[doc(hidden)]
 pub fn validate_monte_carlo_strike_batch_size(count: usize) -> Result<()> {
-    let bytes_per_strike = size_of::<usize>() + 2 * size_of::<f64>();
-    if count > SCHEDULED_WORKSPACE_BUDGET / bytes_per_strike {
+    // Allow for the input vector, sorted indices and both quote vectors.
+    // Python drops the input before export. Allow up to 32 bytes for a boxed
+    // float, two pointers in the staging list and one in the result tuple.
+    const BYTES_PER_STRIKE: usize = 64;
+    if count > SCHEDULED_WORKSPACE_BUDGET / BYTES_PER_STRIKE {
         return Err(Error::InvalidInput(
             "Monte Carlo strike batch workspace exceeds 1 GiB".into(),
         ));
@@ -262,6 +265,17 @@ impl MonteCarloSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strike_batch_limit_accounts_for_export_workspace() -> Result<()> {
+        let limit = 1 << 24;
+        validate_monte_carlo_strike_batch_size(limit)?;
+        assert!(matches!(
+            validate_monte_carlo_strike_batch_size(limit + 1),
+            Err(Error::InvalidInput(message)) if message.contains("strike batch workspace")
+        ));
+        Ok(())
+    }
 
     #[test]
     fn strike_batch_quotes_each_strike_once_and_preserves_order() -> Result<()> {
