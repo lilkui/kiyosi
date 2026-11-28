@@ -753,16 +753,18 @@ fn prepare_batch(
     };
     let strikes_count = additional_strikes.len() as u64 + 1;
     let expiry_count = expiries.len().max(1) as u64;
+    let grid_points = assets * rows;
     let batch_bytes = if adjoint {
         // Terminal weights, hinge terms and their cumulative sums.
-        assets * 80 + expiry_count * strikes_count * 16 + assets * rows * size_of::<f64>() as u64
+        (assets * 80 + expiry_count * strikes_count * 16)
+            .saturating_add(grid_points.saturating_mul(size_of::<f64>() as u64))
     } else {
         0
     };
     let surface_bytes = exercise_surface
         .as_ref()
         .map_or(0, |surface| surface.bytes());
-    let grid_bytes = (assets * rows)
+    let grid_bytes = grid_points
         .saturating_mul(BYTES_PER_GRID_POINT + (rhs - 1) * 4 * size_of::<f64>() as u64)
         .saturating_add(padded * assets * size_of::<[f64; 3]>() as u64)
         .saturating_add((assets + rows) * BYTES_PER_AXIS_NODE)
@@ -773,9 +775,7 @@ fn prepare_batch(
         if adjoint {
             adjoint_work(assets, rows, time_steps, expiry_count, strikes_count)
         } else {
-            let work = (assets * rows)
-                .saturating_mul(rhs)
-                .saturating_mul(time_steps);
+            let work = grid_points.saturating_mul(rhs).saturating_mul(time_steps);
             let quotes = exercise_surface
                 .as_ref()
                 .map_or(0, |surface| surface.work(assets));

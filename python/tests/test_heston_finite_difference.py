@@ -26,6 +26,27 @@ from kiyosi.pricing import (
 from test_heston import END, START, context, model, option, reference
 
 
+def test_oversized_heston_batch_returns_workspace_error():
+    engine = FiniteDifferenceHestonVanillaEngine(
+        asset_step_count=2**31 - 1,
+        variance_step_count=2**31 - 1,
+        time_step_count=1,
+        asset_upper_boundary=300,
+    )
+    contract = option()
+    market = context(model())
+    strikes = [90, 110]
+    with pytest.raises(InvalidInputError, match="workspace exceeds 1 GiB"):
+        engine.price_strikes(contract, market, strikes=strikes)
+    with pytest.raises(InvalidInputError, match="workspace exceeds 1 GiB"):
+        engine.price_surface(
+            contract,
+            market,
+            expiries=[START + timedelta(days=30), END],
+            strikes=strikes,
+        )
+
+
 def test_american_heston_surface_caps_combined_expiry_rollbacks():
     engine = FiniteDifferenceHestonVanillaEngine(
         asset_step_count=96,

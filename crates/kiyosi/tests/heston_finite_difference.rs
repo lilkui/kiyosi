@@ -17,6 +17,30 @@ fn dates() -> (Timestamp, Timestamp) {
 }
 
 #[test]
+fn oversized_heston_batch_returns_workspace_error() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_step_count: i32::MAX,
+        variance_step_count: i32::MAX,
+        time_step_count: 1,
+        asset_upper_boundary: Some(300.0),
+        ..Default::default()
+    })?;
+    let market = context(0.3, -0.7);
+    let strikes = [90.0, 110.0];
+    assert!(matches!(
+        engine.price_strikes(&option, &market, &strikes),
+        Err(Error::InvalidInput(message)) if message.contains("workspace exceeds 1 GiB")
+    ));
+    assert!(matches!(
+        engine.price_surface(&option, &market, &[start.add_days(30)?, end], &strikes),
+        Err(Error::InvalidInput(message)) if message.contains("workspace exceeds 1 GiB")
+    ));
+    Ok(())
+}
+
+#[test]
 fn american_heston_surface_caps_combined_expiry_rollbacks() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let option = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
