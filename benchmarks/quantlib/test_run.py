@@ -37,11 +37,13 @@ class CommandTests(unittest.TestCase):
             root = Path(directory)
             cases, references = root / "cases.json", root / "references.json"
             rust = root / "rust"
+            header = root / "european.hpp"
             manifest = b'{"schema_version": 1, "cases": [{"id": "fixture"}]}\n'
             for path, contents in (
                 (cases, manifest),
                 (references, manifest),
                 (rust, b"Rust adapter"),
+                (header, b"// QuantLib adapter source\n"),
             ):
                 path.write_bytes(contents)
             linked_cases = root / "linked-cases"
@@ -54,9 +56,11 @@ class CommandTests(unittest.TestCase):
                 (references, "references"),
                 (adapter, "references"),
                 (rust, "rust-executable"),
+                (header, "quantlib-header"),
             ):
                 with (
                     self.subTest(output=output.name),
+                    patch("run.HERE", root),
                     patch("run.cargo_rust_executable", return_value=rust),
                     patch("run.build_rust") as build,
                     self.assertRaises(SystemExit) as error,
@@ -78,6 +82,7 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(cases.read_bytes(), manifest)
                 self.assertEqual(references.read_bytes(), manifest)
                 self.assertEqual(rust.read_bytes(), b"Rust adapter")
+                self.assertEqual(header.read_bytes(), b"// QuantLib adapter source\n")
                 self.assertFalse((root / "report.json").exists())
 
     def test_native_launch_errors_are_reported_as_case_failures(self):

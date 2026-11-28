@@ -265,6 +265,7 @@ def protect_build_paths(parser, args, rust_executable=None):
         "cases": args.cases,
         "references": args.references,
         "quantlib_source": HERE / "quantlib.cpp",
+        **{f"quantlib_header_{path.name}": path for path in HERE.glob("*.hpp")},
     }
     protect_output_path(
         parser,
