@@ -94,6 +94,15 @@ def test_american_binomial_batch_caps_combined_rollback_work():
     )
 
 
+def test_european_probability_band_charges_visits_to_the_batch_budget():
+    engine = CoxRossRubinsteinVanillaEngine(step_count=1_000_000)
+    call = contract(EuropeanOption)
+    snapshot = market(rate=0.03, dividend=0)
+    assert engine.price_many((call,), snapshot) == (engine.price(call, snapshot),)
+    with pytest.raises(InvalidInputError, match="one billion grid updates"):
+        engine.price_many((call,) * 64_000, snapshot)
+
+
 def test_deterministic_binomial_batch_rejects_excessive_exercise_work_before_replay():
     times = [START + timedelta(seconds=i) for i in range(1, 16_384)] + [END]
     curve = RateTermStructure(

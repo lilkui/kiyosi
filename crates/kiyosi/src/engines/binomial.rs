@@ -627,7 +627,12 @@ fn european_levels(
     clippy::cast_sign_loss,
     reason = "Tree sizes and floored binomial modes are bounded and fit exactly in f64."
 )]
-fn binomial_upper_tail(steps: usize, probability: f64, first: usize) -> Option<f64> {
+fn binomial_upper_tail(
+    steps: usize,
+    probability: f64,
+    first: usize,
+    visits: &mut u64,
+) -> Option<f64> {
     if first == 0 {
         return Some(1.0);
     }
@@ -642,6 +647,7 @@ fn binomial_upper_tail(steps: usize, probability: f64, first: usize) -> Option<f
     }
     let mut total = crate::numerics::Sum::default();
     let mut tail = crate::numerics::Sum::default();
+    *visits += 1;
     total.add(1.0);
     if mode >= first {
         tail.add(1.0);
@@ -649,6 +655,7 @@ fn binomial_upper_tail(steps: usize, probability: f64, first: usize) -> Option<f
     let mut visit = |indices: &mut dyn Iterator<Item = usize>, ratio: &dyn Fn(usize) -> f64| {
         let mut weight = 1.0;
         for i in indices {
+            *visits += 1;
             let ratio = ratio(i);
             weight *= ratio;
             // Bound all remaining terms by a geometric series. The small
@@ -681,6 +688,7 @@ fn terminal_tail_levels(
     steps: usize,
     [width, p, log_discount]: [f64; 3],
     level: usize,
+    visits: &mut u64,
 ) -> Option<(f64, [f64; 3])> {
     // Use the full log-space sum for rare tails or extreme asset ranges.
     if steps < 256 || !(0.1..=0.9).contains(&p) || steps as f64 * width + spot.ln().abs() > 600.0 {
@@ -692,7 +700,7 @@ fn terminal_tail_levels(
         .ln_1p();
     let tilted = p * (width - log_growth).exp();
     let call = payoff.sign > 0.0;
-    let price_at = |offset: usize, removed: usize| {
+    let mut price_at = |offset: usize, removed: usize| {
         let n = steps - removed;
         // Locate the paying suffix, reversing the node order for a put.
         let mut low = 0;
@@ -710,7 +718,8 @@ fn terminal_tail_levels(
         if low > n {
             return Some(0.0);
         }
-        let tail = |prob| binomial_upper_tail(n, if call { prob } else { 1.0 - prob }, low);
+        let mut tail =
+            |prob| binomial_upper_tail(n, if call { prob } else { 1.0 - prob }, low, visits);
         let discount = n as f64 * log_discount;
         if let Some(payout) = payoff.payout() {
             return Some(scaled(payout, discount + tail(p)?.ln())).filter(|x| x.is_finite());
@@ -773,13 +782,19 @@ fn native(
     };
     if no_early_exercise {
         crate::cancellation::check()?;
-        if let Some((price, second)) = terminal_tail_levels(
+        let mut visits = 0;
+        let terminal = terminal_tail_levels(
             payoff,
             spot,
             steps,
             [width, p, discount.log_factor],
             tail_level,
-        ) {
+            &mut visits,
+        );
+        if let Some(budget) = budget {
+            budget.charge(visits)?;
+        }
+        if let Some((price, second)) = terminal {
             let first = if tail_level == 2 {
                 [
                     discount.rollback(second[0], second[1], p),
@@ -924,6 +939,31 @@ fn native(
 fn rollback_nodes(steps: usize) -> u64 {
     let steps = steps as u64;
     steps * (steps + 1) / 2
+}
+
+#[cfg(test)]
+#[test]
+fn european_probability_band_charges_visits_to_the_batch_budget() -> Result<()> {
+    let start = crate::Date::new(2025, 1, 1)?.start_of_day();
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, start.add_days(365)?)?;
+    let context = PricingContext::new(
+        crate::BlackScholesMertonParameters::new(0.03, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 1_000_000,
+        ..Default::default()
+    })?;
+    let payoff = Payoff::vanilla(option.option_type(), option.strike(), false);
+    let budget = RollbackWork::default();
+    budget.charge(999_980_000)?;
+    assert!(engine.price_vanilla(&option, payoff, &context, Some(&budget))? > 0.0);
+    assert!(matches!(
+        engine.price_vanilla(&option, payoff, &context, Some(&budget)),
+        Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
+    ));
+    Ok(())
 }
 
 #[cfg(test)]
