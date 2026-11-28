@@ -15,25 +15,6 @@ use crate::{
     VanillaOptionChanges,
 };
 
-const MAX_BATCH_STRIKES: usize = 1 << 20;
-
-/// Checks the input count for an American quadrature strike batch.
-///
-/// See [`QuadratureVanillaEngine::price_strikes`] for a pricing example.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidInput`] above 1,048,576 strikes, including duplicates.
-#[doc(hidden)]
-pub fn validate_quadrature_strike_batch_size(count: usize) -> Result<()> {
-    if count > MAX_BATCH_STRIKES {
-        return Err(Error::InvalidInput(
-            "quadrature strike batch exceeds 1,048,576 strikes".into(),
-        ));
-    }
-    Ok(())
-}
-
 /// Configures vanilla spatial quadrature and American exercise intervals.
 ///
 /// American pricing checks Gaussian workspace and rollback work at pricing time.
@@ -201,7 +182,7 @@ impl QuadratureVanillaEngine {
         context: &PricingContext,
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
-        validate_quadrature_strike_batch_size(strikes.len())?;
+        crate::binding_support::validate_strike_batch_count(strikes.len())?;
         let (rate, dividend) = flat_rates(context)?;
         validate_life(option, context)?;
         let expiry = option.expiry_time();

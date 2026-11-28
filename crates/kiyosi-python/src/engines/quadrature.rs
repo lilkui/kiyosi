@@ -204,7 +204,7 @@ quadrature_engine!(
                 crate::instruments::american::AmericanOption,
             >,
             context: &PricingContext,
-            #[pyo3(from_py_with = crate::conversions::quadrature_strikes)] strikes: Vec<f64>,
+            #[pyo3(from_py_with = crate::conversions::bounded_strike_batch)] strikes: Vec<f64>,
         ) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
             let instrument = &instrument.0;
             let prices = domain(crate::cancellation::run(py, || {

@@ -112,7 +112,7 @@ engine_methods!(
             py: Python<'py>,
             #[pyo3(from_py_with = crate::conversions::instrument)] instrument: PyRef<'_, EuropeanOption>,
             context: &crate::market::PricingContext,
-            #[pyo3(from_py_with = crate::conversions::heston_strikes)] strikes: Vec<f64>,
+            #[pyo3(from_py_with = crate::conversions::bounded_strike_batch)] strikes: Vec<f64>,
         ) -> PyResult<Bound<'py, PyTuple>> {
             let option = &instrument.0;
             let context = &context.0;

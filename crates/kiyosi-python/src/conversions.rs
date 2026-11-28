@@ -399,17 +399,9 @@ pub(crate) fn finite_difference_strikes(value: &Bound<'_, PyAny>) -> PyResult<Ve
     })
 }
 
-pub(crate) fn heston_strikes(value: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+pub(crate) fn bounded_strike_batch(value: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
     collect_values_checked(value, real, |count| {
-        domain(kiyosi::binding_support::validate_heston_strike_batch_size(
-            count,
-        ))
-    })
-}
-
-pub(crate) fn quadrature_strikes(value: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
-    collect_values_checked(value, real, |count| {
-        domain(kiyosi::binding_support::validate_quadrature_strike_batch_size(count))
+        domain(kiyosi::binding_support::validate_strike_batch_count(count))
     })
 }
 

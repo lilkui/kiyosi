@@ -156,13 +156,11 @@ mod time;
 /// Shares pricing input limits, defaults, and work estimates with language bindings.
 #[doc(hidden)]
 pub mod binding_support {
-    pub use crate::engines::analytic::heston::validate_heston_strike_batch_size;
     pub use crate::engines::finite_difference::{
         validate_finite_difference_solution_batch_size,
         validate_finite_difference_strike_batch_size, validate_finite_difference_surface_size,
     };
     pub use crate::engines::monte_carlo::validate_monte_carlo_strike_batch_size;
-    pub use crate::engines::quadrature::validate_quadrature_strike_batch_size;
     pub use crate::instruments::asian::DEFAULT_REALIZED_AVERAGE;
     pub use crate::instruments::autocallable::{
         DEFAULT_AUTOCALLABLE_REBATE_RATE, DEFAULT_PHOENIX_LOCKOUT_PERIODS,
@@ -200,6 +198,22 @@ pub mod binding_support {
         calendar: Option<crate::TradingCalendar>,
     ) -> crate::Result<crate::ObservationSchedule> {
         schedule.for_contract(start, end, calendar)
+    }
+
+    /// Checks the input count for analytic Heston and American quadrature strike batches.
+    ///
+    /// See [`crate::AnalyticHestonEuropeanEngine::price_strikes`] for a batch example.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidInput`] above 1,048,576 strikes, including duplicates.
+    pub fn validate_strike_batch_count(count: usize) -> crate::Result<()> {
+        if count > 1 << 20 {
+            return Err(crate::Error::InvalidInput(
+                "strike batch exceeds 1,048,576 strikes".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Checks the input count for CRR and autocallable Monte Carlo contract batches.

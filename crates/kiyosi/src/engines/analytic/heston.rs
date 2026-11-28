@@ -17,7 +17,6 @@ use crate::{
 
 mod fft;
 
-const MAX_BATCH_STRIKES: usize = 1 << 20;
 const BATCH_WORK_LIMIT: usize = 8_000_000;
 const PANEL_SAMPLES: usize = 15;
 const PANEL_CACHE_CAPACITY: usize = 16_384 / PANEL_SAMPLES;
@@ -33,21 +32,6 @@ fn charge_batch_work(remaining: &Cell<usize>, work: usize) -> Result<()> {
     remaining.set(remaining.get().checked_sub(work).ok_or_else(|| {
         Error::InvalidInput("analytic Heston strike batch exceeds its Fourier work budget".into())
     })?);
-    Ok(())
-}
-
-/// Checks the total input count for an analytic Heston strike batch.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidInput`] above 1,048,576 strikes, including duplicates.
-#[doc(hidden)]
-pub fn validate_heston_strike_batch_size(count: usize) -> Result<()> {
-    if count > MAX_BATCH_STRIKES {
-        return Err(Error::InvalidInput(
-            "analytic Heston strike batch exceeds 1,048,576 strikes".into(),
-        ));
-    }
     Ok(())
 }
 
@@ -219,7 +203,7 @@ impl AnalyticHestonEuropeanEngine {
         context: &PricingContext,
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
-        validate_heston_strike_batch_size(strikes.len())?;
+        crate::binding_support::validate_strike_batch_count(strikes.len())?;
         let model = validate_market(option, context)?;
         crate::cancellation::check()?;
         for &strike in strikes {
