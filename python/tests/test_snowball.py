@@ -67,6 +67,30 @@ def market(spot=100, valuation=START, volatility=0.3, rate=0.04, dividend=0.01):
     )
 
 
+def test_deterministic_snowball_greeks_ignore_events_after_redemption():
+    redemption = datetime(2025, 2, 3)
+    note = contract(
+        autocall_observations=[
+            SnowballObservation(redemption, 90, coupon_rate=0.08),
+            SnowballObservation(END, 110, coupon_rate=0.08),
+        ]
+    )
+    engine = QuadratureAutocallableEngine()
+    payment = 1 + 0.08 * (redemption - START).days / 365
+    for valuation in (datetime(2025, 1, 2), redemption):
+        context = market(110, valuation, volatility=0, rate=0, dividend=0)
+        result = engine.price_with_greeks(note, context, ("delta", "gamma", "rho"))
+        assert result.price == pytest.approx(payment, rel=0, abs=1e-14)
+        assert result.delta == pytest.approx(0, abs=1e-12)
+        assert result.gamma == pytest.approx(0, abs=1e-12)
+        expected_rho = -payment * (redemption - valuation).days / 365
+        assert result.rho == pytest.approx(expected_rho, rel=0, abs=1e-9)
+        at_barrier = engine.price_with_greeks(
+            note, context.replace(spot_price=90), "delta"
+        )
+        assert at_barrier.status("delta") == "undefined"
+
+
 @pytest.mark.parametrize(
     "spot,expected", ((70, 0.7), (80, 1 + 0.06 * 90 / 365), (110, 1 + 0.08 * 90 / 365))
 )

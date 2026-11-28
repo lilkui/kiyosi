@@ -32,6 +32,48 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn deterministic_snowball_greeks_ignore_events_after_redemption() -> Result<()> {
+    let redemption = date(2, 3);
+    let mut t = terms();
+    t.knock_in_observation = KnockInObservation::AtExpiry;
+    t.autocall_observations = vec![
+        SnowballObservation::new(redemption, 90.0, 0.08)?,
+        SnowballObservation::new(date(4, 1), 110.0, 0.08)?,
+    ];
+    let option = SnowballOption::new(t)?;
+    let engine = QuadratureAutocallableEngine::default();
+    let payment = 1.0 + 0.08 * date(1, 1).years_until(redemption);
+    for valuation in [date(1, 2), redemption] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+            110.0,
+            valuation,
+        )?;
+        let result = engine.price_with_greeks(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Delta, Greek::Gamma, Greek::Rho]),
+        )?;
+        assert!((result.price() - payment).abs() < 1e-14);
+        for greek in [Greek::Delta, Greek::Gamma] {
+            assert!(result.require(greek)?.abs() < 1e-12);
+        }
+        assert!(
+            (result.require(Greek::Rho)? + payment * valuation.years_until(redemption)).abs()
+                < 1e-9
+        );
+        let at_barrier = context.replace(PricingContextChanges {
+            spot_price: Some(90.0),
+            ..Default::default()
+        })?;
+        let result =
+            engine.price_with_greeks(&option, &at_barrier, GreeksRequest::new([Greek::Delta]))?;
+        assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+    }
+    Ok(())
+}
+
+#[test]
 fn current_settlement_preserves_strict_knock_in_and_inclusive_knock_out() {
     let mut t = terms();
     t.knock_in_observation = KnockInObservation::AtExpiry;

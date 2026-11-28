@@ -1457,6 +1457,28 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
         if self.barrier_state() == Some(AutocallableBarrierState::KnockedOut) {
             return false;
         }
+        let spot = context.spot_price();
+        let lower_spot = (spot - radius).max(0.0);
+        let upper_spot = spot + radius;
+        let crosses = |level| lower_spot <= level && level <= upper_spot;
+        if let Some(record) = self.event_at(context.valuation_time()) {
+            if self.period_coupon() != 0.0
+                && record
+                    .coupon_barrier_level()
+                    .is_some_and(|level| level > 0.0 && crosses(level))
+            {
+                return true;
+            }
+            if record.has_knock_out() {
+                let level = record.knock_out_level();
+                if crosses(level) {
+                    return true;
+                }
+                if lower_spot > level {
+                    return false;
+                }
+            }
+        }
         if let Ok(until) = context.deterministic_until(self.expiry_time()) {
             let events = self.events();
             for record in events[events.partition_point(|r| r.time <= context.valuation_time())..]
@@ -1466,16 +1488,28 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                 if crate::cancellation::check().is_err() {
                     return false;
                 }
-                if record.has_knock_out()
-                    && context.forward_crosses(record.time, record.knock_out_level(), radius)
-                    || self.period_coupon() != 0.0
-                        && context.forward_crosses(
-                            record.time,
-                            record.coupon_barrier_level().unwrap_or_default(),
-                            radius,
-                        )
+                if self.period_coupon() != 0.0
+                    && record
+                        .coupon_barrier_level()
+                        .is_some_and(|level| context.forward_crosses(record.time, level, radius))
                 {
                     return true;
+                }
+                if record.has_knock_out() {
+                    let Ok(carry) = context.forward_carry(record.time) else {
+                        continue;
+                    };
+                    let compare = |spot| {
+                        context.forward_spot_cmp(record.time, spot, record.knock_out_level(), carry)
+                    };
+                    if let Some(lower) = compare(lower_spot) {
+                        if lower.is_gt() {
+                            return false;
+                        }
+                        if compare(upper_spot).is_some_and(std::cmp::Ordering::is_ge) {
+                            return true;
+                        }
+                    }
                 }
             }
             if until > context.valuation_time() && self.knock_in_affects_payoff() {
@@ -1511,7 +1545,6 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                         if context.forward_crosses(time, ki.level, radius) {
                             return true;
                         }
-                        let spot = context.spot_price();
                         knocked_in = context.forward_carry(time).is_ok_and(|carry| {
                             context
                                 .forward_spot_cmp(time, spot, ki.level, carry)
@@ -1532,23 +1565,6 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                         }
                     }
                 }
-            }
-        }
-        let spot = context.spot_price();
-        let crosses = |level| spot - radius <= level && level <= spot + radius;
-        if let Some(record) = self.event_at(context.valuation_time()) {
-            if self.period_coupon() != 0.0
-                && record
-                    .coupon_barrier_level()
-                    .is_some_and(|level| level > 0.0 && crosses(level))
-            {
-                return true;
-            }
-            if record.has_knock_out() && crosses(record.knock_out_level()) {
-                return true;
-            }
-            if record.has_knock_out() && spot > record.knock_out_level() {
-                return false;
             }
         }
         if context.valuation_time() == self.expiry_time()
