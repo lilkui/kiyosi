@@ -57,6 +57,7 @@ python3 benchmarks/quantlib/run.py
 报告的 `profiles.kiyosi.workers` 和 `profiles.quantlib.workers` 记录每个蒙特卡洛用例的工作线程配置。`-8-workers` 用例使用 8 个 Kiyosi 工作线程与 1 个 QuantLib 工作线程，其 `Q/K` 比值对应这两个配置。Kiyosi 的并行加速比为同一场景下 1 个工作线程与 8 个工作线程的 Kiyosi 中位延迟之比。
 
 报告的 `source` 记录运行脚本时的检出版本和工作区状态，`build.source` 记录构建二进制文件时的版本和状态。构建记录与 QuantLib 可执行文件放在同一目录，文件名为可执行文件名加 `.build.json`。使用 `--no-build` 时，脚本校验二进制文件的指纹后保留构建记录。
+脚本在报价前后校验两个适配器的指纹。若运行期间任一适配器发生变化，本次运行失败并丢弃计时结果。
 
 ## 测试与维护
 

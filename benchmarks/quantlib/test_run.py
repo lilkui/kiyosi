@@ -451,12 +451,19 @@ class ReportTests(unittest.TestCase):
         relative_executables=False,
         rust_from_build=False,
         rebuild_rust=False,
+        replace_during_run=False,
     ):
         prefix = "benchmark fixture " if relative_executables else "kiyosi-benchmark-"
         with tempfile.TemporaryDirectory(prefix=prefix) as directory:
             root = Path(directory)
             native = root / "native"
             families = ["european_bsm"] if families is None else families
+            rebuild = (
+                f" if count == 1:\n  path=Path({str(native)!r})\n"
+                "  path.write_text(path.read_text()+'\\n# Rebuilt during the run\\n')\n"
+                if replace_during_run
+                else ""
+            )
             adapter = (
                 "import json,sys\n"
                 "if sys.argv[1:] == ['--info']:\n"
@@ -468,6 +475,7 @@ class ReportTests(unittest.TestCase):
                 " state=Path(__file__).with_suffix('.count')\n"
                 " count=int(state.read_text())+1 if state.exists() else 1\n"
                 " state.write_text(str(count))\n"
+                f"{rebuild}"
                 " latency=max(1,(count-3)//2)*100000000\n"
                 f" print(json.dumps({batch!r} if {batch is not None!r} else {{'price':10,'elapsed_ns':n*latency,'iterations':n,'warmup_iterations':3}}))\n"
             )
@@ -615,6 +623,22 @@ class ReportTests(unittest.TestCase):
             report["build"],
             "unavailable: supplied executables differ from recorded build artifacts",
         )
+
+    def test_executable_replaced_mid_run_invalidates_timing_report(self):
+        result, report = self.run_fixture(
+            build_source={"revision": "build-revision", "dirty_state": ""},
+            replace_during_run=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("native executables changed", report["error"])
+        self.assertEqual(report["build"], f"unavailable: {report['error']}")
+        row = report["cases"][0]
+        self.assertEqual(row["status"], "failed")
+        self.assertIsNone(row["ratio"])
+        self.assertEqual(set(row["backends"]), {"kiyosi", "quantlib"})
+        for backend in row["backends"].values():
+            self.assertNotIn("timing", backend)
 
     def test_default_rejects_incomplete_manifest_with_explicit_required_rows(self):
         result, report = self.run_fixture(complete=True)

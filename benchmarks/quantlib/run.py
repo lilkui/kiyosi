@@ -104,6 +104,10 @@ def fingerprint(path):
     }
 
 
+def executable_fingerprints(executables):
+    return {backend: fingerprint(path) for backend, path in executables.items()}
+
+
 def build_evidence_path(executable):
     return executable.with_name(f"{executable.name}.build.json")
 
@@ -125,9 +129,13 @@ def read_build_evidence(quantlib_executable):
 
 def verified_build_evidence(evidence, executables):
     """Retain a build record only when it identifies both supplied adapters."""
-    if isinstance(evidence, dict) and evidence.get("executables") != {
-        backend: fingerprint(path) for backend, path in executables.items()
-    }:
+    if isinstance(evidence, dict):
+        return match_build_evidence(evidence, executable_fingerprints(executables))
+    return evidence
+
+
+def match_build_evidence(evidence, fingerprints):
+    if isinstance(evidence, dict) and evidence.get("executables") != fingerprints:
         return "unavailable: supplied executables differ from recorded build artifacts"
     return evidence
 
@@ -693,6 +701,11 @@ def main(argv=None):
             "kiyosi": rust_executable,
             "quantlib": args.quantlib_executable,
         }
+        try:
+            fingerprints = executable_fingerprints(executables)
+        except FileNotFoundError as error:
+            raise RuntimeError(f"missing executable: {error.filename}") from error
+        report["build"] = match_build_evidence(report["build"], fingerprints)
         info = {
             backend: json.loads(
                 command([str(executable), "--info"], timeout=NATIVE_TIMEOUT_SECONDS),
@@ -701,8 +714,6 @@ def main(argv=None):
             )
             for backend, executable in executables.items()
         }
-        if args.no_build:
-            report["build"] = verified_build_evidence(report["build"], executables)
         report["libraries"] = info
         for backend, metadata in info.items():
             if (
@@ -754,6 +765,19 @@ def main(argv=None):
                 report["cases"][index] = measure(
                     cases[identifier], references[identifier], executables, args, info
                 )
+        try:
+            changed = executable_fingerprints(executables) != fingerprints
+        except OSError:
+            changed = True
+        if changed:
+            message = "native executables changed during the benchmark"
+            report["build"] = f"unavailable: {message}"
+            for row in report["cases"]:
+                if row["backends"]:
+                    row.update(status="failed", ratio=None, error=message)
+                    for backend in row["backends"].values():
+                        backend.pop("timing", None)
+            raise ValueError(message)
         if report["cases"] and all(
             case["status"] == "passed" for case in report["cases"]
         ):
