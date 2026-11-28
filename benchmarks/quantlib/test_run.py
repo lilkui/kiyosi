@@ -247,6 +247,50 @@ class CommandTests(unittest.TestCase):
             self.assertTrue(all(row["ratio"] is None for row in data["cases"]))
             self.assertIn("missing executable", data["error"])
 
+    def test_report_path_must_stay_outside_manifest_inputs(self):
+        for argument in ("--cases", "--references"):
+            for mode in ("same-file", "new-fragment", "linked-fragment"):
+                with self.subTest(argument=argument, mode=mode):
+                    directory = self.enterContext(tempfile.TemporaryDirectory())
+                    root = Path(directory)
+                    fragments = root / "inputs"
+                    fragments.mkdir()
+                    manifest = root / "manifest.json"
+                    original = b'{"schema_version": 1, "cases": [{"id": "fixture"}]}\n'
+                    manifest.write_bytes(original)
+                    if mode == "same-file":
+                        source, report = manifest, manifest
+                    else:
+                        source = fragments
+                        (fragments / "manifest.json").symlink_to(manifest)
+                        report = (
+                            fragments / "report.json"
+                            if mode == "new-fragment"
+                            else manifest
+                        )
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            str(RUNNER),
+                            argument,
+                            str(source),
+                            "--report",
+                            str(report),
+                            "--no-build",
+                            "--rust-executable",
+                            str(root / "absent"),
+                        ],
+                        text=True,
+                        capture_output=True,
+                        check=False,
+                        timeout=30,
+                    )
+                    self.assertEqual(manifest.read_bytes(), original)
+                    if mode == "new-fragment":
+                        self.assertFalse(report.exists())
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(f"--report overlaps {argument}", result.stderr)
+
 
 class NativeRustTests(unittest.TestCase):
     @classmethod

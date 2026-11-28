@@ -618,8 +618,24 @@ def main(argv=None):
     parser.add_argument(
         "--target-ms", type=float, default=20, help="minimum adaptive batch duration"
     )
-    parser.add_argument("--report", type=Path, default=HERE / "report.json")
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=HERE / "report.json",
+        help="report destination, separate from case and reference manifests",
+    )
     args = parser.parse_args(argv)
+    report_path = args.report.resolve()
+    for name, source in (("--cases", args.cases), ("--references", args.references)):
+        resolved = source.resolve()
+        if source.is_dir():
+            overlaps = (
+                report_path.parent == resolved and report_path.match("*.json")
+            ) or any(report_path == item.resolve() for item in source.glob("*.json"))
+        else:
+            overlaps = report_path == resolved
+        if overlaps:
+            parser.error(f"--report overlaps {name}: {args.report}")
     if args.rust_executable is not None:
         args.rust_executable = args.rust_executable.absolute()
     args.quantlib_executable = args.quantlib_executable.absolute()
