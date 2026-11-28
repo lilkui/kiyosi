@@ -107,11 +107,21 @@ value_methods!(@documented Accumulator, AccumulatorChanges,
         daily_quantity: daily_quantity.map(crate::conversions::real).transpose()?,
         acceleration_factor: acceleration_factor.map(crate::conversions::real).transpose()?,
         accumulated_quantity: accumulated_quantity.map(crate::conversions::optional_real).transpose()?,
-        effective_time: effective_time.map(crate::conversions::timestamp).transpose()?,
-        expiry_time: expiry_time.map(crate::conversions::timestamp).transpose()?,
+        effective_time: {
+            start = effective_time.map(crate::conversions::timestamp).transpose()?;
+            start
+        },
+        expiry_time: {
+            end = expiry_time.map(crate::conversions::timestamp).transpose()?;
+            end
+        },
         observation_clock_time: observation_clock_time.map(crate::conversions::clock_time).transpose()?,
         knock_out_observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(knock_out_observation_schedule)?;
+            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
+                knock_out_observation_schedule,
+                start.unwrap_or_else(|| self.0.effective_time()),
+                end.unwrap_or_else(|| self.0.expiry_time()),
+            )?;
             times = raw_times;
             schedule
         },
@@ -215,7 +225,11 @@ value_methods!(@documented Accumulator, AccumulatorChanges,
         terms.accumulated_quantity = accumulated_quantity.map(real).transpose()?;
         terms.option_type = option_type;
         let (schedule, times) =
-            crate::conversions::monitoring_schedule(knock_out_observation_schedule)?;
+            crate::conversions::monitoring_schedule(
+            knock_out_observation_schedule,
+            terms.effective_time,
+            terms.expiry_time,
+        )?;
         terms.knock_out_observation_schedule = schedule.flatten();
         terms.calendar = crate::calendar::explicit_calendar(calendar)?;
         let work = super::monitoring_work(
@@ -305,4 +319,4 @@ value_methods!(@documented Accumulator, AccumulatorChanges,
     fn expiry_time<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         python_timestamp(py, self.0.expiry_time())
     }
-}, py => Self::replace_with_schedule, times);
+}, py => Self::replace_with_schedule, times, (start, end));

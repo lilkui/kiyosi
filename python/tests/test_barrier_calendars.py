@@ -2,7 +2,7 @@
 
 import inspect
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytest
 from kiyosi import InvalidInputError, market, pricing
@@ -213,3 +213,93 @@ def test_raw_barrier_schedule_preserves_contract_validation_order():
         ins.BarrierOption(**common, strike=-1)
     with pytest.raises(InvalidInputError, match="payout"):
         ins.BinaryBarrierOption(**common, strike=100, payoff_type="cash", payout=0)
+
+
+@pytest.mark.parametrize(
+    "factory,fields",
+    [
+        (
+            ins.BarrierOption,
+            {
+                "option_type": "call",
+                "strike": 100,
+                "barrier_level": 120,
+                "barrier_type": "up_and_out",
+            },
+        ),
+        (
+            ins.DoubleBarrierOption,
+            {
+                "option_type": "call",
+                "strike": 100,
+                "lower_barrier": 80,
+                "upper_barrier": 120,
+                "barrier_type": "knock_out",
+            },
+        ),
+        (
+            ins.BinaryBarrierOption,
+            {
+                "option_type": "call",
+                "strike": 100,
+                "barrier_level": 120,
+                "barrier_type": "up_and_out",
+                "payoff_type": "cash",
+                "payout": 10,
+            },
+        ),
+        (
+            ins.TouchOption,
+            {
+                "barrier_level": 120,
+                "barrier_type": "up_and_in",
+                "payoff_type": "cash",
+                "payout": 10,
+            },
+        ),
+        (
+            ins.DoubleTouchOption,
+            {
+                "lower_barrier": 80,
+                "upper_barrier": 120,
+                "barrier_type": "knock_in",
+                "payout": 10,
+            },
+        ),
+        (
+            ins.Accumulator,
+            {
+                "strike": 100,
+                "knock_out_level": 120,
+                "daily_quantity": 1,
+                "acceleration_factor": 2,
+                "observation_clock_time": time(12),
+            },
+        ),
+    ],
+)
+def test_raw_monitoring_stops_reading_at_invalid_time(factory, fields):
+    start, first, end = (datetime(2025, 1, day, 12) for day in (2, 3, 6))
+    terms = dict(effective_time=start, expiry_time=end, **fields)
+    key = (
+        "knock_out_observation_schedule"
+        if factory is ins.Accumulator
+        else "observation_schedule"
+    )
+
+    def observations(*times):
+        yield from times
+        pytest.fail("read past the invalid observation")
+
+    with pytest.raises(InvalidInputError, match="within life bounds"):
+        factory(**terms, **{key: observations(end + timedelta(microseconds=1))})
+    with pytest.raises(InvalidInputError, match="must be ordered"):
+        factory(**terms, **{key: observations(first, first)})
+
+    option = factory(**terms)
+    with pytest.raises(InvalidInputError, match="within life bounds"):
+        option.replace(
+            expiry_time=first - timedelta(microseconds=1), **{key: observations(first)}
+        )
+    with pytest.raises(InvalidInputError, match="must be ordered"):
+        option.replace(**{key: observations(first, first)})

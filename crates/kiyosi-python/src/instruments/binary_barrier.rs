@@ -123,11 +123,11 @@ pub(crate) struct TouchOption(pub kiyosi::TouchOption);
 
 macro_rules! binary_properties {
     ($name:ident,
-     @replace $changes:ident, $replace:ident $parameters:tt |$slf:ident| |$times:ident| $fields:tt $documentation:tt,
+     @replace $changes:ident, $replace:ident $parameters:tt |$slf:ident| |$times:ident, $start:ident, $end:ident| $fields:tt $documentation:tt,
      $($extra:item),* $(,)?) => {
         monitoring_properties!(
             $name,
-            @replace $changes, $replace $parameters |$slf| |$times| $fields $documentation,
+            @replace $changes, $replace $parameters |$slf| |$times, $start, $end| $fields $documentation,
             $($extra,)*
             /// Return positive finite trigger level; equality counts as a touch.
             #[getter]
@@ -148,16 +148,26 @@ macro_rules! binary_properties {
 }
 binary_properties!(
     BinaryBarrierOption,
-    @replace BinaryBarrierOptionChanges, replace_binary_barrier [option_type, strike, effective_time, expiry_time, barrier_level, barrier_type, observation_schedule, touch_state, payoff_type, payout, calendar] |self| |times| {
+    @replace BinaryBarrierOptionChanges, replace_binary_barrier [option_type, strike, effective_time, expiry_time, barrier_level, barrier_type, observation_schedule, touch_state, payoff_type, payout, calendar] |self| |times, start, end| {
         calendar: crate::calendar::explicit_calendar(calendar)?,
         option_type: option_type.map(crate::conversions::direction).transpose()?,
         strike: strike.map(crate::conversions::real).transpose()?,
-        effective_time: effective_time.map(crate::conversions::timestamp).transpose()?,
-        expiry_time: expiry_time.map(crate::conversions::timestamp).transpose()?,
+        effective_time: {
+            start = effective_time.map(crate::conversions::timestamp).transpose()?;
+            start
+        },
+        expiry_time: {
+            end = expiry_time.map(crate::conversions::timestamp).transpose()?;
+            end
+        },
         barrier_level: barrier_level.map(crate::conversions::real).transpose()?,
         barrier_type: barrier_type.map(crate::instruments::barrier::kind).transpose()?,
         observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
+                observation_schedule,
+                start.unwrap_or_else(|| self.0.effective_time()),
+                end.unwrap_or_else(|| self.0.expiry_time()),
+            )?;
             times = raw_times;
             schedule
         },
@@ -235,7 +245,11 @@ binary_properties!(
             barrier::kind(barrier_type)?,
         );
         let payoff = payoff(payoff_type, payout.map(real).transpose()?)?;
-        let (schedule, times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+        let (schedule, times) = crate::conversions::monitoring_schedule(
+            observation_schedule,
+            terms.effective_time,
+            terms.expiry_time,
+        )?;
         terms.observation_schedule = schedule.flatten();
         terms.touch_state = touch_state;
         terms.calendar = crate::calendar::explicit_calendar(calendar)?;
@@ -259,15 +273,25 @@ binary_properties!(
 );
 binary_properties!(
     TouchOption,
-    @replace TouchOptionChanges, replace_touch [effective_time, expiry_time, barrier_level, barrier_type, settlement_timing, observation_schedule, touch_state, payoff_type, payout, calendar] |self| |times| {
+    @replace TouchOptionChanges, replace_touch [effective_time, expiry_time, barrier_level, barrier_type, settlement_timing, observation_schedule, touch_state, payoff_type, payout, calendar] |self| |times, start, end| {
         calendar: crate::calendar::explicit_calendar(calendar)?,
-        effective_time: effective_time.map(crate::conversions::timestamp).transpose()?,
-        expiry_time: expiry_time.map(crate::conversions::timestamp).transpose()?,
+        effective_time: {
+            start = effective_time.map(crate::conversions::timestamp).transpose()?;
+            start
+        },
+        expiry_time: {
+            end = expiry_time.map(crate::conversions::timestamp).transpose()?;
+            end
+        },
         barrier_level: barrier_level.map(crate::conversions::real).transpose()?,
         barrier_type: barrier_type.map(crate::instruments::barrier::kind).transpose()?,
         settlement_timing: settlement_timing.map(crate::instruments::binary_barrier::settlement).transpose()?,
         observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
+                observation_schedule,
+                start.unwrap_or_else(|| self.0.effective_time()),
+                end.unwrap_or_else(|| self.0.expiry_time()),
+            )?;
             times = raw_times;
             schedule
         },
@@ -342,7 +366,11 @@ binary_properties!(
         // Convert the payoff before monitoring to preserve error precedence.
         let payoff = payoff(payoff_type, payout.map(real).transpose()?)?;
         terms.settlement_timing = settlement_timing;
-        let (schedule, times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+        let (schedule, times) = crate::conversions::monitoring_schedule(
+            observation_schedule,
+            terms.effective_time,
+            terms.expiry_time,
+        )?;
         terms.observation_schedule = schedule.flatten();
         terms.touch_state = touch_state;
         terms.calendar = crate::calendar::explicit_calendar(calendar)?;

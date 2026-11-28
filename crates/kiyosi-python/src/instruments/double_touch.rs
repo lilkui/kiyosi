@@ -44,16 +44,26 @@ pub(crate) struct DoubleTouchOption(pub kiyosi::DoubleTouchOption);
 
 monitoring_properties!(
     DoubleTouchOption,
-    @replace DoubleTouchOptionChanges, replace_double_touch [effective_time, expiry_time, lower_barrier, upper_barrier, barrier_type, settlement_timing, observation_schedule, touch_state, payout, calendar] |self| |times| {
+    @replace DoubleTouchOptionChanges, replace_double_touch [effective_time, expiry_time, lower_barrier, upper_barrier, barrier_type, settlement_timing, observation_schedule, touch_state, payout, calendar] |self| |times, start, end| {
         calendar: crate::calendar::explicit_calendar(calendar)?,
-        effective_time: effective_time.map(crate::conversions::timestamp).transpose()?,
-        expiry_time: expiry_time.map(crate::conversions::timestamp).transpose()?,
+        effective_time: {
+            start = effective_time.map(crate::conversions::timestamp).transpose()?;
+            start
+        },
+        expiry_time: {
+            end = expiry_time.map(crate::conversions::timestamp).transpose()?;
+            end
+        },
         lower_barrier: lower_barrier.map(crate::conversions::real).transpose()?,
         upper_barrier: upper_barrier.map(crate::conversions::real).transpose()?,
         barrier_type: barrier_type.map(crate::instruments::double_barrier::kind).transpose()?,
         settlement_timing: settlement_timing.map(crate::instruments::binary_barrier::settlement).transpose()?,
         observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
+                observation_schedule,
+                start.unwrap_or_else(|| self.0.effective_time()),
+                end.unwrap_or_else(|| self.0.expiry_time()),
+            )?;
             times = raw_times;
             schedule
         },
@@ -127,7 +137,11 @@ monitoring_properties!(
         );
         let payout = real(payout)?;
         terms.settlement_timing = settlement_timing;
-        let (schedule, times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+        let (schedule, times) = crate::conversions::monitoring_schedule(
+            observation_schedule,
+            terms.effective_time,
+            terms.expiry_time,
+        )?;
         terms.observation_schedule = schedule.flatten();
         terms.touch_state = touch_state;
         terms.calendar = crate::calendar::explicit_calendar(calendar)?;

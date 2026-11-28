@@ -46,7 +46,7 @@ macro_rules! value_methods {
     };
     (@documented $name:ident, $changes:ident, [$($parameter:ident),+], |$slf:ident|
      {$($field:ident: $value:expr),+ $(,)?}, [$(#[$doc:meta])*], {$($method:item)*}
-     $(, $py:ident => $replace:path $(, $extra:ident)?)?) => {
+     $(, $py:ident => $replace:path $(, $extra:ident $(, $locals:pat)?)?)?) => {
         #[pyo3::pymethods]
         impl $name {
             #[classattr]
@@ -61,7 +61,7 @@ macro_rules! value_methods {
                 $(#[pyo3(from_py_with = crate::conversions::supplied)]
                     $parameter: Option<&pyo3::Bound<'_, pyo3::PyAny>>),+
             ) -> pyo3::PyResult<Self> {
-                $($(let $extra;)?)?
+                $($(let $extra; $(let $locals;)?)?)?
                 let changes = kiyosi::$changes { $($field: $value),+ };
                 value_methods!(@apply $slf, changes $(, $py => $replace $(, $extra)?)?)
             }

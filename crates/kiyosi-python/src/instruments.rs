@@ -22,7 +22,7 @@ macro_rules! monitoring_properties {
     // Signature order differs from conversion order to preserve boundary failures.
     ($name:ident,
      @replace $changes:ident, $replace:ident [$($parameter:ident),+] |$slf:ident|
-     |$times:ident| {$($field:ident: $value:expr),+ $(,)?}
+     |$times:ident, $start:ident, $end:ident| {$($field:ident: $value:expr),+ $(,)?}
      [$(#[$replacement_doc:meta])*],
      $($extra:item),* $(,)?) => {
         impl $name {
@@ -113,7 +113,7 @@ macro_rules! monitoring_properties {
                     kiyosi::BarrierTouchState::Touched => "touched",
                 })
             }
-        }, py => $name::replace_monitoring, $times);
+        }, py => $name::replace_monitoring, $times, ($start, $end));
     };
 }
 

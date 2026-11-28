@@ -73,18 +73,28 @@ pub(crate) struct BarrierOption(pub kiyosi::BarrierOption);
 
 monitoring_properties!(
     BarrierOption,
-    @replace BarrierOptionChanges, replace_barrier [option_type, strike, effective_time, expiry_time, barrier_level, barrier_type, rebate, rebate_timing, observation_schedule, touch_state, calendar] |self| |times| {
+    @replace BarrierOptionChanges, replace_barrier [option_type, strike, effective_time, expiry_time, barrier_level, barrier_type, rebate, rebate_timing, observation_schedule, touch_state, calendar] |self| |times, start, end| {
         calendar: crate::calendar::explicit_calendar(calendar)?,
         option_type: option_type.map(crate::conversions::direction).transpose()?,
         strike: strike.map(crate::conversions::real).transpose()?,
-        effective_time: effective_time.map(crate::conversions::timestamp).transpose()?,
-        expiry_time: expiry_time.map(crate::conversions::timestamp).transpose()?,
+        effective_time: {
+            start = effective_time.map(crate::conversions::timestamp).transpose()?;
+            start
+        },
+        expiry_time: {
+            end = expiry_time.map(crate::conversions::timestamp).transpose()?;
+            end
+        },
         barrier_level: barrier_level.map(crate::conversions::real).transpose()?,
         barrier_type: barrier_type.map(crate::instruments::barrier::kind).transpose()?,
         rebate: rebate.map(crate::conversions::real).transpose()?,
         rebate_timing: rebate_timing.map(crate::instruments::barrier::timing).transpose()?,
         observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
+                observation_schedule,
+                start.unwrap_or_else(|| self.0.effective_time()),
+                end.unwrap_or_else(|| self.0.expiry_time()),
+            )?;
             times = raw_times;
             schedule
         },
@@ -162,7 +172,11 @@ monitoring_properties!(
         );
         terms.rebate = rebate;
         terms.rebate_timing = rebate_timing;
-        let (schedule, times) = crate::conversions::monitoring_schedule(observation_schedule)?;
+        let (schedule, times) = crate::conversions::monitoring_schedule(
+            observation_schedule,
+            terms.effective_time,
+            terms.expiry_time,
+        )?;
         terms.observation_schedule = schedule.flatten();
         terms.touch_state = touch_state;
         terms.calendar = crate::calendar::explicit_calendar(calendar)?;
