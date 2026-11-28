@@ -169,6 +169,7 @@ impl QuadratureVanillaEngine {
     ///
     /// Rolls back a unit-strike continuation curve and samples it at each
     /// spot-to-strike ratio. Results preserve input order and duplicates.
+    /// At zero volatility, duplicate strikes share one exercise search.
     /// Check spatial and time convergence as for individual pricing.
     ///
     /// # Examples
@@ -209,23 +210,27 @@ impl QuadratureVanillaEngine {
             crate::cancellation::check()?;
             crate::error::finite(strike, true, "strike")?;
         }
-        let mut prices = Vec::new();
-        prices.try_reserve_exact(strikes.len()).map_err(|_| {
-            Error::ComputationFailure("cannot reserve quadrature strike batch output".into())
-        })?;
         let time = context.valuation_time().years_until(expiry);
         let unit = Payoff::vanilla(option.option_type(), 1.0, true);
         let work = Rc::new(Cell::new(WORK_BUDGET));
         if !strikes.is_empty() && crate::engines::deterministic::enabled(context) {
             let market =
                 crate::engines::deterministic::AmericanExerciseMarket::new(context, expiry)?;
-            charge_work(&work, market.interval_count().saturating_mul(strikes.len()))?;
-            for &strike in strikes {
-                crate::cancellation::check()?;
-                prices.push(market.price(Payoff { strike, ..unit }, context)?);
-            }
-            return Ok(prices);
+            return crate::engines::quote_distinct_strikes(strikes, |unique| {
+                charge_work(&work, market.interval_count().saturating_mul(unique.len()))?;
+                unique
+                    .iter()
+                    .map(|&strike| {
+                        crate::cancellation::check()?;
+                        market.price(Payoff { strike, ..unit }, context)
+                    })
+                    .collect()
+            });
         }
+        let mut prices = Vec::new();
+        prices.try_reserve_exact(strikes.len()).map_err(|_| {
+            Error::ComputationFailure("cannot reserve quadrature strike batch output".into())
+        })?;
         let curve = if strikes.len() > 1
             && time > 0.0
             && self.settings.time_step_count > 1

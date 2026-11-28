@@ -359,8 +359,14 @@ fn american_quadrature_bounds_market_replay_across_strikes() -> Result<()> {
         engine.price_strikes(&put, &context, &[110.0, 90.0, 110.0])?,
         [10.0, 0.0, 10.0]
     );
+    let mut repeated = vec![110.0; 125_000];
+    repeated[1] = 90.0;
+    let mut expected = vec![10.0; repeated.len()];
+    expected[1] = 0.0;
+    assert_eq!(engine.price_strikes(&put, &context, &repeated)?, expected);
+    let distinct: Vec<_> = (1..=125_000).map(f64::from).collect();
     assert!(matches!(
-        engine.price_strikes(&put, &context, &vec![110.0; 125_000]),
+        engine.price_strikes(&put, &context, &distinct),
         Err(Error::InvalidInput(message)) if message.contains("node and cell visits")
     ));
     Ok(())

@@ -72,8 +72,13 @@ def test_american_quadrature_bounds_market_replay_across_strikes():
     put = contract(AmericanOption, "put")
     engine = pricing.QuadratureVanillaEngine()
     assert engine.price_strikes(put, snapshot, strikes=(110, 90, 110)) == (10, 0, 10)
+    repeated = (110, 90) + (110,) * 124_998
+    assert (
+        engine.price_strikes(put, snapshot, strikes=repeated)
+        == (10, 0) + (10,) * 124_998
+    )
     with pytest.raises(InvalidInputError, match="node and cell visits"):
-        engine.price_strikes(put, snapshot, strikes=(110.0,) * 125_000)
+        engine.price_strikes(put, snapshot, strikes=range(1, 125_001))
 
 
 def test_settings_defaults_and_conversion_boundaries(subtests):
