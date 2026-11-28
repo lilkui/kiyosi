@@ -1,4 +1,10 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use kiyosi::engines::QuadratureSettings;
+use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 fn date(month: u32, day: u32) -> Timestamp {
@@ -70,6 +76,39 @@ fn deterministic_snowball_greeks_ignore_events_after_redemption() -> Result<()> 
             engine.price_with_greeks(&option, &at_barrier, GreeksRequest::new([Greek::Delta]))?;
         assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
     }
+    Ok(())
+}
+
+#[test]
+fn deterministic_snowball_stops_scanning_resolved_knock_in_observations() -> Result<()> {
+    let calendar_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&calendar_calls);
+    let mut t = terms();
+    t.calendar = TradingCalendar::new(
+        move |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            true
+        },
+        365,
+    )?;
+    t.expiry_time = t.effective_time.add_days(3_650)?;
+    t.autocall_observations = vec![SnowballObservation::new(t.expiry_time, 120.0, 0.08)?];
+    t.barrier_state = Some(AutocallableBarrierState::KnockedIn);
+    let note = SnowballOption::new(t)?;
+    let outstanding = note.replace(SnowballOptionChanges {
+        barrier_state: Some(Some(AutocallableBarrierState::NoEvent)),
+        ..Default::default()
+    })?;
+    let model = BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?;
+    let valuation = date(1, 2);
+    let context = |spot| PricingContext::new(model.clone(), spot, valuation);
+    calendar_calls.store(0, Ordering::Relaxed);
+
+    assert!(!note.at_spot_discontinuity(&context(90.0)?, 0.01));
+    assert!(note.at_spot_discontinuity(&context(100.0)?, 0.01));
+    assert_eq!(calendar_calls.load(Ordering::Relaxed), 0);
+    assert!(outstanding.at_spot_discontinuity(&context(80.0)?, 0.01));
+    assert_eq!(calendar_calls.load(Ordering::Relaxed), 1);
     Ok(())
 }
 

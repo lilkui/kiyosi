@@ -1514,42 +1514,37 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
             }
             if until > context.valuation_time() && self.knock_in_affects_payoff() {
                 if let Some(ki) = self.view().knock_in {
-                    let times = match ki.observation {
-                        KnockInObservation::EveryTradingDay {
-                            observation_clock_time,
-                        } => crate::ObservationSchedule::daily_times(
-                            context.valuation_time().max(self.effective_time()),
-                            until,
-                            self.calendar(),
-                            true,
-                            observation_clock_time,
-                        )
-                        .unwrap_or_default(),
-                        KnockInObservation::AtExpiry if until == self.expiry_time() => {
-                            vec![until]
-                        }
-                        KnockInObservation::AtExpiry => Vec::new(),
-                    };
                     let mut knocked_in =
                         self.barrier_state() == Some(AutocallableBarrierState::KnockedIn);
-                    for time in times
-                        .into_iter()
-                        .filter(|&time| time >= context.valuation_time())
-                    {
-                        if crate::cancellation::check().is_err() {
-                            return false;
-                        }
-                        if knocked_in {
-                            break;
-                        }
-                        if context.forward_crosses(time, ki.level, radius) {
+                    if !knocked_in {
+                        let mut crosses_knock_in = false;
+                        let mut stops_scan = |time| {
+                            crosses_knock_in = context.forward_crosses(time, ki.level, radius);
+                            crosses_knock_in
+                                || context.forward_carry(time).is_ok_and(|carry| {
+                                    context
+                                        .forward_spot_cmp(time, spot, ki.level, carry)
+                                        .is_some_and(std::cmp::Ordering::is_lt)
+                                })
+                        };
+                        knocked_in = match ki.observation {
+                            KnockInObservation::EveryTradingDay {
+                                observation_clock_time,
+                            } => crate::ObservationSchedule::any_daily(
+                                context.valuation_time().max(self.effective_time()),
+                                until,
+                                self.calendar(),
+                                observation_clock_time,
+                                stops_scan,
+                            )
+                            .unwrap_or_default(),
+                            KnockInObservation::AtExpiry => {
+                                until == self.expiry_time() && stops_scan(until)
+                            }
+                        };
+                        if crosses_knock_in {
                             return true;
                         }
-                        knocked_in = context.forward_carry(time).is_ok_and(|carry| {
-                            context
-                                .forward_spot_cmp(time, spot, ki.level, carry)
-                                .is_some_and(std::cmp::Ordering::is_lt)
-                        });
                     }
                     if let Redemption::Downside(d) = ki.redemption {
                         if knocked_in

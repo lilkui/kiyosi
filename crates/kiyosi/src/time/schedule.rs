@@ -155,7 +155,7 @@ impl ObservationSchedule {
         end: Timestamp,
         calendar: &TradingCalendar,
         clock: TimeOfDay,
-        predicate: impl Fn(Timestamp) -> bool,
+        mut predicate: impl FnMut(Timestamp) -> bool,
     ) -> Result<bool> {
         let mut event = start.date().at_time(clock);
         while event <= end {
