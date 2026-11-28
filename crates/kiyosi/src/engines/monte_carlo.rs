@@ -659,6 +659,15 @@ mod tests {
     }
 
     #[test]
+    fn parallel_chunks_keep_the_partial_final_block_with_one_full_block() {
+        let mut blocks = [256, 256, 256, 256, 1];
+        let work: Vec<_> = balanced_block_chunks(&mut blocks, 4)
+            .map(|(start, chunk)| (start, chunk.iter().sum::<usize>()))
+            .collect();
+        assert_eq!(work, [(0, 256), (1, 256), (2, 256), (3, 257)]);
+    }
+
+    #[test]
     #[expect(clippy::cast_sign_loss, reason = "test counts are nonnegative.")]
     fn parallel_blocks_reuse_a_private_pool_and_respect_each_calls_cap() {
         let available = thread::available_parallelism().map_or(1, std::num::NonZero::get);
@@ -1954,6 +1963,27 @@ struct BlockRunner {
     parallel: Option<(Arc<rayon::ThreadPool>, usize)>,
 }
 
+fn balanced_block_chunks<T: Send>(
+    blocks: &mut [T],
+    workers: usize,
+) -> impl IndexedParallelIterator<Item = (usize, &mut [T])> {
+    let workers = workers.min(blocks.len()).max(1);
+    let short_size = blocks.len() / workers;
+    let long_count = blocks.len() % workers;
+    let split = (workers - long_count) * short_size;
+    let (short, long) = blocks.split_at_mut(split);
+    // Put the larger chunks last so one of them contains the partial final block.
+    short
+        .par_chunks_mut(short_size.max(1))
+        .enumerate()
+        .map(move |(index, chunk)| (index * short_size, chunk))
+        .chain(
+            long.par_chunks_mut(short_size + 1)
+                .enumerate()
+                .map(move |(index, chunk)| (split + index * (short_size + 1), chunk)),
+        )
+}
+
 impl BlockRunner {
     #[expect(
         clippy::cast_sign_loss,
@@ -1971,8 +2001,8 @@ impl BlockRunner {
             None
         } else {
             let pool = WORKER_POOL.get(available)?;
-            let chunk_size = blocks.div_ceil(workers.min(pool.current_num_threads()));
-            Some((pool, chunk_size))
+            let workers = workers.min(pool.current_num_threads());
+            Some((pool, workers))
         };
         Ok(Self { parallel })
     }
@@ -1993,7 +2023,7 @@ impl BlockRunner {
         blocks: &mut [T],
         apply: impl Fn(usize, &mut T) -> Result<()> + Sync,
     ) -> Result<()> {
-        let Some((_, chunk_size)) = &self.parallel else {
+        let Some((_, workers)) = &self.parallel else {
             for (index, block) in blocks.iter_mut().enumerate() {
                 crate::cancellation::check()?;
                 apply(index, block)?;
@@ -2004,22 +2034,19 @@ impl BlockRunner {
         let failed = AtomicBool::new(false);
         self.install(|| {
             // Each chunk runs sequentially, keeping the number of active workers within the cap.
-            blocks
-                .par_chunks_mut(*chunk_size)
-                .enumerate()
-                .try_for_each(|(chunk, blocks)| {
-                    crate::cancellation::with_tokens(tokens.clone(), || {
-                        for (index, block) in blocks.iter_mut().enumerate() {
-                            if failed.load(Ordering::Relaxed) {
-                                break;
-                            }
-                            crate::cancellation::check()?;
-                            apply(chunk * chunk_size + index, block)
-                                .inspect_err(|_| failed.store(true, Ordering::Relaxed))?;
+            balanced_block_chunks(blocks, *workers).try_for_each(|(start, blocks)| {
+                crate::cancellation::with_tokens(tokens.clone(), || {
+                    for (index, block) in blocks.iter_mut().enumerate() {
+                        if failed.load(Ordering::Relaxed) {
+                            break;
                         }
-                        Ok(())
-                    })
+                        crate::cancellation::check()?;
+                        apply(start + index, block)
+                            .inspect_err(|_| failed.store(true, Ordering::Relaxed))?;
+                    }
+                    Ok(())
                 })
+            })
         })
     }
 }
