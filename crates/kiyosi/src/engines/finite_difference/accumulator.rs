@@ -280,8 +280,8 @@ fn solve_grid<D: Diffusion>(
                 [slope, intercept + slope * (before + purchase)]
             }
         };
-    let observe = option.observes_knock_out(expiry);
     let accumulate = option.accumulates_at(expiry, option.calendar());
+    let observe = option.observes_knock_out(expiry, accumulate);
     let [slope, intercept] = &mut layers;
     for (i, (slope, intercept)) in slope.iter_mut().zip(intercept).enumerate() {
         let value = super::grid::project_in_coordinates(&space, &breaks, i, |asset| {
@@ -324,8 +324,8 @@ fn solve_grid<D: Diffusion>(
         }
         if let Ok(event_index) = trading.binary_search_by(|t| t.total_cmp(&grid.times[step])) {
             let date = dates[event_index];
-            let observe = option.observes_knock_out(date);
             let accumulate = option.accumulates_at(date, option.calendar());
+            let observe = option.observes_knock_out(date, accumulate);
             // Compute the split cells before modifying their neighbors. Ordinary
             // cells use their node values directly and need no interpolation.
             let corrections = split_cells.map(|cell| {

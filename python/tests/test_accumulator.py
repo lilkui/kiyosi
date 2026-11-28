@@ -53,6 +53,37 @@ def test_refined_daily_accumulator_with_distant_knock_out_matches_unmonitored_li
     assert engine.price(option, context) == pytest.approx(limit, abs=1e-4, rel=0)
 
 
+@pytest.mark.parametrize(
+    "engine",
+    [
+        pricing.FiniteDifferenceAccumulatorEngine(),
+        pricing.QuadratureAccumulatorEngine(),
+        pricing.MonteCarloAccumulatorEngine(),
+    ],
+)
+def test_closed_day_expiry_keeps_accumulator_spot_greeks(engine):
+    friday, saturday, sunday = (datetime(2025, 1, day) for day in (3, 4, 5))
+    option = Accumulator(
+        strike=100,
+        knock_out_level=120,
+        daily_quantity=1,
+        acceleration_factor=1,
+        effective_time=friday,
+        expiry_time=sunday,
+        observation_clock_time=clock_time(),
+        accumulated_quantity=1,
+        knock_out_settled=False,
+    )
+    context = market(
+        spot=120, valuation=saturday, rate=0.03, dividend=0.03, volatility=0
+    )
+    result = engine.price_with_greeks(option, context, ("delta", "gamma"))
+    discount = math.exp(-0.03 / 365)
+    assert result.price == pytest.approx(20 * discount, abs=1e-12, rel=0)
+    assert result.require("delta") == pytest.approx(discount, abs=1e-10, rel=0)
+    assert result.require("gamma") == pytest.approx(0, abs=1e-9)
+
+
 def test_termination_history_is_required_after_prior_knock_out_observations(subtests):
     option = Accumulator(
         strike=100,

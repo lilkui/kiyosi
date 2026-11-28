@@ -162,12 +162,13 @@ impl MonteCarloAccumulatorEngine {
                 previous.years_until(date),
                 valuation.years_until(date),
             )?;
+            let accumulates = fixed.is_none() && option.accumulates_at(date, option.calendar());
             steps.push((
                 drift,
                 diffusion,
                 log_discount,
-                option.observes_knock_out(date),
-                fixed.is_none() && option.accumulates_at(date, option.calendar()),
+                option.observes_knock_out(date, accumulates),
+                accumulates,
             ));
             previous = date;
         }

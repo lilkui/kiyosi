@@ -16,6 +16,33 @@ fn terms(end: Timestamp) -> AccumulatorTerms {
 }
 
 #[test]
+fn closed_day_expiry_keeps_accumulator_spot_greeks() -> Result<()> {
+    let start = day(1, 3);
+    let valuation = day(1, 4);
+    let end = day(1, 5);
+    let option = Accumulator::new(AccumulatorTerms {
+        knock_out_settled: Some(false),
+        accumulated_quantity: Some(1.0),
+        ..AccumulatorTerms::new(100.0, 120.0, 1.0, 1.0, start, end, start.time_of_day())
+    })?;
+    let context = market(120.0, valuation, 0.0, 0.03, 0.03);
+    let discount = (-0.03 * valuation.years_until(end)).exp();
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let engines: [&dyn PricingEngine<Accumulator>; 3] = [
+        &FiniteDifferenceAccumulatorEngine::default(),
+        &QuadratureAccumulatorEngine::default(),
+        &MonteCarloAccumulatorEngine::default(),
+    ];
+    for engine in engines {
+        let result = engine.price_with_greeks(&option, &context, request)?;
+        assert!((result.price() - 20.0 * discount).abs() < 1e-12);
+        assert!((result.require(Greek::Delta)? - discount).abs() < 1e-10);
+        assert!(result.require(Greek::Gamma)?.abs() < 1e-9);
+    }
+    Ok(())
+}
+
+#[test]
 fn outstanding_units_require_zero_curve_coverage() -> Result<()> {
     let start = day(1, 3);
     let valuation = start.add_micros(43_200_000_000)?;

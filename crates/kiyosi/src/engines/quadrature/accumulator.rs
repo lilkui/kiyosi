@@ -201,7 +201,7 @@ fn price(
         }
     }
     if count == 2 && option.accumulates_at(option.expiry_time(), option.calendar()) {
-        let (live_lower, live_upper) = if option.observes_knock_out(option.expiry_time()) {
+        let (live_lower, live_upper) = if option.observes_knock_out(option.expiry_time(), true) {
             if sign > 0.0 {
                 (f64::NEG_INFINITY, knock_out)
             } else {
@@ -295,8 +295,8 @@ fn price(
     for event in (0..dates.len()).rev() {
         crate::cancellation::check()?;
         let final_event = event + 1 == dates.len();
-        let observes_knock_out = option.observes_knock_out(dates[event]);
         let accumulates = option.accumulates_at(dates[event], option.calendar());
+        let observes_knock_out = option.observes_knock_out(dates[event], accumulates);
         let fixed_purchase = fixed.as_ref().map(|events| &events[event]);
         let before = fixed_purchase.map_or(0.0, |event| event.before);
         let fixed_amount = fixed_purchase.map_or(0.0, |event| event.before + event.at);

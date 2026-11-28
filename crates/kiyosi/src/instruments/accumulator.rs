@@ -464,7 +464,7 @@ impl Accumulator {
             time > context.valuation_time()
                 && (self.acceleration_factor() != 0.0
                     || !self.is_knock_out(self.strike())
-                    || !self.observes_knock_out(time))
+                    || !self.observes_knock_out(time, true))
         })
         .unwrap_or(true)
     }
@@ -509,11 +509,10 @@ impl Accumulator {
             OptionType::Put => spot <= self.knock_out_level(),
         }
     }
-    pub(crate) fn observes_knock_out(&self, date: Timestamp) -> bool {
-        self.knock_out_observation_times().map_or(
-            date.micros_since_midnight() == self.observation_clock_time().micros_since_midnight(),
-            |times| times.binary_search(&date).is_ok(),
-        )
+    pub(crate) fn observes_knock_out(&self, time: Timestamp, accumulates: bool) -> bool {
+        // Reuse the caller's daily observation check for implicit knock-outs.
+        self.knock_out_observation_times()
+            .map_or(accumulates, |times| times.binary_search(&time).is_ok())
     }
     pub(crate) fn current_observation(&self, context: &PricingContext) -> bool {
         self.accumulates_at(context.valuation_time(), self.calendar())
@@ -539,15 +538,12 @@ impl Accumulator {
         }
         let mut quantity = self.accumulated_quantity().unwrap_or(0.0);
         let spot = context.spot_price();
-        if self.observes_knock_out(context.valuation_time())
-            && self.is_knock_out(spot)
-            && self
-                .calendar()
-                .is_trading_day(context.valuation_time().date())
+        let accumulates = self.current_observation(context);
+        if self.observes_knock_out(context.valuation_time(), accumulates) && self.is_knock_out(spot)
         {
             return (quantity, Some(quantity * self.unit_payoff(spot)));
         }
-        if self.current_observation(context) {
+        if accumulates {
             quantity += self.purchase(spot);
         }
         let accrues = accrues();
@@ -575,11 +571,9 @@ impl OptionContract for Accumulator {
         if self.knock_out_settled() == Some(true) {
             return false;
         }
-        if self.observes_knock_out(context.valuation_time())
+        let accumulates = self.current_observation(context);
+        if self.observes_knock_out(context.valuation_time(), accumulates)
             && self.is_knock_out(context.spot_price())
-            && self
-                .calendar()
-                .is_trading_day(context.valuation_time().date())
         {
             return false;
         }
@@ -590,15 +584,16 @@ impl OptionContract for Accumulator {
             return true;
         };
         for time in times {
-            let observe = self.observes_knock_out(time);
-            future_knock_out |= observe;
-            early_knock_out |= observe && time < self.expiry_time();
+            let observes =
+                self.observes_knock_out(time, self.accumulates_at(time, self.calendar()));
+            future_knock_out |= observes;
+            early_knock_out |= observes && time < self.expiry_time();
         }
         if future_accumulation {
             return future_knock_out || self.acceleration_factor() != 1.0;
         }
         let quantity = self.accumulated_quantity().unwrap_or(0.0)
-            + if self.current_observation(context) {
+            + if accumulates {
                 self.purchase(context.spot_price())
             } else {
                 0.0
@@ -634,14 +629,15 @@ impl OptionContract for Accumulator {
                                 .into_iter()
                                 .take_while(|_| crate::cancellation::check().is_ok())
                                 .any(|time| {
-                                    self.observes_knock_out(time)
+                                    let accumulates = self.accumulates_at(time, self.calendar());
+                                    self.observes_knock_out(time, accumulates)
                                         && context.forward_crosses(
                                             time,
                                             self.knock_out_level(),
                                             radius,
                                         )
                                         || self.acceleration_factor() != 1.0
-                                            && self.accumulates_at(time, self.calendar())
+                                            && accumulates
                                             && context.forward_crosses(time, self.strike(), radius)
                                 })
                         })
@@ -651,12 +647,10 @@ impl OptionContract for Accumulator {
         }
         let spot = context.spot_price();
         let crosses = |level| spot - radius <= level && level <= spot + radius;
-        let observes = self.observes_knock_out(context.valuation_time())
-            && self
-                .calendar()
-                .is_trading_day(context.valuation_time().date());
+        let accumulates = self.current_observation(context);
+        let observes = self.observes_knock_out(context.valuation_time(), accumulates);
         (observes && crosses(self.knock_out_level()))
-            || (self.current_observation(context)
+            || (accumulates
                 && (!observes || !self.is_knock_out(spot))
                 && self.acceleration_factor() != 1.0
                 && crosses(self.strike()))

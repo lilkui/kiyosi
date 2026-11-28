@@ -1399,14 +1399,15 @@ fn accumulator_fixings<'a>(
         .into_iter()
         .map(move |time| {
             let (carry, discount) = forward_to(time)?;
+            let purchase = option.accumulates_at(time, option.calendar());
             Ok(AccumulatorFixing {
                 forward: ForwardFixing {
                     time,
                     carry,
                     discount,
                 },
-                knock_out: option.observes_knock_out(time),
-                purchase: option.accumulates_at(time, option.calendar()),
+                knock_out: option.observes_knock_out(time, purchase),
+                purchase,
             })
         }))
 }
