@@ -80,6 +80,24 @@ def test_forked_child_rejects_parallel_pool_and_can_price_serially():
                 spot_price=100, valuation_time=start)
             parallel = MonteCarloVanillaEngine(path_count=1024, seed=42, max_active_workers=2)
             configure_monte_carlo_pool(max_workers=2)
+
+            def run_child(check):
+                child = mp.get_context("fork").Process(target=check)
+                child.start()
+                child.join(5)
+                if child.is_alive():
+                    child.kill()
+                    child.join()
+                    raise AssertionError("child could not use the pool API")
+                assert child.exitcode == 0
+
+            def check_before_pool_use():
+                configure_monte_carlo_pool(max_workers=1)
+                assert parallel.price(option, context) == parallel.replace(
+                    max_active_workers=1
+                ).price(option, context)
+
+            run_child(check_before_pool_use)
             expected = parallel.price(option, context)
             try:
                 configure_monte_carlo_pool(max_workers=1)
@@ -99,14 +117,7 @@ def test_forked_child_rejects_parallel_pool_and_can_price_serially():
                         raise AssertionError("inherited pool accepted")
                 assert parallel.replace(max_active_workers=1).price(option, context) == expected
 
-            child = mp.get_context("fork").Process(target=check_child)
-            child.start()
-            child.join(5)
-            if child.is_alive():
-                child.kill()
-                child.join()
-                raise AssertionError("inherited pool hung")
-            assert child.exitcode == 0
+            run_child(check_child)
         """),
         ],
         capture_output=True,

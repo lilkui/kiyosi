@@ -3,7 +3,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
 };
@@ -561,13 +561,12 @@ mod tests {
 
     #[test]
     fn pool_configuration_bounds_created_workers_and_preserves_initialized_state() {
-        let mut state = WorkerPool::default();
+        let state = WorkerPool::default();
         for invalid in [0, -1] {
             assert!(matches!(
                 state.configure(invalid),
                 Err(Error::InvalidInput(_))
             ));
-            assert_eq!(state.max_workers, None);
         }
         state.configure(4).unwrap();
         state.configure(2).unwrap();
@@ -580,11 +579,26 @@ mod tests {
             Err(Error::UnsupportedOperation(_))
         ));
         assert!(matches!(state.configure(0), Err(Error::InvalidInput(_))));
-        assert_eq!(state.max_workers, Some(2));
         assert!(Arc::ptr_eq(&pool, &state.get(8).unwrap()));
-        let mut state = WorkerPool::default();
+        let state = WorkerPool::default();
         state.configure(4).unwrap();
         assert_eq!(state.get(2).unwrap().current_num_threads(), 2);
+    }
+
+    #[test]
+    fn pool_configuration_before_initialization_does_not_take_the_pool_lock() {
+        let state = WorkerPool::default();
+        let guard = state.pool.lock().unwrap();
+        let result = thread::scope(|scope| {
+            let (send, receive) = std::sync::mpsc::channel();
+            let state = &state;
+            scope.spawn(move || send.send(state.configure(2)).unwrap());
+            let result = receive.recv_timeout(std::time::Duration::from_secs(5));
+            drop(guard);
+            result
+        });
+        result.unwrap().unwrap();
+        assert_eq!(state.get(8).unwrap().current_num_threads(), 2);
     }
 
     #[test]
@@ -648,8 +662,8 @@ mod tests {
     #[expect(clippy::cast_sign_loss, reason = "test counts are nonnegative.")]
     fn parallel_blocks_reuse_a_private_pool_and_respect_each_calls_cap() {
         let available = thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        let pool = worker_pool(available).unwrap();
-        assert!(Arc::ptr_eq(&pool, &worker_pool(available).unwrap()));
+        let pool = WORKER_POOL.get(available).unwrap();
+        assert!(Arc::ptr_eq(&pool, &WORKER_POOL.get(available).unwrap()));
         let external = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
             .build()
@@ -1956,7 +1970,7 @@ impl BlockRunner {
         let parallel = if workers <= 1 {
             None
         } else {
-            let pool = worker_pool(available)?;
+            let pool = WORKER_POOL.get(available)?;
             let chunk_size = blocks.div_ceil(workers.min(pool.current_num_threads()));
             Some((pool, chunk_size))
         };
@@ -2012,17 +2026,20 @@ impl BlockRunner {
 
 #[derive(Default)]
 struct WorkerPool {
-    max_workers: Option<usize>,
-    pool: Option<Arc<rayon::ThreadPool>>,
+    // Pack the owner PID and configured cap into one atomic so claiming the
+    // pool and setting its cap cannot race before it is safe to use the mutex.
+    configuration: AtomicU64,
+    pool: Mutex<Option<Arc<rayon::ThreadPool>>>,
 }
 
-static WORKER_POOL: Mutex<WorkerPool> = Mutex::new(WorkerPool {
-    max_workers: None,
-    pool: None,
-});
-static WORKER_POOL_PROCESS: AtomicU32 = AtomicU32::new(0);
+const WORKER_CAP_MASK: u64 = (1 << u32::BITS) - 1;
+static WORKER_POOL: WorkerPool = WorkerPool {
+    configuration: AtomicU64::new(0),
+    pool: Mutex::new(None),
+};
 
-fn check_pool_process(owner: u32, current: u32) -> Result<()> {
+fn check_pool_process(configuration: u64, current: u64) -> Result<()> {
+    let owner = configuration & !WORKER_CAP_MASK;
     if owner != 0 && owner != current {
         return Err(Error::UnsupportedOperation(
             "parallel Monte Carlo is unavailable in a forked child after pool use; start a fresh process or use a serial engine".into(),
@@ -2056,59 +2073,80 @@ fn check_pool_process(owner: u32, current: u32) -> Result<()> {
 /// # Ok(()) }
 /// ```
 pub fn configure_monte_carlo_pool(max_workers: i32) -> Result<()> {
-    check_pool_process(
-        WORKER_POOL_PROCESS.load(Ordering::Relaxed),
-        std::process::id(),
-    )?;
-    WORKER_POOL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .configure(max_workers)
+    WORKER_POOL.configure(max_workers)
 }
 
 impl WorkerPool {
-    fn configure(&mut self, max_workers: i32) -> Result<()> {
-        let max_workers = usize::try_from(max_workers)
+    fn update_unowned(&self, update: impl Fn(u64) -> u64) -> std::result::Result<(), u64> {
+        let mut configuration = self.configuration.load(Ordering::Relaxed);
+        while configuration <= WORKER_CAP_MASK {
+            match self.configuration.compare_exchange_weak(
+                configuration,
+                update(configuration),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(current) => configuration = current,
+            }
+        }
+        Err(configuration)
+    }
+
+    fn configure(&self, max_workers: i32) -> Result<()> {
+        let process = u64::from(std::process::id()) << u32::BITS;
+        check_pool_process(self.configuration.load(Ordering::Relaxed), process)?;
+        let cap = u32::try_from(max_workers)
             .ok()
             .filter(|&count| count > 0)
+            .map(u64::from)
             .ok_or_else(|| Error::InvalidInput("max_workers must be positive".into()))?;
-        if self.pool.is_some() && self.max_workers != Some(max_workers) {
+        let Err(configuration) = self.update_unowned(|_| cap) else {
+            return Ok(());
+        };
+        check_pool_process(configuration, process)?;
+        let pool = self
+            .pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let configured = self.configuration.load(Ordering::Relaxed) & WORKER_CAP_MASK;
+        if pool.is_some() && configured != cap {
             return Err(Error::UnsupportedOperation(
                 "configure the Monte Carlo pool before its first parallel request".into(),
             ));
         }
-        self.max_workers = Some(max_workers);
+        self.configuration.store(process | cap, Ordering::Relaxed);
         Ok(())
     }
 
-    fn get(&mut self, available: usize) -> Result<Arc<rayon::ThreadPool>> {
-        if let Some(pool) = &self.pool {
+    fn get(&self, available: usize) -> Result<Arc<rayon::ThreadPool>> {
+        let process = u64::from(std::process::id()) << u32::BITS;
+        // Claim ownership before the first lock so a forked child cannot inherit a held lock.
+        if let Err(configuration) = self.update_unowned(|configuration| process | configuration) {
+            check_pool_process(configuration, process)?;
+        }
+        let mut cached = self
+            .pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pool) = &*cached {
             return Ok(Arc::clone(pool));
         }
-        let workers = self.max_workers.map_or(available, |cap| cap.min(available));
+        let cap = self.configuration.load(Ordering::Relaxed) & WORKER_CAP_MASK;
+        let workers = if cap == 0 {
+            available
+        } else {
+            available.min(usize::try_from(cap).unwrap_or(usize::MAX))
+        };
         let pool = Arc::new(build_pool(workers, |worker| {
             thread::Builder::new()
                 .name("kiyosi-monte-carlo".into())
                 .spawn(move || worker.run())
                 .map(|_| ())
         })?);
-        self.pool = Some(Arc::clone(&pool));
+        *cached = Some(Arc::clone(&pool));
         Ok(pool)
     }
-}
-
-fn worker_pool(available: usize) -> Result<Arc<rayon::ThreadPool>> {
-    let current = std::process::id();
-    // Check before locking: the fork may have happened while a parent thread held the lock.
-    if let Err(owner) =
-        WORKER_POOL_PROCESS.compare_exchange(0, current, Ordering::Relaxed, Ordering::Relaxed)
-    {
-        check_pool_process(owner, current)?;
-    }
-    WORKER_POOL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(available)
 }
 
 fn build_pool(
