@@ -417,6 +417,25 @@ def test_node_curve_stops_reading_at_invalid_discount_factor(factor):
         )
 
 
+def test_node_curve_stops_consuming_inputs_at_first_length_mismatch():
+    def extra_time():
+        yield MIDDLE
+        yield MATURITY
+        pytest.fail("read past the first unmatched timestamp")
+
+    def extra_factor():
+        yield 0.98
+        yield 0.95
+        pytest.fail("read past the first unmatched factor")
+
+    for times, factors in (
+        (extra_time(), iter([0.98])),
+        (iter([MIDDLE]), extra_factor()),
+    ):
+        with pytest.raises(InvalidInputError, match="same nonzero size"):
+            RateTermStructure(reference_time=REFERENCE, times=times, factors=factors)
+
+
 def test_negative_node_rates_are_valid_without_monotonic_factors():
     curve = RateTermStructure(
         reference_time=REFERENCE, times=[MIDDLE, MATURITY], factors=[1.02, 0.99]

@@ -174,32 +174,44 @@ impl RateTermStructure {
         factors: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let reference = timestamp(reference_time)?;
-        let nodes = crate::conversions::ordered_timestamps(
-            times,
-            |_| Ok(()),
-            |previous, node| {
-                kiyosi::binding_support::validate_rate_curve_node(
-                    previous.unwrap_or(reference),
-                    node,
-                )
-            },
-        )?;
-        let validate = kiyosi::binding_support::validate_rate_curve_shape;
-        if nodes.is_empty() {
-            domain(validate(0, 0))?;
+        let schedule = times
+            .extract::<PyRef<'_, crate::schedule::ObservationSchedule>>()
+            .ok();
+        let mut times: Box<dyn Iterator<Item = PyResult<kiyosi::Timestamp>>> = match &schedule {
+            Some(schedule) => Box::new(schedule.0.times().iter().copied().map(Ok)),
+            None => Box::new(times.try_iter()?.map(|time| timestamp(&time?))),
+        };
+        let mut factors = factors.try_iter()?;
+        let mut nodes = Vec::new();
+        let mut values = Vec::new();
+        let mut previous = reference;
+        loop {
+            let count = nodes.len();
+            if count % 1024 == 0 {
+                py.check_signals()?;
+            }
+            let node = times.next().transpose()?;
+            if let Some(node) = node {
+                domain(kiyosi::binding_support::validate_rate_curve_node(
+                    previous, node,
+                ))?;
+            }
+            let factor = factors.next().transpose()?;
+            let (Some(node), Some(factor)) = (node, factor.as_ref()) else {
+                domain(kiyosi::binding_support::validate_rate_curve_shape(
+                    count + usize::from(factor.is_some()),
+                    count + usize::from(node.is_some()),
+                ))?;
+                break;
+            };
+            let factor = real(factor)?;
+            domain(kiyosi::binding_support::validate_rate_curve_factor(factor))?;
+            nodes.push(node);
+            values.push(factor);
+            previous = node;
         }
-        let factors = crate::conversions::collect_matching_values(
-            factors,
-            |factor| {
-                let factor = real(factor)?;
-                domain(kiyosi::binding_support::validate_rate_curve_factor(factor))?;
-                Ok(factor)
-            },
-            nodes.len(),
-            validate,
-        )?;
         crate::calendar::run_date_scan(py, nodes.len() as u64, || {
-            kiyosi::RateTermStructure::new(reference, nodes, factors)
+            kiyosi::RateTermStructure::new(reference, nodes, values)
         })
         .map(Self)
     }
