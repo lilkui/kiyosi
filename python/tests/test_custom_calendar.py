@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from datetime import time as clock_time
+from itertools import repeat
 
 import pytest
 from kiyosi import InvalidInputError
@@ -62,6 +63,23 @@ def test_empty_overrides_inherit_base():
     assert calendar.is_trading_day(date(2026, 10, 1)) == base.is_trading_day(
         date(2026, 10, 1)
     )
+
+
+def test_calendar_deduplicates_streamed_overrides_and_rejects_conflicts():
+    base = TradingCalendar.weekdays()
+    closed, opened = date(2026, 10, 1), date(2026, 10, 10)
+    calendar = TradingCalendar.custom(
+        base=base, closed_dates=repeat(closed, 8192), open_dates=repeat(opened, 8192)
+    )
+    assert calendar == TradingCalendar.custom(
+        base=base, closed_dates=[closed], open_dates=[opened]
+    )
+    with pytest.raises(InvalidInputError, match="both open and closed"):
+        TradingCalendar.custom(
+            base=base,
+            closed_dates=repeat(closed, 8192),
+            open_dates=repeat(closed, 8192),
+        )
 
 
 def test_domain_errors(subtests):

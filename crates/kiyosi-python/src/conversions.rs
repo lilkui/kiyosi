@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::error::domain;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -141,13 +143,6 @@ pub(crate) fn optional_real(value: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
     }
 }
 
-pub(crate) fn collect_values<T>(
-    value: &Bound<'_, PyAny>,
-    convert: impl Fn(&Bound<'_, PyAny>) -> PyResult<T>,
-) -> PyResult<Vec<T>> {
-    collect_values_checked(value, convert, |_| Ok(()))
-}
-
 pub(crate) fn collect_values_checked<'py, T>(
     value: &Bound<'py, PyAny>,
     mut convert: impl FnMut(&Bound<'py, PyAny>) -> PyResult<T>,
@@ -254,8 +249,16 @@ pub(crate) fn integer_index<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'p
         .call_method1("index", (value,))
 }
 
-pub(crate) fn dates(value: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::Date>> {
-    collect_values(value, date)
+pub(crate) fn distinct_dates(value: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::Date>> {
+    let mut dates = BTreeSet::new();
+    for (index, item) in value.try_iter()?.enumerate() {
+        let item = item?;
+        if index % 1024 == 0 {
+            value.py().check_signals()?;
+        }
+        dates.insert(date(&item)?);
+    }
+    Ok(dates.into_iter().collect())
 }
 
 pub(crate) fn date(value: &Bound<'_, PyAny>) -> PyResult<kiyosi::Date> {

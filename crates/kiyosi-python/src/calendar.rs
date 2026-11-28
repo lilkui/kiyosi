@@ -1,4 +1,4 @@
-use crate::conversions::{date, dates, integer, python_date};
+use crate::conversions::{date, distinct_dates, integer, python_date};
 use crate::error::domain;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -257,8 +257,8 @@ impl TradingCalendar {
     fn custom(
         py: Python<'_>,
         base: &TradingCalendar,
-        #[pyo3(from_py_with = dates)] closed_dates: Vec<kiyosi::Date>,
-        #[pyo3(from_py_with = dates)] open_dates: Vec<kiyosi::Date>,
+        #[pyo3(from_py_with = distinct_dates)] closed_dates: Vec<kiyosi::Date>,
+        #[pyo3(from_py_with = distinct_dates)] open_dates: Vec<kiyosi::Date>,
         trading_days_per_year: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<TradingCalendar> {
         let basis = trading_days_per_year.map(integer).transpose()?;
