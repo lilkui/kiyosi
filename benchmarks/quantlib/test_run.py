@@ -100,6 +100,25 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(header.read_bytes(), b"// QuantLib adapter source\n")
                 self.assertFalse((root / "report.json").exists())
 
+    def test_report_cannot_replace_adapter_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("quantlib.cpp", "european.hpp"):
+                source = root / name
+                contents = b"// Adapter source\n"
+                source.write_bytes(contents)
+                for mode in ((), ("--no-build",)):
+                    with (
+                        self.subTest(source=name, no_build=bool(mode)),
+                        patch("run.HERE", root),
+                        patch("run.command") as command,
+                        self.assertRaises(SystemExit) as error,
+                    ):
+                        run.main(["--report", str(source), *mode])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertEqual(source.read_bytes(), contents)
+                    command.assert_not_called()
+
     def test_native_launch_errors_are_reported_as_case_failures(self):
         case = {
             "id": "fixture",

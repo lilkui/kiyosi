@@ -256,16 +256,20 @@ def cargo_rust_executable():
     return target / "release/quantlib_bench"
 
 
-def protect_build_paths(parser, args, rust_executable=None):
-    """Check native build outputs before running either compiler."""
-    quantlib = args.quantlib_executable
-    record = build_evidence_path(quantlib)
-    inputs = {
+def benchmark_inputs(args):
+    return {
         "cases": args.cases,
         "references": args.references,
         "quantlib_source": HERE / "quantlib.cpp",
         **{f"quantlib_header_{path.name}": path for path in HERE.glob("*.hpp")},
     }
+
+
+def protect_build_paths(parser, args, rust_executable=None):
+    """Check native build outputs before running either compiler."""
+    quantlib = args.quantlib_executable
+    record = build_evidence_path(quantlib)
+    inputs = benchmark_inputs(args)
     protect_output_path(
         parser,
         "quantlib-executable",
@@ -677,7 +681,7 @@ def main(argv=None):
         "--report",
         type=Path,
         default=HERE / "report.json",
-        help="report destination, separate from manifests, executables and build records",
+        help="report destination, separate from manifests, adapter sources and native artifacts",
     )
     args = parser.parse_args(argv)
     report_path = args.report.resolve()
@@ -688,11 +692,10 @@ def main(argv=None):
         parser,
         "report",
         args.report,
-        cases=args.cases,
-        references=args.references,
         rust_executable=args.rust_executable,
         quantlib_executable=args.quantlib_executable,
         build_record=build_evidence_path(args.quantlib_executable),
+        **benchmark_inputs(args),
     )
     if not args.no_build:
         protect_build_paths(parser, args)
