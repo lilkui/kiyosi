@@ -119,10 +119,9 @@ def finite_float(value):
 
 def fingerprint(path):
     """Tie recorded build commands to the supplied executable artifact."""
-    return {
-        "path": str(path.resolve()),
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-    }
+    with path.open("rb") as executable:
+        digest = hashlib.file_digest(executable, "sha256").hexdigest()
+    return {"path": str(path.resolve()), "sha256": digest}
 
 
 def executable_fingerprints(executables):

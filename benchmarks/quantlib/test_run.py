@@ -32,6 +32,21 @@ RUNNER = Path(__file__).with_name("run.py")
 
 
 class CommandTests(unittest.TestCase):
+    def test_fingerprint_hashes_executable_without_reading_it_all_at_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "adapter"
+            executable.write_bytes(b"abc")
+            with patch.object(
+                Path, "read_bytes", side_effect=AssertionError("whole file read")
+            ):
+                self.assertEqual(
+                    fingerprint(executable),
+                    {
+                        "path": str(executable.resolve()),
+                        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                    },
+                )
+
     def test_build_outputs_cannot_replace_inputs_or_each_other(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
