@@ -209,10 +209,15 @@ impl PricingEngine for AnalyticEuropeanEngine {
                 Greek::Gamma => density(log_gamma, 1.0),
                 Greek::Speed => {
                     // Keep the half-width contribution exact when the width is subnormal or zero.
-                    -density(
-                        log_gamma - spot.ln(),
-                        1.5 + crate::numerics::standardize(d1.midpoint(d2), sigma, root),
-                    )
+                    let center = d1.midpoint(d2);
+                    let weight = log_gamma - spot.ln();
+                    let factor = 1.5 + standardize(center, sigma, root);
+                    if factor.is_infinite() {
+                        // The constant is negligible here. Apply the division in log space.
+                        -density(weight - sigma.ln() - root.ln(), center)
+                    } else {
+                        -density(weight, factor)
+                    }
                 }
                 Greek::Theta => {
                     let diffusion = if regular {

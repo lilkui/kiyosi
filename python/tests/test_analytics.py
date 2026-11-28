@@ -621,6 +621,27 @@ def test_analytic_speed_preserves_subnormal_volatility_widths(
                 assert result.speed / expected == pytest.approx(1, rel=0, abs=1e-12)
 
 
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_analytic_speed_with_nonzero_carry_and_subnormal_volatility(
+    base_context, base_engine, base_option, sign
+):
+    spot = 1e300
+    volatility = 1e-310
+    expected = (
+        -sign * math.exp(-0.5) / math.sqrt(2 * math.pi) / (spot * volatility) ** 2
+    )
+    context = base_context.replace(
+        spot_price=spot,
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=sign * volatility, dividend_yield=0, volatility=volatility
+        ),
+    )
+    result = base_engine.price_with_greeks(
+        base_option.replace(strike=spot), context, "speed"
+    )
+    assert result.speed == pytest.approx(expected, rel=1e-12)
+
+
 def test_extreme_greeks_preserve_scaling_and_selected_results(
     base_context, base_engine, base_option
 ):

@@ -1345,6 +1345,31 @@ fn analytic_speed_preserves_subnormal_volatility_widths() {
 }
 
 #[test]
+fn analytic_speed_scales_nonzero_carry_before_dividing_by_subnormal_volatility() {
+    let start = Date::new(2025, 1, 1).unwrap().start_of_day();
+    let end = start.add_days(365).unwrap();
+    let spot = 1e300_f64;
+    let volatility = 1e-310;
+    // At spot = strike and rate = ±volatility, d1 rounds to ±1.
+    // Speed reduces to ∓normal_pdf(1) / (spot * volatility)^2 at this scale.
+    let expected =
+        (-0.5_f64).exp() / (2.0 * std::f64::consts::PI).sqrt() / (spot * volatility).powi(2);
+    for sign in [-1.0, 1.0] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(sign * volatility, 0.0, volatility).unwrap(),
+            spot,
+            start,
+        )
+        .unwrap();
+        let option = EuropeanOption::new(OptionType::Call, spot, start, end).unwrap();
+        let result = AnalyticEuropeanEngine
+            .price_with_greeks(&option, &context, GreeksRequest::new([Greek::Speed]))
+            .unwrap();
+        assert!((result.require(Greek::Speed).unwrap() / (-sign * expected) - 1.0).abs() < 1e-12);
+    }
+}
+
+#[test]
 fn scaled_tail_greeks_and_selected_extreme_results_remain_representable() {
     let (option, context) = market();
     let huge = context
