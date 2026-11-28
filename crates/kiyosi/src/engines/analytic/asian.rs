@@ -21,6 +21,15 @@ pub struct TurnbullWakemanArithmeticAveragePriceEngine;
 fn exprel(x: f64) -> f64 {
     if x == 0.0 { 1.0 } else { x.exp_m1() / x }
 }
+fn log_exprel(x: f64) -> f64 {
+    if x.abs() < 1e-3 {
+        // Expand log((exp(x) - 1) / x) before the ratio rounds to one.
+        let square = x * x;
+        0.5 * x + square * (1.0 / 24.0 - square / 2880.0)
+    } else {
+        exprel(x).ln()
+    }
+}
 fn divided_exprel(x: f64, y: f64) -> f64 {
     if x.abs().max(y.abs()) < 0.5 {
         let (mut sum, mut homogeneous, mut power, mut factorial) = (0.5, 1.0, 1.0, 2.0);
@@ -255,15 +264,15 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         let delta = valuation
             .max(o.averaging_start)
             .years_until(o.terms.expiry_time());
-        let m1 = (carry * lead).exp() * exprel(carry * delta);
-        if !m1.is_finite() || m1 <= 0.0 {
+        let log_mean = carry * lead + log_exprel(carry * delta);
+        if !log_mean.is_finite() {
             return Err(Error::ComputationFailure(
                 "invalid arithmetic moment".into(),
             ));
         }
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
         let scale = if elapsed > 0.0 { tau / period } else { 1.0 };
-        let log_asset = m1.ln() + scale.ln();
+        let log_asset = log_mean + scale.ln();
         if strike <= 0.0 {
             if o.sign() < 0.0 {
                 return Ok(0.0);
@@ -276,7 +285,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         let spot = context.spot_price();
         let relative = -o.strike_residual(valuation, o.terms.strike(), spot) / strike;
         let moneyness = if relative.abs() < 0.5 {
-            relative.ln_1p() + m1.ln()
+            relative.ln_1p() + log_mean
         } else {
             log_ratio(spot, strike) + log_asset
         };
@@ -306,7 +315,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             let m2 = 2.0
                 * ((2.0 * carry + vol2) * lead).exp()
                 * divided_exprel((2.0 * carry + vol2) * delta, carry * delta);
-            let variance = m2.ln() - 2.0 * m1.ln();
+            let variance = m2.ln() - 2.0 * log_mean;
             if !variance.is_finite() || variance < -1e-12 {
                 return Err(Error::ComputationFailure(
                     "invalid arithmetic variance".into(),

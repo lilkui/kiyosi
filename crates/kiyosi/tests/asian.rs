@@ -148,6 +148,28 @@ fn deterministic_asians_preserve_carry_below_a_spot_ulp() -> Result<()> {
 }
 
 #[test]
+fn positive_volatility_arithmetic_asian_parity_preserves_small_carry() -> Result<()> {
+    let (start, _) = dates();
+    let end = start.add_micros(1)?;
+    let spot = 1e12;
+    let call = ArithmeticAveragePriceOption::new(OptionType::Call, spot, start, start, end, None)?;
+    let put = ArithmeticAveragePriceOption::new(OptionType::Put, spot, start, start, end, None)?;
+    let engine = TurnbullWakemanArithmeticAveragePriceEngine;
+    for rate in [-0.005, 0.005] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, 1e-9)?,
+            spot,
+            start,
+        )?;
+        // Higher-order carry and discount terms are below the tolerance at this tenor.
+        let expected = spot * rate * start.years_until(end) / 2.0;
+        let actual = engine.price(&call, &context)? - engine.price(&put, &context)?;
+        assert!((actual - expected).abs() < 1e-16, "{actual} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_asian_discounts_an_overflowing_average() -> Result<()> {
     let (start, end) = dates();
     let arithmetic_market = PricingContext::new(

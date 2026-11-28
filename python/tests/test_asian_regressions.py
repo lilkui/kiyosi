@@ -18,6 +18,33 @@ from kiyosi.market import (
 from kiyosi.pricing import implied_volatility, numerical_greeks
 
 
+def test_positive_volatility_arithmetic_asian_parity_preserves_small_carry():
+    start = datetime(2025, 1, 1)
+    spot = 1e12
+    terms = {
+        "strike": spot,
+        "effective_time": start,
+        "averaging_start_time": start,
+        "expiry_time": start + timedelta(microseconds=1),
+    }
+    call = ArithmeticAveragePriceOption(option_type="call", **terms)
+    put = ArithmeticAveragePriceOption(option_type="put", **terms)
+    engine = pricing.TurnbullWakemanArithmeticAveragePriceEngine()
+    for rate in (-0.005, 0.005):
+        context = PricingContext(
+            model_parameters=BlackScholesMertonParameters(
+                risk_free_rate=rate, dividend_yield=0, volatility=1e-9
+            ),
+            spot_price=spot,
+            valuation_time=start,
+        )
+        # Higher-order carry and discount terms are below the tolerance at this tenor.
+        expected = spot * rate / (2 * 365 * 86_400 * 1_000_000)
+        assert engine.price(call, context) - engine.price(
+            put, context
+        ) == pytest.approx(expected, rel=0, abs=1e-16)
+
+
 @pytest.mark.parametrize("direction,rate", [("call", 0.005), ("put", -0.005)])
 @pytest.mark.parametrize("elapsed", [0, 1], ids=["fresh", "seasoned"])
 def test_deterministic_asians_preserve_carry_below_a_spot_ulp(direction, rate, elapsed):
