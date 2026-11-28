@@ -41,6 +41,35 @@ def test_american_heston_surface_caps_combined_expiry_rollbacks():
         engine.price_surface(put, context(model()), expiries=expiries, strikes=[100])
 
 
+def test_absorbing_heston_american_batches_bound_distinct_exercise_searches():
+    times = [START + timedelta(minutes=i) for i in range(1, 20_001)]
+    factors = [1.0] * len(times)
+    factors[18_998] = 1.05
+    curve = RateTermStructure(reference_time=START, times=times, factors=factors)
+    market = context(
+        model(
+            risk_free_rate=curve,
+            dividend_yield=0,
+            initial_variance=0,
+            long_run_variance=0,
+        )
+    )
+    put = AmericanOption(
+        option_type="put", strike=100, effective_time=START, expiry_time=times[-1]
+    )
+    engine = FiniteDifferenceHestonVanillaEngine()
+    prices = engine.price_strikes(put, market, strikes=(105,) * 50_001)
+    # The interior exercise date discounts strike at the curve's peak factor.
+    assert prices == pytest.approx((1.05 * 105 - 100,) * 50_001, rel=0, abs=1e-12)
+    strikes = [95 + i / 5_000 for i in range(50_001)]
+    with pytest.raises(InvalidInputError, match="one billion grid updates"):
+        engine.price_strikes(put, market, strikes=strikes)
+    with pytest.raises(InvalidInputError, match="one billion grid updates"):
+        engine.price_surface(
+            put, market, expiries=(times[-1], times[18_999]), strikes=strikes[:26_000]
+        )
+
+
 @pytest.mark.parametrize("asset_upper_boundary", [None, 400])
 @pytest.mark.parametrize("dated", [False, True])
 def test_american_surface_matches_scalar_expiries_and_preserves_order(

@@ -38,6 +38,52 @@ fn american_heston_surface_caps_combined_expiry_rollbacks() -> kiyosi::Result<()
 }
 
 #[test]
+fn absorbing_heston_american_batches_bound_distinct_exercise_searches() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let nodes = (1..=20_000)
+        .map(|minute| start.add_micros(minute * 60_000_000))
+        .collect::<kiyosi::Result<Vec<_>>>()?;
+    let (earlier, end) = (nodes[18_999], nodes[19_999]);
+    let mut factors = vec![1.0; nodes.len()];
+    factors[18_998] = 1.05;
+    let context = PricingContext::new(
+        HestonParameters::new(kiyosi::HestonParameterInputs {
+            risk_free_rate: RateTermStructure::new(start, nodes, factors)?.into(),
+            dividend_yield: 0.0.into(),
+            initial_variance: 0.0,
+            long_run_variance: 0.0,
+            mean_reversion_speed: 1.5,
+            vol_of_vol: 0.3,
+            correlation: -0.7,
+        })?,
+        100.0,
+        start,
+    )?;
+    let option = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let strikes = vec![105.0; 50_001];
+    for price in engine.price_strikes(&option, &context, &strikes)? {
+        // The largest risk-free factor is 1.05 at an interior exercise date.
+        assert!((price - (1.05 * 105.0 - 100.0)).abs() < 1e-12);
+    }
+    let distinct: Vec<_> = (0..50_001).map(|i| 95.0 + f64::from(i) / 5_000.0).collect();
+    for result in [
+        engine
+            .price_strikes(&option, &context, &distinct)
+            .map(|_| ()),
+        engine
+            .price_surface(&option, &context, &[end, earlier], &distinct[..26_000])
+            .map(|_| ()),
+    ] {
+        assert!(matches!(
+            result,
+            Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_strike_batch_ignores_template_strike() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let market = context(0.3, -0.7);

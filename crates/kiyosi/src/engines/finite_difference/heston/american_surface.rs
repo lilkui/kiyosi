@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use super::super::strike_batch::validate_scalar_strikes_work;
 use super::{
     AmericanOption, FiniteDifferenceHestonVanillaEngine, Payoff, PricingContext, Result,
-    RollbackWork, SpatialGrid, Spline, Timestamp, WORKSPACE_BUDGET, grid_price,
-    integrated_variance, invalid_grid, prepare_batch, price_strikes, rollback_pool, unstable,
-    validate_work,
+    RollbackWork, SpatialGrid, Spline, Timestamp, WORKSPACE_BUDGET, absorbing_variance,
+    deterministic_surface_work, grid_price, integrated_variance, invalid_grid, prepare_batch,
+    price_strikes, rollback_pool, unstable, validate_work,
 };
 
 impl FiniteDifferenceHestonVanillaEngine {
@@ -408,9 +409,9 @@ impl FiniteDifferenceHestonVanillaEngine {
         let knots: u64 = curves.iter().map(|curve| curve.nodes().len() as u64).sum();
         let assets = u64::from(settings.asset_step_count.unsigned_abs()) + 1;
         let variances = u64::from(settings.variance_step_count.unsigned_abs()) + 1;
-        if model.initial_variance() > 0.0
-            || (model.mean_reversion_speed() > 0.0 && model.long_run_variance() > 0.0)
-        {
+        if absorbing_variance(model) {
+            validate_scalar_strikes_work(strikes, deterministic_surface_work(context, live)?)?;
+        } else {
             let rows = if model.vol_of_vol() == 0.0 {
                 1
             } else {

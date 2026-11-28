@@ -269,18 +269,16 @@ impl FiniteDifferenceVanillaEngine {
             return Ok(Vec::new());
         }
         let expiry = option.expiry_time();
-        if context.valuation_time() < expiry && deterministic::enabled_until(context, expiry)? {
-            let work = AmericanExerciseMarket::estimate_intervals(context, expiry);
-            let mut prepared = None;
-            return scalar_strikes(strikes, work, |strike| {
-                let market = match &prepared {
-                    Some(market) => market,
-                    None => prepared.insert(AmericanExerciseMarket::new(context, expiry)?),
-                };
-                market.price(Payoff::vanilla(option.option_type(), strike, true), context)
-            });
-        }
         let budget = RollbackWork::default();
+        if context.valuation_time() < expiry && deterministic::enabled_until(context, expiry)? {
+            return deterministic_american_strikes(
+                context,
+                expiry,
+                Payoff::vanilla(option.option_type(), option.strike(), true),
+                strikes,
+                &budget,
+            );
+        }
         let work = surface::strike_rollback_work(context, self.settings, expiry)?;
         let at_strike = |strike| {
             option.replace(VanillaOptionChanges {
@@ -327,11 +325,26 @@ impl FiniteDifferenceVanillaEngine {
     }
 }
 
-fn scalar_strikes(
+pub(super) fn deterministic_american_strikes(
+    context: &PricingContext,
+    expiry: Timestamp,
+    payoff: Payoff,
     strikes: &[f64],
-    work: u64,
-    mut scalar: impl FnMut(f64) -> Result<f64>,
+    budget: &RollbackWork,
 ) -> Result<Vec<f64>> {
+    let work = AmericanExerciseMarket::estimate_intervals(context, expiry);
+    let mut prepared = None;
+    scalar_strikes(strikes, work, |strike| {
+        budget.charge(work)?;
+        let market = match &prepared {
+            Some(market) => market,
+            None => prepared.insert(AmericanExerciseMarket::new(context, expiry)?),
+        };
+        market.price(Payoff { strike, ..payoff }, context)
+    })
+}
+
+pub(super) fn validate_scalar_strikes_work(strikes: &[f64], work: u64) -> Result<()> {
     if validate_work(work, strikes.len() as u64).is_err() {
         let mut distinct = HashSet::new();
         for &strike in strikes {
@@ -341,6 +354,15 @@ fn scalar_strikes(
             }
         }
     }
+    Ok(())
+}
+
+fn scalar_strikes(
+    strikes: &[f64],
+    work: u64,
+    mut scalar: impl FnMut(f64) -> Result<f64>,
+) -> Result<Vec<f64>> {
+    validate_scalar_strikes_work(strikes, work)?;
     let mut quoted = HashMap::new();
     strikes
         .iter()

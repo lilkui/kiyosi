@@ -8,7 +8,9 @@ use super::{
     validate_work,
 };
 use crate::engines::analytic::heston::integrated_variance;
-use crate::engines::deterministic::{self, AmericanExercise, ExerciseBoundaries};
+use crate::engines::deterministic::{
+    self, AmericanExercise, AmericanExerciseMarket, ExerciseBoundaries,
+};
 use crate::engines::rollback_pool;
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{checked_with_scale, scaled_cash};
@@ -22,6 +24,18 @@ mod american_surface;
 use american_surface::AmericanSurface;
 
 const EUROPEAN_STARTUP_STEPS: i32 = 24;
+
+fn absorbing_variance(model: &HestonParameters) -> bool {
+    model.initial_variance() == 0.0
+        && (model.mean_reversion_speed() == 0.0 || model.long_run_variance() == 0.0)
+}
+
+fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) -> Result<u64> {
+    expiries.iter().try_fold(0_u64, |total, &expiry| {
+        crate::cancellation::check()?;
+        Ok(total.saturating_add(AmericanExerciseMarket::estimate_intervals(context, expiry)))
+    })
+}
 
 /// Configures fixed Heston grids; see [`FiniteDifferenceHestonVanillaEngine::new`].
 ///
@@ -268,18 +282,20 @@ impl FiniteDifferenceHestonVanillaEngine {
         ordered.sort_unstable();
         ordered.dedup();
         let live = ordered.partition_point(|&expiry| expiry <= valuation);
-        let absorbing = model.initial_variance() == 0.0
-            && (model.mean_reversion_speed() == 0.0 || model.long_run_variance() == 0.0);
         let remaining = &ordered[live..];
         // The shared forward grid needs 24 resolvable startup steps before its first quote.
         let short = remaining.partition_point(|&expiry| {
             valuation.micros_until(expiry) < i64::from(EUROPEAN_STARTUP_STEPS)
         });
+        let absorbing = absorbing_variance(model);
         let independent = if absorbing || remaining.len() - short < 2 {
             remaining.len()
         } else {
             short
         };
+        if absorbing {
+            validate_work(1, deterministic_surface_work(context, remaining)?)?;
+        }
         let budget = RollbackWork::default();
         let mut surface = Vec::new();
         for &expiry in &remaining[..independent] {
@@ -477,9 +493,10 @@ fn price_strikes(
     };
     let mut low = f64::INFINITY;
     let mut high = 0.0_f64;
-    let active = context.valuation_time() < option.expiry_time()
-        && (model.initial_variance() > 0.0
-            || (model.mean_reversion_speed() > 0.0 && model.long_run_variance() > 0.0));
+    let expiry = option.expiry_time();
+    let live = context.valuation_time() < expiry;
+    let absorbing = absorbing_variance(model);
+    let active = live && !absorbing;
     let mut share = settings.asset_upper_boundary.is_none() && strikes.len() > 1 && active;
     for &strike in strikes {
         crate::cancellation::check()?;
@@ -489,6 +506,22 @@ fn price_strikes(
         share &= normalized.is_normal() && ratio.is_normal() && ratio.recip().is_normal();
         low = low.min(normalized);
         high = high.max(normalized);
+    }
+    if live && absorbing && !strikes.is_empty() {
+        if payoff.is_american() {
+            return super::strike_batch::deterministic_american_strikes(
+                context, expiry, payoff, strikes, budget,
+            );
+        }
+        budget.charge(AmericanExerciseMarket::estimate_intervals(context, expiry))?;
+        context.validate_curve_horizon(expiry)?;
+        return strikes
+            .iter()
+            .map(|&strike| {
+                crate::cancellation::check()?;
+                deterministic::vanilla_to_expiry(Payoff { strike, ..payoff }, context, expiry)
+            })
+            .collect();
     }
     if !share {
         if let Some(upper) = settings
@@ -671,9 +704,7 @@ fn prepare_batch(
     if time == 0.0 {
         return Ok((Some(HestonState::Expiry(payoff)), Vec::new()));
     }
-    let absorbing = model.initial_variance() == 0.0
-        && (model.mean_reversion_speed() == 0.0 || model.long_run_variance() == 0.0);
-    if absorbing {
+    if absorbing_variance(model) {
         if payoff.is_american() {
             return Ok((
                 Some(HestonState::Exercise(AmericanExercise::new(
