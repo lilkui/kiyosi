@@ -108,6 +108,13 @@ def executable_fingerprints(executables):
     return {backend: fingerprint(path) for backend, path in executables.items()}
 
 
+def executable_fingerprints_changed(executables, original):
+    try:
+        return executable_fingerprints(executables) != original
+    except OSError:
+        return True
+
+
 def build_evidence_path(executable):
     return executable.with_name(f"{executable.name}.build.json")
 
@@ -765,11 +772,7 @@ def main(argv=None):
                 report["cases"][index] = measure(
                     cases[identifier], references[identifier], executables, args, info
                 )
-        try:
-            changed = executable_fingerprints(executables) != fingerprints
-        except OSError:
-            changed = True
-        if changed:
+        if executable_fingerprints_changed(executables, fingerprints):
             message = "native executables changed during the benchmark"
             report["build"] = f"unavailable: {message}"
             for row in report["cases"]:

@@ -127,6 +127,56 @@ class CoverageTests(unittest.TestCase):
         )
         self.assertGreater(continuation["continuation_constant_spacing"]["space"], 800)
 
+    def test_fd_accuracy_discards_results_if_an_executable_changes(self):
+        references = load_entries(HERE / "references")
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline"
+            updated = Path(directory) / "updated"
+            report = Path(directory) / "comparison.json"
+            baseline.write_bytes(b"baseline")
+            updated.write_bytes(b"before")
+
+            def native(executable, case, backend, iterations, *, warmup=True):
+                if executable == updated:
+                    updated.write_bytes(b"after")
+                price = references[case["id"]]["value"]
+                if backend == "kiyosi":
+                    price -= 0.00001
+                return {
+                    "price": price,
+                    "elapsed_ns": 20_000_000,
+                    "iterations": iterations,
+                }
+
+            with (
+                patch(
+                    "compare_fd_accuracy.os.sched_getaffinity",
+                    return_value={0},
+                    create=True,
+                ),
+                patch("compare_fd_accuracy.os.sched_setaffinity", create=True),
+                patch(
+                    "run.command",
+                    return_value=json.dumps({"families": ["fd_bsm", "fd_local_vol"]}),
+                ),
+                patch("run.native", side_effect=native),
+                self.assertRaisesRegex(SystemExit, "executables changed"),
+            ):
+                compare_fd_accuracy(
+                    [
+                        "--baseline-executable",
+                        str(baseline),
+                        "--updated-executable",
+                        str(updated),
+                        "--report",
+                        str(report),
+                    ]
+                )
+            document = json.loads(report.read_text())
+        self.assertFalse(document["passed"])
+        self.assertIn("executables changed", document["error"])
+        self.assertEqual(document["cases"], [])
+
     def test_fd_call_policy_uses_baseline_capabilities_for_both_runs(self):
         references = load_entries(HERE / "references")
 

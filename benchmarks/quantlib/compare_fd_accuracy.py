@@ -28,6 +28,8 @@ def main(argv=None):
         args.baseline_executable.resolve(),
         (args.updated_executable or run.prebuilt_rust_executable()).resolve(),
     )
+    executables = {"baseline": baseline, "updated": updated}
+    fingerprints = run.executable_fingerprints(executables)
     info = {
         executable: json.loads(run.command([str(executable), "--info"]))
         for executable in dict.fromkeys((baseline, updated))
@@ -36,10 +38,7 @@ def main(argv=None):
         "schema_version": 1,
         "utc": datetime.datetime.now(datetime.UTC).isoformat(),
         "source_revision": run.command(["git", "rev-parse", "HEAD"]),
-        "executables": {
-            "baseline": run.fingerprint(baseline),
-            "updated": run.fingerprint(updated),
-        },
+        "executables": fingerprints,
         "cpu_affinity": [cpu],
         "machine": run.optional_command(["lscpu"]),
         "protocol": "Cargo release, thin LTO; one thread; 3 warmups per process; 15 alternating pairs, adaptive >=20 ms batches; inclusive IQR; both executables are Kiyosi",
@@ -104,11 +103,18 @@ def main(argv=None):
             evidence["cases"].append(row)
             print(case["id"], flush=True)
     passed &= len(evidence["cases"]) == 4
+    if run.executable_fingerprints_changed(executables, fingerprints):
+        evidence["error"] = "native executables changed during the FD calibration"
+        evidence["cases"].clear()
+        passed = False
     evidence["passed"] = passed
     run.write_report(args.report, evidence)
     if not passed:
         raise SystemExit(
-            "FD accuracy/latency target failed; inspect saved paired samples"
+            evidence.get(
+                "error",
+                "FD accuracy/latency target failed; inspect saved paired samples",
+            )
         )
 
 
