@@ -704,7 +704,7 @@ impl<I: OptionContract> solution::Backend<I> for VanillaState {
     }
 
     fn queries_may_scan_calendar(&self) -> bool {
-        self.grid.is_none()
+        false
     }
 
     fn at_spot_discontinuity(&self, option: &I, context: &PricingContext, radius: f64) -> bool {
@@ -716,8 +716,11 @@ impl<I: OptionContract> solution::Backend<I> for VanillaState {
             exercise
                 .at_spot_discontinuity(context, radius)
                 .unwrap_or(false)
-        } else {
+        } else if context.valuation_time() == option.expiry_time() {
             option.at_spot_discontinuity(context, radius)
+        } else {
+            // Preparing a live state without a grid already ruled out future variance.
+            context.forward_crosses(option.expiry_time(), self.payoff.strike, radius)
         }
     }
 }

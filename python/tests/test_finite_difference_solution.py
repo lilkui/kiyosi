@@ -337,6 +337,33 @@ def test_saved_barrier_batches_cap_observation_replay_work():
         solution.price_many_with_greeks([100] * 10_000, "delta")
 
 
+def test_saved_deterministic_vanilla_batches_skip_variance_calendar_replay():
+    end = START + timedelta(days=1_826)
+    contract = ins.EuropeanOption(
+        option_type="call", strike=100, effective_time=START, expiry_time=end
+    )
+    market = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=0,
+            dividend_yield=0,
+            volatility=0,
+            variance_time_convention="business",
+            calendar=TradingCalendar.weekdays(),
+        ),
+        spot_price=100,
+        valuation_time=START,
+    )
+    solution = pricing.FiniteDifferenceVanillaEngine().solve(
+        contract, market, spot_range=(80, 120)
+    )
+    assert solution.price_many(itertools.repeat(110.0, 60_000)) == pytest.approx(
+        (10.0,) * 60_000, rel=0, abs=1e-12
+    )
+    smooth, kink = solution.price_many_with_greeks((110.0, 100.0), "delta")
+    assert smooth.delta == pytest.approx(1.0, rel=0, abs=1e-9)
+    assert kink.status("delta") == "undefined"
+
+
 def test_saved_solution_bounds_batch_size_before_reading_more_spots():
     solution = pricing.FiniteDifferenceVanillaEngine().solve(
         option(), context(valuation=END), spot_range=(80, 120)

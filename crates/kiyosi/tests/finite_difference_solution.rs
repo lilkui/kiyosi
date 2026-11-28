@@ -599,6 +599,44 @@ fn saved_business_time_vanilla_grid_queries_are_bounded() -> Result<()> {
 }
 
 #[test]
+fn saved_deterministic_vanilla_batches_skip_variance_calendar_replay() -> Result<()> {
+    let (start, _) = dates();
+    let end = start.add_days(1_826)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let engine = FiniteDifferenceVanillaEngine::default();
+    let delta = GreeksRequest::new([Greek::Delta]);
+    for volatility in [0.0, 0.2] {
+        let visits = Arc::new(AtomicUsize::new(0));
+        let calendar_visits = Arc::clone(&visits);
+        let calendar = TradingCalendar::new(
+            move |_| {
+                calendar_visits.fetch_add(1, Ordering::Relaxed);
+                false
+            },
+            252,
+        )?;
+        let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+            0.0,
+            0.0,
+            volatility,
+            VarianceTimeConvention::Business(calendar),
+        )?;
+        let context = PricingContext::new(model, 100.0, start)?;
+        let solution = engine.solve(&option, &context, 80.0..=120.0)?;
+        visits.store(0, Ordering::Relaxed);
+
+        let prices = solution.price_many(&vec![110.0; 60_000])?;
+        assert_eq!(prices.len(), 60_000);
+        assert!(prices.iter().all(|price| (price - 10.0).abs() < 1e-12));
+        let greeks = solution.price_many_with_greeks(&[110.0, 100.0], delta, None)?;
+        close(greeks[0].require(Greek::Delta)?, 1.0, 1e-9);
+        assert_eq!(greeks[1].status(Greek::Delta), GreekStatus::Undefined);
+        assert_eq!(visits.load(Ordering::Relaxed), 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn saved_deterministic_american_uses_dense_exercise_intervals() -> Result<()> {
     let start = dates().0;
     let times = (1..=1200)
