@@ -303,9 +303,13 @@ pub(crate) fn schedule_timestamps(
     domain(kiyosi::binding_support::validate_schedule_bounds(
         start, end,
     ))?;
-    ordered_timestamps(value, |previous, time| {
-        kiyosi::binding_support::validate_schedule_time(previous, time, start, end)
-    })
+    ordered_timestamps(
+        value,
+        |_| Ok(()),
+        |previous, time| {
+            kiyosi::binding_support::validate_schedule_time(previous, time, start, end)
+        },
+    )
 }
 
 pub(crate) fn timestamps(value: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::Timestamp>> {
@@ -314,18 +318,15 @@ pub(crate) fn timestamps(value: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::Times
 
 pub(crate) fn ordered_timestamps(
     value: &Bound<'_, PyAny>,
+    check_count: impl Fn(usize) -> PyResult<()>,
     validate: impl Fn(Option<kiyosi::Timestamp>, kiyosi::Timestamp) -> kiyosi::Result<()>,
 ) -> PyResult<Vec<kiyosi::Timestamp>> {
     let mut previous = None;
-    collect_timestamps_checked(
-        value,
-        |_| Ok(()),
-        |time| {
-            validate(previous, time)?;
-            previous = Some(time);
-            Ok(())
-        },
-    )
+    collect_timestamps_checked(value, check_count, |time| {
+        validate(previous, time)?;
+        previous = Some(time);
+        Ok(())
+    })
 }
 
 fn collect_timestamps_checked(

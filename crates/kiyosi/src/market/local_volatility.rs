@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use crate::{Error, Rate, RateTermStructure, Result, Timestamp, cancellation, error::finite};
 
+const MAX_SURFACE_CELLS: usize = 16_777_216;
+
 fn has_unordered_pair<T: PartialOrd>(nodes: &[T]) -> Result<bool> {
     for (index, pair) in nodes.windows(2).enumerate() {
         if index % 1024 == 0 {
@@ -27,6 +29,21 @@ pub fn validate_local_volatility_surface_dimension(count: usize, axis: usize) ->
     if count != axis {
         return Err(Error::InvalidInput(
             "values shape must match times and spots".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the table size for [`LocalVolatilitySurface::new`].
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidInput`] above 16,777,216 cells.
+#[doc(hidden)]
+pub fn validate_local_volatility_surface_size(rows: usize, columns: usize) -> Result<()> {
+    if rows.saturating_mul(columns) > MAX_SURFACE_CELLS {
+        return Err(Error::InvalidInput(
+            "local-volatility surface exceeds 16,777,216 cells".into(),
         ));
     }
     Ok(())
@@ -89,7 +106,8 @@ impl LocalVolatilitySurface {
     ///
     /// Returns [`Error::InvalidInput`] for fewer than two nodes on either axis,
     /// unordered or numerically indistinguishable time nodes, a nonrectangular
-    /// table, or nonpositive or non-finite prices or volatilities.
+    /// table, more than 16,777,216 cells, or nonpositive or non-finite prices
+    /// or volatilities.
     /// Cancellation returns [`Error::Io`] with [`std::io::ErrorKind::Interrupted`].
     /// No partially validated value is returned.
     ///
@@ -114,6 +132,7 @@ impl LocalVolatilitySurface {
             validate_local_volatility_time_node(pair[0], pair[1])?;
         }
         Self::validate_axis_count(spots.len(), "spots")?;
+        validate_local_volatility_surface_size(times.len(), spots.len())?;
         let mut previous = None;
         for chunk in spots.chunks(1024) {
             cancellation::check()?;

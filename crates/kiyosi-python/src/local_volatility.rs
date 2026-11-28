@@ -21,7 +21,8 @@ use pyo3::types::PyTuple;
 /// Raises
 /// ------
 /// InvalidInputError
-///     If the table shape, nodes or values are invalid.
+///     If the table shape, nodes or values are invalid, or the table exceeds
+///     16,777,216 cells.
 ///
 /// Notes
 /// -----
@@ -55,11 +56,16 @@ impl LocalVolatilitySurface {
         spots: &Bound<'_, PyAny>,
         values: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
-        let times = ordered_timestamps(times, |previous, time| {
-            previous.map_or(Ok(()), |previous| {
-                kiyosi::binding_support::validate_local_volatility_time_node(previous, time)
-            })
-        })?;
+        let validate_size = kiyosi::binding_support::validate_local_volatility_surface_size;
+        let times = ordered_timestamps(
+            times,
+            |count| domain(validate_size(count, 2)),
+            |previous, time| {
+                previous.map_or(Ok(()), |previous| {
+                    kiyosi::binding_support::validate_local_volatility_time_node(previous, time)
+                })
+            },
+        )?;
         domain(kiyosi::LocalVolatilitySurface::validate_axis_count(
             times.len(),
             "times",
@@ -75,7 +81,7 @@ impl LocalVolatilitySurface {
                 previous = Some(spot);
                 Ok(spot)
             },
-            |_| Ok(()),
+            |count| domain(validate_size(times.len(), count)),
         )?;
         domain(kiyosi::LocalVolatilitySurface::validate_axis_count(
             spots.len(),
@@ -106,8 +112,7 @@ impl LocalVolatilitySurface {
             times.len(),
             validate,
         )?;
-        let large = times.len().max(spots.len()).max(values.len()) > 1024
-            || values.iter().map(Vec::len).sum::<usize>() > 1024;
+        let large = times.len() * spots.len() > 1024;
         let build = || kiyosi::LocalVolatilitySurface::new(times, spots, values);
         let surface = if large {
             crate::cancellation::run(py, build)?

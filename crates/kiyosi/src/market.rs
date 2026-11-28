@@ -9,8 +9,8 @@ pub use local_volatility::{
     LocalVolatilityParameterChanges, LocalVolatilityParameters, LocalVolatilitySurface,
 };
 pub use local_volatility::{
-    validate_local_volatility_surface_dimension, validate_local_volatility_time_node,
-    validate_local_volatility_value,
+    validate_local_volatility_surface_dimension, validate_local_volatility_surface_size,
+    validate_local_volatility_time_node, validate_local_volatility_value,
 };
 pub use parameters::{
     BlackScholesMertonParameterChanges, BlackScholesMertonParameters, ModelParameters,

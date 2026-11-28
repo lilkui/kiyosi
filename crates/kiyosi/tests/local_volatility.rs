@@ -127,6 +127,27 @@ fn surface_keeps_owned_row_allocations() -> Result<()> {
 }
 
 #[test]
+fn surface_rejects_oversized_shape_before_validating_values() -> Result<()> {
+    use kiyosi::binding_support::validate_local_volatility_surface_size;
+
+    validate_local_volatility_surface_size(4096, 4096)?;
+    assert!(matches!(
+        validate_local_volatility_surface_size(usize::MAX, 2),
+        Err(Error::InvalidInput(_))
+    ));
+    let (start, _) = dates();
+    let times = (0..4096)
+        .map(|offset| start.add_micros(offset))
+        .collect::<Result<Vec<_>>>()?;
+    let spots = (1..=4097).map(f64::from).collect();
+    assert!(matches!(
+        LocalVolatilitySurface::new(times, spots, vec![]),
+        Err(Error::InvalidInput(message)) if message.contains("surface exceeds 16,777,216 cells")
+    ));
+    Ok(())
+}
+
+#[test]
 fn surface_interpolates_sigma_and_flat_price_tails_without_time_extrapolation() {
     let s = surface(vec![vec![0.2, 0.4], vec![0.4, 0.8]]);
     let (a, b) = dates();

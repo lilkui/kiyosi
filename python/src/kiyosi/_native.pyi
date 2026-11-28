@@ -1019,7 +1019,8 @@ class LocalVolatilitySurface:
     Raises
     ------
     InvalidInputError
-        If the table shape, nodes or values are invalid.
+        If the table shape, nodes or values are invalid, or the table exceeds
+        16,777,216 cells.
 
     Notes
     -----

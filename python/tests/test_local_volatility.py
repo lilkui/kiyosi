@@ -23,6 +23,16 @@ from test_support_matrix import HESTON_ENGINES, terminal_cases, terminal_delta
 START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
 
 
+def test_surface_rejects_oversized_shape_before_collecting_values():
+    def spots():
+        yield from range(1, 4098)
+        pytest.fail("read past the first spot exceeding the surface cell limit")
+
+    times = (START + timedelta(microseconds=offset) for offset in range(4096))
+    with pytest.raises(InvalidInputError, match="surface exceeds 16,777,216 cells"):
+        LocalVolatilitySurface(times=times, spots=spots(), values=None)
+
+
 def test_european_surface_matches_independent_strips_and_preserves_order():
     pricer = engine()
     template = option()
