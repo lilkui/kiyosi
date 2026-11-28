@@ -57,19 +57,6 @@ fn divided_exprel_increment_ratio(x: f64, y: f64, h: f64) -> f64 {
     }
 }
 
-impl TurnbullWakemanArithmeticAveragePriceEngine {
-    fn require_flat(context: &PricingContext) -> Result<()> {
-        let model = context.natural_bsm_parameters()?;
-        if model.risk_free_curve().exact_flat_rate().is_none()
-            || model.dividend_curve().exact_flat_rate().is_none()
-        {
-            return Err(Error::UnsupportedOperation(
-                "Turnbull-Wakeman requires flat rates".into(),
-            ));
-        }
-        Ok(())
-    }
-}
 impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePriceEngine {
     /// Prices a geometric average-price option, including forward-start averaging and history.
     ///
@@ -187,7 +174,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
     ) -> Result<crate::GreekMethod> {
         self.validate_applicability(context)?;
         if context.valuation_time() != option.expiry_time() {
-            Self::require_flat(context)?;
+            crate::engines::flat_rates(context)?;
         }
         Ok(crate::GreekMethod::for_valuation(
             option,
@@ -245,14 +232,13 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         option: &ArithmeticAveragePriceOption,
         context: &PricingContext,
     ) -> Result<f64> {
-        context.natural_bsm_parameters()?;
+        let model = context.natural_bsm_parameters()?;
         let o = &option.0;
         let tau = o.validate(context)?;
         if tau == 0.0 {
             return o.settlement(context);
         }
-        let model = context.natural_bsm_parameters()?;
-        Self::require_flat(context)?;
+        let (rate, dividend) = crate::engines::flat_rates(context)?;
         o.coverage(context)?;
         if crate::engines::deterministic::enabled(context) {
             return crate::engines::deterministic::average(o, context, false);
@@ -260,8 +246,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         if o.period() == 0.0 {
             return crate::AnalyticEuropeanEngine.price(&o.terms, context);
         }
-        let rate = model.flat_risk_free_rate()?;
-        let carry = rate - model.flat_dividend_yield()?;
+        let carry = rate - dividend;
         let sigma = model.volatility();
         let period = o.period();
         let valuation = context.valuation_time();

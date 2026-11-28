@@ -102,18 +102,6 @@ pub struct MonteCarloAsianEngine {
 }
 
 impl MonteCarloAsianEngine {
-    fn require_geometric_flat_rates(context: &PricingContext) -> Result<()> {
-        let model = context.natural_bsm_parameters()?;
-        if model.risk_free_curve().exact_flat_rate().is_none()
-            || model.dividend_curve().exact_flat_rate().is_none()
-        {
-            return Err(Error::UnsupportedOperation(
-                "geometric Asian Monte Carlo requires flat rates".into(),
-            ));
-        }
-        Ok(())
-    }
-
     /// Returns a replayable engine, drawing a seed only when none is configured.
     ///
     /// The returned engine copies all other controls, including any integration or
@@ -386,9 +374,9 @@ impl MonteCarloAsianEngine {
             return Ok(Prepared::Known(PricingResult::new(o.settlement(context)?)?));
         }
         let model = context.natural_bsm_parameters()?;
-        if geometric {
-            Self::require_geometric_flat_rates(context)?;
-        }
+        let geometric_rates = geometric
+            .then(|| crate::engines::flat_rates(context))
+            .transpose()?;
         o.coverage(context)?;
         if crate::engines::deterministic::enabled(context) {
             return Ok(Prepared::Known(PricingResult::new(
@@ -428,7 +416,9 @@ impl MonteCarloAsianEngine {
             0.0
         };
         let sigma = model.volatility();
-        let (rate, dividend) = if flat || geometric {
+        let (rate, dividend) = if let Some(rates) = geometric_rates {
+            rates
+        } else if flat {
             (model.flat_risk_free_rate()?, model.flat_dividend_yield()?)
         } else {
             (0.0, 0.0)
@@ -813,7 +803,7 @@ macro_rules! asian_pricing {
             ) -> Result<crate::GreekMethod> {
                 <Self as PricingEngine<$option>>::validate_applicability(self, context)?;
                 if $geometric && context.valuation_time() != option.expiry_time() {
-                    Self::require_geometric_flat_rates(context)?;
+                    crate::engines::flat_rates(context)?;
                 }
                 Ok(crate::GreekMethod::for_valuation(
                     option,
