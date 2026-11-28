@@ -112,6 +112,42 @@ fn continuous_asian_prices_match_existing_independent_references() {
 }
 
 #[test]
+fn deterministic_asians_preserve_carry_below_a_spot_ulp() -> Result<()> {
+    let (start, _) = dates();
+    let spot = 1e12;
+    let simulation = MonteCarloAsianEngine::default();
+    for (direction, rate) in [(OptionType::Call, 0.005_f64), (OptionType::Put, -0.005)] {
+        for elapsed in [0, 1] {
+            let valuation = start.add_micros(elapsed)?;
+            let end = valuation.add_micros(1)?;
+            let realized = (elapsed > 0).then_some(spot);
+            let context = PricingContext::new(
+                BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+                spot,
+                valuation,
+            )?;
+            let arithmetic =
+                ArithmeticAveragePriceOption::new(direction, spot, start, start, end, realized)?;
+            let geometric =
+                GeometricAveragePriceOption::new(direction, spot, start, start, end, realized)?;
+            // At this tenor the quadratic drift terms are below the test tolerance.
+            let weight = if elapsed == 0 { 1.0 } else { 0.5 };
+            let expected = spot * (0.5 * rate.abs() * valuation.years_until(end)) * weight;
+            for price in [
+                TurnbullWakemanArithmeticAveragePriceEngine.price(&arithmetic, &context)?,
+                AnalyticGeometricAveragePriceEngine.price(&geometric, &context)?,
+                simulation.price(&arithmetic, &context)?,
+                simulation.price(&geometric, &context)?,
+                simulation.price_strikes(&arithmetic, &context, &[spot])?[0],
+            ] {
+                assert!((price - expected).abs() < 1e-16, "{price} vs {expected}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_asian_discounts_an_overflowing_average() -> Result<()> {
     let (start, end) = dates();
     let arithmetic_market = PricingContext::new(

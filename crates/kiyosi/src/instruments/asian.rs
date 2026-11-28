@@ -20,32 +20,82 @@ pub(crate) struct AverageTerms {
 #[derive(Clone, Copy)]
 pub(crate) enum DeterministicAverage {
     Cash(f64),
-    Log { reference: f64, growth: f64 },
+    Log {
+        reference: f64,
+        growth: f64,
+        geometric: bool,
+    },
+    ArithmeticChange {
+        reference: f64,
+        change: f64,
+    },
 }
 
 impl DeterministicAverage {
-    fn distance(self, strike: f64) -> f64 {
-        if strike <= 0.0 {
-            return f64::INFINITY;
-        }
+    fn arithmetic_distance(
+        terms: &AverageTerms,
+        valuation: Timestamp,
+        strike: f64,
+        reference: f64,
+        change: f64,
+    ) -> (f64, f64) {
+        let residual = terms.strike_residual(valuation, strike, reference);
+        let magnitude = reference.max(residual.abs());
+        // Preserve tiny cash changes and leave room to add large ones before discounting.
+        let scale = if magnitude < 1.0 {
+            f64::from_bits((1023 + 512) << 52)
+        } else if magnitude > 0.5 * f64::MAX {
+            0.5
+        } else {
+            1.0
+        };
+        (change.mul_add(reference * scale, -residual * scale), scale)
+    }
+
+    fn distance(self, terms: &AverageTerms, valuation: Timestamp, strike: f64) -> f64 {
         match self {
+            Self::ArithmeticChange { reference, change } => {
+                Self::arithmetic_distance(terms, valuation, strike, reference, change).0
+            }
             Self::Cash(average) => average - strike,
-            Self::Log { reference, growth } => log_ratio(reference, strike) + growth,
+            Self::Log {
+                reference,
+                growth,
+                geometric,
+            } => {
+                let strike = if geometric {
+                    strike
+                } else {
+                    terms.strike_residual(valuation, strike, 0.0)
+                };
+                if strike <= 0.0 {
+                    f64::INFINITY
+                } else {
+                    log_ratio(reference, strike) + growth
+                }
+            }
         }
     }
 
-    pub(crate) fn price(self, strike: f64, sign: f64, log_discount: f64) -> Result<f64> {
-        if strike <= 0.0 {
-            if sign < 0.0 {
-                return Ok(0.0);
-            }
-            let asset = match self {
-                Self::Cash(average) => scaled_cash(average, log_discount),
-                Self::Log { reference, growth } => scaled_cash(reference, log_discount + growth),
-            };
-            return checked(asset + scaled_cash(-strike, log_discount));
-        }
+    pub(crate) fn price(
+        self,
+        terms: &AverageTerms,
+        valuation: Timestamp,
+        strike: f64,
+        log_discount: f64,
+    ) -> Result<f64> {
+        let sign = terms.sign();
         let price = match self {
+            Self::ArithmeticChange { reference, change } => {
+                let (distance, scale) =
+                    Self::arithmetic_distance(terms, valuation, strike, reference, change);
+                let payoff = (sign * distance).max(0.0);
+                if log_discount == 0.0 {
+                    payoff / scale
+                } else {
+                    scaled_cash(payoff, log_discount - scale.ln())
+                }
+            }
             Self::Cash(average) => {
                 let payoff = (sign * (average - strike)).max(0.0);
                 if log_discount == 0.0 {
@@ -54,12 +104,26 @@ impl DeterministicAverage {
                     scaled_cash(payoff, log_discount)
                 }
             }
-            Self::Log { reference, growth } => {
-                let moneyness = sign * self.distance(strike);
-                if moneyness <= 0.0 {
-                    0.0
+            Self::Log {
+                reference,
+                growth,
+                geometric,
+            } => {
+                let strike = if geometric {
+                    strike
                 } else {
-                    let fraction = -(-moneyness).exp_m1();
+                    terms.strike_residual(valuation, strike, 0.0)
+                };
+                if strike <= 0.0 {
+                    if sign < 0.0 {
+                        0.0
+                    } else {
+                        scaled_cash(reference, log_discount + growth)
+                            + scaled_cash(-strike, log_discount)
+                    }
+                } else {
+                    let moneyness = sign * (log_ratio(reference, strike) + growth);
+                    let fraction = -(-moneyness.max(0.0)).exp_m1();
                     if sign > 0.0 {
                         discounted_product(reference, fraction, log_discount + growth)
                     } else {
@@ -168,36 +232,18 @@ impl AverageTerms {
         }
         times.sort_unstable();
         times.dedup();
-        let prior_weight = self.averaging_start.years_until(start) / self.period();
+        let period = self.period();
         let spot = context.spot_price();
-        let mut total = Sum::default();
-        let mut log_total = None;
         let scaled_average = |growth| {
             finite_price(growth).map(|growth| DeterministicAverage::Log {
                 reference: spot,
                 growth,
+                geometric,
             })
         };
-        let mut add_cash = |amount: f64, weight: f64, growth: f64| {
-            let relative_log = || log_ratio(amount, spot) + weight.ln() + growth;
-            if let Some(log) = &mut log_total {
-                *log = log_add(*log, relative_log());
-            } else {
-                let term = if growth == 0.0 {
-                    amount * weight
-                } else {
-                    discounted_product(amount, weight, growth)
-                };
-                let subtotal = total.total();
-                if term.is_normal() && (subtotal + term).is_finite() {
-                    total.add(term);
-                } else {
-                    // Measure growth relative to spot to preserve close differences from the strike.
-                    log_total = Some(log_add(log_ratio(subtotal, spot), relative_log()));
-                }
-            }
-        };
         let mut log_growth = Sum::default();
+        let mut arithmetic_change = Some(Sum::default());
+        let mut log_total = f64::NEG_INFINITY;
         let mut cumulative = Sum::default();
         cumulative.add(carry(valuation, start)?);
         for pair in times.windows(2) {
@@ -205,33 +251,42 @@ impl AverageTerms {
             let a = cumulative.total();
             let delta = carry(pair[0], pair[1])?;
             cumulative.add(delta);
-            let weight = pair[0].years_until(pair[1]) / self.period();
+            let weight = pair[0].years_until(pair[1]) / period;
             if geometric {
                 log_growth.add(a.midpoint(cumulative.total()) * weight);
             } else {
-                add_cash(spot, weight, a + log_mean_exponential(delta));
+                let growth = a + log_mean_exponential(delta);
+                if let Some(change) = &mut arithmetic_change {
+                    if growth.abs() <= 0.5 {
+                        change.add(weight * growth.exp_m1());
+                        continue;
+                    }
+                    // For large moves, sum positive averages in log space so a small
+                    // remaining average survives cancellation against the constant spot.
+                    log_total = (start.years_until(pair[0]) / period + change.total()).ln();
+                    arithmetic_change = None;
+                }
+                log_total = log_add(log_total, weight.ln() + growth);
             }
         }
         if geometric {
-            if prior_weight > 0.0 {
-                log_growth.add(prior_weight * log_ratio(self.realized.unwrap_or(0.0), spot));
+            if let Some(realized) = self.realized {
+                let prior_weight = self.averaging_start.years_until(start) / period;
+                log_growth.add(prior_weight * log_ratio(realized, spot));
             }
             let growth = log_growth.total();
-            let average = if growth == 0.0 {
-                spot
-            } else {
-                scaled_cash(spot, growth)
-            };
-            if average.is_normal() || growth == 0.0 {
-                Ok(DeterministicAverage::Cash(average))
+            if growth == 0.0 {
+                Ok(DeterministicAverage::Cash(spot))
             } else {
                 scaled_average(growth)
             }
+        } else if let Some(change) = arithmetic_change {
+            Ok(DeterministicAverage::ArithmeticChange {
+                reference: spot,
+                change: change.total(),
+            })
         } else {
-            match log_total {
-                Some(log) => scaled_average(log),
-                None => checked(total.total()).map(DeterministicAverage::Cash),
-            }
+            scaled_average(log_total)
         }
     }
 
@@ -428,21 +483,16 @@ macro_rules! average_option {
                     && context.valuation_time() < self.expiry_time()
                     && self.0.period() > 0.0
                 {
-                    let strike = if $geometric {
-                        self.strike()
-                    } else {
-                        self.0
-                            .strike_residual(context.valuation_time(), self.strike(), 0.0)
-                    };
                     let distance = |spot| -> Result<f64> {
                         let bumped = context.replace(crate::PricingContextChanges {
                             spot_price: Some(spot),
                             ..Default::default()
                         })?;
-                        Ok(self
-                            .0
-                            .deterministic_average(&bumped, $geometric)?
-                            .distance(strike))
+                        Ok(self.0.deterministic_average(&bumped, $geometric)?.distance(
+                            &self.0,
+                            context.valuation_time(),
+                            self.strike(),
+                        ))
                     };
                     return distance(context.spot_price() - radius)
                         .and_then(|low| {

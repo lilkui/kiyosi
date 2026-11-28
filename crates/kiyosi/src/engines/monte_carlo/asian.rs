@@ -228,7 +228,6 @@ impl MonteCarloAsianEngine {
         let valuation = context.valuation_time();
         let expiry = option.terms.expiry_time();
         if !stochastic && valuation < expiry && !strikes.is_empty() {
-            let sign = option.sign();
             if option.period() == 0.0 {
                 return strikes
                     .iter()
@@ -249,11 +248,7 @@ impl MonteCarloAsianEngine {
                 .iter()
                 .map(|&strike| {
                     crate::cancellation::check()?;
-                    average.price(
-                        option.strike_residual(valuation, strike, 0.0),
-                        sign,
-                        discount,
-                    )
+                    average.price(option, valuation, strike, discount)
                 })
                 .collect();
         }

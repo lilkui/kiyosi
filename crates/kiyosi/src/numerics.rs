@@ -239,8 +239,9 @@ pub(crate) fn discounted_product(scale: f64, weight: f64, log_discount: f64) -> 
 }
 
 pub(crate) fn log_mean_exponential(log_growth: f64) -> f64 {
-    if log_growth == 0.0 {
-        0.0
+    if log_growth.abs() < 1e-3 {
+        // The log of expm1(x) / x starts at x/2, even when the ratio rounds to one.
+        log_growth * (0.5 + log_growth / 24.0 - log_growth.powi(3) / 2880.0)
     } else if log_growth > 0.0 {
         log_growth + (-(-log_growth).exp_m1() / log_growth).ln()
     } else {

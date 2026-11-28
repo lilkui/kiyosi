@@ -18,6 +18,44 @@ from kiyosi.market import (
 from kiyosi.pricing import implied_volatility, numerical_greeks
 
 
+@pytest.mark.parametrize("direction,rate", [("call", 0.005), ("put", -0.005)])
+@pytest.mark.parametrize("elapsed", [0, 1], ids=["fresh", "seasoned"])
+def test_deterministic_asians_preserve_carry_below_a_spot_ulp(direction, rate, elapsed):
+    start = datetime(2025, 1, 1)
+    valuation = start + timedelta(microseconds=elapsed)
+    spot = 1e12
+    context = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=rate, dividend_yield=0, volatility=0
+        ),
+        spot_price=spot,
+        valuation_time=valuation,
+    )
+    terms = {
+        "option_type": direction,
+        "strike": spot,
+        "effective_time": start,
+        "averaging_start_time": start,
+        "expiry_time": valuation + timedelta(microseconds=1),
+        "realized_average": spot if elapsed else None,
+    }
+    # The quadratic drift terms are below the test tolerance at a one-microsecond tenor.
+    expected = spot * abs(rate) / (2 * 365 * 86_400 * 1_000_000 * (1 + elapsed))
+    arithmetic = ArithmeticAveragePriceOption(**terms)
+    geometric = GeometricAveragePriceOption(**terms)
+    simulation = pricing.MonteCarloAsianEngine()
+    for price in (
+        pricing.TurnbullWakemanArithmeticAveragePriceEngine().price(
+            arithmetic, context
+        ),
+        pricing.AnalyticGeometricAveragePriceEngine().price(geometric, context),
+        simulation.price(arithmetic, context),
+        simulation.price(geometric, context),
+        simulation.price_strikes(arithmetic, context, strikes=[spot])[0],
+    ):
+        assert price == pytest.approx(expected, rel=0, abs=1e-16)
+
+
 @pytest.mark.parametrize(
     "option_class, analytic_engine, dividend, call_price",
     [
