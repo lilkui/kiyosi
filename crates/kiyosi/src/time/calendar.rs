@@ -25,8 +25,8 @@ enum CalendarKind {
 #[derive(PartialEq, Eq)]
 struct CalendarOverrides {
     base: TradingCalendar,
-    closed: Vec<Date>,
-    open: Vec<Date>,
+    closed: Box<[Date]>,
+    open: Box<[Date]>,
     effective: Option<[Vec<Date>; 2]>,
 }
 
@@ -282,8 +282,8 @@ impl TradingCalendar {
         Ok(Self {
             kind: CalendarKind::Overrides(Arc::new(CalendarOverrides {
                 base,
-                closed,
-                open,
+                closed: closed.into_boxed_slice(),
+                open: open.into_boxed_slice(),
                 effective,
             })),
             basis,
