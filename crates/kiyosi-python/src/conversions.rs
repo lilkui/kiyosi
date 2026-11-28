@@ -8,19 +8,26 @@ use pyo3::types::{
     PyTimeAccess, PyTuple,
 };
 
-pub(crate) fn duration(value: &Bound<'_, PyAny>) -> PyResult<std::time::Duration> {
-    let value = value.cast::<PyDelta>()?;
-    if value.hasattr("nanoseconds")? && value.getattr("nanoseconds")?.extract::<u32>()? != 0 {
-        return Err(PyTypeError::new_err(
-            "duration precision must not exceed microseconds",
-        ));
+fn check_precision(value: &Bound<'_, PyAny>, attribute: &str, kind: &str) -> PyResult<()> {
+    if let Some(remainder) = value.getattr_opt(attribute)? {
+        if remainder.extract::<u32>()? != 0 {
+            return Err(PyTypeError::new_err(format!(
+                "{kind} precision must not exceed microseconds"
+            )));
+        }
     }
-    let seconds = i64::from(value.get_days()) * 86_400 + i64::from(value.get_seconds());
+    Ok(())
+}
+
+pub(crate) fn duration(value: &Bound<'_, PyAny>) -> PyResult<std::time::Duration> {
+    let delta = value.cast::<PyDelta>()?;
+    check_precision(value, "nanoseconds", "duration")?;
+    let seconds = i64::from(delta.get_days()) * 86_400 + i64::from(delta.get_seconds());
     let seconds = u64::try_from(seconds)
         .map_err(|_| crate::error::InvalidInputError::new_err("time_shift must be positive"))?;
     Ok(std::time::Duration::new(
         seconds,
-        value.get_microseconds().unsigned_abs() * 1000,
+        delta.get_microseconds().unsigned_abs() * 1000,
     ))
 }
 
@@ -417,11 +424,7 @@ pub(crate) fn clock_time(value: &Bound<'_, PyAny>) -> PyResult<kiyosi::TimeOfDay
     {
         return Err(PyTypeError::new_err("expected a timezone-free time"));
     }
-    if value.hasattr("nanosecond")? && value.getattr("nanosecond")?.extract::<u32>()? != 0 {
-        return Err(PyTypeError::new_err(
-            "time precision must not exceed microseconds",
-        ));
-    }
+    check_precision(value, "nanosecond", "time")?;
     domain(kiyosi::TimeOfDay::new(
         time.get_hour().into(),
         time.get_minute().into(),
@@ -454,11 +457,7 @@ pub(crate) fn timestamp(value: &Bound<'_, PyAny>) -> PyResult<kiyosi::Timestamp>
     {
         return Err(PyTypeError::new_err("expected a timezone-free datetime"));
     }
-    if value.hasattr("nanosecond")? && value.getattr("nanosecond")?.extract::<u32>()? != 0 {
-        return Err(PyTypeError::new_err(
-            "datetime precision must not exceed microseconds",
-        ));
-    }
+    check_precision(value, "nanosecond", "datetime")?;
     let day = domain(kiyosi::Date::new(
         time.get_year(),
         time.get_month().into(),

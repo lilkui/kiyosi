@@ -47,6 +47,26 @@ def time(day, hour, microsecond=0):
     return datetime(2025, 1, day, hour, microsecond=microsecond)
 
 
+def test_datetime_precision_attribute_is_read_once():
+    reads = 0
+
+    class DatetimeWithPrecision(datetime):
+        @property
+        def nanosecond(self):
+            nonlocal reads
+            reads += 1
+            return 0
+
+    option = EuropeanOption(
+        option_type="call",
+        strike=100,
+        effective_time=time(2, 10),
+        expiry_time=DatetimeWithPrecision(2025, 1, 3, 10),
+    )
+    assert option.expiry_time == time(3, 10)
+    assert reads == 1
+
+
 @pytest.mark.parametrize("constructor", ("schedule", "curve", "local_volatility"))
 def test_timestamp_constructors_stop_reading_at_duplicate(constructor):
     start, first, end = time(2, 10), time(3, 10), time(6, 10)
