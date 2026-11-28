@@ -531,6 +531,26 @@ def test_stage_validation_checks_unused_rates_and_accepts_empty_stages(subtests)
             )
 
 
+@pytest.mark.parametrize(
+    "invalid_times",
+    [(MIDDLE, MIDDLE), (END, MIDDLE), (END + datetime_module.timedelta(days=1),)],
+)
+def test_presets_stop_reading_invalid_autocall_times(invalid_times):
+    def observations():
+        yield from invalid_times
+        pytest.fail("read past the invalid autocall time")
+
+    for factory, controls in (
+        (
+            SnowballOption.standard,
+            {"coupon_rate": 0.1, "knock_in_observation_clock_time": clock_time()},
+        ),
+        (PhoenixOption.fixed_coupon, {"coupon_per_period": 0.01}),
+    ):
+        with pytest.raises(InvalidInputError):
+            factory(**controls, **terms(autocall_times=observations()))
+
+
 def test_preset_representation_and_domain_errors_use_native_categories():
     for value in (True, "0.01", None):
         with pytest.raises(TypeError):

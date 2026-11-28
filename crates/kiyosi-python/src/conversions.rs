@@ -292,14 +292,21 @@ pub(crate) fn monitoring_schedule(
     {
         Ok((Some(Some(schedule.0.clone())), None))
     } else {
-        domain(kiyosi::binding_support::validate_schedule_bounds(
-            start, end,
-        ))?;
-        let times = ordered_timestamps(value, |previous, time| {
-            kiyosi::binding_support::validate_schedule_time(previous, time, start, end)
-        })?;
-        Ok((Some(None), Some(times)))
+        Ok((Some(None), Some(schedule_timestamps(value, start, end)?)))
     }
+}
+
+pub(crate) fn schedule_timestamps(
+    value: &Bound<'_, PyAny>,
+    start: kiyosi::Timestamp,
+    end: kiyosi::Timestamp,
+) -> PyResult<Vec<kiyosi::Timestamp>> {
+    domain(kiyosi::binding_support::validate_schedule_bounds(
+        start, end,
+    ))?;
+    ordered_timestamps(value, |previous, time| {
+        kiyosi::binding_support::validate_schedule_time(previous, time, start, end)
+    })
 }
 
 pub(crate) fn timestamps(value: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::Timestamp>> {

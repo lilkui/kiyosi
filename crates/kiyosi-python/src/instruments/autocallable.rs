@@ -1,7 +1,7 @@
 use crate::calendar::{TradingCalendar, run_date_scan};
 use crate::conversions::{
     collect_matching_values, collect_values, integer_usize, python_timestamp, python_tuple, real,
-    supplied, timestamp, timestamps,
+    schedule_timestamps, supplied, timestamp, timestamps,
 };
 use crate::error::domain;
 use kiyosi::binding_support::{
@@ -697,9 +697,14 @@ macro_rules! snowball_preset {
                     #[pyo3(from_py_with = crate::conversions::supplied)] calendar: Option<&Bound<'_, PyAny>>,
 
                 ) -> PyResult<Self> {
+                    let coupon_rate = real($coupon)?;
+                    let initial_spot = real(initial_spot)?;
+                    let knock_in_level = real(knock_in_level)?;
+                    let knock_out_level = real($level)?;
+                    let (start, end) = (timestamp(effective_time)?, timestamp(expiry_time)?);
                     let mut terms = kiyosi::instruments::SnowballPresetTerms::new(
-                        real($coupon)?, real(initial_spot)?, real(knock_in_level)?, real($level)?,
-                        timestamp(effective_time)?, timestamp(expiry_time)?, timestamps(autocall_times)?,
+                        coupon_rate, initial_spot, knock_in_level, knock_out_level,
+                        start, end, schedule_timestamps(autocall_times, start, end)?,
                         snowball_preset!(@clock $($clock)?),
                     );
                     $(let $extra = $convert($extra)?;)*
@@ -1466,10 +1471,14 @@ macro_rules! phoenix_preset {
                     #[pyo3(from_py_with = crate::conversions::supplied)] calendar: Option<&Bound<'_, PyAny>>,
 
                 ) -> PyResult<Self> {
+                    let coupon_per_period = real(coupon_per_period)?;
+                    let initial_spot = real(initial_spot)?;
+                    let knock_in_level = real(knock_in_level)?;
+                    let knock_out_level = real($knock_out)?;
+                    let (start, end) = (timestamp(effective_time)?, timestamp(expiry_time)?);
                     let mut terms = kiyosi::instruments::PhoenixPresetTerms::new(
-                        real(coupon_per_period)?, real(initial_spot)?, real(knock_in_level)?,
-                        real($knock_out)?, timestamp(effective_time)?, timestamp(expiry_time)?,
-                        timestamps(autocall_times)?,
+                        coupon_per_period, initial_spot, knock_in_level, knock_out_level,
+                        start, end, schedule_timestamps(autocall_times, start, end)?,
                     );
                     $(let $extra = real($extra)?;)*
                     $(terms.knock_in_observation_clock_time = Some(crate::conversions::clock_time($clock)?);)?
