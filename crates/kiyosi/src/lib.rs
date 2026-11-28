@@ -180,6 +180,28 @@ pub mod binding_support {
         validate_schedule_bounds, validate_schedule_time, variance_time_convention_from_inputs,
     };
 
+    /// Revalidates the bounds and optional calendar of a native observation schedule.
+    ///
+    /// The result shares the source timestamps. See [`crate::ObservationSchedule::new`]
+    /// for the bounds and calendar rules.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidInput`] for incompatible bounds or calendar.
+    /// Cancellation returns [`crate::Error::Io`] with [`std::io::ErrorKind::Interrupted`].
+    ///
+    /// # Panics
+    ///
+    /// Propagates panics from a replacement calendar's custom predicate.
+    pub fn reuse_observation_schedule(
+        schedule: crate::ObservationSchedule,
+        start: crate::Timestamp,
+        end: crate::Timestamp,
+        calendar: Option<crate::TradingCalendar>,
+    ) -> crate::Result<crate::ObservationSchedule> {
+        schedule.for_contract(start, end, calendar)
+    }
+
     /// Checks the input count for CRR and autocallable Monte Carlo contract batches.
     ///
     /// See [`crate::CoxRossRubinsteinVanillaEngine::price_many`] for a batch example.

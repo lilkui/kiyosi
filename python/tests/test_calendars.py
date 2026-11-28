@@ -488,6 +488,36 @@ def test_schedule_slices_preserve_order_calendar_and_ownership(subtests):
             _ = schedule[selection]
 
 
+def test_schedule_reuse_checks_new_bounds_and_calendar():
+    friday, saturday = datetime(2025, 1, 3), datetime(2025, 1, 4)
+    schedule = ObservationSchedule(
+        times=[friday, saturday],
+        start_time=friday,
+        end_time=saturday,
+        calendar=TradingCalendar.all_days(),
+    )
+    with pytest.raises(InvalidInputError, match="within life bounds"):
+        ObservationSchedule(
+            times=schedule, start_time=saturday, end_time=saturday, calendar=None
+        )
+    with pytest.raises(InvalidInputError, match="not a trading day"):
+        ObservationSchedule(
+            times=schedule,
+            start_time=friday,
+            end_time=saturday,
+            calendar=TradingCalendar.weekdays(),
+        )
+    calendar = TradingCalendar.custom(
+        base=TradingCalendar.all_days(), trading_days_per_year=250
+    )
+    reused = ObservationSchedule(
+        times=schedule, start_time=friday, end_time=saturday, calendar=calendar
+    )
+    assert reused.times == (friday, saturday)
+    assert reused.calendar == calendar
+    assert schedule.calendar == TradingCalendar.all_days()
+
+
 def test_sliced_schedule_preserves_snowball_monitoring_dates():
     from kiyosi.instruments import SnowballOption
 

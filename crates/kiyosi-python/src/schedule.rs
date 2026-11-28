@@ -1,5 +1,9 @@
-use crate::calendar::{TradingCalendar, run_date_scan};
+use crate::calendar::{TradingCalendar, explicit_calendar, run_date_scan};
 use crate::conversions::{integer, integer_index, python_timestamp, python_timestamps, timestamp};
+use crate::error::domain;
+use kiyosi::binding_support::{
+    barrier_monitoring::requires_calendar_scan, reuse_observation_schedule,
+};
 use pyo3::exceptions::{PyIndexError, PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PySlice, PyTuple};
@@ -61,9 +65,28 @@ impl ObservationSchedule {
         #[pyo3(from_py_with = crate::conversions::supplied)] calendar: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let (start, end) = (timestamp(start_time)?, timestamp(end_time)?);
+        if let Ok(schedule) = times.extract::<PyRef<'_, Self>>() {
+            let schedule = domain(reuse_observation_schedule(
+                schedule.0.clone(),
+                start,
+                end,
+                None,
+            ))?;
+            let Some(calendar) = explicit_calendar(calendar)? else {
+                return Ok(Self(schedule));
+            };
+            let work = if requires_calendar_scan(&schedule, &calendar) {
+                schedule.len() as u64
+            } else {
+                0
+            };
+            return run_date_scan(py, work, || {
+                reuse_observation_schedule(schedule, start, end, Some(calendar))
+            })
+            .map(Self);
+        }
         let observations = crate::conversions::schedule_timestamps(times, start, end)?;
-        let calendar =
-            crate::calendar::observation_calendar(calendar, Some(times))?.unwrap_or_default();
+        let calendar = explicit_calendar(calendar)?.unwrap_or_default();
         run_date_scan(py, observations.len() as u64, || {
             kiyosi::ObservationSchedule::new(observations, start, end, &calendar)
         })
@@ -104,6 +127,11 @@ impl ObservationSchedule {
             let length = isize::try_from(self.0.len())
                 .map_err(|_| PyOverflowError::new_err("schedule is too long to slice"))?;
             let indices = slice.indices(length)?;
+            if indices.slicelength == self.0.len()
+                && (indices.step == 1 || indices.slicelength <= 1)
+            {
+                return Ok(Py::new(py, self.clone())?.into_bound(py).into_any());
+            }
             let result = run_date_scan(py, indices.slicelength as u64, || {
                 let mut times = Vec::with_capacity(indices.slicelength);
                 let mut position = indices.start;
@@ -111,12 +139,12 @@ impl ObservationSchedule {
                     times.push(self.0.times()[position.unsigned_abs()]);
                     position = position.saturating_add(indices.step);
                 }
-                match self.0.times().first().zip(self.0.times().last()) {
-                    Some((&start, &end)) => {
-                        kiyosi::ObservationSchedule::new(times, start, end, self.0.calendar())
-                    }
-                    None => Ok(self.0.clone()),
-                }
+                kiyosi::ObservationSchedule::new(
+                    times,
+                    self.0.times()[0],
+                    self.0.times()[self.0.len() - 1],
+                    self.0.calendar(),
+                )
             })?;
             return Ok(Py::new(py, Self(result))?.into_bound(py).into_any());
         }
