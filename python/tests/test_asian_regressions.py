@@ -85,6 +85,48 @@ def test_deterministic_asian_preserves_subnormal_intrinsic_value():
         assert engine.price(option, context) == spot - strike
 
 
+def test_deterministic_asian_discounts_subnormal_growth_before_rounding():
+    start = datetime(2025, 1, 1)
+    spot = math.ulp(0.0)
+    rate, dividend = -750.0, -750.01
+    context = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=rate, dividend_yield=dividend, volatility=0
+        ),
+        spot_price=spot,
+        valuation_time=start,
+    )
+    terms = {
+        "option_type": "call",
+        "strike": spot,
+        "effective_time": start,
+        "averaging_start_time": start,
+        "expiry_time": start + timedelta(days=365),
+    }
+    carry = rate - dividend
+    discounted_spot = math.exp(math.log(spot) - rate)
+    arithmetic_price = discounted_spot * (math.expm1(carry) / carry - 1)
+    geometric_price = discounted_spot * math.expm1(carry / 2)
+    arithmetic = ArithmeticAveragePriceOption(**terms)
+    geometric = GeometricAveragePriceOption(**terms)
+    simulation = pricing.MonteCarloAsianEngine()
+    for option, analytic, expected in (
+        (
+            arithmetic,
+            pricing.TurnbullWakemanArithmeticAveragePriceEngine(),
+            arithmetic_price,
+        ),
+        (geometric, pricing.AnalyticGeometricAveragePriceEngine(), geometric_price),
+    ):
+        for engine in (analytic, simulation):
+            assert engine.price(option, context) == pytest.approx(
+                expected, abs=1e-12, rel=0
+            )
+    assert simulation.price_strikes(
+        arithmetic, context, strikes=(2 * spot, spot, spot)
+    ) == pytest.approx((0.0, arithmetic_price, arithmetic_price), abs=1e-12, rel=0)
+
+
 @pytest.mark.parametrize(
     "years,expected", [(1, 9.227005508153953), (10, 30.166761281088156)]
 )

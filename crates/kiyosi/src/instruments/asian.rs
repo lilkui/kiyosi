@@ -1,6 +1,6 @@
 use crate::numerics::{
-    Sum, checked, discounted_product, finite_price, log_add, log_difference, log_mean_exponential,
-    log_ratio, scaled_cash,
+    Sum, checked, discounted_product, finite_price, log_add, log_mean_exponential, log_ratio,
+    scaled_cash,
 };
 use crate::{
     Error, EuropeanOption, OptionType, PricingContext, Result, Timestamp,
@@ -20,14 +20,14 @@ pub(crate) struct AverageTerms {
 #[derive(Clone, Copy)]
 pub(crate) enum DeterministicAverage {
     Cash(f64),
-    Log(f64),
+    Log { reference: f64, growth: f64 },
 }
 
 impl DeterministicAverage {
     fn distance(self, strike: f64) -> f64 {
         match self {
             Self::Cash(average) => average - strike,
-            Self::Log(log_average) => log_average - strike.ln(),
+            Self::Log { reference, growth } => log_ratio(reference, strike) + growth,
         }
     }
 
@@ -41,17 +41,17 @@ impl DeterministicAverage {
                     scaled_cash(payoff, log_discount)
                 }
             }
-            Self::Log(log_average) => {
-                let log_strike = strike.ln();
-                let (received, paid) = if sign > 0.0 {
-                    (log_average, log_strike)
-                } else {
-                    (log_strike, log_average)
-                };
-                if received <= paid {
+            Self::Log { reference, growth } => {
+                let moneyness = sign * self.distance(strike);
+                if moneyness <= 0.0 {
                     0.0
                 } else {
-                    (log_difference(received, paid) + log_discount).exp()
+                    let fraction = -(-moneyness).exp_m1();
+                    if sign > 0.0 {
+                        discounted_product(reference, fraction, log_discount + growth)
+                    } else {
+                        discounted_product(strike, fraction, log_discount)
+                    }
                 }
             }
         };
@@ -159,9 +159,16 @@ impl AverageTerms {
         let spot = context.spot_price();
         let mut total = Sum::default();
         let mut log_total = None;
+        let scaled_average = |growth| {
+            finite_price(growth).map(|growth| DeterministicAverage::Log {
+                reference: spot,
+                growth,
+            })
+        };
         let mut add_cash = |amount: f64, weight: f64, growth: f64| {
+            let relative_log = || log_ratio(amount, spot) + weight.ln() + growth;
             if let Some(log) = &mut log_total {
-                *log = log_add(*log, amount.ln() + weight.ln() + growth);
+                *log = log_add(*log, relative_log());
             } else {
                 let term = if growth == 0.0 {
                     amount * weight
@@ -169,11 +176,11 @@ impl AverageTerms {
                     discounted_product(amount, weight, growth)
                 };
                 let subtotal = total.total();
-                if term > 0.0 && (subtotal + term).is_finite() {
+                if term.is_normal() && (subtotal + term).is_finite() {
                     total.add(term);
                 } else {
-                    // Keep the average in log units when cash units lose its scale.
-                    log_total = Some(log_add(subtotal.ln(), amount.ln() + weight.ln() + growth));
+                    // Measure growth relative to spot to preserve close differences from the strike.
+                    log_total = Some(log_add(log_ratio(subtotal, spot), relative_log()));
                 }
             }
         };
@@ -202,17 +209,17 @@ impl AverageTerms {
             } else {
                 scaled_cash(spot, growth)
             };
-            if average.is_finite() && average > 0.0 {
+            if average.is_normal() || growth == 0.0 {
                 Ok(DeterministicAverage::Cash(average))
             } else {
-                finite_price(spot.ln() + growth).map(DeterministicAverage::Log)
+                scaled_average(growth)
             }
         } else {
             if prior_weight > 0.0 {
                 add_cash(self.realized.unwrap_or(0.0), prior_weight, 0.0);
             }
             match log_total {
-                Some(log) => finite_price(log).map(DeterministicAverage::Log),
+                Some(log) => scaled_average(log),
                 None => checked(total.total()).map(DeterministicAverage::Cash),
             }
         }

@@ -118,6 +118,48 @@ fn deterministic_asian_preserves_subnormal_intrinsic_value() -> Result<()> {
 }
 
 #[test]
+fn deterministic_asian_discounts_subnormal_growth_before_rounding() -> Result<()> {
+    let (start, end) = dates();
+    let spot = f64::from_bits(1);
+    let rate = -750.0_f64;
+    let dividend = -750.01;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, dividend, 0.0)?,
+        spot,
+        start,
+    )?;
+    let arithmetic =
+        ArithmeticAveragePriceOption::new(OptionType::Call, spot, start, start, end, None)?;
+    let geometric =
+        GeometricAveragePriceOption::new(OptionType::Call, spot, start, start, end, None)?;
+    let simulation = MonteCarloAsianEngine::default();
+    let carry = rate - dividend;
+    let discounted_spot = (spot.ln() - rate).exp();
+    // The one-year average multipliers are expm1(carry) / carry and exp(carry / 2).
+    let arithmetic_price = discounted_spot * (carry.exp_m1() / carry - 1.0);
+    let geometric_price = discounted_spot * (0.5 * carry).exp_m1();
+    let batch = simulation.price_strikes(&arithmetic, &context, &[spot + spot, spot, spot])?;
+    assert_eq!(batch[0], 0.0);
+    for (price, expected) in [
+        (
+            TurnbullWakemanArithmeticAveragePriceEngine.price(&arithmetic, &context)?,
+            arithmetic_price,
+        ),
+        (simulation.price(&arithmetic, &context)?, arithmetic_price),
+        (batch[1], arithmetic_price),
+        (batch[2], arithmetic_price),
+        (
+            AnalyticGeometricAveragePriceEngine.price(&geometric, &context)?,
+            geometric_price,
+        ),
+        (simulation.price(&geometric, &context)?, geometric_price),
+    ] {
+        assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn arithmetic_asian_preserves_one_microsecond_of_history() -> Result<()> {
     let (start, _) = dates();
     let at = start.add_micros(1)?;
