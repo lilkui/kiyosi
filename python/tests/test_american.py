@@ -86,6 +86,23 @@ def make_market(base_terms):
     return create
 
 
+@pytest.mark.parametrize("lower_bound", [0.0, 0.1])
+def test_implied_volatility_rejects_matching_exercise_endpoints(
+    base_terms, make_market, lower_bound
+):
+    option = AmericanOption(**(base_terms | {"option_type": "put"}))
+    context = make_market(spot=20, dividend=0)
+    with pytest.raises(UnsupportedOperationError, match="immediate exercise"):
+        implied_volatility(
+            pricing.CoxRossRubinsteinVanillaEngine(),
+            option,
+            context,
+            80.0,
+            lower_bound=lower_bound,
+            upper_bound=0.3,
+        )
+
+
 @pytest.mark.parametrize("direction", ["call", "put"])
 @pytest.mark.parametrize("tiny_rate", [1e-17, 1e-20])
 def test_american_approximation_preserves_the_near_zero_exercise_premium_limit(

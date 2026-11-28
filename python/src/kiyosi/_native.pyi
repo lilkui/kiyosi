@@ -5131,6 +5131,8 @@ def implied_volatility(
     curve, not its sampling error. Digital and barrier prices can have several
     volatility roots. The required bracket selects a root; CRR engines restrict it to
     their admissible tree domain.
+    For American options, a matching immediate-exercise value at both bracket
+    endpoints leaves volatility unidentified.
     """
 
 @overload

@@ -152,6 +152,14 @@ pub trait OptionContract {
         true
     }
 
+    /// Returns the value of exercising immediately, when the contract allows it.
+    ///
+    /// The implied-volatility solver uses this value to detect an exercise plateau
+    /// at the bracket endpoints. See [`crate::implied_volatility`].
+    fn immediate_exercise_value(&self, _context: &PricingContext) -> Option<f64> {
+        None
+    }
+
     /// Reports whether every Greek is unavailable at a pre-expiry spot discontinuity.
     ///
     /// Defaults to deterministic BSM discontinuities from [`Self::at_spot_discontinuity`]
@@ -473,6 +481,14 @@ impl OptionContract for AmericanOption {
     }
     fn expiry_time(&self) -> Timestamp {
         self.expiry_time()
+    }
+    fn immediate_exercise_value(&self, context: &PricingContext) -> Option<f64> {
+        let spot = context.spot_price();
+        let strike = self.strike();
+        Some(match self.option_type() {
+            OptionType::Call => (spot - strike).max(0.0),
+            OptionType::Put => (strike - spot).max(0.0),
+        })
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         let end = self.expiry_time();

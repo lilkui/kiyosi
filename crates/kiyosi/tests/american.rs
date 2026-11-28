@@ -14,6 +14,24 @@ fn market(spot: f64, rate: f64, dividend: f64, volatility: f64) -> PricingContex
 }
 
 #[test]
+fn implied_volatility_rejects_matching_exercise_endpoints() -> Result<()> {
+    let option = AmericanOption::new(OptionType::Put, 100.0, day(2025, 1, 1), day(2026, 1, 1))?;
+    for lower in [0.0, 0.1] {
+        assert!(matches!(
+            implied_volatility(
+                &CoxRossRubinsteinVanillaEngine::default(),
+                &option,
+                &market(20.0, 0.05, 0.0, 0.2),
+                80.0,
+                ImpliedVolatilitySettings::new(lower, 0.3),
+            ),
+            Err(Error::UnsupportedOperation(message)) if message.contains("immediate exercise")
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn american_construction_and_replacement_validate_without_mutating() {
     let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
     let option = AmericanOption::new(OptionType::Put, 100.0, start, end).unwrap();

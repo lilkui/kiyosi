@@ -52,6 +52,8 @@ impl ImpliedVolatilitySettings {
 /// one of several roots or fail to bracket a quote attainable elsewhere.
 /// A zero lower bound checks the exact deterministic price. CRR engines then
 /// intersect positive-volatility trials with the tree's admissible range.
+/// For American options, a matching immediate-exercise value at both bracket
+/// endpoints leaves volatility unidentified.
 /// Monte Carlo engines require an explicit seed. Retain the engine returned by
 /// `with_resolved_seed` to replay the solved price curve; solver tolerances do not
 /// measure sampling error.
@@ -59,7 +61,8 @@ impl ImpliedVolatilitySettings {
 /// # Errors
 ///
 /// Returns [`Error::InvalidInput`] for invalid settings, non-finite quotes or an unseeded Monte Carlo engine,
-/// [`Error::UnsupportedOperation`] for volatility-independent payoffs, [`Error::RootNotBracketed`]
+/// [`Error::UnsupportedOperation`] for volatility-independent payoffs or a matching
+/// exercise plateau, [`Error::RootNotBracketed`]
 /// for same-sign endpoint residuals or a bracket outside the tree domain,
 /// [`Error::NonConvergence`] on exhaustion or bracket convergence without a price match,
 /// or [`Error::ComputationFailure`] for non-finite evaluations. Engine errors propagate.
@@ -159,13 +162,30 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
         }
         Ok(())
     };
+    let exercise_residual = option
+        .immediate_exercise_value(context)
+        .map(|value| value - observed_price);
+    let flat_exercise = || {
+        Error::UnsupportedOperation(
+            "immediate exercise matches the quote at both volatility bounds".into(),
+        )
+    };
     let zero_residual = if s.lower_bound == 0.0 {
         Some(evaluate(0.0)?)
     } else {
         None
     };
-    if zero_residual.is_some_and(|value| value.abs() <= s.price_tolerance) {
+    if let Some(value) = zero_residual.filter(|value| value.abs() <= s.price_tolerance) {
         require_identifiable()?;
+        if exercise_residual == Some(value) {
+            match evaluate(s.upper_bound) {
+                Ok(upper) if upper == value => return Err(flat_exercise()),
+                Err(error @ Error::Io(_)) => return Err(error),
+                // A valid deterministic endpoint can lie outside the positive-volatility
+                // engine's domain. Keep that match unless there is another exercise quote.
+                _ => {}
+            }
+        }
         return Ok(0.0);
     }
     let s = engine.prepare_implied_volatility(option, context, s)?;
@@ -178,6 +198,9 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
     let mut fb = if a == b { fa } else { evaluate(b)? };
     require_identifiable()?;
     if fa.abs() <= s.price_tolerance {
+        if a != b && exercise_residual == Some(fa) && fa == fb {
+            return Err(flat_exercise());
+        }
         return Ok(a);
     }
     if fb.abs() <= s.price_tolerance {
