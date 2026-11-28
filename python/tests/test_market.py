@@ -264,6 +264,31 @@ def test_calendar_rate_greeks_use_each_quotes_accrual_time():
         assert numerical.require(greek) == pytest.approx(expected, abs=1e-8)
 
 
+def test_finite_difference_rate_greeks_use_each_curves_accrual_basis():
+    def curve(rate, basis):
+        calendar = TradingCalendar.custom(
+            base=TradingCalendar.all_days(), trading_days_per_year=basis
+        )
+        return RateTermStructure.flat(
+            rate, reference_time=START, max_time=END, calendar=calendar
+        )
+
+    context = market(rate=curve(0.05, 252), dividend=curve(0.02, 300))
+    option = vanilla(strike=100)
+    engine = pricing.FiniteDifferenceVanillaEngine(
+        asset_step_count=1000, time_step_count=1000
+    )
+    request = ("rho", "dividend_rho")
+    actual = engine.price_with_greeks(option, context, request)
+    expected = pricing.AnalyticEuropeanEngine().price_with_greeks(
+        option, context, request
+    )
+    for greek in request:
+        assert actual.require(greek) == pytest.approx(
+            expected.require(greek), rel=0, abs=1e-3
+        )
+
+
 def test_flat_rate_queries_and_curve_roundtrips_preserve_coverage(subtests):
     curve = RateTermStructure.flat(0.03, reference_time=REFERENCE)
     rates = {"risk_free_rate": curve, "dividend_yield": curve}

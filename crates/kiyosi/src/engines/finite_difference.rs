@@ -911,14 +911,11 @@ impl VanillaGrid {
                 (
                     Greek::Rho,
                     model.risk_free_curve(),
-                    (spot * delta - result.price()) * time,
+                    spot * delta - result.price(),
                 ),
-                (
-                    Greek::DividendRho,
-                    model.dividend_curve(),
-                    -spot * delta * time,
-                ),
+                (Greek::DividendRho, model.dividend_curve(), -spot * delta),
             ] {
+                let value = value * curve.accrual_year_fraction(context.valuation_time(), expiry);
                 if value.is_finite()
                     && crate::risk::numerical::symmetric_shift(
                         curve.shift_origin(),

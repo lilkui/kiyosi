@@ -5,6 +5,40 @@ fn at(year: i32, month: u32, day: u32) -> Timestamp {
 }
 
 #[test]
+fn finite_difference_rate_greeks_use_each_curves_accrual_basis() -> kiyosi::Result<()> {
+    use kiyosi::{
+        AnalyticEuropeanEngine, BlackScholesMertonParameters, EuropeanOption,
+        FiniteDifferenceVanillaEngine, Greek, GreeksRequest, OptionType, PricingContext,
+        engines::FiniteDifferenceSettings,
+    };
+
+    let start = at(2025, 1, 1);
+    let end = start.add_days(365)?;
+    let curve = |rate, basis| {
+        let calendar =
+            TradingCalendar::custom(TradingCalendar::all_days(), vec![], vec![], Some(basis))?;
+        RateTermStructure::bounded_flat_with_calendar(rate, start, end, calendar)
+    };
+    let model = BlackScholesMertonParameters::new(curve(0.05, 252)?, curve(0.02, 300)?, 0.2)?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 1000,
+        time_step_count: 1000,
+        ..Default::default()
+    })?;
+    let measures = [Greek::Rho, Greek::DividendRho];
+    let request = GreeksRequest::new(measures);
+    let actual = engine.price_with_greeks(&option, &context, request)?;
+    let expected = AnalyticEuropeanEngine.price_with_greeks(&option, &context, request)?;
+    for measure in measures {
+        let difference = actual.require(measure)? - expected.require(measure)?;
+        assert!(difference.abs() < 1e-3, "{measure:?} error: {difference}");
+    }
+    Ok(())
+}
+
+#[test]
 fn intraday_curve_preserves_its_quoted_endpoint_factor() -> kiyosi::Result<()> {
     let start = at(2025, 1, 2);
     let node = Timestamp::new(start.date(), 2, 39, 0, 0)?;
