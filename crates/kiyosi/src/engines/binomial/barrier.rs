@@ -84,7 +84,8 @@ impl CoxRossRubinsteinBarrierEngine {
         context.validate_curve_horizon(option.expiry_time())?;
         let time = context.valuation_time();
         let observations = option.observation_times().unwrap_or(&[]);
-        let future = &observations[observations.partition_point(|&at| at <= time)..];
+        let first_future = observations.partition_point(|&at| at <= time);
+        let future = &observations[first_future..];
         let terminal_only = option.observation_mode() == crate::ObservationMode::Scheduled
             && future.iter().all(|&at| at == option.expiry_time());
         let continuous = option.observation_mode() == crate::ObservationMode::Continuous;
@@ -97,13 +98,11 @@ impl CoxRossRubinsteinBarrierEngine {
             vec![continuous; steps + 1]
         };
         if !continuous && !direct {
+            observed[0] = first_future > 0 && observations[first_future - 1] == time;
             // Integer arithmetic preserves exact microsecond alignment without overflowing i64.
-            for &date in observations {
-                let offset = time.micros_until(date);
-                if offset < 0 {
-                    continue;
-                }
-                let scaled = i128::from(offset) * steps as i128;
+            for &date in future {
+                crate::cancellation::check()?;
+                let scaled = i128::from(time.micros_until(date)) * steps as i128;
                 if scaled % i128::from(duration) != 0 {
                     return Err(Error::UnsupportedOperation(
                         "scheduled barrier observation does not coincide with a CRR tree step"
