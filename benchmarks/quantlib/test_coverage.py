@@ -18,6 +18,35 @@ HERE = Path(__file__).resolve().parent
 
 
 class CoverageTests(unittest.TestCase):
+    def test_fd_report_cannot_replace_manifests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = b'{"schema_version": 1, "cases": [{"id": "fixture"}]}\n'
+            for name in ("cases", "references"):
+                folder = root / name
+                folder.mkdir()
+                manifest = folder / "fd_bsm.json"
+                manifest.write_bytes(original)
+                with (
+                    self.subTest(input=name),
+                    patch("compare_fd_accuracy.HERE", root),
+                    patch("run.command") as command,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    compare_fd_accuracy(
+                        [
+                            "--baseline-executable",
+                            sys.executable,
+                            "--updated-executable",
+                            sys.executable,
+                            "--report",
+                            str(manifest),
+                        ]
+                    )
+                self.assertEqual(error.exception.code, 2)
+                command.assert_not_called()
+                self.assertEqual(manifest.read_bytes(), original)
+
     def test_fd_report_cannot_replace_adapters(self):
         with tempfile.TemporaryDirectory() as directory:
             baseline = Path(directory) / "baseline"

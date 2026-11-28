@@ -27,12 +27,25 @@ BACKENDS = ("kiyosi", "quantlib")
 NATIVE_TIMEOUT_SECONDS = 120
 
 
-def protect_report_path(parser, report, **inputs):
-    """Keep a report from replacing an input or a build record."""
-    destination = report.resolve()
+def protect_output_path(parser, option, output, **inputs):
+    """Keep an output separate from inputs and other artifacts."""
+    destination = output.resolve()
+
+    def same_path(path):
+        return destination == path.resolve() or (
+            destination.is_file() and path.is_file() and destination.samefile(path)
+        )
+
     for name, path in inputs.items():
-        if path is not None and destination == path.resolve():
-            parser.error(f"--report overlaps --{name.replace('_', '-')}: {report}")
+        if path is None:
+            continue
+        overlaps = same_path(path)
+        if path.is_dir():
+            overlaps |= (
+                destination.parent == path.resolve() and destination.match("*.json")
+            ) or any(same_path(item) for item in path.glob("*.json"))
+        if overlaps:
+            parser.error(f"--{option} overlaps --{name.replace('_', '-')}: {output}")
 
 
 def write_report(path, report):
@@ -244,7 +257,35 @@ def cargo_rust_executable():
     return target / "release/quantlib_bench"
 
 
-def build(args):
+def protect_build_paths(parser, args, rust_executable=None):
+    """Check native build outputs before running either compiler."""
+    quantlib = args.quantlib_executable
+    record = build_evidence_path(quantlib)
+    inputs = {
+        "cases": args.cases,
+        "references": args.references,
+        "quantlib_source": HERE / "quantlib.cpp",
+    }
+    protect_output_path(
+        parser,
+        "quantlib-executable",
+        quantlib,
+        rust_executable=rust_executable,
+        build_record=record,
+        **inputs,
+    )
+    protect_output_path(
+        parser,
+        "build-record",
+        record,
+        rust_executable=rust_executable,
+        **inputs,
+    )
+    if rust_executable is not None:
+        protect_output_path(parser, "rust-executable", rust_executable, **inputs)
+
+
+def build(args, parser):
     """Build optimized companion executables against the installed QuantLib."""
     source = source_state()
     config = shlex.split(args.quantlib_config)
@@ -266,6 +307,8 @@ def build(args):
     ]
     args.quantlib_executable.parent.mkdir(parents=True, exist_ok=True)
     rust_executable, rust = build_rust()
+    protect_build_paths(parser, args, rust_executable)
+    protect_output_path(parser, "report", args.report, rust_executable=rust_executable)
     command(cpp)
     evidence = {
         "source": source,
@@ -638,26 +681,21 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     report_path = args.report.resolve()
-    for name, source in (("--cases", args.cases), ("--references", args.references)):
-        resolved = source.resolve()
-        if source.is_dir():
-            overlaps = (
-                report_path.parent == resolved and report_path.match("*.json")
-            ) or any(report_path == item.resolve() for item in source.glob("*.json"))
-        else:
-            overlaps = report_path == resolved
-        if overlaps:
-            parser.error(f"--report overlaps {name}: {args.report}")
     if args.rust_executable is not None:
         args.rust_executable = args.rust_executable.absolute()
     args.quantlib_executable = args.quantlib_executable.absolute()
-    protect_report_path(
+    protect_output_path(
         parser,
+        "report",
         args.report,
+        cases=args.cases,
+        references=args.references,
         rust_executable=args.rust_executable,
         quantlib_executable=args.quantlib_executable,
         build_record=build_evidence_path(args.quantlib_executable),
     )
+    if not args.no_build:
+        protect_build_paths(parser, args)
     start = time.monotonic()
     report = {
         "schema_version": 1,
@@ -685,8 +723,8 @@ def main(argv=None):
     }
     try:
         if args.rust_executable is None and report_path.name == "quantlib_bench":
-            protect_report_path(
-                parser, args.report, rust_executable=cargo_rust_executable()
+            protect_output_path(
+                parser, "report", args.report, rust_executable=cargo_rust_executable()
             )
         if args.no_build:
             report["build"] = read_build_evidence(args.quantlib_executable)
@@ -695,7 +733,10 @@ def main(argv=None):
             )
         else:
             rust_executable = cargo_rust_executable()
-        protect_report_path(parser, args.report, rust_executable=rust_executable)
+            protect_build_paths(parser, args, rust_executable)
+        protect_output_path(
+            parser, "report", args.report, rust_executable=rust_executable
+        )
         if not sys.platform.startswith("linux"):
             raise ValueError("native benchmarks currently support Linux")
         if not math.isfinite(args.target_ms) or args.target_ms <= 0:
@@ -745,8 +786,7 @@ def main(argv=None):
         if not args.no_build:
             if args.rust_executable is not None:
                 raise ValueError("--rust-executable requires --no-build")
-            rust_executable, report["build"] = build(args)
-            protect_report_path(parser, args.report, rust_executable=rust_executable)
+            rust_executable, report["build"] = build(args, parser)
         executables = {
             "kiyosi": rust_executable,
             "quantlib": args.quantlib_executable,

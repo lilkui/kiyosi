@@ -26,8 +26,14 @@ def main(argv=None):
         args.baseline_executable.resolve(),
         (args.updated_executable or run.prebuilt_rust_executable()).resolve(),
     )
-    run.protect_report_path(
-        parser, args.report, baseline_executable=baseline, updated_executable=updated
+    run.protect_output_path(
+        parser,
+        "report",
+        args.report,
+        cases=HERE / "cases",
+        references=HERE / "references",
+        baseline_executable=baseline,
+        updated_executable=updated,
     )
     cpu = min(os.sched_getaffinity(0))
     os.sched_setaffinity(0, {cpu})

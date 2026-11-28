@@ -1,5 +1,6 @@
 """Checks at the benchmark command and report boundaries."""
 
+import argparse
 import errno
 import json
 import subprocess
@@ -14,6 +15,7 @@ import calibrate_fd
 import calibrate_heston
 import calibrate_numerical
 import generate_mc_references
+import run
 from benchmark_test_support import write_python_adapter
 from run import (
     build,
@@ -30,6 +32,54 @@ RUNNER = Path(__file__).with_name("run.py")
 
 
 class CommandTests(unittest.TestCase):
+    def test_build_outputs_cannot_replace_inputs_or_each_other(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases, references = root / "cases.json", root / "references.json"
+            rust = root / "rust"
+            manifest = b'{"schema_version": 1, "cases": [{"id": "fixture"}]}\n'
+            for path, contents in (
+                (cases, manifest),
+                (references, manifest),
+                (rust, b"Rust adapter"),
+            ):
+                path.write_bytes(contents)
+            linked_cases = root / "linked-cases"
+            linked_cases.hardlink_to(cases)
+            adapter = root / "quantlib"
+            build_evidence_path(adapter).symlink_to(references)
+            for output, input_name in (
+                (cases, "cases"),
+                (linked_cases, "cases"),
+                (references, "references"),
+                (adapter, "references"),
+                (rust, "rust-executable"),
+            ):
+                with (
+                    self.subTest(output=output.name),
+                    patch("run.cargo_rust_executable", return_value=rust),
+                    patch("run.build_rust") as build,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    run.main(
+                        [
+                            "--cases",
+                            str(cases),
+                            "--references",
+                            str(references),
+                            "--quantlib-executable",
+                            str(output),
+                            "--report",
+                            str(root / "report.json"),
+                        ]
+                    )
+                self.assertEqual(error.exception.code, 2, input_name)
+                build.assert_not_called()
+                self.assertEqual(cases.read_bytes(), manifest)
+                self.assertEqual(references.read_bytes(), manifest)
+                self.assertEqual(rust.read_bytes(), b"Rust adapter")
+                self.assertFalse((root / "report.json").exists())
+
     def test_native_launch_errors_are_reported_as_case_failures(self):
         case = {
             "id": "fixture",
@@ -99,6 +149,9 @@ class CommandTests(unittest.TestCase):
                 quantlib_config="quantlib-config",
                 cxx="c++",
                 cxxflags="",
+                cases=root / "cases",
+                references=root / "references",
+                report=root / "report.json",
             )
             for name in ("quantlib", "custom-quantlib"):
                 binary = root / name
@@ -113,7 +166,7 @@ class CommandTests(unittest.TestCase):
                         side_effect=["1.44", "", "", cargo_output, "", "c++"],
                     ),
                 ):
-                    executable, evidence = build(args)
+                    executable, evidence = build(args, argparse.ArgumentParser())
                 self.assertEqual(executable, rust)
                 self.assertEqual(evidence["executables"]["kiyosi"], fingerprint(rust))
                 self.assertEqual(evidence["source"], source)
