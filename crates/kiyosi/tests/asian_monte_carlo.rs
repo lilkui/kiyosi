@@ -1128,7 +1128,7 @@ fn arithmetic_validates_interval_drift_without_rejecting_a_finite_payoff() {
 }
 
 #[test]
-fn node_curve_affine_history_preserves_the_fused_accrual_residual() {
+fn node_curve_affine_history_preserves_the_accrual_residual() {
     let start = date(1, 1);
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();
     let option = ArithmeticAveragePriceOption::new(
@@ -1156,8 +1156,8 @@ fn node_curve_affine_history_preserves_the_fused_accrual_residual() {
         .into(),
     )
     .unwrap();
-    // Exact residual of the binary64 elapsed weight times history minus rounded strike.
-    let expected = 2.048_766_664_048_984_7e291;
+    // Exact residual of 90/365 times the supplied history minus the supplied strike.
+    let expected = 3.417_534_776_600_547_4e291;
     assert!((engine.price(&option, &context).unwrap() / expected - 1.0).abs() < 1e-12);
 }
 

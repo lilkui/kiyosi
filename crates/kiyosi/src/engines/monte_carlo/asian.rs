@@ -249,19 +249,23 @@ impl MonteCarloAsianEngine {
                 .iter()
                 .map(|&strike| {
                     crate::cancellation::check()?;
-                    average.price(strike, sign, discount)
+                    average.price(
+                        option.strike_residual(valuation, strike, 0.0),
+                        sign,
+                        discount,
+                    )
                 })
                 .collect();
         }
         let shared = stochastic && option.period() > 0.0;
-        let sampled = |strike| option.adjusted_strike_for(valuation, strike) > 0.0;
+        let remaining_strike = |strike| option.strike_residual(valuation, strike, 0.0);
         let mut first = None;
         let mut active_tiles = 0;
         for chunk in strikes.chunks(STRIKE_TILE) {
             let mut active = false;
             for &strike in chunk {
                 crate::cancellation::check()?;
-                if shared && sampled(strike) {
+                if shared && remaining_strike(strike) > 0.0 {
                     first.get_or_insert(strike);
                     active = true;
                 }
@@ -277,12 +281,13 @@ impl MonteCarloAsianEngine {
         let reuse_affine = shared && has_rate_nodes(context.bsm_parameters()?);
         let mut affine = None;
         let mut scalar = |engine: &Self, strike| {
-            if reuse_affine && !sampled(strike) {
+            let remaining = remaining_strike(strike);
+            if reuse_affine && remaining <= 0.0 {
                 let average = match affine {
                     Some(value) => value,
                     None => *affine.insert(ArithmeticAffine::new(option, context)?),
                 };
-                average.price(option, context.spot_price(), strike)
+                average.price(option.sign(), context.spot_price(), remaining)
             } else {
                 engine.price(&contract(strike)?, context)
             }
@@ -322,9 +327,12 @@ impl MonteCarloAsianEngine {
             crate::cancellation::check()?;
             let mut payoffs = [None; STRIKE_TILE];
             for (lane, &strike) in payoffs.iter_mut().zip(chunk) {
-                if sampled(strike) {
+                let remaining = remaining_strike(strike);
+                if remaining > 0.0 {
                     *lane = Some(ArithmeticParameters {
-                        strike,
+                        strike: remaining,
+                        baseline: -option.strike_residual(valuation, strike, context.spot_price())
+                            / context.spot_price(),
                         ..grid.payoff
                     });
                 }
@@ -397,9 +405,10 @@ impl MonteCarloAsianEngine {
         let expiry = o.terms.expiry_time();
         let single = o.period() == 0.0;
         let flat = !has_rate_nodes(model);
-        if !geometric && !single && o.adjusted_strike(valuation) <= 0.0 {
+        let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
+        if !geometric && !single && strike <= 0.0 {
             let average = ArithmeticAffine::new(o, context)?;
-            let price = average.price(o, context.spot_price(), o.terms.strike())?;
+            let price = average.price(o.sign(), context.spot_price(), strike)?;
             let delta = if o.sign() > 0.0 {
                 average.forward_log.exp()
             } else {
@@ -498,10 +507,10 @@ impl MonteCarloAsianEngine {
             }
             let p = ArithmeticParameters {
                 spot: context.spot_price(),
-                strike: o.terms.strike(),
-                realized: o.realized.unwrap_or(0.0),
+                strike,
+                baseline: -o.strike_residual(valuation, o.terms.strike(), context.spot_price())
+                    / context.spot_price(),
                 weight,
-                prior_weight,
                 log_discount,
                 drift: if flat {
                     drift_rate * dt
@@ -680,12 +689,6 @@ impl ArithmeticGrid {
         };
         let log_q = log_spot + p.weight.ln() + lead_growth + log_rest + p.interval_forward;
         let log_c = log_spot + p.weight.ln() + lead_growth + half.ln();
-        let log_history = if p.realized > 0.0 && p.prior_weight > 0.0 {
-            p.realized.ln() + p.prior_weight.ln()
-        } else {
-            f64::NEG_INFINITY
-        };
-        let log_accrued = log_add(log_history, log_c);
         // Keep tiny growth separate from the unit value and monetary scale.
         let extra = (log_sum == f64::NEG_INFINITY).then(|| {
             lead_growth.exp_m1()
@@ -699,7 +702,6 @@ impl ArithmeticGrid {
             log_spot,
             log_q,
             log_c,
-            log_accrued,
             extra,
             vanishing_center,
         })
@@ -713,7 +715,6 @@ struct ArithmeticPath {
     log_spot: f64,
     log_q: f64,
     log_c: f64,
-    log_accrued: f64,
     extra: Option<f64>,
     vanishing_center: f64,
 }
@@ -900,7 +901,6 @@ fn has_rate_nodes(model: &BlackScholesMertonParameters) -> bool {
 
 #[derive(Clone, Copy)]
 struct ArithmeticAffine {
-    prior_weight: f64,
     log_discount: f64,
     forward_log: f64,
 }
@@ -945,21 +945,16 @@ impl ArithmeticAffine {
         };
         let period = option.period();
         Ok(Self {
-            prior_weight: option.averaging_start.years_until(valuation) / period,
             log_discount,
             forward_log: log_discount + (future / period).ln() + log_mean,
         })
     }
 
-    fn price(self, option: &AverageTerms, spot: f64, strike: f64) -> Result<f64> {
-        if option.sign() < 0.0 {
+    fn price(self, sign: f64, spot: f64, strike: f64) -> Result<f64> {
+        if sign < 0.0 {
             return Ok(0.0);
         }
-        let accrued = self
-            .prior_weight
-            .mul_add(option.realized.unwrap_or(0.0), -strike)
-            .max(0.0);
-        checked(scaled_cash(spot, self.forward_log) + scaled_cash(accrued, self.log_discount))
+        checked(scaled_cash(spot, self.forward_log) + scaled_cash(-strike, self.log_discount))
     }
 }
 
@@ -982,9 +977,8 @@ fn positive_difference(a: f64, b: f64) -> f64 {
 struct ArithmeticParameters {
     spot: f64,
     strike: f64,
-    realized: f64,
+    baseline: f64,
     weight: f64,
-    prior_weight: f64,
     log_discount: f64,
     drift: f64,
     width: f64,
@@ -1014,8 +1008,7 @@ impl ArithmeticParameters {
         let n = f64::from(self.step_count);
         let first_weight = 1.0 - 0.5 / n;
         let log_asset_scale = self.spot.ln() + self.weight.ln();
-        let adjusted_strike = (-self.prior_weight).mul_add(self.realized, self.strike);
-        let log_strike = adjusted_strike.ln();
+        let log_strike = self.strike.ln();
         if self.width < 1e-5
             || self.width > 0.8
             || self.log_discount.abs() > 50.0
@@ -1103,7 +1096,6 @@ impl ArithmeticParameters {
             log_spot,
             log_q,
             log_c,
-            log_accrued,
             extra,
             vanishing_center,
         } = path;
@@ -1124,14 +1116,12 @@ impl ArithmeticParameters {
             checked_sample(values)
         };
         let log_strike = self.strike.ln();
-        if log_accrued >= log_strike {
+        if log_c >= log_strike {
             if self.sign < 0.0 {
                 return residual([0.0; 3]);
             }
-            let cash = positive_difference(
-                log_accrued + self.log_discount,
-                log_strike + self.log_discount,
-            );
+            let cash =
+                positive_difference(log_c + self.log_discount, log_strike + self.log_discount);
             return residual([
                 (log_q + self.log_discount).exp() + cash,
                 if request.has(Greek::Delta) {
@@ -1143,12 +1133,10 @@ impl ArithmeticParameters {
                 0.0,
             ]);
         }
-        let log_b = log_strike + (-(log_accrued - log_strike).exp_m1()).ln();
+        let log_b = log_strike + (-(log_c - log_strike).exp_m1()).ln();
         let mut forward = log_q - log_b;
-        let baseline = self.prior_weight * ((self.realized - self.strike) / self.spot)
-            + self.weight * ((self.spot - self.strike) / self.spot);
         if let Some(extra) = extra {
-            let excess = baseline + self.weight * extra;
+            let excess = self.baseline + self.weight * extra;
             let b = (log_b - log_spot).exp();
             if b > 0.0 && (excess / b).abs() < 0.5 {
                 forward = (excess / b).ln_1p();
@@ -1166,7 +1154,7 @@ impl ArithmeticParameters {
             && self.drift == 0.0
             && self.lead_drift == 0.0
             && self.interval_forward == 0.0
-            && baseline == 0.0
+            && self.baseline == 0.0
         {
             center = vanishing_center;
         }
@@ -1234,8 +1222,7 @@ impl ArithmeticParameters {
             0.0
         };
         let gamma = if request.has(Greek::Gamma) {
-            let k = (-self.prior_weight).mul_add(self.realized, self.strike);
-            (self.log_discount + 2.0 * k.ln()
+            (self.log_discount + 2.0 * log_strike
                 - 2.0 * log_spot
                 - log_b
                 - self.log_width

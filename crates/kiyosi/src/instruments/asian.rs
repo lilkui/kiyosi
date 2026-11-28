@@ -25,6 +25,9 @@ pub(crate) enum DeterministicAverage {
 
 impl DeterministicAverage {
     fn distance(self, strike: f64) -> f64 {
+        if strike <= 0.0 {
+            return f64::INFINITY;
+        }
         match self {
             Self::Cash(average) => average - strike,
             Self::Log { reference, growth } => log_ratio(reference, strike) + growth,
@@ -32,6 +35,16 @@ impl DeterministicAverage {
     }
 
     pub(crate) fn price(self, strike: f64, sign: f64, log_discount: f64) -> Result<f64> {
+        if strike <= 0.0 {
+            if sign < 0.0 {
+                return Ok(0.0);
+            }
+            let asset = match self {
+                Self::Cash(average) => scaled_cash(average, log_discount),
+                Self::Log { reference, growth } => scaled_cash(reference, log_discount + growth),
+            };
+            return checked(asset + scaled_cash(-strike, log_discount));
+        }
         let price = match self {
             Self::Cash(average) => {
                 let payoff = (sign * (average - strike)).max(0.0);
@@ -215,9 +228,6 @@ impl AverageTerms {
                 scaled_average(growth)
             }
         } else {
-            if prior_weight > 0.0 {
-                add_cash(self.realized.unwrap_or(0.0), prior_weight, 0.0);
-            }
             match log_total {
                 Some(log) => scaled_average(log),
                 None => checked(total.total()).map(DeterministicAverage::Cash),
@@ -225,18 +235,56 @@ impl AverageTerms {
         }
     }
 
-    pub(crate) fn adjusted_strike(&self, valuation: Timestamp) -> f64 {
-        self.adjusted_strike_for(valuation, self.terms.strike())
-    }
+    /// Subtracts the accrued average and an optional constant future spot from the strike.
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "Time conversion retains the rounded high part and the exact integer remainder."
+    )]
+    pub(crate) fn strike_residual(&self, valuation: Timestamp, strike: f64, spot: f64) -> f64 {
+        // Power-of-two scaling keeps each time product finite and lifts tiny prices.
+        const TIME_SCALE: f64 = 1.0 / (1_u64 << 61) as f64;
+        const SMALL_CASH_SCALE: f64 = f64::from_bits((1023 + 512) << 52);
 
-    pub(crate) fn adjusted_strike_for(&self, valuation: Timestamp, strike: f64) -> f64 {
-        let elapsed = self.averaging_start.years_until(valuation);
-        if elapsed > 0.0 {
-            let tau = valuation.years_until(self.terms.expiry_time());
-            strike + elapsed / tau * (strike - self.realized.unwrap_or(0.0))
+        let period = self.averaging_start.micros_until(self.terms.expiry_time());
+        let elapsed = self.averaging_start.micros_until(valuation).min(period);
+        let Some(realized) = self.realized.filter(|_| elapsed > 0) else {
+            return strike - spot;
+        };
+        let parts = |micros: i64| {
+            let high = micros as f64;
+            [
+                high * TIME_SCALE,
+                (micros - high as i64) as f64 * TIME_SCALE,
+            ]
+        };
+        let [total, total_low] = parts(period);
+        let [past, past_low] = parts(elapsed);
+        let [future, future_low] = parts(period - elapsed);
+        let scale = if strike.max(realized).max(spot) < 1.0 {
+            SMALL_CASH_SCALE
         } else {
-            strike
+            1.0
+        };
+        let (cash, history, terminal) = (strike * scale, realized * scale, spot * scale);
+        let full = cash * total;
+        let accrued = history * past;
+        let remaining = terminal * future;
+        let mut difference = Sum::default();
+        for term in [
+            full,
+            -accrued,
+            -remaining,
+            cash.mul_add(total, -full),
+            -history.mul_add(past, -accrued),
+            -terminal.mul_add(future, -remaining),
+            cash * total_low,
+            -history * past_low,
+            -terminal * future_low,
+        ] {
+            difference.add(term);
         }
+        (difference.total() / total / scale).clamp(-realized.max(spot), strike)
     }
 }
 
@@ -360,7 +408,11 @@ macro_rules! average_option {
         }
         impl OptionContract for $name {
             fn volatility_affects_price(&self, context: &PricingContext) -> bool {
-                $geometric || self.0.adjusted_strike(context.valuation_time()) > 0.0
+                $geometric
+                    || self
+                        .0
+                        .strike_residual(context.valuation_time(), self.strike(), 0.0)
+                        > 0.0
             }
             fn effective_time(&self) -> Timestamp {
                 self.effective_time()
@@ -376,6 +428,12 @@ macro_rules! average_option {
                     && context.valuation_time() < self.expiry_time()
                     && self.0.period() > 0.0
                 {
+                    let strike = if $geometric {
+                        self.strike()
+                    } else {
+                        self.0
+                            .strike_residual(context.valuation_time(), self.strike(), 0.0)
+                    };
                     let distance = |spot| -> Result<f64> {
                         let bumped = context.replace(crate::PricingContextChanges {
                             spot_price: Some(spot),
@@ -384,7 +442,7 @@ macro_rules! average_option {
                         Ok(self
                             .0
                             .deterministic_average(&bumped, $geometric)?
-                            .distance(self.strike()))
+                            .distance(strike))
                     };
                     return distance(context.spot_price() - radius)
                         .and_then(|low| {

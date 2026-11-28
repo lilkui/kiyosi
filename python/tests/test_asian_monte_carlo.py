@@ -713,7 +713,7 @@ def test_extreme_volatility_uses_arithmetic_interval_validation():
     ) == pytest.approx(99.5, rel=0, abs=1e-12)
 
 
-def test_node_curve_history_retains_fused_accrual_residual():
+def test_node_curve_history_retains_accrual_residual():
     curve = RateTermStructure(reference_time=START, times=[END], factors=[1.0])
     context = market(
         spot=1e-100, valuation=START + timedelta(days=90), rate=curve, dividend=0
@@ -722,7 +722,7 @@ def test_node_curve_history_retains_fused_accrual_residual():
         ArithmeticAveragePriceOption, strike=(90 / 365) * 1e308, realized=1e308
     )
     engine = pricing.MonteCarloAsianEngine(path_count=1, seed=42)
-    expected = 2.0487666640489847e291
+    expected = 3.4175347766005474e291
     assert engine.price(instrument, context) / expected == pytest.approx(
         1, rel=0, abs=1e-12
     )

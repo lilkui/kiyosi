@@ -46,6 +46,46 @@ fn accrued_arithmetic_call_preserves_surplus_for_equivalent_curves() -> Result<(
 }
 
 #[test]
+fn accrued_arithmetic_put_preserves_remaining_strike() -> Result<()> {
+    let (start, _) = dates();
+    let valuation = start.add_days(1)?;
+    let expiry = start.add_days(6)?;
+    let strike = 750_599_937_895_082.0 + 0.875;
+    let option = ArithmeticAveragePriceOption::new(
+        OptionType::Put,
+        strike,
+        start,
+        start,
+        expiry,
+        Some(4_503_599_627_370_497.0),
+    )?;
+    let analytic = TurnbullWakemanArithmeticAveragePriceEngine;
+    let simulation = MonteCarloAsianEngine::new(
+        MonteCarloSettings {
+            seed: Some(42),
+            path_count: 4096,
+            ..Default::default()
+        }
+        .into(),
+    )?;
+    // Exactly one sixth of the realized average leaves a strike of 1/24.
+    let expected = 1.0 / 24.0 - 0.001 * (5.0 / 6.0);
+    for volatility in [0.0, 0.2] {
+        let model = BlackScholesMertonParameters::new(0.0, 0.0, volatility)?;
+        let context = PricingContext::new(model, 0.001, valuation)?;
+        let estimate = simulation.price_with_statistics(&option, &context)?;
+        assert!((analytic.price(&option, &context)? - expected).abs() < 1e-14);
+        let sampling_error = estimate.standard_error().unwrap_or(0.0);
+        assert!((estimate.price() - expected).abs() < 6.0 * sampling_error + 1e-14);
+        assert!(
+            (simulation.price_strikes(&option, &context, &[strike])?[0] - estimate.price()).abs()
+                < 1e-14
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn continuous_asian_prices_match_existing_independent_references() {
     let (start, end) = dates();
     let geometric =

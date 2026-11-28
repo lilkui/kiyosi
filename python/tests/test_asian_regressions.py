@@ -355,6 +355,39 @@ def test_accrued_arithmetic_call_preserves_surplus_for_equivalent_curves(subtest
                 )
 
 
+@pytest.mark.parametrize("volatility", [0.0, 0.2], ids=["deterministic", "stochastic"])
+def test_accrued_arithmetic_put_preserves_remaining_strike(volatility):
+    start = datetime(2025, 1, 1)
+    strike = 750_599_937_895_082.875
+    option = ArithmeticAveragePriceOption(
+        option_type="put",
+        strike=strike,
+        effective_time=start,
+        averaging_start_time=start,
+        expiry_time=start + timedelta(days=6),
+        realized_average=4_503_599_627_370_497.0,
+    )
+    context = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=0, dividend_yield=0, volatility=volatility
+        ),
+        spot_price=0.001,
+        valuation_time=start + timedelta(days=1),
+    )
+    expected = 1 / 24 - 0.001 * (5 / 6)
+    analytic = pricing.TurnbullWakemanArithmeticAveragePriceEngine()
+    simulation = pricing.MonteCarloAsianEngine(seed=42, path_count=4096)
+    estimate = simulation.price_with_statistics(option, context)
+    assert analytic.price(option, context) == pytest.approx(expected, rel=0, abs=1e-14)
+    sampling_error = estimate.standard_error or 0
+    assert estimate.price == pytest.approx(
+        expected, rel=0, abs=6 * sampling_error + 1e-14
+    )
+    assert simulation.price_strikes(option, context, strikes=[strike]) == pytest.approx(
+        (estimate.price,), rel=0, abs=1e-14
+    )
+
+
 def test_accrued_arithmetic_calls_retain_representable_discounted_prices(subtests):
     start = datetime(2025, 1, 1)
     # Independent 80-digit discounted expected arithmetic payoffs.

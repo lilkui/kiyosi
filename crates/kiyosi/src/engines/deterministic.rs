@@ -1691,8 +1691,12 @@ pub(super) fn average(
         );
     }
     terms.coverage(context)?;
+    let mut strike = terms.terms.strike();
+    if !geometric {
+        strike = terms.strike_residual(context.valuation_time(), strike, 0.0);
+    }
     terms.deterministic_average(context, geometric)?.price(
-        terms.terms.strike(),
+        strike,
         terms.sign(),
         discount(context, terms.terms.expiry_time())?,
     )

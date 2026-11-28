@@ -1,4 +1,4 @@
-use crate::numerics::{checked, checked_with_scale, log_ratio, scaled_cash};
+use crate::numerics::{checked, log_ratio, scaled_cash};
 use crate::{ArithmeticAveragePriceOption, GeometricAveragePriceOption};
 use crate::{Error, PricingContext, PricingEngine, Result};
 
@@ -276,31 +276,25 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
                 "invalid arithmetic moment".into(),
             ));
         }
-        let strike = o.adjusted_strike(valuation);
+        let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
         let scale = if elapsed > 0.0 { tau / period } else { 1.0 };
-        if elapsed > 0.0 && strike <= 0.0 {
+        let log_asset = m1.ln() + scale.ln();
+        if strike <= 0.0 {
             if o.sign() < 0.0 {
                 return Ok(0.0);
             }
-            let accrued = (elapsed / period)
-                .mul_add(o.realized.unwrap_or(0.0), -o.terms.strike())
-                .max(0.0);
             return checked(
-                scaled_cash(accrued, -rate * tau)
-                    + scaled_cash(context.spot_price(), m1.ln() + scale.ln() - rate * tau),
+                scaled_cash(-strike, -rate * tau)
+                    + scaled_cash(context.spot_price(), log_asset - rate * tau),
             );
         }
-        let overflow = !strike.is_finite();
-        let cash_strike = if overflow {
-            (elapsed / period).mul_add(
-                o.terms.strike() - o.realized.unwrap_or(0.0),
-                scale * o.terms.strike(),
-            )
+        let spot = context.spot_price();
+        let relative = -o.strike_residual(valuation, o.terms.strike(), spot) / strike;
+        let moneyness = if relative.abs() < 0.5 {
+            relative.ln_1p() + m1.ln()
         } else {
-            strike
+            log_ratio(spot, strike) + log_asset
         };
-        let log_scale = if overflow { scale.ln() } else { 0.0 };
-        let price_scale = if overflow { 1.0 } else { scale };
         let vol2 = sigma * sigma;
         let adjusted_vol = if vol2 * tau < 1e-4 {
             let mean = exprel(carry * delta);
@@ -341,29 +335,29 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             ));
         }
         if adjusted_vol == 0.0 {
-            if o.sign() * (log_ratio(context.spot_price(), cash_strike) + log_scale + m1.ln())
-                <= 0.0
-            {
+            let distance = o.sign() * moneyness;
+            if distance <= 0.0 {
                 return Ok(0.0);
             }
-            let asset = scaled_cash(context.spot_price(), log_scale + m1.ln() - rate * tau);
-            let cash = scaled_cash(cash_strike, -rate * tau);
-            return checked_with_scale(
-                price_scale * o.sign() * (asset - cash),
-                price_scale * asset.max(cash),
-            );
+            let (amount, log_discount) = if o.sign() > 0.0 {
+                (spot, log_asset - rate * tau)
+            } else {
+                (strike, -rate * tau)
+            };
+            return checked(crate::numerics::discounted_product(
+                amount,
+                -(-distance).exp_m1(),
+                log_discount,
+            ));
         }
-        checked(
-            price_scale
-                * crate::engines::analytic::european::lognormal_price(
-                    context.spot_price(),
-                    cash_strike,
-                    log_ratio(context.spot_price(), cash_strike) + (log_scale + m1.ln()),
-                    (log_scale + m1.ln() - rate * tau, -rate * tau),
-                    adjusted_vol,
-                    tau.sqrt(),
-                    o.sign(),
-                )?,
-        )
+        checked(crate::engines::analytic::european::lognormal_price(
+            spot,
+            strike,
+            moneyness,
+            (log_asset - rate * tau, -rate * tau),
+            adjusted_vol,
+            tau.sqrt(),
+            o.sign(),
+        )?)
     }
 }
