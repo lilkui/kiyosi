@@ -291,6 +291,49 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertIn(f"--report overlaps {argument}", result.stderr)
 
+    def test_report_cannot_replace_native_artifacts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust, quantlib = root / "rust", root / "quantlib"
+            rust.write_bytes(b"Rust adapter")
+            quantlib.write_bytes(b"QuantLib adapter")
+            record = build_evidence_path(quantlib)
+            record.write_text(
+                json.dumps(
+                    {
+                        "executables": {
+                            "kiyosi": fingerprint(rust),
+                            "quantlib": fingerprint(quantlib),
+                        }
+                    }
+                )
+            )
+            for artifact, name in (
+                (rust, "rust-executable"),
+                (quantlib, "quantlib-executable"),
+                (record, "build-record"),
+            ):
+                with self.subTest(artifact=name):
+                    original = artifact.read_bytes()
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            str(RUNNER),
+                            "--no-build",
+                            "--quantlib-executable",
+                            str(quantlib),
+                            "--report",
+                            str(artifact),
+                        ],
+                        text=True,
+                        capture_output=True,
+                        check=False,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(f"--report overlaps --{name}", result.stderr)
+                    self.assertEqual(artifact.read_bytes(), original)
+
 
 class NativeRustTests(unittest.TestCase):
     @classmethod

@@ -27,6 +27,14 @@ BACKENDS = ("kiyosi", "quantlib")
 NATIVE_TIMEOUT_SECONDS = 120
 
 
+def protect_report_path(parser, report, **inputs):
+    """Keep a report from replacing an input or a build record."""
+    destination = report.resolve()
+    for name, path in inputs.items():
+        if path is not None and destination == path.resolve():
+            parser.error(f"--report overlaps --{name.replace('_', '-')}: {report}")
+
+
 def write_report(path, report):
     """Write the complete JSON report to a temporary file and publish it atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -213,6 +221,10 @@ def prebuilt_rust_executable(
                     return recorded
         except (KeyError, TypeError, OSError):
             pass
+    return cargo_rust_executable()
+
+
+def cargo_rust_executable():
     target = ROOT / "target"
     if shutil.which("cargo"):
         metadata = json.loads(
@@ -622,7 +634,7 @@ def main(argv=None):
         "--report",
         type=Path,
         default=HERE / "report.json",
-        help="report destination, separate from case and reference manifests",
+        help="report destination, separate from manifests, executables and build records",
     )
     args = parser.parse_args(argv)
     report_path = args.report.resolve()
@@ -639,6 +651,13 @@ def main(argv=None):
     if args.rust_executable is not None:
         args.rust_executable = args.rust_executable.absolute()
     args.quantlib_executable = args.quantlib_executable.absolute()
+    protect_report_path(
+        parser,
+        args.report,
+        rust_executable=args.rust_executable,
+        quantlib_executable=args.quantlib_executable,
+        build_record=build_evidence_path(args.quantlib_executable),
+    )
     start = time.monotonic()
     report = {
         "schema_version": 1,
@@ -665,6 +684,18 @@ def main(argv=None):
         },
     }
     try:
+        if args.rust_executable is None and report_path.name == "quantlib_bench":
+            protect_report_path(
+                parser, args.report, rust_executable=cargo_rust_executable()
+            )
+        if args.no_build:
+            report["build"] = read_build_evidence(args.quantlib_executable)
+            rust_executable = args.rust_executable or prebuilt_rust_executable(
+                report["build"], quantlib_executable=args.quantlib_executable
+            )
+        else:
+            rust_executable = cargo_rust_executable()
+        protect_report_path(parser, args.report, rust_executable=rust_executable)
         if not sys.platform.startswith("linux"):
             raise ValueError("native benchmarks currently support Linux")
         if not math.isfinite(args.target_ms) or args.target_ms <= 0:
@@ -711,15 +742,11 @@ def main(argv=None):
                         }
                     )
         references = load_entries(args.references)
-        if args.no_build:
-            report["build"] = read_build_evidence(args.quantlib_executable)
-            rust_executable = args.rust_executable or prebuilt_rust_executable(
-                report["build"], quantlib_executable=args.quantlib_executable
-            )
-        else:
+        if not args.no_build:
             if args.rust_executable is not None:
                 raise ValueError("--rust-executable requires --no-build")
             rust_executable, report["build"] = build(args)
+            protect_report_path(parser, args.report, rust_executable=rust_executable)
         executables = {
             "kiyosi": rust_executable,
             "quantlib": args.quantlib_executable,

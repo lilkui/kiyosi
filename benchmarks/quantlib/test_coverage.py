@@ -18,6 +18,27 @@ HERE = Path(__file__).resolve().parent
 
 
 class CoverageTests(unittest.TestCase):
+    def test_fd_report_cannot_replace_adapters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline"
+            updated = Path(directory) / "updated"
+            for path in (baseline, updated):
+                path.write_bytes(b"adapter")
+                with self.subTest(adapter=path.name):
+                    with self.assertRaises(SystemExit) as error:
+                        compare_fd_accuracy(
+                            [
+                                "--baseline-executable",
+                                str(baseline),
+                                "--updated-executable",
+                                str(updated),
+                                "--report",
+                                str(path),
+                            ]
+                        )
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertEqual(path.read_bytes(), b"adapter")
+
     def test_local_vol_calibration_timeout_preserves_complete_report(self):
         cases = load_entries(HERE / "cases/fd_local_vol.json")
         references = load_entries(HERE / "references/fd_local_vol.json")

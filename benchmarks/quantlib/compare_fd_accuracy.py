@@ -22,12 +22,15 @@ def main(argv=None):
         "--report", type=Path, default=HERE / "calibration/fd_accuracy.json"
     )
     args = parser.parse_args(argv)
-    cpu = min(os.sched_getaffinity(0))
-    os.sched_setaffinity(0, {cpu})
     baseline, updated = (
         args.baseline_executable.resolve(),
         (args.updated_executable or run.prebuilt_rust_executable()).resolve(),
     )
+    run.protect_report_path(
+        parser, args.report, baseline_executable=baseline, updated_executable=updated
+    )
+    cpu = min(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, {cpu})
     executables = {"baseline": baseline, "updated": updated}
     fingerprints = run.executable_fingerprints(executables)
     info = {
