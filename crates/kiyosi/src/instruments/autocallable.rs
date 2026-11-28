@@ -1692,14 +1692,12 @@ impl sealed::View<'_> {
             if index % 1024 == 0 {
                 crate::cancellation::check()?;
             }
-            if time < self.effective_time
-                || time > self.expiry_time
-                || previous.is_some_and(|previous| previous >= time)
-            {
-                return Err(Error::InvalidInput(
-                    "observations must be ordered within life".into(),
-                ));
-            }
+            crate::time::validate_schedule_time(
+                previous,
+                time,
+                self.effective_time,
+                self.expiry_time,
+            )?;
             previous = Some(time);
         }
         Ok(())

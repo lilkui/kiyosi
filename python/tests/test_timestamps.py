@@ -80,6 +80,66 @@ def test_observation_schedule_checks_life_before_reading_more_times():
         ObservationSchedule(times=outside_life(), start_time=end, end_time=start)
 
 
+@pytest.mark.parametrize(
+    ("factory", "field", "record"),
+    [
+        (SnowballOption, "autocall_observations", SnowballObservation),
+        (BinarySnowballOption, "autocall_observations", SnowballObservation),
+        (TernarySnowballOption, "autocall_observations", SnowballObservation),
+        (PhoenixOption, "knock_out_observations", KnockOutObservation),
+        (PhoenixOption, "coupon_observations", CouponObservation),
+    ],
+    ids=["snowball", "binary", "ternary", "phoenix-knock-out", "phoenix-coupon"],
+)
+def test_raw_autocallables_stop_reading_invalid_record_times(factory, field, record):
+    start, first, end = time(2, 10), time(3, 10), time(6, 10)
+    fields = {
+        "effective_time": start,
+        "expiry_time": end,
+        "calendar": TradingCalendar.all_days(),
+    }
+    if factory is not BinarySnowballOption:
+        fields.update(
+            knock_in_level=80,
+            knock_in_observation=KnockInObservation.at_expiry(),
+        )
+    if factory in (SnowballOption, PhoenixOption):
+        fields.update(initial_spot=100, upper_strike=100, lower_strike=60)
+    if factory is PhoenixOption:
+        fields.update(
+            coupon_per_period=0.01,
+            knock_out_observations=[KnockOutObservation(first, 110)],
+            coupon_observations=[CouponObservation(first, 90)],
+        )
+    else:
+        fields.update(
+            maturity_coupon_rate=0.06,
+            autocall_observations=[SnowballObservation(first, 110, coupon_rate=0.08)],
+        )
+    if factory is TernarySnowballOption:
+        fields["minimum_coupon_rate"] = 0
+
+    def rows(times):
+        for at in times:
+            yield (
+                record(at, 110, coupon_rate=0.08)
+                if record is SnowballObservation
+                else record(at, 110)
+            )
+        pytest.fail("iterator read past the invalid observation")
+
+    note = factory(**fields)
+    with pytest.raises(InvalidInputError, match="ordered"):
+        factory(**(fields | {field: rows([first, first])}))
+    with pytest.raises(InvalidInputError, match="ordered"):
+        note.replace(**{field: rows([first, first])})
+    with pytest.raises(InvalidInputError, match="life bounds"):
+        factory(**(fields | {field: rows([end + timedelta(microseconds=1)])}))
+    with pytest.raises(InvalidInputError, match="life bounds"):
+        note.replace(expiry_time=first, **{field: rows([end])})
+    assert getattr(note, field) == tuple(fields[field])
+
+
 def market(at, spot=105):
     return PricingContext(
         model_parameters=BlackScholesMertonParameters(

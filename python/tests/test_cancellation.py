@@ -123,9 +123,7 @@ def test_greek_iterable_polls_signals_before_consuming_duplicates():
 
 @requires_cpu_timer
 def test_autocallable_observation_iterable_polls_signals_before_consuming_records():
-    from datetime import datetime
-    from itertools import repeat
-    from operator import length_hint
+    from datetime import datetime, timedelta
 
     from kiyosi.instruments import (
         KnockInObservation,
@@ -139,12 +137,20 @@ def test_autocallable_observation_iterable_polls_signals_before_consuming_record
     record = SnowballObservation(end, 110, coupon_rate=0.08)
     # Leave time for the virtual CPU timer to fire even on fast builds.
     count = 8_000_000
-    records = repeat(record, count)
+    consumed = 0
+
+    def records():
+        nonlocal consumed
+        for offset in range(count):
+            consumed += 1
+            yield SnowballObservation(
+                start + timedelta(microseconds=offset), 110, coupon_rate=0.08
+            )
 
     class Observations:
         def __iter__(self):
             arm()
-            return records
+            return records()
 
     note = SnowballOption(
         maturity_coupon_rate=0.06,
@@ -160,7 +166,7 @@ def test_autocallable_observation_iterable_polls_signals_before_consuming_record
     )
     with cpu_interrupt() as arm, pytest.raises(RequestInterrupted):
         note.replace(autocall_observations=Observations())
-    assert 0 < length_hint(records) < count
+    assert 0 < consumed < count
     assert note.autocall_observations == (record,)
 
 

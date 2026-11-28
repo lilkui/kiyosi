@@ -1,7 +1,7 @@
 use crate::calendar::{TradingCalendar, run_date_scan};
 use crate::conversions::{
-    collect_matching_values, collect_values, integer_usize, python_timestamp, python_tuple, real,
-    schedule_timestamps, supplied, timestamp, timestamps,
+    collect_matching_values, collect_values_checked, integer_usize, python_timestamp, python_tuple,
+    real, schedule_timestamps, supplied, timestamp, timestamps,
 };
 use crate::error::domain;
 use kiyosi::binding_support::{
@@ -15,7 +15,8 @@ use pyo3::types::PyTuple;
 // Signature order and conversion order are separate to preserve boundary failures.
 macro_rules! autocallable_properties {
     ($name:ident,
-     @replace $changes:ident [$($parameter:ident),+] [$($observations:ident),+]
+     @replace $changes:ident [$($parameter:ident),+] [$start:ident, $end:ident]
+     [$($observations:ident => $records:ident),+]
      {$($field:ident => $convert:expr),+ $(,)?}
      [$(#[$replacement_doc:meta])*],
      $($extra:item),* $(,)?) => {
@@ -28,8 +29,17 @@ macro_rules! autocallable_properties {
             }
         }
 
-        value_methods!(@documented $name, $changes, [$($parameter),+],
-            {$($field: $field.map($convert).transpose()?),+}, [$(#[$replacement_doc])*], {
+        value_methods!(@documented $name, $changes, [$($parameter),+], |self|
+            {
+                $($field: $field.map($convert).transpose()?),+,
+                $start: { start = $start.map(timestamp).transpose()?; start },
+                $end: { end = $end.map(timestamp).transpose()?; end },
+                $($observations: $observations.map(|values| $records(
+                    values,
+                    start.unwrap_or_else(|| self.0.effective_time()),
+                    end.unwrap_or_else(|| self.0.expiry_time()),
+                )).transpose()?),+
+            }, [$(#[$replacement_doc])*], {
             $($extra)*
 
             /// Return an owned copy of the contract's monitoring calendar.
@@ -76,17 +86,18 @@ macro_rules! autocallable_properties {
             fn expiry_time<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 python_timestamp(py, self.0.expiry_time())
             }
-        }, py => Self::replace_observations);
+        }, py => Self::replace_observations; let (start, end));
     };
 }
 
 macro_rules! snowball_properties {
     ($name:ident,
-     @replace $changes:ident $parameters:tt $conversions:tt $documentation:tt,
+     @replace $changes:ident $parameters:tt $bounds:tt [$observations:ident]
+     $conversions:tt $documentation:tt,
      $($extra:item),* $(,)?) => {
         autocallable_properties! {
             $name,
-            @replace $changes $parameters [autocall_observations] $conversions $documentation,
+            @replace $changes $parameters $bounds [$observations => records] $conversions $documentation,
             $($extra,)*
             fn __repr__(slf: &Bound<'_, Self>) -> PyResult<String> {
                 let value = slf.borrow();
@@ -277,9 +288,36 @@ impl KnockInObservation {
     }
 }
 
-pub(crate) fn records(values: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::SnowballObservation>> {
-    collect_values(values, |item| {
-        Ok(item.extract::<PyRef<'_, SnowballObservation>>()?.0)
+fn observation_records<T>(
+    values: &Bound<'_, PyAny>,
+    start: kiyosi::Timestamp,
+    end: kiyosi::Timestamp,
+    convert: impl Fn(&Bound<'_, PyAny>) -> PyResult<(T, kiyosi::Timestamp)>,
+) -> PyResult<Vec<T>> {
+    use kiyosi::binding_support::{validate_schedule_bounds, validate_schedule_time};
+
+    domain(validate_schedule_bounds(start, end))?;
+    let mut previous = None;
+    collect_values_checked(
+        values,
+        |item| {
+            let (record, time) = convert(item)?;
+            domain(validate_schedule_time(previous, time, start, end))?;
+            previous = Some(time);
+            Ok(record)
+        },
+        |_| Ok(()),
+    )
+}
+
+fn records(
+    values: &Bound<'_, PyAny>,
+    start: kiyosi::Timestamp,
+    end: kiyosi::Timestamp,
+) -> PyResult<Vec<kiyosi::SnowballObservation>> {
+    observation_records(values, start, end, |item| {
+        let record = item.extract::<PyRef<'_, SnowballObservation>>()?.0;
+        Ok((record, record.time()))
     })
 }
 
@@ -524,8 +562,15 @@ macro_rules! phoenix_observation {
                 Ok(format!("{}(time={}, {}={:?})", stringify!($name), python_timestamp(py, self.0.time())?.repr()?, stringify!($level), self.0.$level()))
             }
         }
-        fn $records(values: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::$name>> {
-            collect_values(values, |item| Ok(item.extract::<PyRef<'_, $name>>()?.0))
+        fn $records(
+            values: &Bound<'_, PyAny>,
+            start: kiyosi::Timestamp,
+            end: kiyosi::Timestamp,
+        ) -> PyResult<Vec<kiyosi::$name>> {
+            observation_records(values, start, end, |item| {
+                let record = item.extract::<PyRef<'_, $name>>()?.0;
+                Ok((record, record.time()))
+            })
         }
     };
 }
@@ -730,6 +775,7 @@ snowball_preset! {
     [
         SnowballOption,
         @replace SnowballOptionChanges [maturity_coupon_rate, initial_spot, knock_in_level, upper_strike, lower_strike, knock_in_observation, barrier_state, principal_redemption_ratio, rebate_rate, annual_rebate_rate, effective_time, expiry_time, autocall_observations, calendar]
+        [effective_time, expiry_time] [autocall_observations]
         {
             calendar => |v| v.extract::<TradingCalendar>().map(|v| v.0),
             maturity_coupon_rate => crate::conversions::real,
@@ -742,9 +788,6 @@ snowball_preset! {
             principal_redemption_ratio => crate::conversions::real,
             rebate_rate => crate::conversions::real,
             annual_rebate_rate => crate::conversions::real,
-            effective_time => crate::conversions::timestamp,
-            expiry_time => crate::conversions::timestamp,
-            autocall_observations => crate::instruments::autocallable::records,
         }
         [
         /// Return a validated replacement.
@@ -815,15 +858,22 @@ snowball_preset! {
             calendar: TradingCalendar,
 
         ) -> PyResult<Self> {
+            let maturity_coupon_rate = real(maturity_coupon_rate)?;
+            let initial_spot = real(initial_spot)?;
+            let knock_in_level = real(knock_in_level)?;
+            let upper_strike = real(upper_strike)?;
+            let lower_strike = real(lower_strike)?;
+            let effective_time = timestamp(effective_time)?;
+            let expiry_time = timestamp(expiry_time)?;
             let mut terms = kiyosi::SnowballTerms::new(
-                real(maturity_coupon_rate)?,
-                real(initial_spot)?,
-                real(knock_in_level)?,
-                real(upper_strike)?,
-                real(lower_strike)?,
-                timestamp(effective_time)?,
-                timestamp(expiry_time)?,
-                records(autocall_observations)?,
+                maturity_coupon_rate,
+                initial_spot,
+                knock_in_level,
+                upper_strike,
+                lower_strike,
+                effective_time,
+                expiry_time,
+                records(autocall_observations, effective_time, expiry_time)?,
                 knock_in_observation.0,
                 calendar.0,
             );
@@ -1049,6 +1099,7 @@ pub(crate) struct BinarySnowballOption(pub kiyosi::BinarySnowballOption);
 snowball_properties! {
     BinarySnowballOption,
     @replace BinarySnowballOptionChanges [maturity_coupon_rate, barrier_state, principal_redemption_ratio, rebate_rate, annual_rebate_rate, effective_time, expiry_time, autocall_observations, calendar]
+    [effective_time, expiry_time] [autocall_observations]
     {
         calendar => |v| v.extract::<TradingCalendar>().map(|v| v.0),
         maturity_coupon_rate => crate::conversions::real,
@@ -1056,9 +1107,6 @@ snowball_properties! {
         principal_redemption_ratio => crate::conversions::real,
         rebate_rate => crate::conversions::real,
         annual_rebate_rate => crate::conversions::real,
-        effective_time => crate::conversions::timestamp,
-        expiry_time => crate::conversions::timestamp,
-        autocall_observations => crate::instruments::autocallable::records,
     }
     [
     /// Return a validated replacement.
@@ -1120,11 +1168,14 @@ snowball_properties! {
         calendar: TradingCalendar,
 
     ) -> PyResult<Self> {
+        let maturity_coupon_rate = real(maturity_coupon_rate)?;
+        let effective_time = timestamp(effective_time)?;
+        let expiry_time = timestamp(expiry_time)?;
         let mut terms = kiyosi::BinarySnowballTerms::new(
-            real(maturity_coupon_rate)?,
-            timestamp(effective_time)?,
-            timestamp(expiry_time)?,
-            records(autocall_observations)?,
+            maturity_coupon_rate,
+            effective_time,
+            expiry_time,
+            records(autocall_observations, effective_time, expiry_time)?,
             calendar.0,
         );
         if let Some(value) = barrier_state {
@@ -1189,6 +1240,7 @@ pub(crate) struct TernarySnowballOption(pub kiyosi::TernarySnowballOption);
 snowball_properties! {
     TernarySnowballOption,
     @replace TernarySnowballOptionChanges [maturity_coupon_rate, minimum_coupon_rate, knock_in_level, knock_in_observation, barrier_state, principal_redemption_ratio, rebate_rate, annual_rebate_rate, effective_time, expiry_time, autocall_observations, calendar]
+    [effective_time, expiry_time] [autocall_observations]
     {
         calendar => |v| v.extract::<TradingCalendar>().map(|v| v.0),
         maturity_coupon_rate => crate::conversions::real,
@@ -1199,9 +1251,6 @@ snowball_properties! {
         principal_redemption_ratio => crate::conversions::real,
         rebate_rate => crate::conversions::real,
         annual_rebate_rate => crate::conversions::real,
-        effective_time => crate::conversions::timestamp,
-        expiry_time => crate::conversions::timestamp,
-        autocall_observations => crate::instruments::autocallable::records,
     }
     [
     /// Return a validated replacement.
@@ -1268,13 +1317,18 @@ snowball_properties! {
         calendar: TradingCalendar,
 
     ) -> PyResult<Self> {
+        let maturity_coupon_rate = real(maturity_coupon_rate)?;
+        let minimum_coupon_rate = real(minimum_coupon_rate)?;
+        let knock_in_level = real(knock_in_level)?;
+        let effective_time = timestamp(effective_time)?;
+        let expiry_time = timestamp(expiry_time)?;
         let mut terms = kiyosi::TernarySnowballTerms::new(
-            real(maturity_coupon_rate)?,
-            real(minimum_coupon_rate)?,
-            real(knock_in_level)?,
-            timestamp(effective_time)?,
-            timestamp(expiry_time)?,
-            records(autocall_observations)?,
+            maturity_coupon_rate,
+            minimum_coupon_rate,
+            knock_in_level,
+            effective_time,
+            expiry_time,
+            records(autocall_observations, effective_time, expiry_time)?,
             knock_in_observation.0,
             calendar.0,
         );
@@ -1501,7 +1555,8 @@ phoenix_preset! {
     [
         PhoenixOption,
         @replace PhoenixOptionChanges [coupon_per_period, initial_spot, knock_in_level, upper_strike, lower_strike, knock_in_observation, barrier_state, principal_redemption_ratio, rebate_rate, annual_rebate_rate, effective_time, expiry_time, knock_out_observations, coupon_observations, calendar]
-        [knock_out_observations, coupon_observations]
+        [effective_time, expiry_time]
+        [knock_out_observations => knock_out_records, coupon_observations => coupon_records]
         {
             calendar => |v| v.extract::<TradingCalendar>().map(|v| v.0),
             coupon_per_period => crate::conversions::real,
@@ -1514,10 +1569,6 @@ phoenix_preset! {
             principal_redemption_ratio => crate::conversions::real,
             rebate_rate => crate::conversions::real,
             annual_rebate_rate => crate::conversions::real,
-            effective_time => crate::conversions::timestamp,
-            expiry_time => crate::conversions::timestamp,
-            knock_out_observations => crate::instruments::autocallable::knock_out_records,
-            coupon_observations => crate::instruments::autocallable::coupon_records,
         }
         [
         /// Return a validated replacement.
@@ -1590,16 +1641,22 @@ phoenix_preset! {
             calendar: TradingCalendar,
 
         ) -> PyResult<Self> {
+            let initial_spot = real(initial_spot)?;
+            let knock_in_level = real(knock_in_level)?;
+            let upper_strike = real(upper_strike)?;
+            let lower_strike = real(lower_strike)?;
+            let effective_time = timestamp(effective_time)?;
+            let expiry_time = timestamp(expiry_time)?;
             let mut terms = kiyosi::PhoenixTerms::new(
                 coupon_per_period,
-                real(initial_spot)?,
-                real(knock_in_level)?,
-                real(upper_strike)?,
-                real(lower_strike)?,
-                timestamp(effective_time)?,
-                timestamp(expiry_time)?,
-                knock_out_records(knock_out_observations)?,
-                coupon_records(coupon_observations)?,
+                initial_spot,
+                knock_in_level,
+                upper_strike,
+                lower_strike,
+                effective_time,
+                expiry_time,
+                knock_out_records(knock_out_observations, effective_time, expiry_time)?,
+                coupon_records(coupon_observations, effective_time, expiry_time)?,
                 knock_in_observation.0,
                 calendar.0,
             );
