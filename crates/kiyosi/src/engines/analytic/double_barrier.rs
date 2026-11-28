@@ -445,10 +445,36 @@ impl AbsorbingDistribution {
         if rate == 0.0 {
             return self.cash_value(amount, rate, true);
         }
-        let log_bound =
-            amount.ln() + (-rate * self.time).max(0.0) + self.log_exit_bound(self.drift);
-        if log_bound < f64::from_bits(1).ln() - std::f64::consts::LN_2 {
+        let log_payout_bound = amount.ln() + (-rate * self.time).max(0.0);
+        let log_underflow = f64::from_bits(1).ln() - std::f64::consts::LN_2;
+        if log_payout_bound + self.log_exit_bound(self.drift) < log_underflow {
             return Ok(0.0);
+        }
+        let upper = self.drift > 0.0;
+        let (distance, opposite) = if upper {
+            (self.upper_distance, self.initial)
+        } else {
+            (self.initial, self.upper_distance)
+        };
+        let speed = self.drift.abs();
+        let hit = distance / speed;
+        let peak_width = self.volatility * hit.sqrt() / speed;
+        if hit.is_finite()
+            && hit > 0.0
+            && peak_width <= 16.0 * f64::EPSILON * hit
+            && log_payout_bound + self.log_hit_bound(opposite, -speed) < log_underflow
+        {
+            // Absolute times cannot resolve the peak and the opposite boundary cannot affect
+            // a representable payment. The one-barrier formula keeps the finite volatility.
+            return super::barrier::hit_value(
+                amount,
+                distance,
+                upper,
+                self.drift,
+                self.volatility,
+                self.time,
+                rate,
+            );
         }
         // Integrate first-exit flux directly; subtracting cumulative values loses early payments.
         let mut breaks = vec![0.0, self.time];

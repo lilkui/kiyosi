@@ -365,10 +365,10 @@ pub(crate) fn hit_value(
             ))
         };
     }
-    let discriminant = drift * drift + 2.0 * rate * variance;
-    let scale = 1.0_f64
-        .max((drift * drift).abs())
-        .max((2.0 * rate * variance).abs());
+    let squared_drift = drift * drift;
+    let rate_term = 2.0 * rate * variance;
+    let discriminant = squared_drift + rate_term;
+    let scale = squared_drift.max(rate_term.abs());
     if discriminant < 0.0 || rate < 0.0 && discriminant <= 16.0 * f64::EPSILON * scale {
         return integrated_hit_value(amount, distance, drift, sigma, t, rate);
     }

@@ -57,6 +57,24 @@ def market(spot=100, *, time=START, volatility=0.2, rate=0.03, dividend=0.01):
     )
 
 
+@pytest.mark.parametrize(
+    "rate,lower,hit_level,volatility",
+    [
+        (0.3, 80, 120, 1e-18),
+        (-0.3, 80, 80, 1e-18),
+        (-1e-9, 99.999_999_95, 99.999_999_95, 1e-27),
+    ],
+    ids=["upward-drift", "downward-drift", "small-negative-rate"],
+)
+def test_at_hit_double_touch_resolves_sub_ulp_payment_windows(
+    rate, lower, hit_level, volatility
+):
+    instrument = contract(lower_barrier=lower, settlement_timing="at_hit")
+    quote = market(rate=rate, dividend=0, volatility=volatility)
+    price = pricing.AnalyticDoubleTouchEngine().price(instrument, quote)
+    assert price == pytest.approx(100 / hit_level, abs=1e-12, rel=0)
+
+
 def test_short_double_barriers_resolve_a_near_boundary():
     quote = market(volatility=0.02, rate=0, dividend=0)
     terms = {

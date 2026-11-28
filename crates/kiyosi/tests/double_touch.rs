@@ -25,6 +25,28 @@ fn market(spot: f64) -> PricingContext {
 }
 
 #[test]
+fn at_hit_double_touch_resolves_sub_ulp_payment_windows() -> Result<()> {
+    for (rate, lower, hit_level, sigma) in [
+        (0.3, 80.0, 120.0, 1e-18),
+        (-0.3, 80.0, 80.0, 1e-18),
+        (-1e-9, 99.999_999_95, 99.999_999_95, 1e-27),
+    ] {
+        let mut terms = terms(DoubleBarrierType::KnockIn);
+        terms.lower_barrier = lower;
+        terms.settlement_timing = SettlementTiming::AtHit;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, sigma)?,
+            100.0,
+            terms.effective_time,
+        )?;
+        let touch = DoubleTouchOption::cash(terms, 1.0)?;
+        let price = AnalyticDoubleTouchEngine.price(&touch, &context)?;
+        assert!((price - 100.0 / hit_level).abs() < 1e-12, "{rate}: {price}");
+    }
+    Ok(())
+}
+
+#[test]
 fn short_double_barriers_resolve_a_near_boundary() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let end = start.add_micros(15 * 60 * 1_000_000)?;
