@@ -58,6 +58,23 @@ def binary(coupon=0.08, maturity=0.06, **changes):
     return BinarySnowballOption(calendar=TradingCalendar.weekdays(), **fields)
 
 
+@pytest.mark.parametrize(
+    ("anchor", "quote"), [(0.1, 1e-18), (-sys.float_info.max, sys.float_info.max)]
+)
+def test_snowball_coupon_preserves_small_quotes_and_equal_spreads(anchor, quote):
+    expiry = datetime(2026, 1, 1)
+    note = binary(
+        maturity=anchor,
+        principal_redemption_ratio=0,
+        expiry_time=expiry,
+        autocall_observations=[SnowballObservation(expiry, 110, coupon_rate=anchor)],
+    )
+    changed = note.with_coupon(quote, quote_convention="shift_maturity_coupon")
+    assert changed.autocall_observations[0].coupon_rate == quote
+    assert changed.maturity_coupon_rate == quote
+    assert QuadratureAutocallableEngine().price(changed, market(120, expiry)) == quote
+
+
 def test_coupon_solvers_reprice_local_volatility_quotes():
     context = market().replace(
         model_parameters=LocalVolatilityParameters(

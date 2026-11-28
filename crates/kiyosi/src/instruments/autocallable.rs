@@ -640,21 +640,44 @@ impl AutocallableTerms for TernarySnowballTerms {}
 /// This trait is sealed; see [`crate::implied_snowball_coupon`] for an example.
 pub trait SnowballCouponTerms: AutocallableTerms + sealed::SnowballCoupon {}
 
+#[expect(
+    clippy::float_cmp,
+    reason = "Equal coupons must retain an exact zero spread."
+)]
+fn reanchor_coupon(rate: f64, anchor: f64, quote: f64) -> f64 {
+    if rate == anchor {
+        return quote;
+    }
+    // Scaling by a power of two leaves room for cancellation after a large spread.
+    let scale = if (rate - anchor + quote).is_finite() {
+        1.0
+    } else {
+        0.25
+    };
+    // Preserve a small quote or spread when the other terms nearly cancel.
+    let mut sum = crate::numerics::Sum::default();
+    for term in [rate, -anchor, quote] {
+        sum.add(term * scale);
+    }
+    sum.total() / scale
+}
+
 macro_rules! snowball_coupon {
     ($($terms:ty),+) => {$(
         impl SnowballCouponTerms for $terms {}
         impl sealed::SnowballCoupon for $terms {
             fn with_coupon(&self, coupon: f64, convention: crate::CouponQuoteConvention) -> Result<Self> {
                 let mut terms = self.clone();
-                let shift = coupon - terms.autocall_observations.first().map_or(0.0, SnowballObservation::coupon_rate);
+                finite(coupon, false, "first_observation_coupon")?;
+                let anchor = terms.autocall_observations.first().map_or(0.0, SnowballObservation::coupon_rate);
                 for chunk in terms.autocall_observations.chunks_mut(1024) {
                     crate::cancellation::check()?;
                     for record in chunk {
-                        record.coupon_rate += shift;
+                        record.coupon_rate = reanchor_coupon(record.coupon_rate, anchor, coupon);
                     }
                 }
                 if convention == crate::CouponQuoteConvention::ShiftMaturityCoupon {
-                    terms.maturity_coupon_rate += shift;
+                    terms.maturity_coupon_rate = reanchor_coupon(terms.maturity_coupon_rate, anchor, coupon);
                 }
                 Ok(terms)
             }
@@ -677,19 +700,14 @@ impl<T: SnowballCouponTerms> AutocallableNote<T> {
         };
         let anchor = terms.autocall_observations[0].coupon_rate();
         let maturity = terms.maturity_coupon_rate();
-        // Round both inverse operations into the domain used by with_coupon.
-        let shift = minimum - maturity;
-        let shift = if maturity + shift < minimum {
-            libm::nextafter(shift, f64::INFINITY)
-        } else {
-            shift
-        };
-        let lower = anchor + shift;
-        Some(if lower - anchor < shift {
-            libm::nextafter(lower, f64::INFINITY)
-        } else {
-            lower
-        })
+        let lower = reanchor_coupon(anchor, maturity, minimum);
+        Some(
+            if lower.is_finite() && reanchor_coupon(maturity, anchor, lower) < minimum {
+                libm::nextafter(lower, f64::INFINITY)
+            } else {
+                lower
+            },
+        )
     }
 
     /// Returns a note with the supplied first observation coupon and preserved coupon spreads.

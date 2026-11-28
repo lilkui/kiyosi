@@ -5,6 +5,42 @@ use kiyosi::instruments::{
 use kiyosi::*;
 
 #[test]
+fn snowball_coupon_preserves_small_quotes_and_equal_spreads() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    for (anchor, quote, later, expected_later) in [
+        (0.1, 1e-18, 0.1, 1e-18),
+        (-f64::MAX, f64::MAX, -f64::MAX, f64::MAX),
+        (-f64::MAX, -f64::MAX / 2.0, f64::MAX / 2.0, f64::MAX),
+    ] {
+        let mut terms = BinarySnowballTerms::new(
+            anchor,
+            start,
+            end,
+            SnowballObservation::from_columns(&[start, end], &[110.0; 2], &[anchor, later])?,
+            TradingCalendar::all_days(),
+        );
+        terms.principal_redemption_ratio = 0.0;
+        terms.barrier_state = Some(AutocallableBarrierState::NoEvent);
+        let note = BinarySnowballOption::new(terms)?;
+        let changed = note.with_coupon(quote, CouponQuoteConvention::ShiftMaturityCoupon)?;
+        assert_eq!(
+            changed.terms().maturity_coupon_rate.to_bits(),
+            quote.to_bits()
+        );
+        let observations = changed.autocall_observations();
+        assert_eq!(observations[0].coupon_rate().to_bits(), quote.to_bits());
+        assert_eq!(
+            observations[1].coupon_rate().to_bits(),
+            expected_later.to_bits()
+        );
+        let price = QuadratureAutocallableEngine::default().price(&changed, &market(120.0, end))?;
+        assert_eq!(price.to_bits(), expected_later.to_bits());
+    }
+    Ok(())
+}
+
+#[test]
 fn prepared_quadrature_coupon_matches_scalar_daily_knock_in_prices() -> Result<()> {
     let start = date(1, 1);
     let end = date(4, 1);
