@@ -200,6 +200,20 @@ pub mod binding_support {
     ) -> usize {
         solution.query_work()
     }
+
+    /// Estimates the days scanned by [`crate::RangeAccrualOption::replace`].
+    ///
+    /// Returns zero when the replacement can reuse the observation times.
+    pub fn range_accrual_replacement_scan_days(
+        option: &crate::RangeAccrualOption,
+        changes: &crate::RangeAccrualOptionChanges,
+    ) -> u64 {
+        option
+            .replacement_scan_bounds(changes)
+            .map_or(0, |(start, end)| {
+                start.date().days_until(end.date()).unsigned_abs()
+            })
+    }
 }
 
 pub use cancellation::CancellationToken;

@@ -62,16 +62,8 @@ impl RangeAccrualOption {
         py: Python<'_>,
         changes: kiyosi::RangeAccrualOptionChanges,
     ) -> PyResult<Self> {
-        let start = changes
-            .effective_time
-            .unwrap_or_else(|| self.0.effective_time());
-        let end = changes.expiry_time.unwrap_or_else(|| self.0.expiry_time());
-        run_date_scan(
-            py,
-            start.date().days_until(end.date()).unsigned_abs(),
-            || self.0.replace(changes),
-        )
-        .map(Self)
+        let days = kiyosi::binding_support::range_accrual_replacement_scan_days(&self.0, &changes);
+        run_date_scan(py, days, || self.0.replace(changes)).map(Self)
     }
 }
 

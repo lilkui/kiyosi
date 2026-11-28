@@ -839,6 +839,58 @@ fn accumulator_replacements_preserve_omissions_and_validate_each_field() {
 }
 
 #[test]
+fn range_accrual_history_replacement_reuses_observations() -> kiyosi::Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(1825)?;
+    let original = RangeAccrualOption::new(RangeAccrualTerms::new(
+        1000.0,
+        0.12,
+        90.0,
+        110.0,
+        start,
+        end,
+        end.time_of_day(),
+    ))?;
+    let observations = original.observation_schedule().times();
+    let history = RangeAccrualOptionChanges {
+        realized_hit_count: Some(Some(1)),
+        ..Default::default()
+    };
+    assert_eq!(
+        kiyosi::binding_support::range_accrual_replacement_scan_days(&original, &history),
+        0
+    );
+    let replaced = original.replace(history)?;
+    assert!(std::ptr::eq(
+        replaced.observation_schedule().times(),
+        observations
+    ));
+    assert_eq!(replaced.realized_hit_count(), Some(1));
+    assert_eq!(original.realized_hit_count(), None);
+
+    let calendar = TradingCalendar::custom(TradingCalendar::weekdays(), vec![], vec![], Some(252))?;
+    let rebased = replaced.replace(RangeAccrualOptionChanges {
+        calendar: Some(calendar.clone()),
+        ..Default::default()
+    })?;
+    assert!(std::ptr::eq(
+        rebased.observation_schedule().times(),
+        observations
+    ));
+    assert_eq!(rebased.observation_schedule().calendar(), &calendar);
+
+    let extended = replaced.replace(RangeAccrualOptionChanges {
+        expiry_time: Some(end.add_days(7)?),
+        ..Default::default()
+    })?;
+    assert_eq!(
+        extended.observation_schedule().len(),
+        observations.len() + 5
+    );
+    Ok(())
+}
+
+#[test]
 fn range_accrual_option_replacements_preserve_omissions_and_validate_each_field() {
     let start = Date::new(2025, 1, 1).unwrap().start_of_day();
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();

@@ -93,6 +93,13 @@ impl RangeAccrualOption {
     /// # Ok(()) }
     /// ```
     pub fn new(terms: RangeAccrualTerms) -> Result<Self> {
+        Self::build(terms, None)
+    }
+
+    fn build(
+        terms: RangeAccrualTerms,
+        retained: Option<&crate::ObservationSchedule>,
+    ) -> Result<Self> {
         crate::error::finite(terms.notional, true, "notional")?;
         for (field, value) in [
             ("annual_coupon_rate", terms.annual_coupon_rate),
@@ -120,13 +127,21 @@ impl RangeAccrualOption {
                 "range accrual requires a positive contract term".into(),
             ));
         }
-        let schedule = crate::ObservationSchedule::daily(
-            terms.effective_time,
-            terms.expiry_time,
-            &terms.calendar,
-            false,
-            terms.observation_clock_time,
-        )?;
+        let schedule = if let Some(schedule) = retained {
+            schedule.clone().for_contract(
+                terms.effective_time,
+                terms.expiry_time,
+                Some(terms.calendar.clone()),
+            )?
+        } else {
+            crate::ObservationSchedule::daily(
+                terms.effective_time,
+                terms.expiry_time,
+                &terms.calendar,
+                false,
+                terms.observation_clock_time,
+            )?
+        };
         if schedule.is_empty() {
             return Err(Error::InvalidInput(
                 "range accrual requires at least one observation".into(),
@@ -314,7 +329,11 @@ impl RangeAccrualOption {
     /// # Ok(()) }
     /// ```
     pub fn replace(&self, changes: RangeAccrualOptionChanges) -> Result<Self> {
-        Self::new(RangeAccrualTerms {
+        let retained = self
+            .replacement_scan_bounds(&changes)
+            .is_none()
+            .then_some(&self.schedule);
+        let terms = RangeAccrualTerms {
             calendar: changes.calendar.unwrap_or_else(|| self.calendar().clone()),
             notional: changes.notional.unwrap_or(self.notional()),
             annual_coupon_rate: changes
@@ -330,6 +349,25 @@ impl RangeAccrualOption {
             realized_hit_count: changes
                 .realized_hit_count
                 .unwrap_or(self.realized_hit_count()),
-        })
+        };
+        Self::build(terms, retained)
+    }
+
+    pub(crate) fn replacement_scan_bounds(
+        &self,
+        changes: &RangeAccrualOptionChanges,
+    ) -> Option<(Timestamp, Timestamp)> {
+        let start = changes.effective_time.unwrap_or(self.effective_time());
+        let end = changes.expiry_time.unwrap_or(self.expiry_time());
+        (start != self.effective_time()
+            || end != self.expiry_time()
+            || changes
+                .observation_clock_time
+                .is_some_and(|clock| clock != self.observation_clock_time())
+            || changes
+                .calendar
+                .as_ref()
+                .is_some_and(|calendar| !self.calendar().shares_trading_days(calendar)))
+        .then_some((start, end))
     }
 }
