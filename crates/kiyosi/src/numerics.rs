@@ -17,6 +17,7 @@ pub(crate) fn adaptive_simpson(
     tolerance: f64,
     depth: u32,
 ) -> Result<f64> {
+    crate::cancellation::check()?;
     let center = left + (right - left) / 2.0;
     let low = evaluate(left + (center - left) / 2.0)?;
     let high = evaluate(center + (right - center) / 2.0)?;
@@ -336,6 +337,33 @@ pub(crate) fn log_difference(high: f64, low: f64) -> f64 {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
+    use crate::CancellationToken;
+    use std::{cell::Cell, io::ErrorKind};
+
+    #[test]
+    fn first_exit_integral_stops_before_the_next_subdivision_after_cancellation() {
+        let token = CancellationToken::default();
+        let evaluations = Cell::new(0);
+        let evaluate = |x: f64| {
+            evaluations.set(evaluations.get() + 1);
+            if evaluations.get() == 2 {
+                token.cancel();
+            }
+            Ok(x.powi(6))
+        };
+        let result = token.run(|| {
+            adaptive_simpson(
+                &evaluate,
+                [0.0, 1.0],
+                [0.0, 0.015_625, 1.0],
+                1.0625 / 6.0,
+                1e-12,
+                20,
+            )
+        });
+        assert!(matches!(result, Err(Error::Io(error)) if error.kind() == ErrorKind::Interrupted));
+        assert_eq!(evaluations.get(), 2);
+    }
 
     #[test]
     fn first_exit_integral_meets_accuracy_with_sufficient_depth() {
