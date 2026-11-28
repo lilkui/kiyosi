@@ -82,6 +82,16 @@ def make_context(
     )
 
 
+@pytest.mark.parametrize("timing", ["at_expiry", "at_hit"])
+def test_cash_one_touch_preserves_probability_at_the_forward_barrier(timing):
+    rate = math.log1p(0.01)
+    contract = make_touch(barrier_level=101, payout=1, settlement_timing=timing)
+    engine = AnalyticBinaryBarrierEngine()
+    for sigma in (1e-12, 1e-16):
+        price = engine.price(contract, make_context(rate=rate, dividend=0, sigma=sigma))
+        assert price == pytest.approx(0.5 * math.exp(-rate), abs=1e-6, rel=0)
+
+
 @pytest.mark.parametrize("signed_drift", [0, -1, 1, -12])
 def test_no_touch_preserves_survival_at_adjacent_barriers(signed_drift):
     rate = 0.03125 - signed_drift * 0.25

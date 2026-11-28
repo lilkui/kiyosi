@@ -1,6 +1,7 @@
 use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::{
-    adaptive_simpson, checked, checked_with_scale, log_ratio, scaled_cash, scaled_cdf, standardize,
+    adaptive_simpson, checked, checked_with_scale, log_normal_tail, log_ratio, scaled_cash,
+    scaled_cdf, standardize,
 };
 use crate::{AnalyticEuropeanEngine, Error, OptionType, PricingContext, PricingEngine, Result};
 use crate::{BarrierOption, RebateTiming};
@@ -288,75 +289,59 @@ pub(super) fn barrier_terms(
     let root = time.sqrt();
     let width = sigma * root;
     let mu = carry / sigma / sigma - 0.5;
-    let argument = |distance| {
-        if mu.is_finite() {
-            distance / width + (1.0 + mu) * width
-        } else {
-            standardize(distance + carry * time, sigma, root) + 0.5 * width
-        }
-    };
+    let carry_time = carry * time;
+    let argument = |distance| standardize(distance + carry_time, sigma, root) + 0.5 * width;
     let reflected = move |amount, discount, argument, barrier_strike, asset| {
-        let exponent = 2.0 * (if asset { mu + 1.0 } else { mu }) * ratio;
-        if exponent.is_finite() {
-            scaled_cdf(amount, discount + exponent, argument)
+        let exponent = if ratio == 0.0 {
+            0.0
         } else {
-            reflection_tail(
+            2.0 * (if asset { mu + 1.0 } else { mu }) * ratio
+        };
+        if argument < -10.0 && exponent > 0.0 {
+            // Combine the reflection weight and Gaussian exponent before either rounds.
+            let drift_shift = if asset { 0.5 } else { -0.5 };
+            let direct =
+                standardize(barrier_strike - ratio + carry_time, sigma, root) + drift_shift * width;
+            let cross = if barrier_strike == 0.0 {
+                0.0
+            } else {
+                2.0 * (ratio / width) * (barrier_strike / width)
+            };
+            let distance = ratio + barrier_strike + carry_time + drift_shift * width * width;
+            return scaled_cash(
                 amount,
-                discount,
-                ratio,
-                barrier_strike,
-                carry,
-                sigma,
-                time,
-                if asset { 0.5 } else { -0.5 },
-            )
+                reflection_tail(
+                    argument,
+                    distance,
+                    sigma,
+                    root,
+                    discount - 0.5 * direct * direct - cross,
+                ),
+            );
         }
+        scaled_cdf(amount, discount + exponent, argument)
     };
     (
         [
             width,
             argument(moneyness),
             argument(-ratio),
-            (2.0 * ratio + moneyness) / width + (1.0 + mu) * width,
-            ratio / width + (1.0 + mu) * width,
+            argument(2.0 * ratio + moneyness),
+            argument(ratio),
         ],
         reflected,
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches the reflection-tail formula"
-)]
-fn reflection_tail(
-    amount: f64,
-    discount: f64,
-    ratio: f64,
-    barrier_strike: f64,
-    carry: f64,
-    sigma: f64,
-    time: f64,
-    drift_shift: f64,
-) -> f64 {
-    if amount == 0.0 || carry.is_sign_negative() != ratio.is_sign_negative() {
-        return 0.0;
-    }
-    let root = time.sqrt();
-    let width = sigma * root;
-    let base = barrier_strike - ratio + carry * time;
-    let standardized = standardize(base, sigma, root);
-    let cross = if barrier_strike == 0.0 {
-        0.0
+fn reflection_tail(argument: f64, distance: f64, sigma: f64, root: f64, exponent: f64) -> f64 {
+    if argument.is_finite() {
+        log_normal_tail(argument, exponent)
     } else {
-        2.0 * (ratio / width) * (barrier_strike / width)
-    };
-    let numerator = ratio + barrier_strike + carry * time;
-    (amount.ln() + discount - 0.5 * standardized * standardized - cross - drift_shift * base
-        + sigma.ln()
-        + root.ln()
-        - numerator.abs().ln()
-        - 0.5 * (2.0 * std::f64::consts::PI).ln())
-    .exp()
+        // The argument can overflow while its reciprocal still contributes to the price.
+        exponent + sigma.ln() + root.ln()
+            - distance.abs().ln()
+            - 0.5 * (2.0 * std::f64::consts::PI).ln()
+    }
 }
 pub(crate) fn hit_value(
     amount: f64,
@@ -388,7 +373,7 @@ pub(crate) fn hit_value(
         return integrated_hit_value(amount, distance, drift, sigma, t, rate);
     }
     let root = discriminant.sqrt();
-    let width = sigma * t.sqrt();
+    let root_time = t.sqrt();
     let first_exponent = if drift < 0.0 {
         -2.0 * rate / (root - drift)
     } else {
@@ -399,28 +384,24 @@ pub(crate) fn hit_value(
     } else {
         (-drift + root) / variance
     };
-    let first = scaled_cdf(
-        amount,
-        first_exponent * distance,
-        (root * t - distance) / width,
-    );
-    let second = if second_exponent.is_finite() {
-        scaled_cdf(
+    let first_weight = first_exponent * distance;
+    let first_argument = standardize(root * t - distance, sigma, root_time);
+    let first = scaled_cdf(amount, first_weight, first_argument);
+    let reflected_distance = -root * t - distance;
+    let second_argument = standardize(reflected_distance, sigma, root_time);
+    let second = if second_argument < -10.0 && second_exponent > 0.0 {
+        scaled_cash(
             amount,
-            second_exponent * distance,
-            (-root * t - distance) / width,
+            reflection_tail(
+                second_argument,
+                reflected_distance,
+                sigma,
+                root_time,
+                first_weight - 0.5 * first_argument * first_argument,
+            ),
         )
     } else {
-        reflection_tail(
-            amount,
-            first_exponent * distance,
-            distance,
-            0.0,
-            root,
-            sigma,
-            t,
-            0.0,
-        )
+        scaled_cdf(amount, second_exponent * distance, second_argument)
     };
     checked(first + second)
 }

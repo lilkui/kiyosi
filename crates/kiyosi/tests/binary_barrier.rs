@@ -657,6 +657,29 @@ fn binary_prices_survive_variance_underflow_and_small_volatility_carry() {
 }
 
 #[test]
+fn cash_one_touch_preserves_probability_at_the_forward_barrier() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = day(2026, 1, 1);
+    let rate = 0.01_f64.ln_1p();
+    let expected = 0.5 * (-rate).exp();
+    for sigma in [1e-12, 1e-16] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, sigma)?,
+            100.0,
+            start,
+        )?;
+        for timing in [SettlementTiming::AtExpiry, SettlementTiming::AtHit] {
+            let mut terms = TouchOptionTerms::new(start, end, 101.0, BarrierType::UpAndIn);
+            terms.settlement_timing = timing;
+            let contract = TouchOption::cash(terms, 1.0)?;
+            let price = AnalyticBinaryBarrierEngine.price(&contract, &context)?;
+            assert!((price - expected).abs() < 1e-6, "{timing:?}: {price}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn touch_variance_underflow_retains_first_passage_and_half_probability_boundary() {
     let engine = AnalyticBinaryBarrierEngine;
     for up in [false, true] {
