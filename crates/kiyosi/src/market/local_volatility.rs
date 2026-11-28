@@ -32,6 +32,21 @@ pub fn validate_local_volatility_surface_dimension(count: usize, axis: usize) ->
     Ok(())
 }
 
+/// Checks a volatility at its row and column for [`LocalVolatilitySurface::new`].
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidInput`] if the value is nonpositive or non-finite.
+#[doc(hidden)]
+pub fn validate_local_volatility_value(value: f64, row: usize, column: usize) -> Result<()> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(Error::InvalidInput(
+            format!("values[{row}][{column}] must be finite and positive").into(),
+        ));
+    }
+    Ok(())
+}
+
 fn invalid_axis(axis: &str) -> Error {
     Error::InvalidInput(
         format!("{axis} must contain at least two strictly increasing nodes").into(),
@@ -125,11 +140,7 @@ impl LocalVolatilitySurface {
                 if column % 1024 == 0 {
                     cancellation::check()?;
                 }
-                if !value.is_finite() || value <= 0.0 {
-                    return Err(Error::InvalidInput(
-                        format!("values[{row}][{column}] must be finite and positive").into(),
-                    ));
-                }
+                validate_local_volatility_value(value, row, column)?;
                 *maximum = maximum.max(value);
                 *minimum = minimum.min(value);
                 shared &= row > 0 && value.to_bits() == values[row - 1][column].to_bits();

@@ -181,8 +181,16 @@ impl RateTermStructure {
         if nodes.is_empty() {
             domain(validate(0, 0))?;
         }
-        let factors =
-            crate::conversions::collect_matching_values(factors, real, nodes.len(), validate)?;
+        let factors = crate::conversions::collect_matching_values(
+            factors,
+            |factor| {
+                let factor = real(factor)?;
+                domain(kiyosi::binding_support::validate_rate_curve_factor(factor))?;
+                Ok(factor)
+            },
+            nodes.len(),
+            validate,
+        )?;
         crate::calendar::run_date_scan(py, nodes.len() as u64, || {
             kiyosi::RateTermStructure::new(reference, nodes, factors)
         })

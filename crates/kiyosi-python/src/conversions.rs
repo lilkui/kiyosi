@@ -169,7 +169,7 @@ pub(crate) fn collect_values_checked<'py, T>(
 
 pub(crate) fn collect_matching_values<'py, T>(
     value: &Bound<'py, PyAny>,
-    convert: impl Fn(&Bound<'py, PyAny>) -> PyResult<T>,
+    convert: impl FnMut(&Bound<'py, PyAny>) -> PyResult<T>,
     expected: usize,
     validate: impl Fn(usize, usize) -> kiyosi::Result<()>,
 ) -> PyResult<Vec<T>> {

@@ -402,6 +402,21 @@ def test_node_validation_rejects_bad_factors_order_and_counts(subtests):
     )
 
 
+@pytest.mark.parametrize("factor", [0.0, -0.5, math.nan, math.inf])
+def test_node_curve_stops_reading_at_invalid_discount_factor(factor):
+    def factors():
+        yield 0.98
+        yield factor
+        pytest.fail("read after an invalid discount factor")
+
+    with pytest.raises(InvalidInputError, match="factors must be finite and positive"):
+        RateTermStructure(
+            reference_time=REFERENCE,
+            times=[MIDDLE, MATURITY, MATURITY + timedelta(days=1)],
+            factors=factors(),
+        )
+
+
 def test_negative_node_rates_are_valid_without_monotonic_factors():
     curve = RateTermStructure(
         reference_time=REFERENCE, times=[MIDDLE, MATURITY], factors=[1.02, 0.99]

@@ -82,9 +82,27 @@ impl LocalVolatilitySurface {
             "spots",
         ))?;
         let validate = kiyosi::binding_support::validate_local_volatility_surface_dimension;
+        let mut row_index = 0;
         let values = collect_matching_values(
             values,
-            |row| collect_matching_values(row, real, spots.len(), validate),
+            |row| {
+                let mut column = 0;
+                let row = collect_matching_values(
+                    row,
+                    |value| {
+                        let sigma = real(value)?;
+                        domain(kiyosi::binding_support::validate_local_volatility_value(
+                            sigma, row_index, column,
+                        ))?;
+                        column += 1;
+                        Ok(sigma)
+                    },
+                    spots.len(),
+                    validate,
+                )?;
+                row_index += 1;
+                Ok(row)
+            },
             times.len(),
             validate,
         )?;

@@ -282,6 +282,23 @@ def test_surface_rejects_extra_rows_and_columns_before_reading_past_shape():
             LocalVolatilitySurface(times=[START, END], spots=[80, 120], values=values)
 
 
+@pytest.mark.parametrize("volatility", [0.0, -0.2, math.nan, math.inf])
+def test_surface_stops_reading_at_invalid_volatility_cell(volatility):
+    def invalid_row():
+        yield 0.2
+        yield volatility
+        pytest.fail("read after an invalid volatility")
+
+    with pytest.raises(
+        InvalidInputError, match=r"values\[1\]\[1\].*finite and positive"
+    ):
+        LocalVolatilitySurface(
+            times=[START, END],
+            spots=[80, 100, 120],
+            values=[[0.2, 0.2, 0.2], invalid_row()],
+        )
+
+
 def test_owned_inputs_properties_replacement_and_fixed_coordinates():
     rows = [[0.2, 0.4], [0.4, 0.8]]
     s = LocalVolatilitySurface(

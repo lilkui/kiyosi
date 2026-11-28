@@ -256,7 +256,7 @@ impl RateTermStructure {
                 crate::cancellation::check()?;
             }
             validate_rate_curve_node(previous, node)?;
-            finite(factor, true, "factors")?;
+            validate_rate_curve_factor(factor)?;
             let forward =
                 -crate::numerics::log_ratio(factor, previous_factor) / previous.years_until(node);
             finite(forward, false, "forward_rate")?;
@@ -632,6 +632,16 @@ pub fn validate_rate_curve_node(previous: Timestamp, node: Timestamp) -> Result<
         ));
     }
     Ok(())
+}
+
+/// Checks a discount factor for [`RateTermStructure::new`].
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidInput`] if the factor is nonpositive or non-finite.
+#[doc(hidden)]
+pub fn validate_rate_curve_factor(factor: f64) -> Result<()> {
+    finite(factor, true, "factors")
 }
 
 fn node_factor(index: usize, log: f64) -> Result<f64> {

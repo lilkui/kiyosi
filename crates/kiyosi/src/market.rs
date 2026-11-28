@@ -10,9 +10,13 @@ pub use local_volatility::{
 };
 pub use local_volatility::{
     validate_local_volatility_surface_dimension, validate_local_volatility_time_node,
+    validate_local_volatility_value,
 };
 pub use parameters::{
     BlackScholesMertonParameterChanges, BlackScholesMertonParameters, ModelParameters,
     PricingContext, PricingContextChanges, Rate,
 };
-pub use term_structure::{RateTermStructure, validate_rate_curve_node, validate_rate_curve_shape};
+pub use term_structure::{
+    RateTermStructure, validate_rate_curve_factor, validate_rate_curve_node,
+    validate_rate_curve_shape,
+};
