@@ -416,6 +416,27 @@ impl AbsorbingDistribution {
         })
     }
 
+    fn log_hit_bound(&self, distance: f64, toward: f64) -> f64 {
+        let advance = toward.max(0.0) * self.time;
+        let rounding = 8.0 * f64::EPSILON * distance.max(advance);
+        let width = self.volatility * self.time.sqrt();
+        let z = (distance - advance - rounding).max(0.0) / width;
+        let reflected = std::f64::consts::LN_2 - 0.5 * z * z;
+        if toward < 0.0 {
+            // The probability of ever hitting also bounds a hit against the drift.
+            let ever_hit = 2.0 * ((toward / self.volatility) * (distance / self.volatility));
+            reflected.min(ever_hit)
+        } else {
+            reflected
+        }
+    }
+
+    fn log_exit_bound(&self, drift: f64) -> f64 {
+        self.log_hit_bound(self.initial, -drift)
+            .max(self.log_hit_bound(self.upper_distance, drift))
+            + std::f64::consts::LN_2
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "The allocated integration panel count is well within exact f64 integer precision."
@@ -424,22 +445,8 @@ impl AbsorbingDistribution {
         if rate == 0.0 {
             return self.cash_value(amount, rate, true);
         }
-        let width = self.volatility * self.time.sqrt();
-        let log_hit_bound = |distance: f64, toward: f64| {
-            let z = (distance - toward.max(0.0) * self.time).max(0.0) / width;
-            let reflected = std::f64::consts::LN_2 - 0.5 * z * z;
-            if toward < 0.0 {
-                // Against the drift, even the probability of ever hitting may round to zero.
-                let ever_hit = 2.0 * ((toward / self.volatility) * (distance / self.volatility));
-                reflected.min(ever_hit)
-            } else {
-                reflected
-            }
-        };
-        let largest = log_hit_bound(self.initial, -self.drift)
-            .max(log_hit_bound(self.upper_distance, self.drift));
         let log_bound =
-            amount.ln() + (-rate * self.time).max(0.0) + std::f64::consts::LN_2 + largest;
+            amount.ln() + (-rate * self.time).max(0.0) + self.log_exit_bound(self.drift);
         if log_bound < f64::from_bits(1).ln() - std::f64::consts::LN_2 {
             return Ok(0.0);
         }
@@ -528,6 +535,32 @@ impl AbsorbingDistribution {
         Ok(value)
     }
 }
+fn remote_knock_out_value(
+    option: &DoubleBarrierOption,
+    context: &PricingContext,
+    density: &AbsorbingDistribution,
+    rate: f64,
+    dividend: f64,
+) -> Result<Option<f64>> {
+    let (drift, log_scale) = if option.option_type() == OptionType::Call {
+        // Bound the lost call payoff by the asset on paths that touched, under asset-weighted drift.
+        (
+            density.drift + density.volatility.powi(2),
+            context.spot_price().ln() - dividend * density.time,
+        )
+    } else {
+        (density.drift, option.strike().ln() - rate * density.time)
+    };
+    let log_probability = density.log_exit_bound(drift);
+    let log_roundoff = (0.5 * f64::EPSILON).ln();
+    if log_probability >= log_roundoff || log_probability.is_nan() {
+        return Ok(None);
+    }
+    let vanilla = AnalyticEuropeanEngine.price(option.vanilla(), context)?;
+    // Use the stable vanilla payoff only when the entire excluded value is below roundoff.
+    Ok((log_scale + log_probability <= vanilla.ln() + log_roundoff).then_some(vanilla))
+}
+
 fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
     let density = AbsorbingDistribution::new(
         option.lower_barrier(),
@@ -535,13 +568,22 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
         option.expiry_time(),
         context,
     )?;
-    let rate = context.natural_bsm_parameters()?.flat_risk_free_rate()?;
+    let (rate, dividend) = crate::engines::flat_rates(context)?;
     let discount = -rate * density.time;
     let call = option.option_type() == OptionType::Call;
     let strike = log_ratio(option.strike(), option.lower_barrier());
     let knock_in = option.knock_in();
-    let mut value = if knock_in && option.payoff_requires_touch() {
-        AnalyticEuropeanEngine.price(option.vanilla(), context)?
+    let unrestricted = if knock_in {
+        if option.payoff_requires_touch() {
+            Some(AnalyticEuropeanEngine.price(option.vanilla(), context)?)
+        } else {
+            None
+        }
+    } else {
+        remote_knock_out_value(option, context, &density, rate, dividend)?
+    };
+    let mut value = if let Some(value) = unrestricted {
+        value
     } else {
         let bounds = if call {
             [strike, f64::INFINITY]

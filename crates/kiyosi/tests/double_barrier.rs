@@ -28,6 +28,28 @@ fn market(spot: f64, time: Timestamp, sigma: f64, rate: f64, dividend: f64) -> P
 }
 
 #[test]
+fn remote_double_knockouts_preserve_small_at_the_money_payoffs() -> Result<()> {
+    let spot = 1e13;
+    let sigma = 1e-12;
+    let rate = 0.04_f64;
+    let expected = spot * sigma * (-rate).exp() / (2.0 * std::f64::consts::PI).sqrt();
+    for direction in [OptionType::Call, OptionType::Put] {
+        let mut terms = terms(direction, DoubleBarrierType::KnockOut);
+        terms.strike = spot;
+        terms.lower_barrier = 0.8 * spot;
+        terms.upper_barrier = 1.2 * spot;
+        let context = market(spot, terms.effective_time, sigma, rate, rate);
+        let option = DoubleBarrierOption::new(terms)?;
+        let price = AnalyticDoubleBarrierEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-12,
+            "{direction:?}: {price}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn continuous_prices_and_greeks_match_independent_quantlib_regressions() {
     let engine = AnalyticDoubleBarrierEngine;
     for (direction, price, delta, gamma) in [

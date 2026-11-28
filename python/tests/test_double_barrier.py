@@ -86,6 +86,21 @@ def reference(direction, kind, spot=100, volatility=0.2, series=20):
         del saved
 
 
+@pytest.mark.parametrize("direction", ["call", "put"])
+def test_remote_double_knockouts_preserve_small_at_the_money_payoffs(direction):
+    spot, volatility, rate = 1e13, 1e-12, 0.04
+    option = contract(
+        option_type=direction,
+        strike=spot,
+        lower_barrier=0.8 * spot,
+        upper_barrier=1.2 * spot,
+    )
+    quote = market(spot, rate=rate, dividend=rate, volatility=volatility)
+    expected = spot * volatility * math.exp(-rate) / math.sqrt(2 * math.pi)
+    price = AnalyticDoubleBarrierEngine().price(option, quote)
+    assert price == pytest.approx(expected, rel=1e-12, abs=0)
+
+
 def test_rare_double_barrier_knock_ins_preserve_the_touch_payoff():
     engine = AnalyticDoubleBarrierEngine()
     # QuantLib single-barrier values, with the opposite barrier too remote to contribute.
