@@ -373,6 +373,27 @@ fn american_quadrature_bounds_market_replay_across_strikes() -> Result<()> {
 }
 
 #[test]
+fn stochastic_quadrature_quotes_each_distinct_strike_once() -> Result<()> {
+    let (start, end) = dates();
+    let context = market(100.0, 0.05, 0.02, 0.2);
+    let option = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let engine = QuadratureVanillaEngine::new(QuadratureVanillaSettings {
+        asset_step_count: 50_000,
+        time_step_count: 2,
+        ..Default::default()
+    })?;
+    let distinct = engine.price_strikes(&option, &context, &[110.0, 90.0])?;
+    assert!(distinct[0] > distinct[1]);
+    // Re-evaluating every occurrence would exceed one billion query visits.
+    let strikes = [110.0, 90.0].repeat(10_500);
+    assert_eq!(
+        engine.price_strikes(&option, &context, &strikes)?,
+        distinct.repeat(10_500)
+    );
+    Ok(())
+}
+
+#[test]
 fn american_quadrature_strike_batch_matches_scalar_continuation() -> Result<()> {
     let (start, end) = dates();
     let context = market(100.0, 0.05, 0.06, 0.25);

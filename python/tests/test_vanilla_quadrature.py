@@ -81,6 +81,19 @@ def test_american_quadrature_bounds_market_replay_across_strikes():
         engine.price_strikes(put, snapshot, strikes=range(1, 125_001))
 
 
+def test_stochastic_quadrature_quotes_each_distinct_strike_once():
+    engine = pricing.QuadratureVanillaEngine(asset_step_count=50_000, time_step_count=2)
+    put = contract(AmericanOption, "put")
+    snapshot = market()
+    strikes = (110, 90)
+    distinct = engine.price_strikes(put, snapshot, strikes=strikes)
+    assert distinct[0] > distinct[1]
+    # Re-evaluating every occurrence would exceed one billion query visits.
+    assert engine.price_strikes(put, snapshot, strikes=strikes * 10_500) == (
+        distinct * 10_500
+    )
+
+
 def test_settings_defaults_and_conversion_boundaries(subtests):
     factory = pricing.QuadratureVanillaEngine
     engine = factory()
