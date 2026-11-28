@@ -1,4 +1,3 @@
-use crate::TurnbullWakemanArithmeticAveragePriceEngine;
 use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
 use crate::numerics::{checked, log_add, log_ratio, scaled_cash};
@@ -400,12 +399,7 @@ impl MonteCarloAsianEngine {
         let flat = !has_rate_nodes(model);
         if !geometric && !single && o.adjusted_strike(valuation) <= 0.0 {
             let average = ArithmeticAffine::new(o, context)?;
-            let price = if flat {
-                TurnbullWakemanArithmeticAveragePriceEngine
-                    .price(&ArithmeticAveragePriceOption(o.clone()), context)?
-            } else {
-                average.price(o, context.spot_price(), o.terms.strike())?
-            };
+            let price = average.price(o, context.spot_price(), o.terms.strike())?;
             let delta = if o.sign() > 0.0 {
                 average.forward_log.exp()
             } else {
@@ -946,8 +940,7 @@ impl ArithmeticAffine {
             }
             mean
         } else {
-            let carry =
-                model.flat_risk_free_rate()? * future - model.flat_dividend_yield()? * future;
+            let carry = (model.flat_risk_free_rate()? - model.flat_dividend_yield()?) * future;
             crate::numerics::log_mean_exponential(carry)
         };
         let period = option.period();

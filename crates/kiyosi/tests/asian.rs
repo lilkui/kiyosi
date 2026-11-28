@@ -17,6 +17,35 @@ fn market(at: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn accrued_arithmetic_call_preserves_surplus_for_equivalent_curves() -> Result<()> {
+    let (start, _) = dates();
+    let valuation = start.add_days(270)?;
+    let expiry = start.add_days(360)?;
+    let option = ArithmeticAveragePriceOption::new(
+        OptionType::Call,
+        3_377_699_720_527_872.5,
+        start,
+        start,
+        expiry,
+        Some(4_503_599_627_370_497.0),
+    )?;
+    let dated = RateTermStructure::new(valuation, vec![expiry], vec![1.0])?;
+    for curve in [RateTermStructure::flat(0.0, None)?, dated] {
+        let model = BlackScholesMertonParameters::new(curve, 0.0, 0.2)?;
+        let context = PricingContext::new(model, 1.0, valuation)?;
+        // Three quarters of the realized average exceed the strike by 0.25.
+        // The remaining quarter contributes another 0.25 at zero carry.
+        for price in [
+            TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?,
+            MonteCarloAsianEngine::default().price(&option, &context)?,
+        ] {
+            assert!((price - 0.5).abs() < 1e-14, "price {price}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn continuous_asian_prices_match_existing_independent_references() {
     let (start, end) = dates();
     let geometric =

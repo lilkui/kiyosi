@@ -282,8 +282,9 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             if o.sign() < 0.0 {
                 return Ok(0.0);
             }
-            let accrued =
-                (o.realized.unwrap_or(0.0) * (elapsed / period) - o.terms.strike()).max(0.0);
+            let accrued = (elapsed / period)
+                .mul_add(o.realized.unwrap_or(0.0), -o.terms.strike())
+                .max(0.0);
             return checked(
                 scaled_cash(accrued, -rate * tau)
                     + scaled_cash(context.spot_price(), m1.ln() + scale.ln() - rate * tau),

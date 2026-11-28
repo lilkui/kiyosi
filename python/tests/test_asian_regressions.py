@@ -10,7 +10,11 @@ from kiyosi import (
     pricing,
 )
 from kiyosi.instruments import ArithmeticAveragePriceOption, GeometricAveragePriceOption
-from kiyosi.market import BlackScholesMertonParameters, PricingContext
+from kiyosi.market import (
+    BlackScholesMertonParameters,
+    PricingContext,
+    RateTermStructure,
+)
 from kiyosi.pricing import implied_volatility, numerical_greeks
 
 
@@ -318,6 +322,37 @@ def test_concurrent_asian_delta_requests_preserve_results_and_errors(subtests):
                         spot_shift=0,
                     )
                 assert type(error.value) is InvalidInputError
+
+
+def test_accrued_arithmetic_call_preserves_surplus_for_equivalent_curves(subtests):
+    start = datetime(2025, 1, 1)
+    valuation = start + timedelta(days=270)
+    expiry = start + timedelta(days=360)
+    option = ArithmeticAveragePriceOption(
+        option_type="call",
+        strike=3_377_699_720_527_872.5,
+        effective_time=start,
+        averaging_start_time=start,
+        expiry_time=expiry,
+        realized_average=4_503_599_627_370_497.0,
+    )
+    dated = RateTermStructure(reference_time=valuation, times=[expiry], factors=[1.0])
+    for name, rate in (("flat", 0.0), ("dated", dated)):
+        context = PricingContext(
+            model_parameters=BlackScholesMertonParameters(
+                risk_free_rate=rate, dividend_yield=0, volatility=0.2
+            ),
+            spot_price=1.0,
+            valuation_time=valuation,
+        )
+        for engine in (
+            pricing.TurnbullWakemanArithmeticAveragePriceEngine(),
+            pricing.MonteCarloAsianEngine(),
+        ):
+            with subtests.test(curve=name, engine=type(engine).__name__):
+                assert engine.price(option, context) == pytest.approx(
+                    0.5, rel=0, abs=1e-14
+                )
 
 
 def test_accrued_arithmetic_calls_retain_representable_discounted_prices(subtests):
