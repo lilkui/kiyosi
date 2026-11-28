@@ -312,8 +312,17 @@ pub(crate) fn schedule_timestamps(
     )
 }
 
-pub(crate) fn timestamps(value: &Bound<'_, PyAny>) -> PyResult<Vec<kiyosi::Timestamp>> {
-    collect_timestamps_checked(value, |_| Ok(()), |_| Ok(()))
+pub(crate) fn timestamp_iter<'py>(
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Box<dyn Iterator<Item = PyResult<kiyosi::Timestamp>> + 'py>> {
+    if let Ok(schedule) = value.extract::<PyRef<'_, crate::schedule::ObservationSchedule>>() {
+        let schedule = schedule.0.clone();
+        Ok(Box::new(
+            (0..schedule.len()).map(move |index| Ok(schedule.times()[index])),
+        ))
+    } else {
+        Ok(Box::new(value.try_iter()?.map(|time| timestamp(&time?))))
+    }
 }
 
 pub(crate) fn ordered_timestamps(

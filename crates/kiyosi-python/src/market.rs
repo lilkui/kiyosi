@@ -1,4 +1,6 @@
-use crate::conversions::{python_timestamp, python_timestamps, python_tuple, real, timestamp};
+use crate::conversions::{
+    python_timestamp, python_timestamps, python_tuple, real, timestamp, timestamp_iter,
+};
 use crate::error::domain;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -174,13 +176,7 @@ impl RateTermStructure {
         factors: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let reference = timestamp(reference_time)?;
-        let schedule = times
-            .extract::<PyRef<'_, crate::schedule::ObservationSchedule>>()
-            .ok();
-        let mut times: Box<dyn Iterator<Item = PyResult<kiyosi::Timestamp>>> = match &schedule {
-            Some(schedule) => Box::new(schedule.0.times().iter().copied().map(Ok)),
-            None => Box::new(times.try_iter()?.map(|time| timestamp(&time?))),
-        };
+        let mut times = timestamp_iter(times)?;
         let mut factors = factors.try_iter()?;
         let mut nodes = Vec::new();
         let mut values = Vec::new();

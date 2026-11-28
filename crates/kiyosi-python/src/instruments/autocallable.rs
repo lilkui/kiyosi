@@ -1,7 +1,7 @@
 use crate::calendar::{TradingCalendar, run_date_scan};
 use crate::conversions::{
-    collect_matching_values, collect_values_checked, integer_usize, python_timestamp, python_tuple,
-    real, schedule_timestamps, supplied, timestamp, timestamps,
+    collect_values_checked, integer_usize, python_timestamp, python_tuple, real,
+    schedule_timestamps, supplied, timestamp, timestamp_iter,
 };
 use crate::error::domain;
 use kiyosi::binding_support::{
@@ -456,20 +456,36 @@ value_methods!(@documented SnowballObservation, SnowballObservationChanges,
     #[staticmethod]
     #[pyo3(signature = (autocall_times, knock_out_levels, *, knock_out_coupon_rates))]
     fn from_columns(
+        py: Python<'_>,
         autocall_times: &Bound<'_, PyAny>,
         knock_out_levels: &Bound<'_, PyAny>,
         knock_out_coupon_rates: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Self>> {
-        let times = timestamps(autocall_times)?;
+        let mut times = timestamp_iter(autocall_times)?;
+        let mut levels = knock_out_levels.try_iter()?;
+        let mut coupons = knock_out_coupon_rates.try_iter()?;
         let validate = kiyosi::SnowballObservation::validate_column_length;
-        let levels = collect_matching_values(knock_out_levels, real, times.len(), validate)?;
-        let coupons = collect_matching_values(knock_out_coupon_rates, real, times.len(), validate)?;
-        Ok(
-            domain(kiyosi::SnowballObservation::from_columns(&times, &levels, &coupons))?
-                .into_iter()
-                .map(Self)
-                .collect(),
-        )
+        let mut records = Vec::new();
+        loop {
+            if records.len() % 1024 == 0 {
+                py.check_signals()?;
+            }
+            let time = times.next().transpose()?;
+            let count = usize::from(time.is_some());
+            let level = levels.next().transpose()?;
+            domain(validate(usize::from(level.is_some()), count))?;
+            let coupon = coupons.next().transpose()?;
+            domain(validate(usize::from(coupon.is_some()), count))?;
+            let (Some(time), Some(level), Some(coupon)) = (time, level, coupon) else {
+                break;
+            };
+            records.push(Self(domain(kiyosi::SnowballObservation::new(
+                time,
+                real(&level)?,
+                real(&coupon)?,
+            ))?));
+        }
+        Ok(records)
     }
     /// Return exact observation time.
     #[getter]

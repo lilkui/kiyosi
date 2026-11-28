@@ -315,6 +315,23 @@ def test_snowball_columns_stop_at_first_extra_item(column):
         )
 
 
+@pytest.mark.parametrize("short_column", ["levels", "coupons"])
+def test_snowball_columns_stop_at_first_unmatched_timestamp(short_column):
+    end = datetime(2026, 1, 2)
+
+    def times():
+        yield end
+        yield end + timedelta(days=1)
+        pytest.fail("read past the first unmatched timestamp")
+
+    levels = [110.0] if short_column == "levels" else [110.0, 112.0]
+    coupons = [0.1] if short_column == "coupons" else [0.1, 0.2]
+    with pytest.raises(InvalidInputError, match="observation sequence lengths differ"):
+        ins.SnowballObservation.from_columns(
+            times(), levels, knock_out_coupon_rates=coupons
+        )
+
+
 def test_observation_terms_control_cashflows():
     start, end = datetime(2025, 1, 2), datetime(2026, 1, 2)
     with pytest.raises(TypeError):
