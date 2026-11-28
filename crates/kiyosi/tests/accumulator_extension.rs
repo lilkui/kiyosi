@@ -73,6 +73,33 @@ fn monte_carlo_engine() -> MonteCarloAccumulatorEngine {
     .unwrap()
 }
 
+#[test]
+fn current_accumulator_knock_out_preserves_settlement_greeks() -> Result<()> {
+    let valuation = day(2);
+    let option = Accumulator::new(AccumulatorTerms {
+        strike: 120.0,
+        accumulated_quantity: Some(2.0),
+        calendar: Some(TradingCalendar::all_days()),
+        ..terms(OptionType::Call, Some(vec![valuation]))
+    })?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        120.0,
+        valuation,
+    )?;
+    for engine in engines() {
+        let result = engine.price_with_greeks(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Delta, Greek::Gamma]),
+        )?;
+        assert!(result.price().abs() < 1e-12);
+        assert!((result.require(Greek::Delta)? - 2.0).abs() < 1e-12);
+        assert!(result.require(Greek::Gamma)?.abs() < 1e-12);
+    }
+    Ok(())
+}
+
 fn terminal_reference(option: &Accumulator, context: &PricingContext) -> f64 {
     let digital = |direction, level| {
         let cash = DigitalOption::cash_or_nothing(

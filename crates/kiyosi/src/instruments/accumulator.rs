@@ -618,6 +618,17 @@ impl OptionContract for Accumulator {
         if self.knock_out_settled() == Some(true) {
             return false;
         }
+        let spot = context.spot_price();
+        let crosses = |level| spot - radius <= level && level <= spot + radius;
+        let accumulates = self.current_observation(context);
+        if self.observes_knock_out(context.valuation_time(), accumulates) {
+            if crosses(self.knock_out_level()) {
+                return true;
+            }
+            if self.is_knock_out(spot) {
+                return false;
+            }
+        }
         if context
             .deterministic_until(self.expiry_time())
             .is_ok_and(|end| {
@@ -645,15 +656,7 @@ impl OptionContract for Accumulator {
         {
             return true;
         }
-        let spot = context.spot_price();
-        let crosses = |level| spot - radius <= level && level <= spot + radius;
-        let accumulates = self.current_observation(context);
-        let observes = self.observes_knock_out(context.valuation_time(), accumulates);
-        (observes && crosses(self.knock_out_level()))
-            || (accumulates
-                && (!observes || !self.is_knock_out(spot))
-                && self.acceleration_factor() != 1.0
-                && crosses(self.strike()))
+        accumulates && self.acceleration_factor() != 1.0 && crosses(self.strike())
     }
     fn time_stencil_available(
         &self,

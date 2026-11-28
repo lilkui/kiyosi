@@ -79,6 +79,22 @@ def engines():
     )
 
 
+def test_current_accumulator_knock_out_preserves_settlement_greeks():
+    valuation = datetime(2025, 1, 2)
+    option = contract(
+        strike=120,
+        accumulated_quantity=2,
+        calendar=TradingCalendar.all_days(),
+        knock_out_observation_schedule=[valuation],
+    )
+    context = market(120, valuation, volatility=0, rate=0, dividend=0)
+    for engine in engines():
+        result = engine.price_with_greeks(option, context, ("delta", "gamma"))
+        assert result.price == 0
+        assert result.delta == pytest.approx(2, rel=0, abs=1e-12)
+        assert result.gamma == pytest.approx(0, abs=1e-12)
+
+
 def terminal_reference(option, context):
     """Compute the truncated-lognormal expectation for one remaining event.
 
