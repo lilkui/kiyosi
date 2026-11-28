@@ -654,6 +654,7 @@ class ReportTests(unittest.TestCase):
         rust_from_build=False,
         rebuild_rust=False,
         replace_during_run=False,
+        calibration_price=10,
     ):
         prefix = "benchmark fixture " if relative_executables else "kiyosi-benchmark-"
         with tempfile.TemporaryDirectory(prefix=prefix) as directory:
@@ -679,7 +680,8 @@ class ReportTests(unittest.TestCase):
                 " state.write_text(str(count))\n"
                 f"{rebuild}"
                 " latency=max(1,(count-3)//2)*100000000\n"
-                f" print(json.dumps({batch!r} if {batch is not None!r} else {{'price':10,'elapsed_ns':n*latency,'iterations':n,'warmup_iterations':3}}))\n"
+                f" price={calibration_price!r} if count == 3 else 10\n"
+                f" print(json.dumps({batch!r} if {batch is not None!r} else {{'price':price,'elapsed_ns':n*latency,'iterations':n,'warmup_iterations':3}}))\n"
             )
             write_python_adapter(native, adapter)
             rust = native
@@ -916,6 +918,19 @@ class ReportTests(unittest.TestCase):
                 )
                 self.assertEqual(timing["median_ns"], 800_000_000)
                 self.assertEqual(timing["iqr_ns"], 700_000_000)
+
+    def test_calibration_price_failure_suppresses_timing_ratio(self):
+        result, report = self.run_fixture(calibration_price=20)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(report["status"], "failed")
+        case = report["cases"][0]
+        self.assertEqual(case["status"], "accuracy_failed")
+        self.assertIsNone(case["ratio"])
+        backend = case["backends"]["kiyosi"]
+        self.assertEqual(backend["warmup"]["price"], 10)
+        self.assertEqual(backend["accuracy"]["price"], 20)
+        self.assertEqual(backend["timing"]["adaptation"][0]["price"], 20)
+        self.assertEqual(backend["timing"]["samples"], [])
 
     def test_incompatible_native_version_fails(self):
         result, report = self.run_fixture(version="1.43")

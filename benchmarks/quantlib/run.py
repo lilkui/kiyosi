@@ -550,9 +550,18 @@ def measure(case, reference, executables, args, info):
         for backend in BACKENDS:
             iterations = 1
             adaptation = []
+            result["backends"][backend]["timing"] = {
+                "adaptation": adaptation,
+                "samples": [],
+            }
             for _ in range(12):
                 batch = native(executables[backend], case, backend, iterations)
                 adaptation.append(batch)
+                check = accuracy(batch["price"], reference, budget)
+                if not check["passed"]:
+                    result["backends"][backend]["accuracy"] = check
+                    result["status"] = "accuracy_failed"
+                    return result
                 if batch["elapsed_ns"] >= args.target_ms * 1e6:
                     break
                 iterations = min(
@@ -571,10 +580,6 @@ def measure(case, reference, executables, args, info):
             else:
                 raise ValueError(f"cannot adapt batch: {backend}")
             counts[backend] = iterations
-            result["backends"][backend]["timing"] = {
-                "adaptation": adaptation,
-                "samples": [],
-            }
         result["sample_order"] = []
         for index in range(15):
             order = BACKENDS if index % 2 == 0 else BACKENDS[::-1]
