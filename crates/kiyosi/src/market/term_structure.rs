@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use crate::{Error, Result, Timestamp, TradingCalendar, error::finite, time::MICROS_PER_DAY};
 
+const MAX_RATE_CURVE_NODES: usize = 1 << 20;
+
 /// Owns a term structure of continuously compounded rates.
 ///
 /// Uses Actual/365 Fixed by default. Factor nodes interpolate log-linearly
@@ -69,12 +71,27 @@ impl CalendarAccrual {
 /// See [`RateTermStructure::new`] for construction.
 ///
 /// # Errors
-/// Returns [`Error::InvalidInput`] for empty or mismatched inputs.
+/// Returns [`Error::InvalidInput`] for empty or mismatched inputs or too many nodes.
 #[doc(hidden)]
 pub fn validate_rate_curve_shape(factors: usize, nodes: usize) -> Result<()> {
     if nodes == 0 || nodes != factors {
         return Err(Error::InvalidInput(
             "curve nodes and factors must have the same nonzero size".into(),
+        ));
+    }
+    validate_rate_curve_size(nodes)
+}
+
+/// Checks the node count for [`RateTermStructure::new`].
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidInput`] above 1,048,576 nodes.
+#[doc(hidden)]
+pub fn validate_rate_curve_size(nodes: usize) -> Result<()> {
+    if nodes > MAX_RATE_CURVE_NODES {
+        return Err(Error::InvalidInput(
+            "rate curve exceeds 1,048,576 nodes".into(),
         ));
     }
     Ok(())
@@ -222,8 +239,8 @@ impl RateTermStructure {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] for empty or mismatched sequences,
-    /// unordered nodes, nonpositive or non-finite factors or non-finite forwards.
+    /// Returns [`Error::InvalidInput`] for empty or mismatched sequences, more than
+    /// 1,048,576 nodes, unordered nodes, nonpositive or non-finite factors or non-finite forwards.
     /// Cancellation returns [`Error::Io`] with [`std::io::ErrorKind::Interrupted`].
     ///
     /// # Examples

@@ -29,6 +29,22 @@ MATURITY = REFERENCE + timedelta(days=365)
 START, END = REFERENCE, MATURITY
 
 
+def test_node_curve_stops_collecting_at_workspace_limit():
+    limit = 1_048_576
+
+    def times():
+        for offset in range(1, limit + 2):
+            yield REFERENCE + timedelta(microseconds=offset)
+        pytest.fail("read past the first time exceeding the node limit")
+
+    def factors():
+        yield from (1.0 for _ in range(limit + 1))
+        pytest.fail("read past the first factor exceeding the node limit")
+
+    with pytest.raises(InvalidInputError, match="rate curve exceeds 1,048,576 nodes"):
+        RateTermStructure(reference_time=REFERENCE, times=times(), factors=factors())
+
+
 def example_curve():
     first = math.exp(-0.02 * 180 / 365)
     return RateTermStructure(

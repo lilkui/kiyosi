@@ -18,5 +18,5 @@ pub use parameters::{
 };
 pub use term_structure::{
     RateTermStructure, validate_rate_curve_factor, validate_rate_curve_node,
-    validate_rate_curve_shape,
+    validate_rate_curve_shape, validate_rate_curve_size,
 };

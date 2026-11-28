@@ -174,6 +174,7 @@ pub mod binding_support {
         validate_local_volatility_surface_dimension, validate_local_volatility_surface_size,
         validate_local_volatility_time_node, validate_local_volatility_value,
         validate_rate_curve_factor, validate_rate_curve_node, validate_rate_curve_shape,
+        validate_rate_curve_size,
     };
     pub use crate::time::{
         validate_schedule_bounds, validate_schedule_time, variance_time_convention_from_inputs,

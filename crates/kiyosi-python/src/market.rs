@@ -145,9 +145,9 @@ pub(crate) fn updated_variance_time_convention(
 /// Raises
 /// ------
 /// InvalidInputError
-///     If nodes or factors are empty or mismatched, times do not increase
-///     after the reference, factors are nonpositive or non-finite, or implied
-///     forward rates are non-finite.
+///     If nodes or factors are empty or mismatched, the curve has more than
+///     1,048,576 nodes, times do not increase after the reference, factors are
+///     nonpositive or non-finite, or implied forward rates are non-finite.
 ///
 /// Notes
 /// -----
@@ -200,6 +200,7 @@ impl RateTermStructure {
                 ))?;
                 break;
             };
+            domain(kiyosi::binding_support::validate_rate_curve_size(count + 1))?;
             let factor = real(factor)?;
             domain(kiyosi::binding_support::validate_rate_curve_factor(factor))?;
             nodes.push(node);

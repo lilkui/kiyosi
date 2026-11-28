@@ -5,6 +5,22 @@ fn at(year: i32, month: u32, day: u32) -> Timestamp {
 }
 
 #[test]
+fn node_curve_enforces_workspace_limit() -> kiyosi::Result<()> {
+    let limit = 1_048_576;
+    let start = at(2025, 1, 1);
+    let nodes = (1..=limit + 1)
+        .map(|offset| start.add_micros(i64::try_from(offset).unwrap()))
+        .collect::<kiyosi::Result<Vec<_>>>()?;
+    let curve = RateTermStructure::new(start, nodes[..limit].to_vec(), vec![1.0; limit])?;
+    assert_eq!(curve.nodes().len(), limit);
+    assert!(matches!(
+        RateTermStructure::new(start, nodes, vec![1.0; limit + 1]),
+        Err(Error::InvalidInput(message)) if message.contains("rate curve exceeds")
+    ));
+    Ok(())
+}
+
+#[test]
 fn finite_difference_rate_greeks_use_each_curves_accrual_basis() -> kiyosi::Result<()> {
     use kiyosi::{
         AnalyticEuropeanEngine, BlackScholesMertonParameters, EuropeanOption,

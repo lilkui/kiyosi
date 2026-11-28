@@ -532,9 +532,9 @@ class RateTermStructure:
     Raises
     ------
     InvalidInputError
-        If nodes or factors are empty or mismatched, times do not increase
-        after the reference, factors are nonpositive or non-finite, or implied
-        forward rates are non-finite.
+        If nodes or factors are empty or mismatched, the curve has more than
+        1,048,576 nodes, times do not increase after the reference, factors are
+        nonpositive or non-finite, or implied forward rates are non-finite.
 
     Notes
     -----
