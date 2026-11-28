@@ -3,6 +3,27 @@ use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 #[test]
+fn european_tree_preserves_tiny_terminal_price_moves() -> Result<()> {
+    let (start, end) = dates();
+    let spot = 1e12;
+    let context = market(spot, 0.0, 0.0, 1e-12);
+    let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 1_000_000,
+        ..Default::default()
+    })?;
+    for direction in [OptionType::Call, OptionType::Put] {
+        let option = EuropeanOption::new(direction, spot, start, end)?;
+        let expected = AnalyticEuropeanEngine.price(&option, &context)?;
+        let price = engine.price(&option, &context)?;
+        assert!(
+            (price - expected).abs() <= 2e-7,
+            "{direction:?}: {price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn vanilla_batch_rejects_an_excessive_contract_count() -> Result<()> {
     let (start, end) = dates();
     let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;

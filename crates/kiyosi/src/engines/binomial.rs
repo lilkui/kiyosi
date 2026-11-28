@@ -821,13 +821,16 @@ fn native(
         if !node_spot.is_finite() {
             return Err(unstable());
         }
+        let distance = log_moneyness + (2.0 * node as f64 - steps as f64) * width;
         values.push(if payoff.is_digital() {
-            // Log coordinates keep exact equality at the central strike node out of the money.
-            if payoff.sign * (log_moneyness + (2.0 * node as f64 - steps as f64) * width) > 0.0 {
+            if payoff.sign * distance > 0.0 {
                 payoff.payout().unwrap_or(node_spot)
             } else {
                 0.0
             }
+        } else if no_early_exercise && distance.abs() < 0.5 {
+            // Rounded asset steps can swamp small payoffs near the strike.
+            payoff.strike * (payoff.sign * distance.exp_m1()).max(0.0)
         } else {
             exercise(node_spot)
         });
@@ -894,14 +897,15 @@ fn native(
             let mut asset = node_spot;
             for index in 0..=level {
                 let continuation = discount.rollback(values[index], values[index + 1], p);
-                values[index] = if payoff.is_american() {
+                let value = if payoff.is_american() {
                     continuation.max(exercise(asset))
                 } else {
                     continuation
                 };
-                if !values[index].is_finite() {
+                if !value.is_finite() {
                     return Err(unstable());
                 }
+                values[index] = value;
                 asset *= up_squared;
             }
         }

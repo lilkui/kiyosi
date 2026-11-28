@@ -59,6 +59,18 @@ VANILLA = (EuropeanOption, AmericanOption)
 DIGITAL = (CashOrNothingOption, AssetOrNothingOption)
 
 
+def test_european_tree_preserves_tiny_terminal_price_moves():
+    spot = 1e12
+    snapshot = market(spot=spot, rate=0, dividend=0, sigma=1e-12)
+    engine = CoxRossRubinsteinVanillaEngine(step_count=1_000_000)
+    for direction in ("call", "put"):
+        option = contract(EuropeanOption, direction, strike=spot)
+        expected = AnalyticEuropeanEngine().price(option, snapshot)
+        assert engine.price(option, snapshot) == pytest.approx(
+            expected, rel=0, abs=2e-7
+        )
+
+
 def test_binomial_batch_stops_at_contract_count_limit():
     put = contract(AmericanOption, "put")
 
