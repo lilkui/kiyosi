@@ -59,12 +59,18 @@ pub(super) fn vanilla_to_expiry(
     let model = context.model_parameters();
     let start = context.valuation_time();
     let spot = context.spot_price();
+    if start == end {
+        return Ok(payoff.value(spot));
+    }
     if payoff.is_american() {
         return AmericanExerciseMarket::new(context, end)?.price(payoff, context);
     }
     context.validate_curve_coverage(end)?;
     let risk_log = model.risk_free_curve().log_factor(start, end)?;
     let dividend_log = model.dividend_curve().log_factor(start, end)?;
+    if risk_log == 0.0 && dividend_log == 0.0 {
+        return Ok(payoff.value(spot));
+    }
     let carry = dividend_log - risk_log;
     if payoff.is_digital() {
         let forward = quoted_spot_distance(context, end, payoff.strike)

@@ -7,6 +7,29 @@ use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 #[test]
+fn deterministic_european_expiry_uses_exact_payoff() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    let (spot, strike) = (1.2e15, 1e15);
+    let option = EuropeanOption::new(OptionType::Call, strike, start, expiry)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.03, 0.02, 0.0)?,
+        spot,
+        expiry,
+    )?;
+    let fd = FiniteDifferenceVanillaEngine::default();
+    let saved = fd.solve(&option, &context, strike..=1.3e15)?;
+    let expected = (spot - strike).to_bits();
+    assert_eq!(
+        AnalyticEuropeanEngine.price(&option, &context)?.to_bits(),
+        expected
+    );
+    assert_eq!(fd.price(&option, &context)?.to_bits(), expected);
+    assert_eq!(saved.price(spot)?.to_bits(), expected);
+    Ok(())
+}
+
+#[test]
 fn deterministic_american_exercise_preserves_quoted_payoff() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let fixing = start.add_days(365)?;

@@ -20,6 +20,25 @@ from support.terminal import ALL_GREEKS
 START, END = datetime(2025, 1, 6), datetime(2025, 1, 10)
 
 
+def test_deterministic_european_expiry_uses_exact_payoff():
+    spot, strike = 1.2e15, 1e15
+    option = ins.EuropeanOption(
+        option_type="call", strike=strike, effective_time=START, expiry_time=END
+    )
+    context = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=0.03, dividend_yield=0.02, volatility=0.0
+        ),
+        spot_price=spot,
+        valuation_time=END,
+    )
+    fd = pricing.FiniteDifferenceVanillaEngine()
+    saved = fd.solve(option, context, spot_range=(strike, 1.3e15))
+    assert pricing.AnalyticEuropeanEngine().price(option, context) == spot - strike
+    assert fd.price(option, context) == spot - strike
+    assert saved.price(spot) == spot - strike
+
+
 def test_deterministic_american_exercise_preserves_quoted_payoff():
     start = datetime(2025, 1, 1)
     fixing = datetime(2026, 1, 1)
