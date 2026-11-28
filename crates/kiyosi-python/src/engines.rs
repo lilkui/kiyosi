@@ -414,7 +414,7 @@ mod tests {
     use super::*;
     use kiyosi::{
         AmericanOption, BlackScholesMertonParameters, Date, DigitalOption, EuropeanOption,
-        OptionType,
+        OptionType, RangeAccrualOption, RangeAccrualTerms, TimeOfDay,
     };
 
     #[test]
@@ -424,6 +424,15 @@ mod tests {
         let european = EuropeanOption::new(OptionType::Call, 100.0, start, expiry)?;
         let american = AmericanOption::new(OptionType::Put, 100.0, start, expiry)?;
         let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, expiry)?;
+        let range = RangeAccrualOption::new(RangeAccrualTerms::new(
+            100.0,
+            0.12,
+            90.0,
+            110.0,
+            start,
+            expiry,
+            TimeOfDay::new(0, 0, 0, 0)?,
+        ))?;
         for (valuation, inline) in [
             (expiry.add_micros(-1)?, false),
             (expiry, true),
@@ -435,6 +444,7 @@ mod tests {
                 expiry_short_pricing(&european, &context),
                 expiry_short_pricing(&american, &context),
                 expiry_short_pricing(&digital, &context),
+                expiry_short_pricing(&range, &context),
             ] {
                 assert_eq!(policy.allows_inline(ScalarRequest::Price, &context), inline);
                 assert!(!policy.allows_inline(SeededPriceRequest, &context));
