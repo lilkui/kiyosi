@@ -2,7 +2,6 @@
 
 import argparse
 import copy
-import json
 import os
 import shlex
 from pathlib import Path
@@ -101,15 +100,12 @@ def main():
             uncertainty,
         )
         rows[case["id"]] = row
-        destination.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "cases": [rows[key] for key in cases if key in rows],
-                },
-                indent=2,
-            )
-            + "\n"
+        run.write_report(
+            destination,
+            {
+                "schema_version": 1,
+                "cases": [rows[key] for key in cases if key in rows],
+            },
         )
 
 

@@ -7,6 +7,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 
 from generate_european_references import normal_cdf
+from run import write_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -90,8 +91,9 @@ def main():
                 },
             }
         )
-    (HERE / "references/digitals_asian.json").write_text(
-        json.dumps({"schema_version": 1, "cases": references}, indent=2) + "\n"
+    write_report(
+        HERE / "references/digitals_asian.json",
+        {"schema_version": 1, "cases": references},
     )
 
 

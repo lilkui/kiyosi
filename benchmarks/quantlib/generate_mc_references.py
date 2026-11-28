@@ -1,11 +1,10 @@
 """Generate independent analytic MC references with precision refinement."""
 
-import json
 from decimal import localcontext
 
 from generate_barrier_references import reference
 from generate_european_references import price
-from run import HERE, load_entries
+from run import HERE, load_entries, write_report
 
 
 def main():
@@ -35,8 +34,8 @@ def main():
                 },
             }
         )
-    (HERE / "references/monte_carlo.json").write_text(
-        json.dumps({"schema_version": 1, "cases": rows}, indent=2) + "\n"
+    write_report(
+        HERE / "references/monte_carlo.json", {"schema_version": 1, "cases": rows}
     )
 
 

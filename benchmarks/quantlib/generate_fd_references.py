@@ -8,6 +8,7 @@ from pathlib import Path
 from generate_barrier_references import reference as barrier_price
 from generate_digitals_asian_references import price as digital_price
 from generate_european_references import price as vanilla_price
+from run import write_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -79,9 +80,7 @@ def main():
                     },
                 }
             )
-    (HERE / "references/fd_bsm.json").write_text(
-        json.dumps({"schema_version": 1, "cases": rows}, indent=2) + "\n"
-    )
+    write_report(HERE / "references/fd_bsm.json", {"schema_version": 1, "cases": rows})
 
 
 if __name__ == "__main__":

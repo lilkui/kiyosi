@@ -11,6 +11,8 @@ from decimal import Decimal as D
 from decimal import localcontext
 from pathlib import Path
 
+from run import write_report
+
 HERE = Path(__file__).resolve().parent
 PI = D(
     "3.1415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679"
@@ -161,8 +163,8 @@ def main():
                 },
             }
         )
-    (HERE / "references/barriers.json").write_text(
-        json.dumps({"schema_version": 1, "cases": rows}, indent=2) + "\n"
+    write_report(
+        HERE / "references/barriers.json", {"schema_version": 1, "cases": rows}
     )
 
 

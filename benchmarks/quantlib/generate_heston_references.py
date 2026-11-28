@@ -188,8 +188,8 @@ def main():
             },
         }
     )
-    (HERE / "references/heston.json").write_text(
-        json.dumps({"schema_version": 1, "cases": references}, indent=2) + "\n"
+    run.write_report(
+        HERE / "references/heston.json", {"schema_version": 1, "cases": references}
     )
 
 

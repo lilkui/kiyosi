@@ -13,6 +13,7 @@ from unittest.mock import patch
 import calibrate_fd
 import calibrate_heston
 import calibrate_numerical
+import generate_mc_references
 from benchmark_test_support import write_python_adapter
 from run import (
     build,
@@ -360,6 +361,28 @@ class ReportWriteTests(unittest.TestCase):
 
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_partial_reference_write_preserves_existing_fixture(self):
+        root = self.path.parent
+        output = root / "references/monte_carlo.json"
+        output.parent.mkdir()
+        output.write_bytes(self.previous)
+
+        def partial_write(_report, stream, **_kwargs):
+            stream.write('{"schema_version":')
+            stream.flush()
+            raise OSError("partial reference write")
+
+        with (
+            patch.object(generate_mc_references, "HERE", root),
+            patch.object(generate_mc_references, "load_entries", return_value={}),
+            patch("run.json.dump", side_effect=partial_write),
+            self.assertRaisesRegex(OSError, "partial reference write"),
+        ):
+            generate_mc_references.main()
+
+        self.assertEqual(output.read_bytes(), self.previous)
+        self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_failed_calibration_replace_preserves_destination(self):
         replace = Path.replace
