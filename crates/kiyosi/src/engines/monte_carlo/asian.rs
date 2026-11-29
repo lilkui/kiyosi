@@ -1,6 +1,6 @@
 use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
-use crate::numerics::{checked, log_add, log_ratio, scaled_cash};
+use crate::numerics::{Sum, checked, log_add, log_mean_exponential, log_ratio, scaled_cash};
 use crate::{
     ArithmeticAveragePriceOption, AveragePriceOptionChanges, BlackScholesMertonParameters, Error,
     GeometricAveragePriceOption, Greek, GreeksRequest, PricingContext, PricingEngine,
@@ -900,33 +900,26 @@ impl ArithmeticAffine {
         let dividend = model.dividend_curve();
         let log_discount = risk_free.log_factor(valuation, expiry)?;
         let log_mean = if has_rate_nodes(model) {
-            let risk = Curve::new(risk_free, valuation, expiry)?;
-            let yield_curve = Curve::new(dividend, valuation, expiry)?;
-            let carry = |from, to| -risk.log_factor(from, to) + yield_curve.log_factor(from, to);
-            let mut times = vec![0.0, future];
-            for curve in [risk_free, dividend] {
-                let nodes = curve.nodes_after(valuation);
-                let end = nodes.partition_point(|&time| time < expiry);
-                for chunk in nodes[..end].chunks(1024) {
-                    crate::cancellation::check()?;
-                    times.extend(chunk.iter().map(|&time| valuation.years_until(time)));
-                }
-            }
-            times.sort_unstable_by(f64::total_cmp);
-            times.dedup();
+            let mut previous = valuation;
+            let mut carry = Sum::default();
             let mut mean = f64::NEG_INFINITY;
-            for pair in times.windows(2) {
+            for to in context.curve_checkpoints(valuation, expiry) {
                 crate::cancellation::check()?;
-                let growth = crate::numerics::log_mean_exponential(carry(pair[0], pair[1]));
+                let interval =
+                    dividend.log_factor(previous, to)? - risk_free.log_factor(previous, to)?;
                 mean = log_add(
                     mean,
-                    carry(0.0, pair[0]) + growth + ((pair[1] - pair[0]) / future).ln(),
+                    carry.total()
+                        + log_mean_exponential(interval)
+                        + (previous.years_until(to) / future).ln(),
                 );
+                carry.add(interval);
+                previous = to;
             }
             mean
         } else {
             let carry = (model.flat_risk_free_rate()? - model.flat_dividend_yield()?) * future;
-            crate::numerics::log_mean_exponential(carry)
+            log_mean_exponential(carry)
         };
         let period = option.period();
         Ok(Self {

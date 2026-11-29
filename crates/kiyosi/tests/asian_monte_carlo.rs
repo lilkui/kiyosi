@@ -1178,6 +1178,52 @@ fn node_curve_affine_history_preserves_the_accrual_residual() {
 }
 
 #[test]
+fn arithmetic_asian_affine_prices_integrate_interleaved_rate_knots() -> Result<()> {
+    let start = date(1, 1);
+    let interval_micros = 365 * 86_400_000_000 / 6;
+    let valuation = start.add_micros(3 * interval_micros)?;
+    let first = valuation.add_micros(interval_micros)?;
+    let second = first.add_micros(interval_micros)?;
+    let expiry = second.add_micros(interval_micros)?;
+    let width = 1.0 / 6.0;
+    let discount = (-0.16_f64 * width).exp();
+    let risk = RateTermStructure::new(
+        valuation,
+        vec![first, expiry],
+        vec![(-0.10_f64 * width).exp(), discount],
+    )?;
+    let dividend = RateTermStructure::new(
+        valuation,
+        vec![second, expiry],
+        vec![(-0.02_f64 * width).exp(), (-0.10_f64 * width).exp()],
+    )?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(risk, dividend, 0.2)?,
+        100.0,
+        valuation,
+    )?;
+    let option =
+        ArithmeticAveragePriceOption::new(OptionType::Call, 80.0, start, start, expiry, 200.0)?;
+    // Each interval is one third of the future window, with carry of 9%, 2% and -5%.
+    let average = |carry: f64| (carry * width).exp_m1() / (carry * width);
+    let future_mean = (average(0.09)
+        + (0.09 * width).exp() * average(0.02)
+        + (0.11 * width).exp() * average(-0.05))
+        / 3.0;
+    let expected = |strike: f64| discount * (100.0 - strike + 50.0 * future_mean);
+    let engine = MonteCarloAsianEngine::default();
+    let estimate = engine.price_with_statistics(&option, &context)?;
+    assert_eq!(estimate.seed(), None);
+    assert!((estimate.price() - expected(80.0)).abs() < 1e-11);
+    let strikes = [85.0, 80.0];
+    let prices = engine.price_strikes(&option, &context, &strikes)?;
+    for (price, strike) in prices.into_iter().zip(strikes) {
+        assert!((price - expected(strike)).abs() < 1e-11);
+    }
+    Ok(())
+}
+
+#[test]
 fn arithmetic_asian_rejects_excessive_path_steps_before_sampling() -> Result<()> {
     let start = date(1, 1);
     let end = start.add_days(365)?;
