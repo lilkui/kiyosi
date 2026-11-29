@@ -137,17 +137,6 @@ impl DeterministicAverage {
 }
 
 impl AverageTerms {
-    pub(crate) fn coverage(&self, context: &PricingContext) -> Result<()> {
-        let expiry = self.terms.expiry_time();
-        context
-            .bsm_parameters()?
-            .risk_free_curve()
-            .validate_horizon(context.valuation_time(), expiry)?;
-        context
-            .bsm_parameters()?
-            .dividend_curve()
-            .validate_horizon(context.valuation_time(), expiry)
-    }
     pub(crate) fn settlement(&self, context: &PricingContext) -> Result<f64> {
         checked(
             (self.sign() * (self.realized.unwrap_or(context.spot_price()) - self.terms.strike()))

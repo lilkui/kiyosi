@@ -948,6 +948,39 @@ fn node_curves_use_weighted_geometric_carry_and_arithmetic_expiry_bypasses_appli
 }
 
 #[test]
+fn arithmetic_approximation_ignores_unused_flat_curve_knots() -> Result<()> {
+    let (start, _) = dates();
+    let first = start.add_days(400 * 365)?;
+    let second = first.add_micros(1)?;
+    let expiry = first.add_days(1)?;
+    let option =
+        ArithmeticAveragePriceOption::new(OptionType::Call, 100.0, start, start, expiry, None)?;
+    let sigma = 0.2_f64;
+    let x = sigma.powi(2) * start.years_until(expiry);
+    // At zero carry the fitted lognormal has mean 100 and this relative second moment.
+    let second_moment = 2.0 * (x.exp_m1() - x) / x.powi(2);
+    let expected = 100.0 * libm::erf((second_moment.ln() / 8.0).sqrt());
+    let context = |knots: Vec<Timestamp>| -> Result<_> {
+        let factors = vec![1.0; knots.len()];
+        let rate = RateTermStructure::new(start, knots, factors)?;
+        PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, sigma)?,
+            100.0,
+            start,
+        )
+    };
+    let engine = TurnbullWakemanArithmeticAveragePriceEngine;
+    // The first two knots round to the same pricing year fraction.
+    let price = engine.price(&option, &context(vec![first, second, expiry])?)?;
+    assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
+    assert!(matches!(
+        engine.price(&option, &context(vec![first, second])?),
+        Err(Error::InvalidInput(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn arithmetic_solver_prices_only_the_requested_volatility_bracket() {
     let (start, end) = dates();
     let option =

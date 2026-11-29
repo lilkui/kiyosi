@@ -1985,7 +1985,7 @@ pub(super) fn average(
             context,
         );
     }
-    terms.coverage(context)?;
+    context.validate_curve_horizon(terms.terms.expiry_time())?;
     terms.deterministic_average(context, geometric)?.price(
         terms,
         context.valuation_time(),

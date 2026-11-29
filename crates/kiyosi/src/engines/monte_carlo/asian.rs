@@ -191,7 +191,7 @@ impl MonteCarloAsianEngine {
         let option = &template.0;
         let tau = option.validate(context)?;
         if tau > 0.0 {
-            option.coverage(context)?;
+            context.validate_curve_horizon(option.terms.expiry_time())?;
         }
         crate::cancellation::check()?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
@@ -378,7 +378,6 @@ impl MonteCarloAsianEngine {
         let geometric_rates = geometric
             .then(|| crate::engines::flat_rates(context))
             .transpose()?;
-        o.coverage(context)?;
         if crate::engines::deterministic::enabled(context) {
             return Ok(Prepared::Known(PricingResult::new(
                 crate::engines::deterministic::average(o, context, geometric)?,
@@ -387,6 +386,7 @@ impl MonteCarloAsianEngine {
         let valuation = context.valuation_time();
         let start = o.averaging_start;
         let expiry = o.terms.expiry_time();
+        context.validate_curve_horizon(expiry)?;
         let single = o.period() == 0.0;
         let flat = !has_rate_nodes(model);
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);

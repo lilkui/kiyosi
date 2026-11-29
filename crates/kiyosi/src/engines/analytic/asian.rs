@@ -103,10 +103,10 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         if tau == 0.0 {
             return o.settlement(context);
         }
-        o.coverage(context)?;
         if crate::engines::deterministic::enabled(context) {
             return crate::engines::deterministic::average(o, context, true);
         }
+        context.validate_curve_horizon(o.terms.expiry_time())?;
         if o.period() == 0.0 {
             return crate::AnalyticEuropeanEngine.price(&o.terms, context);
         }
@@ -233,13 +233,13 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             return o.settlement(context);
         }
         let (rate, dividend) = crate::engines::flat_rates(context)?;
-        o.coverage(context)?;
         if crate::engines::deterministic::enabled(context) {
             return crate::engines::deterministic::average(o, context, false);
         }
         if o.period() == 0.0 {
             return crate::AnalyticEuropeanEngine.price(&o.terms, context);
         }
+        context.validate_curve_coverage(o.terms.expiry_time())?;
         let carry = rate - dividend;
         let sigma = model.volatility();
         let period = o.period();
