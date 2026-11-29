@@ -4,6 +4,8 @@ import argparse
 import errno
 import io
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -590,6 +592,15 @@ class ReportWriteTests(unittest.TestCase):
 
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
+    def test_replacing_report_preserves_existing_permissions(self):
+        self.path.chmod(0o644)
+
+        write_report(self.path, self.report)
+
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o644)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
 
     def test_partial_reference_write_preserves_existing_fixture(self):
         root = self.path.parent

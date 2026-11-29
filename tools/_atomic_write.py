@@ -2,22 +2,28 @@
 
 import shutil
 import tempfile
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 
-def write_text_atomically(path, text):
-    path = path.resolve()
+@contextmanager
+def atomic_text_writer(path):
+    """Publish streamed text only after the write succeeds."""
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", dir=path.parent, delete=False
         ) as output:
             temporary = Path(output.name)
-            output.write(text)
+            yield output
         with suppress(FileNotFoundError):
             shutil.copymode(path, temporary)
         temporary.replace(path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def write_text_atomically(path, text):
+    with atomic_text_writer(path.resolve()) as output:
+        output.write(text)

@@ -14,7 +14,6 @@ import shutil
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -22,6 +21,10 @@ from suite_coverage import REQUIRED, audit, matches
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+# The benchmark runner also works as a standalone script.
+sys.path.insert(0, str(ROOT / "tools"))
+from _atomic_write import atomic_text_writer
+
 DEFAULT_QUANTLIB_EXECUTABLE = HERE / "build/quantlib_bench"
 BACKENDS = ("kiyosi", "quantlib")
 NATIVE_TIMEOUT_SECONDS = 120
@@ -72,18 +75,9 @@ def protect_output_path(parser, option, output, *, tracked_output=None, **inputs
 def write_report(path, report):
     """Write the complete JSON report to a temporary file and publish it atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as output:
-            temporary = Path(output.name)
-            json.dump(report, output, indent=2, allow_nan=False)
-            output.write("\n")
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    with atomic_text_writer(path) as output:
+        json.dump(report, output, indent=2, allow_nan=False)
+        output.write("\n")
 
 
 def command(argv, *, cwd=ROOT, timeout=None):
