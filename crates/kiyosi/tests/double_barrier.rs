@@ -28,6 +28,24 @@ fn market(spot: f64, time: Timestamp, sigma: f64, rate: f64, dividend: f64) -> P
 }
 
 #[test]
+fn double_barrier_preserves_rebates_when_the_vanilla_payoff_underflows() -> Result<()> {
+    let mut input = terms(OptionType::Call, DoubleBarrierType::KnockIn);
+    input.expiry_time = input.effective_time.add_days(3650)?;
+    input.lower_barrier = 99.0;
+    input.upper_barrier = libm::nextafter(100.0, f64::INFINITY);
+    let context = market(100.0, input.effective_time, 0.001, 0.0, 0.1);
+    let engine = AnalyticDoubleBarrierEngine;
+    let knock_in = DoubleBarrierOption::new(input.clone())?;
+    assert_eq!(engine.price(&knock_in, &context)?, 0.0);
+    input.barrier_type = DoubleBarrierType::KnockOut;
+    let knock_out = DoubleBarrierOption::new(input.clone())?;
+    assert_eq!(engine.price(&knock_out, &context)?, 0.0);
+    input.rebate = 10.0;
+    assert!((engine.price(&DoubleBarrierOption::new(input)?, &context)? - 10.0).abs() < 1e-12);
+    Ok(())
+}
+
+#[test]
 fn remote_double_knockouts_preserve_small_at_the_money_payoffs() -> Result<()> {
     let spot = 1e13;
     let sigma = 1e-12;

@@ -637,6 +637,29 @@ fn remote_knock_out_value(
     Ok((log_scale + log_probability <= vanilla.ln() + log_roundoff).then_some(vanilla))
 }
 
+fn vanilla_payoff_underflows(
+    option: &DoubleBarrierOption,
+    density: &AbsorbingDistribution,
+    [rate, dividend]: [f64; 2],
+) -> bool {
+    let moneyness = log_ratio(density.spot, option.strike()) + (rate - dividend) * density.time;
+    let (d1, d2) = super::european::black_scholes_arguments(
+        moneyness,
+        density.volatility,
+        density.time.sqrt(),
+    );
+    let (argument, log_scale) = if option.option_type() == OptionType::Call {
+        (d1, density.spot.ln() - dividend * density.time)
+    } else {
+        (-d2, option.strike().ln() - rate * density.time)
+    };
+    // The discounted paying leg bounds the vanilla payoff. Leave a log unit
+    // of headroom below half the smallest subnormal for rounding.
+    argument < -10.0
+        && log_scale.is_finite()
+        && log_scale - 0.5 * argument * argument < f64::from_bits(1).ln() - 2.0
+}
+
 fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
     let density = AbsorbingDistribution::new(
         option.lower_barrier(),
@@ -649,7 +672,9 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
     let call = option.option_type() == OptionType::Call;
     let strike = option.strike();
     let knock_in = option.knock_in();
-    let unrestricted = if knock_in {
+    let unrestricted = if vanilla_payoff_underflows(option, &density, [rate, dividend]) {
+        Some(0.0)
+    } else if knock_in {
         if option.payoff_requires_touch() {
             Some(AnalyticEuropeanEngine.price(option.vanilla(), context)?)
         } else {
