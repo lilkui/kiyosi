@@ -854,6 +854,12 @@ def main(argv=None):
                 or any(not isinstance(family, str) for family in metadata["families"])
             ):
                 raise ValueError(f"invalid native registry: {backend}")
+            expected_library = "QuantLib" if backend == "quantlib" else "kiyosi"
+            if metadata.get("library") != expected_library:
+                raise ValueError(
+                    f"wrong native library for {backend}: expected {expected_library}, "
+                    f"got {metadata.get('library')!r}"
+                )
         for cell in report["coverage"]["cells"]:
             cell["native_support"] = {
                 backend: cell["family"] in info[backend]["families"]

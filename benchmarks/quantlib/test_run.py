@@ -705,6 +705,7 @@ class ReportTests(unittest.TestCase):
         rebuild_rust=False,
         replace_during_run=False,
         calibration_price=10,
+        duplicate_quantlib=False,
     ):
         prefix = "benchmark fixture " if relative_executables else "kiyosi-benchmark-"
         with tempfile.TemporaryDirectory(prefix=prefix) as directory:
@@ -720,12 +721,12 @@ class ReportTests(unittest.TestCase):
             adapter = (
                 "import json,sys\n"
                 "if sys.argv[1:] == ['--info']:\n"
-                f" print(json.dumps({{'library':'fixture','version':{version!r},'families':{families!r}}}))\n"
+                f" print(json.dumps({{'library':library,'version':{version!r},'families':{families!r}}}))\n"
                 "else:\n"
                 " p=dict(x.split('=',1) for x in sys.argv[1:])\n"
                 " n=int(p['iterations'])\n"
                 " from pathlib import Path\n"
-                " state=Path(__file__).with_suffix('.count')\n"
+                f" state=Path({str(native.with_suffix('.count'))!r})\n"
                 " count=int(state.read_text())+1 if state.exists() else 1\n"
                 " state.write_text(str(count))\n"
                 f"{rebuild}"
@@ -733,12 +734,13 @@ class ReportTests(unittest.TestCase):
                 f" price={calibration_price!r} if count == 3 else 10\n"
                 f" print(json.dumps({batch!r} if {batch is not None!r} else {{'price':price,'elapsed_ns':n*latency,'iterations':n,'warmup_iterations':3}}))\n"
             )
-            write_python_adapter(native, adapter)
-            rust = native
+            write_python_adapter(native, "library='QuantLib'\n" + adapter)
+            rust = native if duplicate_quantlib else root / "kiyosi"
             if rust_from_build:
                 rust = root / "x86_64-unknown-linux-gnu/release/quantlib_bench"
                 rust.parent.mkdir(parents=True)
-                write_python_adapter(rust, adapter)
+            if rust != native:
+                write_python_adapter(rust, "library='kiyosi'\n" + adapter)
             case = {
                 "id": "fixture",
                 "family": "european_bsm",
@@ -981,6 +983,15 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(backend["accuracy"]["price"], 20)
         self.assertEqual(backend["timing"]["adaptation"][0]["price"], 20)
         self.assertEqual(backend["timing"]["samples"], [])
+
+    def test_quantlib_cannot_fill_the_kiyosi_role(self):
+        result, report = self.run_fixture(
+            duplicate_quantlib=True, extra=("--price-only",)
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("wrong native library for kiyosi", report["error"])
+        self.assertEqual(report["cases"][0]["status"], "prerequisite_failed")
+        self.assertEqual(report["cases"][0]["backends"], {})
 
     def test_incompatible_native_version_fails(self):
         result, report = self.run_fixture(version="1.43")

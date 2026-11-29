@@ -300,6 +300,7 @@ class CoverageTests(unittest.TestCase):
             binaries = []
             for backend in ("kiyosi", "quantlib"):
                 binary = root / backend
+                library = "QuantLib" if backend == "quantlib" else "kiyosi"
                 supported = [
                     family for family in families if (backend, family) != missing_family
                 ]
@@ -307,7 +308,7 @@ class CoverageTests(unittest.TestCase):
                     binary,
                     "import json,sys\n"
                     "if sys.argv[1:] == ['--info']:\n"
-                    f" print(json.dumps({{'version':'1.44','families':{supported!r}}}))\n"
+                    f" print(json.dumps({{'library':{library!r},'version':'1.44','families':{supported!r}}}))\n"
                     "else:\n"
                     # Deliberately inaccurate: this coverage test never runs ensembles/timing.
                     " print(json.dumps({'price':-10000,'elapsed_ns':1,'iterations':1,'warmup_iterations':3}))\n",

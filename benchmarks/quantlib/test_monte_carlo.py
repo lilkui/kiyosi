@@ -17,20 +17,22 @@ class MonteCarloReportTests(unittest.TestCase):
     def fixture(self, noise=0.08, bias=0, *, include_policy=True):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            executable = root / "native"
-            write_python_adapter(
-                executable,
+            rust = root / "kiyosi"
+            quantlib = root / "quantlib"
+            adapter = (
                 "import json,sys\n"
                 "if sys.argv[1:] == ['--info']:\n"
-                " print(json.dumps({'version':'1.44','families':['mc_european_bsm'],'skip_warmup':True}))\n"
+                " print(json.dumps({'library':library,'version':'1.44','families':['mc_european_bsm'],'skip_warmup':True}))\n"
                 "else:\n"
                 " p=dict(x.split('=',1) for x in sys.argv[1:])\n"
                 " seed=int(p['seed'])\n"
                 " warmups=0 if p.get('skip_warmup')=='true' else 3\n"
                 " assert seed==1729 or warmups==0\n"
                 f" price=10 if seed==1729 else 10+{bias}+({noise} if seed%2 else -{noise})\n"
-                " print(json.dumps({'price':price,'elapsed_ns':100000000,'iterations':int(p['iterations']),'warmup_iterations':warmups}))\n",
+                " print(json.dumps({'price':price,'elapsed_ns':100000000,'iterations':int(p['iterations']),'warmup_iterations':warmups}))\n"
             )
+            write_python_adapter(rust, "library='kiyosi'\n" + adapter)
+            write_python_adapter(quantlib, "library='QuantLib'\n" + adapter)
             case = {
                 "id": "mc-fixture",
                 "family": "mc_european_bsm",
@@ -69,9 +71,9 @@ class MonteCarloReportTests(unittest.TestCase):
                     str(HERE / "run.py"),
                     "--no-build",
                     "--rust-executable",
-                    str(executable),
+                    str(rust),
                     "--quantlib-executable",
-                    str(executable),
+                    str(quantlib),
                     "--case",
                     "mc-fixture",
                     "--cases",
