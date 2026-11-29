@@ -277,6 +277,32 @@ impl BarrierOption {
             SettlementTiming::AtExpiry
         }
     }
+
+    pub(crate) fn rate_stencil_preserves_payoff(
+        &self,
+        upper: Option<f64>,
+        payoff_requires_touch: bool,
+        low: &PricingContext,
+        high: &PricingContext,
+    ) -> Result<bool> {
+        let touched = if payoff_requires_touch && self.rebate() == 0.0 {
+            true
+        } else {
+            let Some(touched) = crate::engines::deterministic::common_rate_touch(
+                &self.monitoring,
+                upper,
+                self.touch_timing_for_greeks(),
+                low,
+                high,
+            )?
+            else {
+                return Ok(false);
+            };
+            touched
+        };
+        Ok(touched != self.barrier_type().is_knock_in()
+            || self.vanilla.rate_stencil_available(low, high)?)
+    }
 }
 
 impl OptionContract for BarrierOption {
@@ -323,17 +349,7 @@ impl OptionContract for BarrierOption {
             .time_stencil_available(context, before, after)
     }
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        if self.rebate() == 0.0 && self.payoff_requires_touch() {
-            return Ok(true);
-        }
-        Ok(crate::engines::deterministic::common_rate_touch(
-            &self.monitoring,
-            None,
-            self.touch_timing_for_greeks(),
-            low,
-            high,
-        )?
-        .is_some())
+        self.rate_stencil_preserves_payoff(None, self.payoff_requires_touch(), low, high)
     }
 }
 

@@ -7,6 +7,74 @@ use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 #[test]
+fn deterministic_vanilla_rate_bumps_preserve_the_strike_branch() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    let strike = 100.005;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        100.0,
+        start,
+    )?;
+    let vanilla = EuropeanOption::new(OptionType::Call, strike, start, expiry)?;
+    let knockout = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Call,
+        strike,
+        start,
+        expiry,
+        120.0,
+        BarrierType::UpAndOut,
+    ))?;
+    let knockin = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Call,
+        strike,
+        start,
+        expiry,
+        100.002,
+        BarrierType::UpAndIn,
+    ))?;
+    let double = DoubleBarrierOption::new(DoubleBarrierOptionTerms::new(
+        OptionType::Call,
+        strike,
+        start,
+        expiry,
+        80.0,
+        120.0,
+        DoubleBarrierType::KnockOut,
+    ))?;
+    let measures = [Greek::Rho, Greek::DividendRho];
+    let request = GreeksRequest::new(measures);
+    for (rate_shift, expected) in [
+        (1e-4, GreekStatus::StencilUnavailable),
+        (1e-6, GreekStatus::Available),
+    ] {
+        let settings = NumericalShiftSettings {
+            rate_shift,
+            ..Default::default()
+        };
+        for result in [
+            AnalyticEuropeanEngine
+                .price_with_greeks_with_settings(&vanilla, &context, request, settings)?,
+            AnalyticBarrierEngine
+                .price_with_greeks_with_settings(&knockout, &context, request, settings)?,
+            AnalyticBarrierEngine
+                .price_with_greeks_with_settings(&knockin, &context, request, settings)?,
+            AnalyticDoubleBarrierEngine
+                .price_with_greeks_with_settings(&double, &context, request, settings)?,
+        ] {
+            assert_eq!(result.price(), 0.0);
+            for greek in measures {
+                assert_eq!(result.status(greek), expected);
+                if expected == GreekStatus::Available {
+                    assert_eq!(result.get(greek), Some(0.0));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_barrier_rate_greeks_preserve_the_touch_branch() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let expiry = start.add_days(1)?;

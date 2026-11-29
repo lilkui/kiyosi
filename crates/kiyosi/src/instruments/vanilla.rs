@@ -229,6 +229,22 @@ impl OptionContract for EuropeanOption {
             && self.strike() <= context.spot_price() + radius)
             || context.deterministic_crosses(self.expiry_time(), self.strike(), radius)
     }
+
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        let expiry = self.expiry_time();
+        if !crate::engines::deterministic::enabled_until(low, expiry)? {
+            return Ok(true);
+        }
+        let side = |context: &PricingContext| -> Result<_> {
+            let carry = context.forward_carry(expiry)?;
+            Ok(context.forward_spot_cmp(expiry, context.spot_price(), self.strike(), carry))
+        };
+        let low = side(low)?;
+        Ok(matches!(
+            low,
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
+        ) && low == side(high)?)
+    }
 }
 
 /// Owns a validated European cash-or-nothing or asset-or-nothing contract.
@@ -431,19 +447,7 @@ impl OptionContract for DigitalOption {
     }
 
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        let expiry = self.expiry_time();
-        if !crate::engines::deterministic::enabled_until(low, expiry)? {
-            return Ok(true);
-        }
-        let side = |context: &PricingContext| -> Result<_> {
-            let carry = context.forward_carry(expiry)?;
-            Ok(context.forward_spot_cmp(expiry, context.spot_price(), self.strike(), carry))
-        };
-        let low = side(low)?;
-        Ok(matches!(
-            low,
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
-        ) && low == side(high)?)
+        self.terms.rate_stencil_available(low, high)
     }
 }
 

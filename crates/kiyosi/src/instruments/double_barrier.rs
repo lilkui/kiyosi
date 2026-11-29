@@ -259,17 +259,12 @@ impl OptionContract for DoubleBarrierOption {
         self.lower.time_stencil_available(context, before, after)
     }
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        if self.rebate() == 0.0 && self.payoff_requires_touch() {
-            return Ok(true);
-        }
-        Ok(crate::engines::deterministic::common_rate_touch(
-            &self.lower.monitoring,
+        self.lower.rate_stencil_preserves_payoff(
             Some(self.upper),
-            self.lower.touch_timing_for_greeks(),
+            self.payoff_requires_touch(),
             low,
             high,
-        )?
-        .is_some())
+        )
     }
     fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
         self.lower.monitoring.all_greeks_unavailable(
