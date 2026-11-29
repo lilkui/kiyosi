@@ -7,7 +7,7 @@ use crate::instruments::autocallable::pricing::{
 use crate::instruments::{
     autocallable::ObservationEvent,
     binary_barrier::{Contract, Settlement},
-    monitoring::{Monitoring, validate_life},
+    monitoring::{Monitoring, continuous_checkpoints, validate_life},
 };
 use crate::numerics::{
     Sum, checked, checked_with_scale, discounted_product, finite_price as finite, log_ratio,
@@ -919,18 +919,23 @@ pub(super) fn barrier_probe_levels(
     if end <= start {
         return Ok(levels);
     }
-    let knots;
-    let times = if monitoring.continuous() {
-        knots = continuous_knots(context, end);
-        &knots
-    } else {
-        monitoring.observation_times()
-    };
     let mut forward_to = forward_factors(context);
     let mut lower = 0.0_f64;
     let mut higher = f64::INFINITY;
+    let times = monitoring.observation_times();
     let first = times.partition_point(|&time| time <= start);
-    for &time in times[first..].iter().take_while(|&&time| time <= end) {
+    let checkpoints = monitoring
+        .continuous()
+        .then(|| continuous_checkpoints(context, end))
+        .into_iter()
+        .flatten()
+        .chain(
+            times[first..]
+                .iter()
+                .copied()
+                .take_while(|&time| time <= end),
+        );
+    for time in checkpoints {
         let (carry, _) = forward_to(time)?;
         if up {
             higher = higher.min(scaled_cash(level, -carry));
@@ -946,20 +951,6 @@ pub(super) fn barrier_probe_levels(
     }
     levels.extend([lower, higher]);
     Ok(levels)
-}
-
-fn continuous_knots(context: &PricingContext, end: Timestamp) -> Vec<Timestamp> {
-    let start = context.valuation_time();
-    let model = context.model_parameters();
-    let mut times = vec![start, end];
-    for curve in [model.risk_free_curve(), model.dividend_curve()] {
-        let nodes = curve.nodes_after(start);
-        times.extend_from_slice(&nodes[..nodes.partition_point(|&time| time < end)]);
-        times.extend(curve.max_time().filter(|&time| time > start && time < end));
-    }
-    times.sort_unstable();
-    times.dedup();
-    times
 }
 
 pub(super) fn forward_factors(
@@ -1043,14 +1034,16 @@ fn first_touch(
         }
         return Ok(None);
     }
-    let times = continuous_knots(context, end);
-    for pair in times.windows(2) {
-        let (x, a) = advance(pair[0])?;
-        if let Some((level, distance)) = hit(pair[0], x) {
-            return fixing_touch(pair[0], level, distance, a).map(Some);
-        }
-        let (y, b) = advance(pair[1])?;
-        if let Some((level, distance)) = hit(pair[1], y) {
+    if end <= start {
+        return Ok(None);
+    }
+    let (mut x, mut a) = advance(start)?;
+    if let Some((level, distance)) = hit(start, x) {
+        return fixing_touch(start, level, distance, a).map(Some);
+    }
+    for time in continuous_checkpoints(context, end) {
+        let (y, b) = advance(time)?;
+        if let Some((level, distance)) = hit(time, y) {
             let log_discount = if distance == 0.0 || (y - x).abs() == 0.0 {
                 b
             } else {
@@ -1062,6 +1055,7 @@ fn first_touch(
                 discounted_asset: scaled_cash(level, log_discount),
             }));
         }
+        (x, a) = (y, b);
     }
     Ok(None)
 }

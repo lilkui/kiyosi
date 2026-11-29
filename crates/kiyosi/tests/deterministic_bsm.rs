@@ -762,6 +762,39 @@ fn deterministic_barrier_greeks_follow_fixings_and_in_life_curve_knots() -> Resu
 }
 
 #[test]
+fn deterministic_touch_stops_at_covered_hit_before_expiry() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    let nodes = (0..1024)
+        .map(|i| start.add_days(2)?.add_micros(i * 1_000_000))
+        .collect::<Result<Vec<_>>>()?;
+    let risk = RateTermStructure::new(start, nodes, vec![1.0; 1024])?;
+    let dividend = RateTermStructure::bounded_flat(-0.2, start, start.add_days(1)?)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(risk, dividend, 0.0)?,
+        100.0,
+        start,
+    )?;
+    let mut terms = TouchOptionTerms::new(start, expiry, 100.0001, BarrierType::UpAndIn);
+    terms.settlement_timing = SettlementTiming::AtHit;
+    let option = TouchOption::cash(terms, 7.0)?;
+    let missed = option.replace(TouchOptionChanges {
+        barrier_level: Some(101.0),
+        ..Default::default()
+    })?;
+    let engine = AnalyticBinaryBarrierEngine;
+    assert_eq!(
+        engine.price(&option, &context)?.to_bits(),
+        7.0_f64.to_bits()
+    );
+    assert!(matches!(
+        engine.price(&missed, &context),
+        Err(Error::InvalidInput(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn deterministic_touch_discounts_across_distinct_curve_knots() -> Result<()> {
     let start = Date::new(2025, 1, 6)?.start_of_day();
     let end = start.add_days(365)?;

@@ -773,6 +773,38 @@ def test_deterministic_barrier_greeks_follow_fixings_and_in_life_curve_knots(
     )
 
 
+def test_deterministic_touch_stops_at_covered_hit_before_expiry():
+    end = START + timedelta(days=365)
+    risk = RateTermStructure(
+        reference_time=START,
+        times=[START + timedelta(days=2, seconds=i) for i in range(1024)],
+        factors=[1.0] * 1024,
+    )
+    dividend = RateTermStructure.flat(
+        -0.2, reference_time=START, max_time=START + timedelta(days=1)
+    )
+    context = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=risk, dividend_yield=dividend, volatility=0
+        ),
+        spot_price=100,
+        valuation_time=START,
+    )
+    option = ins.TouchOption(
+        effective_time=START,
+        expiry_time=end,
+        barrier_level=100.0001,
+        barrier_type="up_and_in",
+        payoff_type="cash",
+        payout=7,
+        settlement_timing="at_hit",
+    )
+    engine = pricing.AnalyticBinaryBarrierEngine()
+    assert engine.price(option, context) == 7
+    with pytest.raises(InvalidInputError):
+        engine.price(option.replace(barrier_level=101), context)
+
+
 @pytest.mark.parametrize("sign", (-1, 1))
 @pytest.mark.parametrize("dense", (False, True))
 def test_deterministic_touch_discounts_across_distinct_curve_knots(sign, dense):
