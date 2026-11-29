@@ -416,9 +416,22 @@ impl CubicInterpolation {
         )
     }
     pub fn interpolate(&self, values: &[f64]) -> Vec<Polynomial> {
+        self.interpolate_linear_where(values, |_| false)
+    }
+
+    pub fn interpolate_linear_where(
+        &self,
+        values: &[f64],
+        use_linear: impl Fn(usize) -> bool,
+    ) -> Vec<Polynomial> {
         self.0
             .iter()
-            .map(|stencil| {
+            .enumerate()
+            .map(|(cell, stencil)| {
+                if use_linear(cell) {
+                    let left = values[cell];
+                    return [left, values[cell + 1] - left, 0.0, 0.0];
+                }
                 let mut differences: [f64; 4] = std::array::from_fn(|k| values[stencil.indices[k]]);
                 let mut index = 0;
                 for order in 1..4 {

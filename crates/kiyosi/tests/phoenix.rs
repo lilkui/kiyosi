@@ -47,6 +47,57 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn narrow_daily_transitions_keep_phoenix_within_its_payout_bound() -> Result<()> {
+    let start = date(1, 1);
+    let note = |end| {
+        PhoenixOption::new(PhoenixTerms::new(
+            0.0,
+            100.0,
+            80.0,
+            100.0,
+            60.0,
+            start,
+            end,
+            vec![KnockOutObservation::new(end, 115.0)?],
+            vec![CouponObservation::new(end, 100.0)?],
+            KnockInObservation::EveryTradingDay {
+                observation_clock_time: start.time_of_day(),
+            },
+            TradingCalendar::all_days(),
+        ))
+    };
+    let rate = 0.12;
+    let end = start.add_days(60)?;
+    let long = note(end)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.01, 0.001)?,
+        80.0,
+        start,
+    )?;
+    let bound = (-rate * start.years_until(end)).exp();
+    for asset_step_count in [256, 512] {
+        let engine = QuadratureAutocallableEngine::new(QuadratureSettings {
+            asset_step_count,
+            ..Default::default()
+        })?;
+        let price = engine.price(&long, &context)?;
+        assert!(price <= bound + 1e-12, "{price} exceeds {bound}");
+        assert!(price >= bound - 0.005, "{price} vs {bound}");
+    }
+    let short = note(start.add_days(10)?)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.01, 0.005)?,
+        80.02,
+        start,
+    )?;
+    assert!(matches!(
+        QuadratureAutocallableEngine::default().price(&short, &context),
+        Err(Error::NonConvergence(message)) if message.contains("discounted payout bound")
+    ));
+    Ok(())
+}
+
+#[test]
 fn phoenix_rejects_excess_combined_observation_count() -> Result<()> {
     const HALF_LIMIT: usize = 1 << 21;
     let mut input = terms();

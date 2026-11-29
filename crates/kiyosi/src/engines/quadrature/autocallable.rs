@@ -100,6 +100,7 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>> for QuadratureAuto
     /// impossible prior history, and required curve coverage
     /// ([`Error::InvalidInput`]), in that order. Non-finite prices or
     /// unrepresentable transitions return [`Error::ComputationFailure`].
+    /// Quotes above the remaining discounted payout bound return [`Error::NonConvergence`].
     ///
     fn price(&self, option: &AutocallableNote<T>, context: &PricingContext) -> Result<f64> {
         price(option, context, self.settings, None)
@@ -153,18 +154,59 @@ struct PreparedRollback {
     nodes: Vec<f64>,
     cash: Vec<PreparedLayer>,
     exposure: Vec<PreparedLayer>,
+    payout_ceilings: Vec<f64>,
 }
 
 impl PreparedRollback {
     fn price(&self, lane: usize, [current, anchor, coupon]: [f64; 3]) -> Result<f64> {
+        let cash = self.cash[lane].price(&self.nodes, current, anchor);
+        let exposure = self
+            .exposure
+            .get(lane)
+            .or_else(|| self.exposure.first())
+            .map_or(0.0, |layer| layer.price(&self.nodes, current, anchor));
+        if let Some(&ceiling) = self.payout_ceilings.get(lane) {
+            let tolerance = 1024.0 * f64::EPSILON * ceiling;
+            if cash + exposure - ceiling > tolerance {
+                return Err(Error::NonConvergence(
+                    "autocallable quadrature exceeds the discounted payout bound".into(),
+                ));
+            }
+        }
         let mut value = crate::numerics::Sum::default();
         value.add(coupon);
-        value.add(self.cash[lane].price(&self.nodes, current, anchor));
-        if let Some(exposure) = self.exposure.get(lane).or_else(|| self.exposure.first()) {
-            value.add(exposure.price(&self.nodes, current, anchor));
-        }
+        value.add(cash);
+        value.add(exposure);
         finite_price(value.total())
     }
+}
+
+fn remaining_payout_ceiling<T: AutocallableTerms>(
+    note: &AutocallableNote<T>,
+    valuation: Timestamp,
+    rate: f64,
+) -> Result<f64> {
+    let discount = |time, amount: f64| {
+        scaled_signed_cash(amount.max(0.0), -rate * valuation.years_until(time))
+    };
+    let maturity = note
+        .terminal(f64::MAX, false)
+        .max(note.terminal(f64::MAX, true));
+    let mut redemption = discount(note.expiry_time(), maturity);
+    let mut coupons = crate::numerics::Sum::default();
+    let events = note.events();
+    let first = events.partition_point(|event| event.time() <= valuation);
+    for event in &events[first..] {
+        crate::cancellation::check()?;
+        if event.has_knock_out() {
+            redemption = redemption.max(discount(event.time(), note.knock_out_payment(event)));
+        }
+        if event.coupon_barrier_level().is_some() {
+            coupons.add(discount(event.time(), note.period_coupon()));
+        }
+    }
+    // A path can receive at most one redemption and each positive coupon once.
+    Ok(redemption + coupons.total())
 }
 
 struct PreparedLayer {
@@ -565,6 +607,7 @@ fn prepare_rollback<T: AutocallableTerms>(
                 })
                 .collect(),
             exposure: Vec::new(),
+            payout_ceilings: Vec::new(),
         });
     }
     if layers {
@@ -657,10 +700,15 @@ fn prepare_rollback<T: AutocallableTerms>(
     };
     let cash = solve(cash_schedule, cash, false)?;
     let exposure = solve(&dates, exposure, true)?;
+    let payout_ceilings = notes
+        .iter()
+        .map(|note| remaining_payout_ceiling(note, context.valuation_time(), rate))
+        .collect::<Result<_>>()?;
     Ok(PreparedRollback {
         nodes,
         cash,
         exposure,
+        payout_ceilings,
     })
 }
 
@@ -753,7 +801,11 @@ fn rollback<T: AutocallableTerms>(
                 "quadrature continuation is non-finite".into(),
             ));
         }
-        curve.cells = interpolation.interpolate(&values);
+        // A narrow transition drifting across coarse cells can make cubics overshoot.
+        // Select by geometry so the same operator applies to every coupon.
+        curve.cells = interpolation.interpolate_linear_where(&values, |cell| {
+            drift.abs() > deviation && nodes[cell + 1] - nodes[cell] > 4.0 * deviation
+        });
         for piece in &mut curve.exact {
             piece.cash = scaled_signed_cash(piece.cash, discount);
             piece.asset = scaled_signed_cash(piece.asset, -dividend * time);
