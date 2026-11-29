@@ -38,6 +38,36 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn expiry_greeks_follow_payoff_on_both_sides_of_knock_out() -> Result<()> {
+    let mut t = terms();
+    t.knock_in_observation = KnockInObservation::AtExpiry;
+    t.maturity_coupon_rate = 0.0;
+    let engine = QuadratureAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let expiry = t.expiry_time;
+    let flat = SnowballOption::new(t.clone())?;
+    for spot in [109.99, 110.0, 110.01] {
+        let result = engine.price_with_greeks(&flat, &market(spot, expiry), request)?;
+        assert!((result.price() - 1.0).abs() < 1e-14);
+        assert!(result.require(Greek::Delta)?.abs() < 1e-14);
+        assert!(result.require(Greek::Gamma)?.abs() < 1e-14);
+    }
+
+    t.maturity_coupon_rate = 0.1;
+    let jump = SnowballOption::new(t.clone())?;
+    t.maturity_coupon_rate = 0.0;
+    t.upper_strike = 110.0;
+    t.knock_in_level = 120.0;
+    let kink = SnowballOption::new(t)?;
+    for note in [jump, kink] {
+        let result = engine.price_with_greeks(&note, &market(110.0, expiry), request)?;
+        assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+        assert_eq!(result.status(Greek::Gamma), GreekStatus::Undefined);
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_snowball_greeks_ignore_events_after_redemption() -> Result<()> {
     let redemption = date(2, 3);
     let mut t = terms();

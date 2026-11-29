@@ -1440,6 +1440,24 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
             + self.rebate_payment(record.time)
             + record.coupon_rate * self.effective_time().years_until(record.time)
     }
+
+    #[expect(
+        clippy::float_cmp,
+        reason = "The terminal payments must match exactly to ignore a knock-out boundary."
+    )]
+    fn expiry_knock_out_changes_payoff(&self, record: &ObservationEvent) -> bool {
+        let level = record.knock_out_level();
+        let knocked_in_below = self.barrier_state() == Some(AutocallableBarrierState::KnockedIn)
+            || self.observes_knock_in(self.expiry_time())
+                && self.view().knock_in.is_some_and(|ki| level <= ki.level);
+        // At the inclusive knock-out level, compare with the limit from below.
+        self.knock_out_payment(record) != self.terminal(level, knocked_in_below)
+            || knocked_in_below
+                && self
+                    .view()
+                    .downside()
+                    .is_some_and(|d| d.lower_strike < level && level <= d.upper_strike)
+    }
 }
 impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
     fn volatility_affects_price(&self, context: &PricingContext) -> bool {
@@ -1461,6 +1479,8 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
         let lower_spot = (spot - radius).max(0.0);
         let upper_spot = spot + radius;
         let crosses = |level| lower_spot <= level && level <= upper_spot;
+        let at_expiry = context.valuation_time() == self.expiry_time();
+        let mut expiry_knock_out = f64::INFINITY;
         if let Some(record) = self.event_at(context.valuation_time()) {
             if self.period_coupon() != 0.0
                 && record
@@ -1471,11 +1491,14 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
             }
             if record.has_knock_out() {
                 let level = record.knock_out_level();
-                if crosses(level) {
+                if crosses(level) && (!at_expiry || self.expiry_knock_out_changes_payoff(record)) {
                     return true;
                 }
                 if lower_spot > level {
                     return false;
+                }
+                if at_expiry {
+                    expiry_knock_out = level;
                 }
             }
         }
@@ -1562,7 +1585,8 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                 }
             }
         }
-        if context.valuation_time() == self.expiry_time()
+        let crosses = |level| level < expiry_knock_out && crosses(level);
+        if at_expiry
             && self.view().knock_in.is_some_and(|ki| {
                 (self.barrier_state() == Some(AutocallableBarrierState::KnockedIn)
                     || self.observes_knock_in(context.valuation_time())
