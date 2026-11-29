@@ -4,7 +4,9 @@ import signal
 import subprocess
 import sys
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from time import process_time_ns, thread_time_ns
 
 import pytest
 
@@ -35,6 +37,38 @@ def cpu_interrupt():
         signal.setitimer(signal.ITIMER_VIRTUAL, 0)
         signal.signal(signal.SIGVTALRM, previous_handler)
         signal.setitimer(signal.ITIMER_VIRTUAL, *previous_timer)
+
+
+def test_background_pricing_runs_on_calling_thread():
+    from datetime import datetime
+
+    from kiyosi.instruments import EuropeanOption
+    from kiyosi.market import BlackScholesMertonParameters, PricingContext
+    from kiyosi.pricing import MonteCarloVanillaEngine
+
+    start, expiry = datetime(2025, 1, 1), datetime(2026, 1, 1)
+    option = EuropeanOption(
+        option_type="call", strike=100, effective_time=start, expiry_time=expiry
+    )
+    context = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=0.02, dividend_yield=0, volatility=0.2
+        ),
+        spot_price=100,
+        valuation_time=start,
+    )
+    engine = MonteCarloVanillaEngine(path_count=4_000_000, seed=1, max_active_workers=1)
+
+    def quote():
+        process_start = process_time_ns()
+        thread_start = thread_time_ns()
+        price = engine.price(option, context)
+        return price, thread_time_ns() - thread_start, process_time_ns() - process_start
+
+    with ThreadPoolExecutor(1) as pool:
+        price, calling_thread, process = pool.submit(quote).result()
+    assert 8.8 < price < 9.0
+    assert calling_thread > 0.8 * process
 
 
 @requires_cpu_timer

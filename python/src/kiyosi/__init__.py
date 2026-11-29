@@ -57,12 +57,13 @@ construct Kiyosi objects inside each worker and return picklable data; many
 Kiyosi objects cannot be pickled. A Monte Carlo pool inherited through ``fork``
 is unusable.
 
-Calls are synchronous. During long requests the calling thread polls signals.
-Python runs signal handlers on the main thread: for calls made there,
-signal-handler exceptions, including ``KeyboardInterrupt``, cancel the worker
-and propagate after it stops, without a partial result. Interrupting the main
-thread does not automatically cancel requests running in other threads.
-Cancellation is cooperative; allocation and individual work units may delay it.
+Calls are synchronous. Long requests from Python worker threads run detached
+on the calling thread. On Python 3.12, callers outside the threading module may
+use the signal-polling path. Python runs signal handlers on the main thread.
+For calls made there, signal-handler exceptions, including ``KeyboardInterrupt``,
+cancel the worker and propagate after it stops, without a partial result.
+Requests on other threads keep running when the main thread is interrupted.
+Cancellation is cooperative. Allocations and individual work units may delay it.
 """
 
 from . import _native
