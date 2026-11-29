@@ -17,6 +17,18 @@ fn market(spot: f64, rate: f64, dividend: f64, volatility: f64) -> PricingContex
 }
 
 #[test]
+fn analytic_cash_digital_rounds_the_discounted_probability_once() -> Result<()> {
+    let (start, end) = dates();
+    let unit = f64::from_bits(1);
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 2.0 * unit, start, end)?;
+    let rate = -0.7_f64.ln();
+    let price = AnalyticDigitalEngine.price(&option, &market(100.0, rate, rate, 0.2))?;
+    // The normal probability at -0.1 is about 0.46017, giving 0.64424 units.
+    assert_eq!(price.to_bits(), unit.to_bits());
+    Ok(())
+}
+
+#[test]
 fn deterministic_digital_rate_stencils_must_not_cross_the_strike() -> Result<()> {
     let (start, end) = dates();
     let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.005, 1.0, start, end)?;

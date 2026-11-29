@@ -297,7 +297,7 @@ pub(crate) fn log_normal_tail(value: f64, exponent: f64) -> f64 {
 pub(crate) fn weighted_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
     let discount = exponent.exp();
     let discounted = amount * discount;
-    if argument < -10.0 || !discount.is_normal() || !discounted.is_finite() {
+    if argument < -10.0 || !discount.is_normal() || !discounted.is_normal() {
         (amount.ln() + exponent + log_normal_cdf(argument)).exp()
     } else {
         discounted * normal_cdf(argument)
