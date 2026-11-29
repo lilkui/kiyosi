@@ -95,6 +95,63 @@ fn deterministic_accumulator_time_bumps_preserve_the_last_purchase() -> Result<(
 }
 
 #[test]
+fn zero_quantity_fixings_preserve_accumulator_greeks() -> Result<()> {
+    let start = day(1, 2);
+    let valuation = day(1, 3);
+    let expiry = day(1, 6);
+    let mut terms =
+        AccumulatorTerms::new(100.0, 120.0, 0.0, 2.0, start, expiry, start.time_of_day());
+    terms.knock_out_observation_schedule = Some(fixture_schedule(vec![], None));
+    let no_history = Accumulator::new(terms.clone())?;
+    terms.accumulated_quantity = Some(3.0);
+    let option = Accumulator::new(terms)?;
+    let engines: [&dyn PricingEngine<Accumulator>; 3] = [
+        &FiniteDifferenceAccumulatorEngine::default(),
+        &QuadratureAccumulatorEngine::default(),
+        &MonteCarloAccumulatorEngine::default(),
+    ];
+    let theta = GreeksRequest::new([Greek::Theta]);
+    let shifts = NumericalShiftSettings {
+        time_shift: Some(std::time::Duration::from_secs(3600)),
+        ..Default::default()
+    };
+    let rate = 0.05;
+    let expected_theta = -300.0 * rate * (-rate * valuation.years_until(expiry)).exp();
+    for engine in engines {
+        for (at, volatility) in [
+            (valuation, 0.2),
+            (valuation.add_micros(-3_600_000_000)?, 0.0),
+        ] {
+            let spot = engine.price_with_greeks(
+                &option,
+                &market(100.0, at, volatility, 0.0, 0.0),
+                GreeksRequest::new([Greek::Delta, Greek::Gamma]),
+            )?;
+            assert!((spot.require(Greek::Delta)? - 3.0).abs() < 1e-10);
+            assert!(spot.require(Greek::Gamma)?.abs() < 1e-9);
+        }
+        let time = engine.price_with_greeks_with_settings(
+            &option,
+            &market(101.0, valuation, 0.0, rate, 0.0),
+            theta,
+            shifts,
+        )?;
+        assert!((time.require(Greek::Theta)? - expected_theta).abs() < 1e-7);
+        let first_fixing = engine.price_with_greeks_with_settings(
+            &no_history,
+            &market(101.0, start, 0.0, rate, 0.0),
+            theta,
+            shifts,
+        )?;
+        assert_eq!(
+            first_fixing.status(Greek::Theta),
+            GreekStatus::StencilUnavailable
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn quadrature_resolves_drift_shifted_daily_knock_out() -> Result<()> {
     let start = day(1, 1);
     let end = start.add_days(7)?;

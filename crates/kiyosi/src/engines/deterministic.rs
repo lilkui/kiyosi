@@ -1878,6 +1878,10 @@ pub(crate) fn accumulator_stencil_available(
         let AccumulatorFixing {
             forward, purchase, ..
         } = fixing?;
+        // A time stencil can straddle a fixing that leaves the quantity unchanged.
+        if forward.time <= high.valuation_time() {
+            continue;
+        }
         let (carry, discount) = high_forward(forward.time)?;
         let high_fixing = ForwardFixing {
             time: forward.time,

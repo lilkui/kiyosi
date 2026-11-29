@@ -318,7 +318,10 @@ impl Accumulator {
 
     pub(crate) fn validate_pricing(&self, context: &PricingContext) -> Result<()> {
         super::monitoring::validate_life(self, context)?;
-        let valuation = context.valuation_time();
+        self.validate_history(context.valuation_time())
+    }
+
+    fn validate_history(&self, valuation: Timestamp) -> Result<()> {
         let had_accumulation =
             self.any_accumulation(self.effective_time(), valuation, |time| time < valuation)?;
         let had_knock_out = match self.knock_out_observation_times() {
@@ -631,6 +634,8 @@ impl OptionContract for Accumulator {
         let spot = context.spot_price();
         let crosses = |level| spot - radius <= level && level <= spot + radius;
         let accumulates = self.current_observation(context);
+        let strike_changes_purchase =
+            self.daily_quantity() != 0.0 && self.acceleration_factor() != 1.0;
         if self.knock_out_changes_payoff(context.valuation_time(), accumulates) {
             if crosses(self.knock_out_level()) {
                 return true;
@@ -657,7 +662,7 @@ impl OptionContract for Accumulator {
                                             self.knock_out_level(),
                                             radius,
                                         )
-                                        || self.acceleration_factor() != 1.0
+                                        || strike_changes_purchase
                                             && accumulates
                                             && context.forward_crosses(time, self.strike(), radius)
                                 })
@@ -666,7 +671,7 @@ impl OptionContract for Accumulator {
         {
             return true;
         }
-        accumulates && self.acceleration_factor() != 1.0 && crosses(self.strike())
+        accumulates && strike_changes_purchase && crosses(self.strike())
     }
     fn time_stencil_available(
         &self,
@@ -677,10 +682,13 @@ impl OptionContract for Accumulator {
         if self.knock_out_settled() == Some(true) {
             return true;
         }
-        let times = self.knock_out_observation_times().unwrap_or(&[]);
-        if self
-            .any_accumulation(before, after, |_| true)
-            .unwrap_or(true)
+        let schedule = self.knock_out_observation_times();
+        let times = schedule.unwrap_or(&[]);
+        let daily_event_changes_payoff = self.daily_quantity() != 0.0 || schedule.is_none();
+        if daily_event_changes_payoff
+            && self
+                .any_accumulation(before, after, |_| true)
+                .unwrap_or(true)
             || times
                 .get(times.partition_point(|&time| time < before))
                 .is_some_and(|&time| time <= after)
@@ -688,6 +696,9 @@ impl OptionContract for Accumulator {
             return false;
         }
         let shifted = |valuation_time| {
+            if !daily_event_changes_payoff {
+                self.validate_history(valuation_time)?;
+            }
             context.replace(PricingContextChanges {
                 valuation_time: Some(valuation_time),
                 ..Default::default()
