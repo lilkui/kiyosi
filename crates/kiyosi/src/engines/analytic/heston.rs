@@ -48,7 +48,8 @@ pub struct HestonIntegrationSettings {
     /// Caps characteristic-function calculations per quote, including in strike batches.
     ///
     /// Counts both Heston and control-variate characteristic-function evaluations.
-    /// Defaults to 100,000. Expiry and deterministic-variance branches consume no evaluations.
+    /// Defaults to 100,000. Exact payoffs and prices bounded below the absolute tolerance
+    /// can be returned without these evaluations.
     pub max_evaluations: usize,
 }
 
@@ -102,6 +103,8 @@ impl HestonIntegrationSettings {
 /// estimates over sampled frequencies with an analytic bound on the remaining
 /// tail. It accepts when their sum is at most one quarter of the target price
 /// error defined by [`HestonIntegrationSettings`].
+/// An exponential moment bound can price an out-of-the-money payoff at zero
+/// when its upper bound is within one quarter of the absolute tolerance.
 /// Zero variance parameters and correlation endpoints are valid without the Feller condition.
 /// Supports deterministic rate/dividend curves and prices only; Greeks and
 /// implied-parameter solvers are unsupported. Owns its settings and supports concurrent
@@ -306,6 +309,18 @@ impl AnalyticHestonEuropeanEngine {
             return Err(computation());
         }
         let log_moneyness = context.log_forward_moneyness(end, strike, dividend - risk);
+        if !deterministic
+            && negligible_wing(
+                model,
+                time,
+                sign,
+                log_moneyness,
+                scale,
+                self.settings.absolute_tolerance,
+            )
+        {
+            return Ok(0.0);
+        }
         let base = lognormal_price(
             spot,
             strike,
@@ -349,6 +364,41 @@ fn validate_market<'a>(
     validate_life(option, context)?;
     context.validate_curve_coverage(option.expiry_time())?;
     Ok(model)
+}
+
+fn negligible_wing(
+    model: &HestonParameters,
+    time: f64,
+    sign: f64,
+    log_moneyness: f64,
+    scale: f64,
+    tolerance: f64,
+) -> bool {
+    let distance = sign * log_moneyness;
+    if distance >= 0.0 || tolerance == 0.0 {
+        return false;
+    }
+    // Bound the exercise tail by an exponential moment. A call also needs
+    // one power of the terminal asset to bound its payoff.
+    let order = 64.0;
+    let power = if sign > 0.0 { 1.0 + order } else { -order };
+    let source = 0.5 * power * (power - 1.0);
+    let loading = 2.0 * source * time;
+    let kappa = model.mean_reversion_speed();
+    let xi = model.vol_of_vol();
+    let drift = (model.correlation() * xi * power - kappa).max(0.0);
+    // If the Riccati derivative stays below twice its initial value, the
+    // line from zero to loading bounds the variance coefficient throughout.
+    let feedback = drift.mul_add(loading, 0.5 * (xi * loading).powi(2));
+    if !feedback.is_finite() || feedback > source {
+        return false;
+    }
+    let log_moment = model.initial_variance() * loading
+        + (0.5 * time * loading * kappa) * model.long_run_variance();
+    let log_decay = -order * distance;
+    let rounding = 64.0 * f64::EPSILON * log_moment.max(log_decay);
+    let log_bound = log_moment - log_decay + rounding;
+    log_bound.is_finite() && log_bound <= tolerance.ln() - scale.ln() - 4.0_f64.ln()
 }
 
 impl PricingEngine for AnalyticHestonEuropeanEngine {
@@ -603,13 +653,13 @@ fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
     let rho = f.model.correlation().abs();
     let initial = f.model.initial_variance();
     let s = ((1.0 - rho) * (1.0 + rho) * frequency) * frequency;
-    if !s.is_normal() || initial == 0.0 {
+    if !s.is_normal() {
         return 1.0 + black;
     }
     // Conditioning on the variance path and applying Cauchy-Schwarz bounds the
     // squared half-moment transform by E[exp(-s * integrated variance)].
-    // The CIR Laplace transform is at most exp(-initial * loading), since its
-    // mean-reversion contribution is nonpositive.
+    // The CIR loading grows concavely from zero, so its time integral is at
+    // least time * loading / 2. Include that part of the mean-reversion term.
     let kappa = f.model.mean_reversion_speed();
     let gamma = kappa.hypot(f.model.vol_of_vol() * s.sqrt() * std::f64::consts::SQRT_2);
     let elapsed = gamma * f.time;
@@ -617,7 +667,13 @@ fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
     let loading = (s / gamma) * (-2.0 * (-elapsed).exp_m1())
         / (1.0 + ratio + (1.0 - ratio) * (-elapsed).exp());
     let heston = if loading.is_normal() && elapsed.is_normal() {
-        damping(initial * loading * 0.5)
+        let reversion = (0.25 * f.time * kappa) * f.model.long_run_variance();
+        let extra = if reversion.is_normal() {
+            reversion * loading
+        } else {
+            0.0
+        };
+        damping(initial * loading * 0.5 + extra)
     } else {
         1.0
     };

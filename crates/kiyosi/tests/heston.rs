@@ -72,6 +72,26 @@ fn analytic_strike_batch_preserves_independent_prices_and_errors() -> Result<()>
 }
 
 #[test]
+fn short_dated_heston_wings_converge_with_negligible_initial_variance() -> Result<()> {
+    let (start, _) = dates();
+    let expiry = start.add_days(1)?;
+    let market = context(model().replace(HestonParameterChanges {
+        initial_variance: Some(1e-8),
+        mean_reversion_speed: Some(2.0),
+        ..Default::default()
+    })?);
+    let engine = AnalyticHestonEuropeanEngine::default();
+    // QuantLib 1.44 with an absolute integration tolerance of 1e-10 prices both
+    // wings within 1e-15 of zero.
+    for (kind, strike) in [(OptionType::Put, 50.0), (OptionType::Call, 200.0)] {
+        let option = EuropeanOption::new(kind, strike, start, expiry)?;
+        let price = engine.price(&option, &market)?;
+        assert!((0.0..=1e-8).contains(&price), "{kind:?} {price}");
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_heston_bounds_combined_adaptive_work() -> Result<()> {
     let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
         absolute_tolerance: 0.0,
