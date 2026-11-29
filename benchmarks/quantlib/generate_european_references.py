@@ -14,7 +14,7 @@ PI = Decimal(
 )
 
 
-def normal_cdf(x):
+def normal_cdf(x, *, absolute_tolerance=None):
     """Integrate the Gaussian density using its convergent power series."""
     term = x
     total = term
@@ -24,8 +24,14 @@ def normal_cdf(x):
         term *= -x * x / (2 * n)
         addition = term / (2 * n + 1)
         updated = total + addition
-        if updated == total:
-            return Decimal("0.5") + total / (2 * PI).sqrt()
+        if absolute_tolerance is None:
+            converged = updated == total
+        else:
+            converged = abs(addition) < absolute_tolerance
+        if converged:
+            return Decimal("0.5") + updated / (2 * PI).sqrt()
+        if absolute_tolerance is not None and n == 1999:
+            raise ArithmeticError("normal series failed to converge")
         total = updated
 
 

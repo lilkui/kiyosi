@@ -11,27 +11,17 @@ from decimal import Decimal as D
 from decimal import localcontext
 from pathlib import Path
 
+from generate_european_references import normal_cdf
 from run import write_report
 
 HERE = Path(__file__).resolve().parent
-PI = D(
-    "3.1415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679"
-)
 
 
 def normal(x):
     """Normal CDF by integrated exponential Taylor series; bounded tail cutoff."""
     if abs(x) >= 16:
         return D(int(x > 0))  # Mills bound: omitted probability < 6.4e-58.
-    term = x
-    total = x
-    for n in range(1, 2000):
-        term *= -x * x / (2 * n)
-        increment = term / (2 * n + 1)
-        total += increment
-        if abs(increment) < D("1e-90"):
-            return D(".5") + total / (2 * PI).sqrt()
-    raise ArithmeticError("normal series failed to converge")
+    return normal_cdf(x, absolute_tolerance=D("1e-90"))
 
 
 def reference(case, images=8):
