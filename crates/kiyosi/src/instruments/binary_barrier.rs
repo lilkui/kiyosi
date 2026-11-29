@@ -443,6 +443,13 @@ macro_rules! monitoring_accessors {
                 self.monitoring
                     .time_stencil_available(context, before, after)
             }
+            fn rate_stencil_available(
+                &self,
+                low: &PricingContext,
+                high: &PricingContext,
+            ) -> Result<bool> {
+                self.contract().rate_stencil_available(low, high)
+            }
         }
     };
 }
@@ -464,6 +471,33 @@ pub(crate) enum Settlement {
 }
 
 impl Contract<'_> {
+    pub(crate) fn rate_stencil_available(
+        &self,
+        low: &PricingContext,
+        high: &PricingContext,
+    ) -> Result<bool> {
+        let touched = if self.payoff_requires_touch() {
+            true
+        } else {
+            let Some(touched) = crate::engines::deterministic::common_rate_touch(
+                self.monitoring,
+                self.upper_barrier,
+                self.timing,
+                low,
+                high,
+            )?
+            else {
+                return Ok(false);
+            };
+            touched
+        };
+        self.digital
+            .filter(|_| touched == self.monitoring.barrier_type().is_knock_in())
+            .map_or(Ok(true), |digital| {
+                digital.rate_stencil_available(low, high)
+            })
+    }
+
     pub(crate) fn settlement(&self, context: &PricingContext) -> Result<Settlement> {
         Ok(self.settlement_with_state(self.state(context)?, context.spot_price()))
     }

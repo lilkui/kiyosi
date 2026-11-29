@@ -29,6 +29,73 @@ fn market(at: impl Into<Timestamp>, spot: f64) -> PricingContext {
 }
 
 #[test]
+fn deterministic_range_accrual_greeks_preserve_the_fixing_branch() -> Result<()> {
+    use std::time::Duration;
+
+    let start = day(2);
+    let end = day(3);
+    let option = RangeAccrualOption::new(RangeAccrualTerms::new(
+        36_500.0,
+        1.0,
+        95.0,
+        100.0,
+        start,
+        end,
+        end.time_of_day(),
+    ))?;
+    let engine = AnalyticRangeAccrualEngine;
+    let rate_request = GreeksRequest::new([Greek::Rho, Greek::DividendRho]);
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        99.999_99,
+        start,
+    )?;
+    let crossed = engine.price_with_greeks(&option, &context, rate_request)?;
+    assert!((crossed.price() - 100.0).abs() < 1e-12);
+    for greek in [Greek::Rho, Greek::DividendRho] {
+        assert_eq!(crossed.status(greek), GreekStatus::StencilUnavailable);
+    }
+    let smooth = engine.price_with_greeks_with_settings(
+        &option,
+        &context,
+        rate_request,
+        NumericalShiftSettings {
+            rate_shift: 1e-6,
+            ..Default::default()
+        },
+    )?;
+    assert!((smooth.require(Greek::Rho)? + 100.0 / 365.0).abs() < 1e-7);
+    assert!(smooth.require(Greek::DividendRho)?.abs() < 1e-12);
+
+    let rate = 0.365;
+    let valuation = Timestamp::new(start.date(), 12, 0, 0, 0)?;
+    let crossing = Timestamp::new(start.date(), 11, 55, 0, 0)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+        100.0 * (-rate * crossing.years_until(end)).exp(),
+        valuation,
+    )?;
+    let theta = |seconds| {
+        engine.price_with_greeks_with_settings(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Theta]),
+            NumericalShiftSettings {
+                time_shift: Some(Duration::from_secs(seconds)),
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(
+        theta(3600)?.status(Greek::Theta),
+        GreekStatus::StencilUnavailable
+    );
+    let expected = 100.0 * rate * (-rate * valuation.years_until(end)).exp();
+    assert!((theta(60)?.require(Greek::Theta)? - expected).abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
 fn range_accrual_combines_hits_before_discounting() -> Result<()> {
     let start = day(1);
     let mut terms = RangeAccrualTerms::new(

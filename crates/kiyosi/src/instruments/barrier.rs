@@ -322,6 +322,19 @@ impl OptionContract for BarrierOption {
         self.monitoring
             .time_stencil_available(context, before, after)
     }
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        if self.rebate() == 0.0 && self.payoff_requires_touch() {
+            return Ok(true);
+        }
+        Ok(crate::engines::deterministic::common_rate_touch(
+            &self.monitoring,
+            None,
+            self.touch_timing_for_greeks(),
+            low,
+            high,
+        )?
+        .is_some())
+    }
 }
 
 /// Selects replacements for [`BarrierOption::replace`]. Absent fields default to the source values.

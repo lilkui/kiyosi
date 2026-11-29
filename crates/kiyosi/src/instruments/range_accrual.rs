@@ -1,7 +1,8 @@
 use crate::{
-    Error, PricingContext, Result, TimeOfDay, Timestamp, TradingCalendar,
+    Error, PricingContext, PricingContextChanges, Result, TimeOfDay, Timestamp, TradingCalendar,
     instruments::OptionContract,
 };
+use std::cmp::Ordering;
 
 /// Supplies equally weighted range-coupon terms; see [`RangeAccrualOption::new`].
 #[derive(Clone, Debug, PartialEq)]
@@ -262,14 +263,58 @@ impl OptionContract for RangeAccrualOption {
     }
     fn time_stencil_available(
         &self,
-        _context: &PricingContext,
+        context: &PricingContext,
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
         let times = self.schedule.times();
-        times
+        if times
             .get(times.partition_point(|&time| time < before))
-            .is_none_or(|&time| time > after)
+            .is_some_and(|&time| time <= after)
+        {
+            return false;
+        }
+        if !crate::engines::deterministic::enabled(context) {
+            return true;
+        }
+        let at = |valuation_time| {
+            context.replace(PricingContextChanges {
+                valuation_time: Some(valuation_time),
+                ..Default::default()
+            })
+        };
+        let available = || self.rate_stencil_available(&at(before)?, &at(after)?);
+        available().unwrap_or(false)
+    }
+
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        if self.annual_coupon_rate() == 0.0 {
+            return Ok(true);
+        }
+        let times = self.schedule.times();
+        let first = times.partition_point(|&time| time <= high.valuation_time());
+        let bounds = [self.lower_bound(), self.upper_bound()];
+        let offsets = bounds.map(|bound| crate::numerics::log_ratio(bound, low.spot_price()));
+        let mut low_forward = crate::engines::deterministic::forward_factors(low);
+        let mut high_forward = crate::engines::deterministic::forward_factors(high);
+        for &time in &times[first..] {
+            let (low_carry, _) = low_forward(time)?;
+            let (high_carry, _) = high_forward(time)?;
+            for (bound, offset) in bounds.into_iter().zip(offsets) {
+                let side = |context: &PricingContext, carry: f64| {
+                    context
+                        .exact_spot_cmp(time, context.spot_price(), bound)
+                        .or_else(|| carry.partial_cmp(&offset))
+                };
+                let low = side(low, low_carry);
+                if !matches!(low, Some(Ordering::Less | Ordering::Greater))
+                    || low != side(high, high_carry)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 }
 

@@ -7,6 +7,126 @@ use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 #[test]
+fn deterministic_barrier_rate_greeks_preserve_the_touch_branch() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let expiry = start.add_days(1)?;
+    let spot = 99.999_99;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        spot,
+        start,
+    )?;
+    let mut single = BarrierOptionTerms::new(
+        OptionType::Call,
+        90.0,
+        start,
+        expiry,
+        100.0,
+        BarrierType::UpAndOut,
+    );
+    single.observation_schedule = Some(fixture_schedule(vec![expiry], None));
+    let single = BarrierOption::new(single)?;
+    let double = DoubleBarrierOption::new(DoubleBarrierOptionTerms::new(
+        OptionType::Call,
+        90.0,
+        start,
+        expiry,
+        95.0,
+        100.0,
+        DoubleBarrierType::KnockOut,
+    ))?;
+    let binary = BinaryBarrierOption::cash(
+        BinaryBarrierTerms::new(
+            OptionType::Call,
+            90.0,
+            start,
+            expiry,
+            100.0,
+            BarrierType::UpAndOut,
+        ),
+        100.0,
+    )?;
+    let touch = DoubleTouchOption::cash(
+        DoubleTouchOptionTerms::new(start, expiry, 95.0, 100.0, DoubleBarrierType::KnockOut),
+        100.0,
+    )?;
+    let request = GreeksRequest::new([Greek::Rho, Greek::DividendRho]);
+    let prices = |rate_shift| -> Result<[PricingResult; 4]> {
+        let settings = NumericalShiftSettings {
+            rate_shift,
+            ..Default::default()
+        };
+        Ok([
+            AnalyticBarrierEngine
+                .price_with_greeks_with_settings(&single, &context, request, settings)?,
+            AnalyticDoubleBarrierEngine
+                .price_with_greeks_with_settings(&double, &context, request, settings)?,
+            AnalyticBinaryBarrierEngine
+                .price_with_greeks_with_settings(&binary, &context, request, settings)?,
+            AnalyticDoubleTouchEngine
+                .price_with_greeks_with_settings(&touch, &context, request, settings)?,
+        ])
+    };
+    let crossed = prices(1e-4)?;
+    let smooth = prices(1e-6)?;
+    for (i, (crossed, smooth)) in crossed.into_iter().zip(smooth).enumerate() {
+        let (price, rho, dividend_rho) = if i < 2 {
+            (spot - 90.0, 90.0 / 365.0, -spot / 365.0)
+        } else {
+            (100.0, -100.0 / 365.0, 0.0)
+        };
+        assert!((crossed.price() - price).abs() < 1e-12);
+        assert_eq!(crossed.status(Greek::Rho), GreekStatus::StencilUnavailable);
+        assert_eq!(
+            crossed.status(Greek::DividendRho),
+            GreekStatus::StencilUnavailable
+        );
+        assert!((smooth.require(Greek::Rho)? - rho).abs() < 1e-7);
+        assert!((smooth.require(Greek::DividendRho)? - dividend_rho).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
+fn deterministic_at_hit_rate_greeks_preserve_the_payment_fixing() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let first = start.add_days(1)?;
+    let expiry = start.add_days(4)?;
+    let rate = 0.0365;
+    let barrier = 100.0 * (rate * start.years_until(first) + 1e-7).exp();
+    let mut terms = TouchOptionTerms::new(start, expiry, barrier, BarrierType::UpAndIn);
+    terms.observation_schedule = Some(fixture_schedule(vec![first, expiry], None));
+    let expiry_payment = TouchOption::cash(terms.clone(), 100.0)?;
+    terms.settlement_timing = SettlementTiming::AtHit;
+    let hit_payment = TouchOption::cash(terms, 100.0)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+        100.0,
+        start,
+    )?;
+    let quote = |option: &TouchOption, rate_shift| {
+        AnalyticBinaryBarrierEngine.price_with_greeks_with_settings(
+            option,
+            &context,
+            GreeksRequest::new([Greek::Rho]),
+            NumericalShiftSettings {
+                rate_shift,
+                ..Default::default()
+            },
+        )
+    };
+    let t = start.years_until(expiry);
+    let cash = 100.0 * (-rate * t).exp();
+    let crossing = quote(&hit_payment, 1e-4)?;
+    assert!((crossing.price() - cash).abs() < 1e-12);
+    assert_eq!(crossing.status(Greek::Rho), GreekStatus::StencilUnavailable);
+    for result in [quote(&hit_payment, 1e-6)?, quote(&expiry_payment, 1e-4)?] {
+        assert!((result.require(Greek::Rho)? + t * cash).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_digital_preserves_exact_interpolated_forward_boundary() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let expiry = start.add_days(365)?;

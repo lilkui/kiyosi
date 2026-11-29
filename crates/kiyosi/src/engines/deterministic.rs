@@ -20,7 +20,7 @@ use crate::{
     instruments::{AutocallableNote, AutocallableTerms, OptionContract},
 };
 
-pub(super) fn enabled(context: &PricingContext) -> bool {
+pub(crate) fn enabled(context: &PricingContext) -> bool {
     matches!(context.model_parameters(), ModelParameters::BlackScholesMerton(model) if model.volatility() == 0.0)
 }
 
@@ -820,6 +820,9 @@ pub(super) fn continuation_context(
 pub(super) struct Touch {
     pub log_discount: f64,
     discounted_asset: f64,
+    level: f64,
+    checkpoint: Timestamp,
+    exact_boundary: bool,
 }
 
 impl Touch {
@@ -938,7 +941,7 @@ pub(super) fn barrier_probe_levels(
     Ok(levels)
 }
 
-pub(super) fn forward_factors(
+pub(crate) fn forward_factors(
     context: &PricingContext,
 ) -> impl FnMut(Timestamp) -> Result<(f64, f64)> + '_ {
     let model = context.model_parameters();
@@ -1005,6 +1008,9 @@ fn first_touch(
         Ok(Touch {
             log_discount,
             discounted_asset,
+            level,
+            checkpoint: time,
+            exact_boundary: distance == 0.0,
         })
     };
     let mut advance = forward_factors(context);
@@ -1038,11 +1044,43 @@ fn first_touch(
             return Ok(Some(Touch {
                 log_discount,
                 discounted_asset: scaled_cash(level, log_discount),
+                level,
+                checkpoint: time,
+                exact_boundary: distance == 0.0,
             }));
         }
         (x, a) = (y, b);
     }
     Ok(None)
+}
+
+pub(crate) fn common_rate_touch(
+    monitoring: &Monitoring,
+    upper: Option<f64>,
+    timing: SettlementTiming,
+    low: &PricingContext,
+    high: &PricingContext,
+) -> Result<Option<bool>> {
+    // Parallel rate bumps share the valuation time, spot and prior history.
+    let (_, touched, finished) = monitoring.state(low, upper)?;
+    if touched || finished {
+        return Ok(Some(touched));
+    }
+    let end = monitoring_end(monitoring);
+    let low = first_touch(monitoring, upper, low, end)?;
+    let high = first_touch(monitoring, upper, high, end)?;
+    Ok(match (low, high) {
+        (None, None) => Some(false),
+        (Some(low), Some(high))
+            if !low.exact_boundary
+                && !high.exact_boundary
+                && low.level.to_bits() == high.level.to_bits()
+                && (timing == SettlementTiming::AtExpiry || low.checkpoint == high.checkpoint) =>
+        {
+            Some(true)
+        }
+        _ => None,
+    })
 }
 
 pub(super) fn barrier(option: &BarrierOption, context: &PricingContext) -> Result<f64> {

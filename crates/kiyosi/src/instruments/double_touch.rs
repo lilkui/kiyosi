@@ -235,6 +235,9 @@ impl OptionContract for DoubleTouchOption {
         self.monitoring
             .time_stencil_available(context, before, after)
     }
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        self.contract().rate_stencil_available(low, high)
+    }
 }
 
 /// Selects replacements for [`DoubleTouchOption::replace`]. Absent fields default to the source values.

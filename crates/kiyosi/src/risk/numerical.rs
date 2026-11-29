@@ -136,7 +136,9 @@ pub(crate) fn expiry_greeks(
 /// Returns unscaled partial derivatives in the units documented by [`Greek`].
 /// Volatility and rates use decimals; valuation time uses Actual/365 Fixed years.
 /// Dividend rho shifts the dividend curve in parallel using `settings.rate_shift`.
-/// Deterministic digital rate stencils that reach or cross the forward strike are unavailable.
+/// Deterministic digital, barrier and range-accrual rate stencils must stay on the
+/// same payoff branch. Deterministic range-accrual time stencils also preserve the
+/// forward's side of each fixing boundary.
 /// [`crate::EuropeanOption`], [`crate::DigitalOption`] and [`crate::AmericanOption`] expose their inclusive
 /// life through [`OptionContract`]. Rust checks engine and instrument compatibility at compile time.
 ///
