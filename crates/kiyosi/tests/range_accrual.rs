@@ -96,6 +96,36 @@ fn deterministic_range_accrual_greeks_preserve_the_fixing_branch() -> Result<()>
 }
 
 #[test]
+fn zero_coupon_time_greeks_cross_fixings_with_valid_history() -> Result<()> {
+    let terms = RangeAccrualTerms {
+        annual_coupon_rate: 0.0,
+        expiry_time: day(3),
+        realized_hit_count: Some(0),
+        ..terms()
+    };
+    let known = RangeAccrualOption::new(terms.clone())?;
+    let unknown = RangeAccrualOption::new(RangeAccrualTerms {
+        realized_hit_count: None,
+        ..terms
+    })?;
+    let request = GreeksRequest::new([Greek::Theta, Greek::Charm, Greek::Color]);
+    let shifts = NumericalShiftSettings {
+        time_shift: Some(std::time::Duration::from_secs(3600)),
+        ..Default::default()
+    };
+    let context = market(day(2), 100.0);
+    let engine = AnalyticRangeAccrualEngine;
+    let known = engine.price_with_greeks_with_settings(&known, &context, request, shifts)?;
+    let unknown = engine.price_with_greeks_with_settings(&unknown, &context, request, shifts)?;
+    assert!(known.price().abs() < 1e-12);
+    for greek in [Greek::Theta, Greek::Charm, Greek::Color] {
+        assert!(known.require(greek)?.abs() < 1e-12);
+        assert_eq!(unknown.status(greek), GreekStatus::StencilUnavailable);
+    }
+    Ok(())
+}
+
+#[test]
 fn range_accrual_mixed_time_greeks_check_spot_bumps_at_shifted_times() -> Result<()> {
     use std::time::Duration;
 

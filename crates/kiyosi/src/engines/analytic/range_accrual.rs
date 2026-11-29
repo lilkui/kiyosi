@@ -43,8 +43,7 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
     /// ```
     #[expect(
         clippy::cast_precision_loss,
-        clippy::cast_sign_loss,
-        reason = "Hit counts are validated nonnegative; calendar-bounded observation counts fit exactly in f64."
+        reason = "Calendar-bounded observation counts fit exactly in f64."
     )]
     ///
     /// # Greeks
@@ -52,8 +51,10 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
     /// Computes requested numerical Greeks from exact prices with core bump defaults.
     ///
     /// Expiry Greeks follow terminal payoffs. Time Greeks are absent at expiry.
-    /// Spot stencils reaching current bounds and time stencils touching any
-    /// observation are unavailable. Vega and rho are defined at the bounds.
+    /// Spot stencils reaching current bounds and time stencils touching a
+    /// nonzero coupon's observation are unavailable. A zero coupon permits
+    /// time stencils with valid history at both endpoints. Vega and rho are
+    /// defined at the bounds.
     /// See [`Self::price`] for contract construction and pricing.
     ///
     /// ## Errors
@@ -61,19 +62,13 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
     /// Propagates [`crate::numerical_greeks`] validation and pricing errors.
     ///
     fn price(&self, option: &RangeAccrualOption, context: &PricingContext) -> Result<f64> {
-        context.natural_bsm_parameters()?;
+        let model = context.natural_bsm_parameters()?;
         crate::instruments::monitoring::validate_life(option, context)?;
         let valuation = context.valuation_time();
         let expiry = option.expiry_time();
         let schedule = option.observation_schedule();
         let dates = schedule.times();
-        let first = dates.partition_point(|date| *date < valuation);
-        if first != 0 && option.realized_hit_count().is_none() {
-            return Err(Error::MissingHistory("prior hit count is required".into()));
-        }
-        if option.realized_hit_count().unwrap_or(0) as usize > first {
-            return Err(Error::InvalidInput("excessive prior hits".into()));
-        }
+        let first = option.validate_history(valuation)?;
         let mut hits = f64::from(option.realized_hit_count().unwrap_or(0));
         let mut future = first;
         if dates.get(future).is_some_and(|date| *date == valuation) {
@@ -89,7 +84,6 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
         let term = option.effective_time().years_until(expiry);
         let mut scale = option.notional().ln() + option.annual_coupon_rate().ln() + term.ln()
             - (dates.len() as f64).ln();
-        let model = context.natural_bsm_parameters()?;
         if valuation < expiry {
             model
                 .risk_free_curve()

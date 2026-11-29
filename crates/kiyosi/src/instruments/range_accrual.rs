@@ -221,6 +221,20 @@ impl RangeAccrualOption {
     pub fn realized_hit_count(&self) -> Option<i32> {
         self.terms.realized_hit_count
     }
+
+    pub(crate) fn validate_history(&self, valuation: Timestamp) -> Result<usize> {
+        let past = self
+            .schedule
+            .times()
+            .partition_point(|&time| time < valuation);
+        match self.realized_hit_count() {
+            None if past != 0 => Err(Error::MissingHistory("prior hit count is required".into())),
+            Some(hits) if usize::try_from(hits).map_or(true, |hits| hits > past) => {
+                Err(Error::InvalidInput("excessive prior hits".into()))
+            }
+            _ => Ok(past),
+        }
+    }
 }
 
 impl OptionContract for RangeAccrualOption {
@@ -267,6 +281,9 @@ impl OptionContract for RangeAccrualOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
+        if self.annual_coupon_rate() == 0.0 {
+            return self.validate_history(before).is_ok() && self.validate_history(after).is_ok();
+        }
         let times = self.schedule.times();
         if times
             .get(times.partition_point(|&time| time < before))
