@@ -139,8 +139,10 @@ pub(crate) fn expiry_greeks(
 /// Rate stencils preserve deterministic payoff branches for digitals, barriers,
 /// range accruals, autocallable notes and accumulators, including fixings before
 /// variance starts.
-/// Deterministic range-accrual time stencils also preserve the
-/// forward's side of each fixing boundary.
+/// Deterministic range-accrual time stencils also preserve the forward's side
+/// of each fixing boundary. Charm and color check the spot stencil at each
+/// shifted pre-expiry valuation. A time stencil reaching expiry uses the
+/// paired scalar fallback when terminal spot derivatives are unavailable.
 /// [`crate::EuropeanOption`], [`crate::DigitalOption`] and [`crate::AmericanOption`] expose their inclusive
 /// life through [`OptionContract`]. Rust checks engine and instrument compatibility at compile time.
 ///
@@ -612,8 +614,22 @@ pub(crate) fn complete_greeks_with_pair(
     if want(Greek::Theta) || want(Greek::Charm) || want(Greek::Color) {
         if let Some((before, after)) = time_stencil(option, context, settings)? {
             let years = before.years_until(after);
-            let measures =
-                spot_request(spot_ok && want(Greek::Charm), spot_ok && want(Greek::Color));
+            let mut mixed_spot_ok = spot_ok && (want(Greek::Charm) || want(Greek::Color));
+            if mixed_spot_ok {
+                for at in [before, after] {
+                    if at != time
+                        && at < option.expiry_time()
+                        && option.at_spot_discontinuity(&shifted(spot, vol, 0.0, at)?, h)
+                    {
+                        mixed_spot_ok = false;
+                        break;
+                    }
+                }
+            }
+            let measures = spot_request(
+                mixed_spot_ok && want(Greek::Charm),
+                mixed_spot_ok && want(Greek::Color),
+            );
             let prices = if want(Greek::Theta) {
                 let evaluate = |at| {
                     if at == time
@@ -636,7 +652,7 @@ pub(crate) fn complete_greeks_with_pair(
                     (after.price() - before.price()) / years,
                 )?;
             }
-            if spot_ok && (want(Greek::Charm) || want(Greek::Color)) {
+            if mixed_spot_ok {
                 let (first, last) = paired_derivatives(
                     vol,
                     before,

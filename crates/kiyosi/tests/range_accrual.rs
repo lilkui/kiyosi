@@ -96,6 +96,51 @@ fn deterministic_range_accrual_greeks_preserve_the_fixing_branch() -> Result<()>
 }
 
 #[test]
+fn range_accrual_mixed_time_greeks_check_spot_bumps_at_shifted_times() -> Result<()> {
+    use std::time::Duration;
+
+    let expiry = day(6);
+    let mut terms = RangeAccrualTerms::new(
+        1_000_000.0,
+        0.1,
+        0.0,
+        100.17,
+        day(2),
+        expiry,
+        expiry.time_of_day(),
+    );
+    terms.realized_hit_count = Some(0);
+    let option = RangeAccrualOption::new(terms)?;
+    let valuation = Timestamp::new(day(3).date(), 18, 0, 0, 0)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.1, 0.0, 0.0)?,
+        100.0,
+        valuation,
+    )?;
+    let request = GreeksRequest::new([Greek::Theta, Greek::Charm, Greek::Color]);
+    let engine = AnalyticRangeAccrualEngine;
+    let evaluate = |hours: u64| {
+        engine.price_with_greeks_with_settings(
+            &option,
+            &context,
+            request,
+            NumericalShiftSettings {
+                spot_shift: Some(0.1),
+                time_shift: Some(Duration::from_secs(hours * 3600)),
+                ..Default::default()
+            },
+        )
+    };
+    let crossed = evaluate(12)?;
+    assert!((crossed.require(Greek::Theta)? - 0.1 * crossed.price()).abs() < 1e-6);
+    for greek in [Greek::Charm, Greek::Color] {
+        assert_eq!(crossed.status(greek), GreekStatus::StencilUnavailable);
+        assert_eq!(evaluate(1)?.require(greek)?, 0.0);
+    }
+    Ok(())
+}
+
+#[test]
 fn range_accrual_combines_hits_before_discounting() -> Result<()> {
     let start = day(1);
     let mut terms = RangeAccrualTerms::new(
