@@ -322,7 +322,7 @@ impl Accumulator {
         let had_accumulation =
             self.any_accumulation(self.effective_time(), valuation, |time| time < valuation)?;
         let had_knock_out = match self.knock_out_observation_times() {
-            Some(times) => times.iter().any(|&time| time < valuation),
+            Some(times) => times.first().is_some_and(|&time| time < valuation),
             None => had_accumulation,
         };
         if had_knock_out && self.knock_out_settled().is_none() {
