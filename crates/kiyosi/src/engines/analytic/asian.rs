@@ -97,7 +97,7 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
     /// and propagates pricing and feasible bumped-pricing errors.
     /// Measures that require unavailable stencils are absent.
     fn price(&self, option: &GeometricAveragePriceOption, context: &PricingContext) -> Result<f64> {
-        context.natural_bsm_parameters()?;
+        let model = context.natural_bsm_parameters()?;
         let o = &option.0;
         let tau = o.validate(context)?;
         if tau == 0.0 {
@@ -106,7 +106,6 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         if crate::engines::deterministic::enabled(context) {
             return crate::engines::deterministic::average(o, context, true);
         }
-        context.validate_curve_horizon(o.terms.expiry_time())?;
         if o.period() == 0.0 {
             return crate::AnalyticEuropeanEngine.price(&o.terms, context);
         }
@@ -117,27 +116,8 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         let lead = valuation.years_until(start).max(0.0);
         let future = valuation.max(start).years_until(expiry);
         let weight = future / period;
-        let model = context.natural_bsm_parameters()?;
         let sigma = model.volatility();
-        let before_averaging = (valuation < start)
-            .then(|| context.curve_checkpoints(valuation, start))
-            .into_iter()
-            .flatten();
-        let during_averaging = context.curve_checkpoints(start.max(valuation), expiry);
-        let mut carry = 0.0;
-        let mut from = valuation;
-        for to in before_averaging.chain(during_averaging) {
-            crate::cancellation::check()?;
-            let interval = -model.risk_free_curve().log_factor(from, to)?
-                + model.dividend_curve().log_factor(from, to)?;
-            let remaining = if to <= start {
-                period
-            } else {
-                from.years_until(expiry).midpoint(to.years_until(expiry))
-            };
-            carry += interval * (remaining / period);
-            from = to;
-        }
+        let carry = o.geometric_carry(context)?;
         // Keep the averaging weight with the time scale so volatility retains its precision.
         let root_time = weight * (lead + future / 3.0).sqrt();
         let deviation = sigma * root_time;

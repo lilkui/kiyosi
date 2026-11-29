@@ -204,6 +204,40 @@ impl AverageTerms {
         // Keep each contribution relative to strike so a short remaining period survives.
         remaining.mul_add(spot_ratio, elapsed * log_ratio(realized, strike))
     }
+
+    pub(crate) fn geometric_carry(&self, context: &PricingContext) -> Result<f64> {
+        let model = context.bsm_parameters()?;
+        let (risk, dividend) = (model.risk_free_curve(), model.dividend_curve());
+        let valuation = context.valuation_time();
+        let start = self.averaging_start.max(valuation);
+        let expiry = self.terms.expiry_time();
+        let carry = |from, to| -> Result<f64> {
+            Ok(dividend.log_factor(from, to)? - risk.log_factor(from, to)?)
+        };
+        let flat = risk.exact_flat_rate().is_some() && dividend.exact_flat_rate().is_some();
+        if !flat {
+            context.validate_curve_horizon(expiry)?;
+        }
+        let mut weighted = Sum::default();
+        if valuation < start {
+            weighted.add(carry(valuation, start)?);
+        }
+        let period = self.period();
+        let mut from = start;
+        let checkpoints = (!flat).then(|| context.curve_checkpoints(start, expiry));
+        for to in checkpoints
+            .into_iter()
+            .flatten()
+            .chain(flat.then_some(expiry))
+        {
+            crate::cancellation::check()?;
+            let remaining = from.years_until(expiry).midpoint(to.years_until(expiry));
+            weighted.add(carry(from, to)? * (remaining / period));
+            from = to;
+        }
+        finite_price(weighted.total())
+    }
+
     pub(crate) fn sign(&self) -> f64 {
         if self.terms.option_type() == OptionType::Call {
             1.0
@@ -233,7 +267,21 @@ impl AverageTerms {
                 geometric,
             })
         };
-        let mut log_growth = Sum::default();
+        if geometric {
+            let growth = self.geometric_carry(context)?;
+            return if self
+                .realized
+                .is_some_and(|realized| realized.to_bits() != spot.to_bits())
+            {
+                let moneyness = self.geometric_moneyness(spot, valuation) + growth;
+                scaled_average(self.terms.strike(), moneyness)
+            } else if growth == 0.0 {
+                Ok(DeterministicAverage::Cash(spot))
+            } else {
+                scaled_average(spot, growth)
+            };
+        }
+
         let mut arithmetic_change = Some(Sum::default());
         let mut log_total = f64::NEG_INFINITY;
         let mut cumulative = Sum::default();
@@ -249,37 +297,20 @@ impl AverageTerms {
             let delta = carry(from, to)?;
             cumulative.add(delta);
             let weight = from.years_until(to) / period;
-            if geometric {
-                log_growth.add(a.midpoint(cumulative.total()) * weight);
-            } else {
-                let growth = a + log_mean_exponential(delta);
-                if let Some(change) = &mut arithmetic_change {
-                    if growth.abs() <= 0.5 {
-                        change.add(weight * growth.exp_m1());
-                        continue;
-                    }
-                    // For large moves, sum positive averages in log space so a small
-                    // remaining average survives cancellation against the constant spot.
-                    log_total = (start.years_until(from) / period + change.total()).ln();
-                    arithmetic_change = None;
+            let growth = a + log_mean_exponential(delta);
+            if let Some(change) = &mut arithmetic_change {
+                if growth.abs() <= 0.5 {
+                    change.add(weight * growth.exp_m1());
+                    continue;
                 }
-                log_total = log_add(log_total, weight.ln() + growth);
+                // For large moves, sum positive averages in log space so a small
+                // remaining average survives cancellation against the constant spot.
+                log_total = (start.years_until(from) / period + change.total()).ln();
+                arithmetic_change = None;
             }
+            log_total = log_add(log_total, weight.ln() + growth);
         }
-        if geometric {
-            let growth = log_growth.total();
-            if self
-                .realized
-                .is_some_and(|realized| realized.to_bits() != spot.to_bits())
-            {
-                let moneyness = self.geometric_moneyness(spot, valuation) + growth;
-                scaled_average(self.terms.strike(), moneyness)
-            } else if growth == 0.0 {
-                Ok(DeterministicAverage::Cash(spot))
-            } else {
-                scaled_average(spot, growth)
-            }
-        } else if let Some(change) = arithmetic_change {
+        if let Some(change) = arithmetic_change {
             Ok(DeterministicAverage::ArithmeticChange {
                 reference: spot,
                 change: change.total(),

@@ -1989,7 +1989,9 @@ pub(super) fn average(
             context,
         );
     }
-    context.validate_curve_horizon(terms.terms.expiry_time())?;
+    if !geometric {
+        context.validate_curve_horizon(terms.terms.expiry_time())?;
+    }
     terms.deterministic_average(context, geometric)?.price(
         terms,
         context.valuation_time(),

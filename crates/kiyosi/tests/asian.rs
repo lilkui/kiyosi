@@ -948,6 +948,43 @@ fn node_curves_use_weighted_geometric_carry_and_arithmetic_expiry_bypasses_appli
 }
 
 #[test]
+fn geometric_prices_ignore_unused_flat_curve_knots() -> Result<()> {
+    let (start, _) = dates();
+    let first = start.add_days(400 * 365)?;
+    let second = first.add_micros(1)?;
+    let expiry = first.add_days(1)?;
+    // The first two knots round to the same pricing year fraction.
+    let tabulated = RateTermStructure::new(start, vec![first, second, expiry], vec![1.0; 3])?;
+    let bounded = RateTermStructure::bounded_flat(0.0, start, expiry)?;
+    let short = RateTermStructure::new(start, vec![first, second], vec![1.0; 2])?;
+    let engine = AnalyticGeometricAveragePriceEngine;
+    for (valuation, averaging, realized) in [
+        (start, start.add_days(30)?, None),
+        (start.add_days(30)?, start, Some(95.0)),
+        (start, expiry, None),
+    ] {
+        let option = GeometricAveragePriceOption::new(
+            OptionType::Call,
+            120.0,
+            start,
+            averaging,
+            expiry,
+            realized,
+        )?;
+        for volatility in [0.0, 0.2] {
+            let price = |curve: &RateTermStructure| {
+                let model = BlackScholesMertonParameters::new(curve.clone(), -0.003, volatility)?;
+                let context = PricingContext::new(model, 100.0, valuation)?;
+                engine.price(&option, &context)
+            };
+            assert!((price(&tabulated)? - price(&bounded)?).abs() < 1e-12);
+            assert!(matches!(price(&short), Err(Error::InvalidInput(_))));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn arithmetic_approximation_ignores_unused_flat_curve_knots() -> Result<()> {
     let (start, _) = dates();
     let first = start.add_days(400 * 365)?;

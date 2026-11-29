@@ -15,7 +15,7 @@ analytic_engine!(
     AnalyticGeometricAveragePriceEngine,
     PyRef<'_, GeometricAveragePriceOption>,
     with_contract,
-    |_option, _context| true
+    |_option, context| geometric_short_pricing(context)
 );
 analytic_engine!(
     /// Continuous arithmetic average-price Asian approximation.
@@ -33,6 +33,17 @@ analytic_engine!(
     |_option, context| arithmetic_short_pricing(context)
 );
 
+fn geometric_short_pricing(context: &kiyosi::PricingContext) -> ShortPricing {
+    let model = context.model_parameters();
+    if model.risk_free_curve().exact_flat_rate().is_some()
+        && model.dividend_curve().exact_flat_rate().is_some()
+    {
+        ShortPricing::Scalar
+    } else {
+        ShortPricing::WholeCurves
+    }
+}
+
 fn arithmetic_short_pricing(context: &kiyosi::PricingContext) -> ShortPricing {
     if context
         .model_parameters()
@@ -49,6 +60,29 @@ fn arithmetic_short_pricing(context: &kiyosi::PricingContext) -> ShortPricing {
 mod tests {
     use super::*;
     use crate::engines::{NativeGreeksRequest, ScalarRequest};
+
+    #[test]
+    fn geometric_asian_scalar_dispatch_skips_dense_flat_curve_work() -> kiyosi::Result<()> {
+        let start = kiyosi::Date::new(2025, 1, 1)?.start_of_day();
+        let times = (1..=1025)
+            .map(|day| start.add_days(day))
+            .collect::<kiyosi::Result<Vec<_>>>()?;
+        let greeks = NativeGreeksRequest {
+            request: kiyosi::GreeksRequest::all(),
+            settings: Default::default(),
+        };
+        for (last_factor, inline) in [(1.0, true), (0.95, false)] {
+            let mut factors = vec![1.0; times.len()];
+            factors[times.len() - 1] = last_factor;
+            let curve = kiyosi::RateTermStructure::new(start, times.clone(), factors)?;
+            let model = kiyosi::BlackScholesMertonParameters::new(curve, 0.0, 0.2)?;
+            let context = kiyosi::PricingContext::new(model, 100.0, start)?;
+            let policy = geometric_short_pricing(&context);
+            assert_eq!(policy.allows_inline(ScalarRequest::Price, &context), inline);
+            assert!(!policy.allows_inline(greeks, &context));
+        }
+        Ok(())
+    }
 
     #[test]
     fn arithmetic_approximation_price_is_inline_with_dense_flat_curves() -> kiyosi::Result<()> {
