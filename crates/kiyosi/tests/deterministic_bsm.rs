@@ -75,6 +75,40 @@ fn deterministic_vanilla_rate_bumps_preserve_the_strike_branch() -> Result<()> {
 }
 
 #[test]
+fn deterministic_european_time_bumps_preserve_the_strike_branch() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let valuation = start.add_days(10)?;
+    let expiry = start.add_days(365)?;
+    let rate = 0.1;
+    let strike = 100.0;
+    let log_discount = -rate * valuation.years_until(expiry);
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+        strike * (log_discount + 1e-6).exp(),
+        valuation,
+    )?;
+    let call = EuropeanOption::new(OptionType::Call, strike, start, expiry)?;
+    let request = GreeksRequest::new([Greek::Theta]);
+    let fd = FiniteDifferenceVanillaEngine::default();
+    let expected = -rate * strike * log_discount.exp();
+    for engine in [&AnalyticEuropeanEngine as &dyn PricingEngine, &fd] {
+        let result = engine.price_with_greeks(&call, &context, request)?;
+        assert!((result.require(Greek::Theta)? - expected).abs() < 1e-6);
+        let settings = NumericalShiftSettings {
+            time_shift: Some(std::time::Duration::from_secs(86_400)),
+            ..Default::default()
+        };
+        let explicit =
+            engine.price_with_greeks_with_settings(&call, &context, request, settings)?;
+        assert_eq!(
+            explicit.status(Greek::Theta),
+            GreekStatus::StencilUnavailable
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_american_and_asian_rate_bumps_preserve_the_payoff_branch() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let expiry = start.add_days(365)?;

@@ -230,6 +230,32 @@ impl OptionContract for EuropeanOption {
             || context.deterministic_crosses(self.expiry_time(), self.strike(), radius)
     }
 
+    fn time_stencil_available(
+        &self,
+        context: &PricingContext,
+        before: Timestamp,
+        after: Timestamp,
+    ) -> bool {
+        let expiry = self.expiry_time();
+        let deterministic = |context: &PricingContext| {
+            crate::engines::deterministic::enabled_until(context, expiry)
+        };
+        let shifted = |valuation_time| {
+            context.replace(crate::PricingContextChanges {
+                valuation_time: Some(valuation_time),
+                ..Default::default()
+            })
+        };
+        let check = || -> Result<bool> {
+            if !deterministic(context)? {
+                return Ok(true);
+            }
+            let low = shifted(before)?;
+            Ok(!deterministic(&low)? || self.rate_stencil_available(&low, &shifted(after)?)?)
+        };
+        check().unwrap_or(false)
+    }
+
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
         let expiry = self.expiry_time();
         if !crate::engines::deterministic::enabled_until(low, expiry)? {
@@ -426,24 +452,7 @@ impl OptionContract for DigitalOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        let expiry = self.expiry_time();
-        let deterministic = |context: &PricingContext| {
-            crate::engines::deterministic::enabled_until(context, expiry)
-        };
-        let shifted = |valuation_time| {
-            context.replace(crate::PricingContextChanges {
-                valuation_time: Some(valuation_time),
-                ..Default::default()
-            })
-        };
-        let check = || -> Result<bool> {
-            if !deterministic(context)? {
-                return Ok(true);
-            }
-            let low = shifted(before)?;
-            Ok(!deterministic(&low)? || self.rate_stencil_available(&low, &shifted(after)?)?)
-        };
-        check().unwrap_or(false)
+        self.terms.time_stencil_available(context, before, after)
     }
 
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
