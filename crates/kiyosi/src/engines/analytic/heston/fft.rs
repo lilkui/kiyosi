@@ -4,8 +4,8 @@ use rustfft::FftPlanner;
 
 use super::{
     Complex64, EuropeanOption, HestonIntegrationSettings, HestonParameters, OptionType, PI,
-    PricingContext, Result, characteristic_difference, checked_with_scale, integrated_variance,
-    lognormal_price, scaled_cash,
+    PricingContext, Result, above_terminal_spot_bound, characteristic_difference,
+    checked_with_scale, integrated_variance, lognormal_price, scaled_cash,
 };
 
 pub(super) const MAX_STRIKES: usize = 16_384;
@@ -68,6 +68,7 @@ pub(super) fn price_strikes(
             || moneyness.abs() > 16.0
             || !weight.is_normal()
             || !scale.is_normal()
+            || sign > 0.0 && above_terminal_spot_bound(model, time, moneyness, [risk, dividend])
         {
             quotes.push(None);
             continue;

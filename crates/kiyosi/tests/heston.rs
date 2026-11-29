@@ -92,6 +92,27 @@ fn short_dated_heston_wings_converge_with_negligible_initial_variance() -> Resul
 }
 
 #[test]
+fn perfectly_negative_heston_correlation_prices_calls_above_terminal_spot_bound() -> Result<()> {
+    let (start, _) = dates();
+    let expiry = start.add_days(30)?;
+    let market = context(model().replace(HestonParameterChanges {
+        initial_variance: Some(1e-5),
+        mean_reversion_speed: Some(0.2),
+        vol_of_vol: Some(1.5),
+        correlation: Some(-1.0),
+        ..Default::default()
+    })?);
+    let call = EuropeanOption::new(OptionType::Call, 101.0, start, expiry)?;
+    let engine = AnalyticHestonEuropeanEngine::default();
+    let strikes =
+        std::array::from_fn::<_, 20, _>(|index| 101.0 + f64::from(u32::try_from(index).unwrap()));
+    // For these parameters log(S_T / S_0) <= 0.03*T + (v0 + kappa*theta*T)/xi.
+    assert_eq!(engine.price(&call, &market)?, 0.0);
+    assert_eq!(engine.price_strikes(&call, &market, &strikes)?, [0.0; 20]);
+    Ok(())
+}
+
+#[test]
 fn analytic_heston_bounds_combined_adaptive_work() -> Result<()> {
     let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
         absolute_tolerance: 0.0,
