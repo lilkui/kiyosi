@@ -6,7 +6,10 @@ use crate::{Error, Result, Timestamp};
 use rustfft::{Fft, FftPlanner, num_complex::Complex64};
 use std::{
     cell::{Cell as Counter, RefCell},
-    collections::hash_map::{Entry, HashMap},
+    collections::{
+        HashSet,
+        hash_map::{Entry, HashMap},
+    },
     ops::Range,
     rc::{Rc, Weak},
     sync::Arc,
@@ -382,6 +385,77 @@ fn grid_bytes(points: usize, layers: usize) -> usize {
         + size_of::<Cell>()
         + layers * 2 * (size_of::<Polynomial>() + size_of::<f64>());
     points.saturating_mul(per_point)
+}
+
+pub(super) fn refine_event_nodes(
+    nodes: &mut Vec<f64>,
+    dates: &[Timestamp],
+    thresholds: impl Iterator<Item = (Timestamp, f64)>,
+    drift_rate: f64,
+    volatility: f64,
+    spacing: f64,
+    layers: usize,
+) -> Result<()> {
+    let mut minimum_deviation = spacing;
+    for pair in dates.windows(2) {
+        crate::cancellation::check()?;
+        minimum_deviation = minimum_deviation.min(volatility * pair[0].years_until(pair[1]).sqrt());
+    }
+    if minimum_deviation >= spacing {
+        return Ok(());
+    }
+    let unresolved =
+        || Error::NonConvergence("quadrature grid cannot resolve shifted event thresholds".into());
+    let [lower, upper] = [nodes[0], nodes[nodes.len() - 1]];
+    let limit = (WORK_BUDGET / dates.len() / layers).min(WORKSPACE_BUDGET / grid_bytes(1, layers));
+    let original = nodes.len();
+    let mut seen = HashSet::new();
+    for (date, level) in thresholds {
+        crate::cancellation::check()?;
+        let preceding = dates.partition_point(|&time| time < date);
+        for &earlier in dates[..preceding].iter().rev() {
+            crate::cancellation::check()?;
+            let time = earlier.years_until(date);
+            let deviation = volatility * time.sqrt();
+            if deviation >= spacing {
+                break;
+            }
+            if !seen.insert((level.to_bits(), earlier.micros_until(date))) {
+                continue;
+            }
+            // Resolve the narrow Gaussian transition where the threshold lands on earlier dates.
+            let center = (-drift_rate).mul_add(time, level);
+            let step = 0.5 * deviation;
+            if center + step <= center || center - step >= center {
+                return Err(unresolved());
+            }
+            for lane in -12..=12 {
+                let point = f64::from(lane).mul_add(step, center);
+                if lower < point && point < upper {
+                    if nodes.len() >= limit {
+                        return Err(unresolved());
+                    }
+                    nodes.push(point);
+                }
+            }
+        }
+    }
+    if nodes.len() > original {
+        // Nearby thresholds can generate overlapping refinements. Keep the
+        // original event anchors and one sample per quarter of the narrowest transition.
+        nodes[original..].sort_unstable_by(f64::total_cmp);
+        let mut kept = original;
+        for i in original..nodes.len() {
+            if kept == original || nodes[i] - nodes[kept - 1] >= 0.25 * minimum_deviation {
+                nodes[kept] = nodes[i];
+                kept += 1;
+            }
+        }
+        nodes.truncate(kept);
+        nodes.sort_unstable_by(f64::total_cmp);
+        nodes.dedup();
+    }
+    Ok(())
 }
 
 struct Cell {
@@ -1025,6 +1099,10 @@ impl Transition {
                 if offset % 1024 == 0 {
                     crate::cancellation::check()?;
                 }
+                let polynomial = &curve[cell];
+                if polynomial.iter().all(|&coefficient| coefficient == 0.0) {
+                    continue;
+                }
                 let index = indices.get(offset).copied().unwrap_or(usize::MAX);
                 let value = if index == usize::MAX {
                     cell_moments(
@@ -1033,9 +1111,9 @@ impl Transition {
                         node + self.drift,
                         self.deviation,
                     )
-                    .integrate(&curve[cell])
+                    .integrate(polynomial)
                 } else {
-                    self.moments[index].integrate(&curve[cell])
+                    self.moments[index].integrate(polynomial)
                 };
                 sum.add(if factor.is_normal() {
                     value * factor

@@ -1,6 +1,6 @@
 use super::gaussian::{
     CubicInterpolation, CubicPiece, Layer, TerminalPiece, TransitionCache, integrate_cubics,
-    integrate_terminal, integration_nodes,
+    integrate_terminal, integration_nodes, refine_event_nodes,
 };
 use super::{QuadratureSettings, flat_rates};
 use crate::instruments::autocallable::ObservationEvent;
@@ -100,7 +100,8 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>> for QuadratureAuto
     /// impossible prior history, and required curve coverage
     /// ([`Error::InvalidInput`]), in that order. Non-finite prices or
     /// unrepresentable transitions return [`Error::ComputationFailure`].
-    /// Quotes above the remaining discounted payout bound return [`Error::NonConvergence`].
+    /// Unresolved thresholds or quotes above the remaining discounted payout
+    /// bound return [`Error::NonConvergence`].
     ///
     fn price(&self, option: &AutocallableNote<T>, context: &PricingContext) -> Result<f64> {
         price(option, context, self.settings, None)
@@ -540,7 +541,7 @@ fn prepare_rollback<T: AutocallableTerms>(
     let horizon = context.valuation_time().years_until(note.expiry_time());
     let transition = |time| super::transition(time, drift_rate, sigma, rate);
     let expiry_event = note.event_at(note.expiry_time());
-    let mut terminal_breaks: Vec<_> = Event::new(
+    let mut expiry_breaks: Vec<_> = Event::new(
         note,
         expiry_event,
         note.observes_knock_in(note.expiry_time()),
@@ -556,12 +557,12 @@ fn prepare_rollback<T: AutocallableTerms>(
             .map(|strike| log_ratio(strike, anchor))
     }))
     .collect();
-    terminal_breaks.sort_unstable_by(f64::total_cmp);
-    terminal_breaks.dedup();
+    expiry_breaks.sort_unstable_by(f64::total_cmp);
+    expiry_breaks.dedup();
     let terminal_breaks = if breaks.len() <= 16 {
         &breaks
     } else {
-        &terminal_breaks
+        &expiry_breaks
     };
     let mut cash = Vec::with_capacity(notes.len());
     let mut exposure = Vec::with_capacity(notes.len());
@@ -610,6 +611,53 @@ fn prepare_rollback<T: AutocallableTerms>(
             payout_ceilings: Vec::new(),
         });
     }
+    let extent = settings.integration_standard_deviations * sigma * horizon.sqrt();
+    let drift_extent = (drift_rate * horizon).abs();
+    let lower = 0.0_f64.min(breaks.first().copied().unwrap_or(0.0)) - drift_extent - extent;
+    let upper = 0.0_f64.max(breaks.last().copied().unwrap_or(0.0)) + drift_extent + extent;
+    let layer_count = cash.len() + exposure.len();
+    let grid_breaks = if breaks.len() <= 16 {
+        breaks.as_slice()
+    } else {
+        &[]
+    };
+    let mut nodes = integration_nodes(
+        lower,
+        upper,
+        settings.asset_step_count,
+        grid_breaks,
+        layer_count,
+    )?;
+    let thresholds = dates
+        .iter()
+        .copied()
+        .take_while(|&date| date < note.expiry_time())
+        .flat_map(|date| {
+            Event::new(
+                note,
+                note.event_at(date),
+                layers && note.daily_time(date, note.calendar()),
+            )
+            .breaks()
+            .into_iter()
+            .flatten()
+            .filter(|level| level.is_finite())
+            .map(move |level| (date, level))
+        })
+        .chain(
+            expiry_breaks
+                .iter()
+                .map(|&level| (note.expiry_time(), level)),
+        );
+    refine_event_nodes(
+        &mut nodes,
+        &dates,
+        thresholds,
+        drift_rate,
+        sigma,
+        (upper - lower) / f64::from(settings.asset_step_count),
+        layer_count,
+    )?;
     if layers {
         let mut write = 0;
         for i in 0..dates.len() {
@@ -629,23 +677,6 @@ fn prepare_rollback<T: AutocallableTerms>(
         }
         dates.truncate(write);
     }
-    let extent = settings.integration_standard_deviations * sigma * horizon.sqrt();
-    let drift_extent = (drift_rate * horizon).abs();
-    let lower = 0.0_f64.min(breaks.first().copied().unwrap_or(0.0)) - drift_extent - extent;
-    let upper = 0.0_f64.max(breaks.last().copied().unwrap_or(0.0)) + drift_extent + extent;
-    let layer_count = cash.len() + exposure.len();
-    let grid_breaks = if breaks.len() <= 16 {
-        breaks.as_slice()
-    } else {
-        &[]
-    };
-    let nodes = integration_nodes(
-        lower,
-        upper,
-        settings.asset_step_count,
-        grid_breaks,
-        layer_count,
-    )?;
     let mut transitions = TransitionCache::new(
         &nodes,
         nodes.capacity(),

@@ -47,6 +47,46 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn quadrature_resolves_daily_knock_in_under_negative_carry() -> Result<()> {
+    let start = date(1, 1);
+    let dates = [start.add_days(2)?, start.add_days(4)?];
+    let end = dates[1];
+    let note = PhoenixOption::new(PhoenixTerms::new(
+        0.01,
+        100.0,
+        80.0,
+        100.0,
+        60.0,
+        start,
+        end,
+        dates
+            .map(|time| KnockOutObservation::new(time, 115.0))
+            .into_iter()
+            .collect::<Result<_>>()?,
+        dates
+            .map(|time| CouponObservation::new(time, 100.0))
+            .into_iter()
+            .collect::<Result<_>>()?,
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: start.time_of_day(),
+        },
+        TradingCalendar::all_days(),
+    ))?;
+    let rate = -0.04;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.001)?,
+        80.1,
+        start,
+    )?;
+    // The sum of the four marginal knock-in probabilities is less than 5e-15.
+    // The coupon and call thresholds are farther away, so only principal pays.
+    let expected = (-rate * start.years_until(end)).exp();
+    let actual = QuadratureAutocallableEngine::default().price(&note, &context)?;
+    assert!((actual - expected).abs() < 1e-8, "{actual} vs {expected}");
+    Ok(())
+}
+
+#[test]
 fn narrow_daily_transitions_keep_phoenix_within_its_payout_bound() -> Result<()> {
     let start = date(1, 1);
     let note = |end| {
@@ -90,10 +130,13 @@ fn narrow_daily_transitions_keep_phoenix_within_its_payout_bound() -> Result<()>
         80.02,
         start,
     )?;
-    assert!(matches!(
-        QuadratureAutocallableEngine::default().price(&short, &context),
-        Err(Error::NonConvergence(message)) if message.contains("discounted payout bound")
-    ));
+    let discount = (-rate * start.years_until(short.expiry_time())).exp();
+    let price = QuadratureAutocallableEngine::default().price(&short, &context)?;
+    // The first fixing knocks in with probability above 0.017 and the terminal
+    // price almost surely stays below 81. The total knock-in probability is
+    // below 0.039 by the union bound, with at most 40% principal loss.
+    assert!(price <= discount * 0.997, "{price} vs upper bound");
+    assert!(price >= discount * 0.984, "{price} vs lower bound");
     Ok(())
 }
 
