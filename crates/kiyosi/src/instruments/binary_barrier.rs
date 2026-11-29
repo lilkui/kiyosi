@@ -440,7 +440,7 @@ macro_rules! monitoring_accessors {
                 before: Timestamp,
                 after: Timestamp,
             ) -> bool {
-                self.monitoring
+                self.contract()
                     .time_stencil_available(context, before, after)
             }
             fn rate_stencil_available(
@@ -471,6 +471,26 @@ pub(crate) enum Settlement {
 }
 
 impl Contract<'_> {
+    pub(crate) fn time_stencil_available(
+        &self,
+        context: &PricingContext,
+        before: Timestamp,
+        after: Timestamp,
+    ) -> bool {
+        self.monitoring
+            .time_stencil_available(context, before, after)
+            && (self.payoff_requires_touch()
+                || crate::engines::deterministic::touch_time_stencil_available(
+                    self.monitoring,
+                    self.upper_barrier,
+                    self.timing,
+                    context,
+                    before,
+                    after,
+                )
+                .unwrap_or(false))
+    }
+
     pub(crate) fn rate_stencil_available(
         &self,
         low: &PricingContext,

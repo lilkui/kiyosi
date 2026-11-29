@@ -1083,6 +1083,50 @@ pub(crate) fn common_rate_touch(
     })
 }
 
+pub(crate) fn touch_time_stencil_available(
+    monitoring: &Monitoring,
+    upper: Option<f64>,
+    timing: SettlementTiming,
+    context: &PricingContext,
+    before: Timestamp,
+    after: Timestamp,
+) -> Result<bool> {
+    let end = monitoring_end(monitoring);
+    if context.deterministic_until(end)? <= context.valuation_time() {
+        return Ok(true);
+    }
+    let branch = |context: &PricingContext| -> Result<_> {
+        let (_, touched, finished) = monitoring.state(context, upper)?;
+        let hit = if touched || finished {
+            None
+        } else {
+            first_touch(
+                monitoring,
+                upper,
+                context,
+                context.deterministic_until(end)?,
+            )?
+        };
+        let payment_interval = hit.as_ref().and_then(|hit| {
+            (timing == SettlementTiming::AtHit).then_some((hit.level.to_bits(), hit.checkpoint))
+        });
+        Ok((touched || hit.is_some(), payment_interval))
+    };
+    let base = branch(context)?;
+    for valuation_time in [before, after] {
+        if valuation_time != context.valuation_time() {
+            let shifted = context.replace(PricingContextChanges {
+                valuation_time: Some(valuation_time),
+                ..Default::default()
+            })?;
+            if branch(&shifted)? != base {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn barrier(option: &BarrierOption, context: &PricingContext) -> Result<f64> {
     validate_life(option, context)?;
     if let Some(value) = super::analytic::barrier::resolved_price(option, context)? {

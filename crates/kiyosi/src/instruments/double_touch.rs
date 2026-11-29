@@ -232,7 +232,7 @@ impl OptionContract for DoubleTouchOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.monitoring
+        self.contract()
             .time_stencil_available(context, before, after)
     }
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {

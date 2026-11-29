@@ -27,6 +27,55 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn deterministic_touch_time_bumps_preserve_the_payout() -> Result<()> {
+    use std::time::Duration;
+
+    let start = day(2025, 1, 1);
+    let end = start.add_days(365)?;
+    let valuation = start.add_days(1)?;
+    let rate = 0.05;
+    let barrier = 120.0;
+    let payout = 10.0;
+    let carry = rate * valuation.years_until(end);
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+        barrier * (5e-8 - carry).exp(),
+        valuation,
+    )?;
+    let mut terms = TouchOptionTerms::new(start, end, barrier, BarrierType::UpAndIn);
+    terms.touch_state = Some(BarrierTouchState::Untouched);
+    let option = TouchOption::cash(terms, payout)?;
+    let request = GreeksRequest::new([Greek::Theta]);
+    let finite_difference = FiniteDifferenceBinaryBarrierEngine::default();
+    for engine in [
+        &AnalyticBinaryBarrierEngine as &dyn PricingEngine<TouchOption>,
+        &finite_difference,
+    ] {
+        let quote = |time_shift| {
+            engine.price_with_greeks_with_settings(
+                &option,
+                &context,
+                request,
+                NumericalShiftSettings {
+                    time_shift,
+                    ..Default::default()
+                },
+            )
+        };
+        let wide = quote(Some(Duration::from_secs(3_600)))?;
+        assert_eq!(wide.status(Greek::Theta), GreekStatus::StencilUnavailable);
+        let expected = rate * payout * (-carry).exp();
+        for theta in [
+            quote(None)?.require(Greek::Theta)?,
+            quote(Some(Duration::from_secs(1)))?.require(Greek::Theta)?,
+        ] {
+            assert!((theta - expected).abs() < 1e-7, "{theta} vs {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn expiry_touch_and_binary_use_only_the_terminal_payoff() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = day(2026, 1, 1);
