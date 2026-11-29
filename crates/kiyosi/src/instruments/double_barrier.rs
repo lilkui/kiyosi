@@ -256,7 +256,14 @@ impl OptionContract for DoubleBarrierOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.lower.time_stencil_available(context, before, after)
+        self.lower.monitoring.time_stencil_preserves_payoff(
+            context,
+            [before, after],
+            Some(self.upper),
+            self.lower.touch_timing_for_greeks(),
+            self.payoff_requires_touch() && self.lower.rebate() == 0.0,
+            Some(self.vanilla()),
+        )
     }
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
         self.lower.rate_stencil_preserves_payoff(

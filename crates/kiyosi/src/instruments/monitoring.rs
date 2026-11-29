@@ -333,6 +333,33 @@ impl Monitoring {
                     != Some(DeterministicTouch::Confirmed)
         }
     }
+
+    pub(crate) fn time_stencil_preserves_payoff(
+        &self,
+        context: &PricingContext,
+        [before, after]: [Timestamp; 2],
+        upper: Option<f64>,
+        timing: SettlementTiming,
+        payoff_requires_touch: bool,
+        payoff: Option<&impl OptionContract>,
+    ) -> bool {
+        if !self.time_stencil_available(context, before, after) {
+            return false;
+        }
+        let touched = if payoff_requires_touch {
+            true
+        } else {
+            let Ok(Some(touched)) = crate::engines::deterministic::common_time_touch(
+                self, upper, timing, context, before, after,
+            ) else {
+                return false;
+            };
+            touched
+        };
+        touched != self.barrier_type().is_knock_in()
+            || payoff.is_none_or(|payoff| payoff.time_stencil_available(context, before, after))
+    }
+
     fn deterministic_touch(
         &self,
         context: &PricingContext,

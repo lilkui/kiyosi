@@ -1137,17 +1137,17 @@ pub(crate) fn common_rate_touch(
     })
 }
 
-pub(crate) fn touch_time_stencil_available(
+pub(crate) fn common_time_touch(
     monitoring: &Monitoring,
     upper: Option<f64>,
     timing: SettlementTiming,
     context: &PricingContext,
     before: Timestamp,
     after: Timestamp,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let end = monitoring_end(monitoring);
     if context.deterministic_until(end)? <= context.valuation_time() {
-        return Ok(true);
+        return Ok(Some(monitoring.state(context, upper)?.1));
     }
     let branch = |context: &PricingContext| -> Result<_> {
         let (_, touched, finished) = monitoring.state(context, upper)?;
@@ -1174,11 +1174,11 @@ pub(crate) fn touch_time_stencil_available(
                 ..Default::default()
             })?;
             if branch(&shifted)? != base {
-                return Ok(false);
+                return Ok(None);
             }
         }
     }
-    Ok(true)
+    Ok(Some(base.0))
 }
 
 pub(super) fn barrier(option: &BarrierOption, context: &PricingContext) -> Result<f64> {

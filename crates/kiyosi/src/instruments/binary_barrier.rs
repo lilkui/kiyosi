@@ -477,18 +477,14 @@ impl Contract<'_> {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.monitoring
-            .time_stencil_available(context, before, after)
-            && (self.payoff_requires_touch()
-                || crate::engines::deterministic::touch_time_stencil_available(
-                    self.monitoring,
-                    self.upper_barrier,
-                    self.timing,
-                    context,
-                    before,
-                    after,
-                )
-                .unwrap_or(false))
+        self.monitoring.time_stencil_preserves_payoff(
+            context,
+            [before, after],
+            self.upper_barrier,
+            self.timing,
+            self.payoff_requires_touch(),
+            self.digital,
+        )
     }
 
     pub(crate) fn rate_stencil_available(

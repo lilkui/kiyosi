@@ -109,6 +109,96 @@ fn deterministic_european_time_bumps_preserve_the_strike_branch() -> Result<()> 
 }
 
 #[test]
+fn deterministic_barrier_time_bumps_preserve_touch_and_terminal_payoff() -> Result<()> {
+    use std::time::Duration;
+
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let valuation = start.add_days(2)?;
+    let expiry = valuation.add_days(365)?;
+    let rate: f64 = 0.1;
+    let spot = 109.98 * (-rate).exp();
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+        spot,
+        valuation,
+    )?;
+    let schedule = fixture_schedule(vec![expiry], Some(&TradingCalendar::all_days()));
+    let mut single = BarrierOptionTerms::new(
+        OptionType::Call,
+        90.0,
+        start,
+        expiry,
+        110.0,
+        BarrierType::UpAndOut,
+    );
+    single.observation_schedule = Some(schedule.clone());
+    let single = BarrierOption::new(single)?;
+    let mut double = DoubleBarrierOptionTerms::new(
+        OptionType::Call,
+        90.0,
+        start,
+        expiry,
+        80.0,
+        110.0,
+        DoubleBarrierType::KnockOut,
+    );
+    double.observation_schedule = Some(schedule.clone());
+    let double = DoubleBarrierOption::new(double)?;
+    let mut binary = BinaryBarrierTerms::new(
+        OptionType::Call,
+        110.0,
+        start,
+        expiry,
+        108.0,
+        BarrierType::UpAndIn,
+    );
+    binary.observation_schedule = Some(schedule);
+    let binary = BinaryBarrierOption::cash(binary, 10.0)?;
+    let request = GreeksRequest::new([Greek::Theta]);
+    for (time_shift, status) in [
+        (
+            Some(Duration::from_secs(86_400)),
+            GreekStatus::StencilUnavailable,
+        ),
+        (None, GreekStatus::Available),
+    ] {
+        let settings = NumericalShiftSettings {
+            time_shift,
+            ..Default::default()
+        };
+        let expected = -rate * 90.0 * (-rate).exp();
+        for (result, theta) in [
+            (
+                AnalyticBarrierEngine
+                    .price_with_greeks_with_settings(&single, &context, request, settings)?,
+                expected,
+            ),
+            (
+                FiniteDifferenceBarrierEngine::default()
+                    .price_with_greeks_with_settings(&single, &context, request, settings)?,
+                expected,
+            ),
+            (
+                AnalyticDoubleBarrierEngine
+                    .price_with_greeks_with_settings(&double, &context, request, settings)?,
+                expected,
+            ),
+            (
+                AnalyticBinaryBarrierEngine
+                    .price_with_greeks_with_settings(&binary, &context, request, settings)?,
+                0.0,
+            ),
+        ] {
+            assert_eq!(result.status(Greek::Theta), status);
+            if status == GreekStatus::Available {
+                assert!((result.require(Greek::Theta)? - theta).abs() < 1e-6);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_american_and_asian_rate_bumps_preserve_the_payoff_branch() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let expiry = start.add_days(365)?;

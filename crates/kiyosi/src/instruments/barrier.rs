@@ -345,8 +345,14 @@ impl OptionContract for BarrierOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.monitoring
-            .time_stencil_available(context, before, after)
+        self.monitoring.time_stencil_preserves_payoff(
+            context,
+            [before, after],
+            None,
+            self.touch_timing_for_greeks(),
+            self.payoff_requires_touch() && self.rebate() == 0.0,
+            Some(&self.vanilla),
+        )
     }
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
         self.rate_stencil_preserves_payoff(None, self.payoff_requires_touch(), low, high)
