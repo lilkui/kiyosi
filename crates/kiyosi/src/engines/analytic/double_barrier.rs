@@ -3,8 +3,9 @@ use crate::Timestamp;
 use crate::engines::analytic::barrier::resolved_price_with_state;
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    Sum, adaptive_simpson, checked, log_difference, log_interval_mass, log_mean_exponential,
-    log_normal_tail, log_ratio, scaled_cash, scaled_signed_cash,
+    GAUSS_LEGENDRE_UNIT_5, LOG_DENSITY, Sum, adaptive_simpson, checked, log_difference,
+    log_interval_mass, log_mean_exponential, log_normal_tail, log_ratio, scaled_cash,
+    scaled_signed_cash,
 };
 use crate::{
     AnalyticEuropeanEngine, Error, ObservationMode, OptionType, PricingContext, PricingEngine,
@@ -348,6 +349,85 @@ impl AbsorbingDistribution {
         }
         Ok(value.max(0.0))
     }
+    fn narrow_knock_out(&self, strike: f64, call: bool, discount: f64) -> Result<Option<f64>> {
+        let (width, start, opposite, drift) = if call {
+            (
+                log_ratio(self.upper, strike),
+                self.upper_distance,
+                self.initial,
+                -self.drift,
+            )
+        } else {
+            (
+                log_ratio(strike, self.lower),
+                self.initial,
+                self.upper_distance,
+                self.drift,
+            )
+        };
+        let deviation = self.volatility * self.time.sqrt();
+        if width <= 0.0 || !deviation.is_finite() || width > 1e-3 * self.band.min(deviation) {
+            return Ok(None);
+        }
+        let x = start / deviation;
+        let drift = (drift * self.time) / deviation;
+        let ratio = deviation / self.band;
+        let width_std = width / deviation;
+        // Limit the density variation across the payoff interval.
+        let tilt = width_std * (x.abs() + drift.abs());
+        if !tilt.is_finite() || tilt > 0.125 {
+            return Ok(None);
+        }
+        let log_density = |fraction: f64| {
+            let y = width_std * fraction;
+            if ratio < 0.5 {
+                let bridge = narrow_image_survival(x, opposite / deviation, y, ratio.recip());
+                LOG_DENSITY - deviation.ln() - 0.5 * (y - x - drift).powi(2) + bridge.ln()
+            } else {
+                let first_decay = 0.5 * (PI * ratio).powi(2);
+                let position = start.min(opposite) / self.band;
+                let y_fraction = (width / self.band) * fraction;
+                let sine_product = |index: i32| {
+                    let frequency = f64::from(index) * PI;
+                    let sign = if start > opposite && index % 2 == 0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    sign * (frequency * position).sin() * (frequency * y_fraction).sin()
+                };
+                let mut sum = sine_product(1);
+                for index in 2..=8 {
+                    let decay = f64::from(index * index - 1) * first_decay;
+                    sum += sine_product(index) * (-decay).exp();
+                }
+                std::f64::consts::LN_2 - self.band.ln() + drift * (y - x)
+                    - 0.5 * drift * drift
+                    - first_decay
+                    + sum.ln()
+            }
+        };
+        let center = log_density(0.5);
+        if !center.is_finite() {
+            return Ok(None);
+        }
+        let mut integral = 0.0;
+        for (fraction, weight) in GAUSS_LEGENDRE_UNIT_5 {
+            let distance_to_strike = width * (1.0 - fraction);
+            let payoff = if call {
+                distance_to_strike.exp_m1()
+            } else {
+                -(-distance_to_strike).exp_m1()
+            };
+            integral += weight * (payoff / width) * (log_density(fraction) - center).exp();
+        }
+        checked(scaled_cash(
+            integral,
+            strike.ln() + discount + center + 2.0 * width.ln(),
+        ))
+        .map(Some)
+    }
+
     pub(super) fn cash_value(&self, amount: f64, rate: f64, complement: bool) -> Result<f64> {
         let discount = amount.ln() - rate * self.time;
         if !complement {
@@ -611,6 +691,42 @@ impl AbsorbingDistribution {
         Ok(value)
     }
 }
+
+fn narrow_image_survival(x: f64, opposite: f64, y: f64, band: f64) -> f64 {
+    // Pair reflections at the payoff wall, then pair nearly equal images if
+    // the starting spot is close to either wall.
+    let pair = |offset: f64, gap: f64| {
+        let near = x + offset;
+        let exponent = if offset == 0.0 {
+            0.0
+        } else {
+            -offset * (x - y + 0.5 * offset)
+        };
+        if exponent < -745.0 {
+            return 0.0;
+        }
+        let change = -gap * (near - y + 0.5 * gap);
+        let wall = -2.0 * near * y;
+        exponent.exp()
+            * (change.exp_m1() * wall.exp_m1() + (change + wall).exp() * (-2.0 * gap * y).exp_m1())
+    };
+    // With band >= 2 deviations, the ninth pair is below floating-point
+    // precision relative to the leading pair.
+    if x <= opposite {
+        let mut sum = -(-2.0 * x * y).exp_m1();
+        for index in 1..=8 {
+            sum -= pair(2.0 * (f64::from(index) * band - x), 2.0 * x);
+        }
+        sum
+    } else {
+        let mut sum = pair(0.0, 2.0 * opposite);
+        for index in 1..=8 {
+            sum += pair(2.0 * f64::from(index) * band, 2.0 * opposite);
+        }
+        sum
+    }
+}
+
 fn remote_knock_out_value(
     option: &DoubleBarrierOption,
     context: &PricingContext,
@@ -672,7 +788,7 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
     let call = option.option_type() == OptionType::Call;
     let strike = option.strike();
     let knock_in = option.knock_in();
-    let unrestricted = if vanilla_payoff_underflows(option, &density, [rate, dividend]) {
+    let direct_value = if vanilla_payoff_underflows(option, &density, [rate, dividend]) {
         Some(0.0)
     } else if knock_in {
         if option.payoff_requires_touch() {
@@ -681,9 +797,12 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
             None
         }
     } else {
-        remote_knock_out_value(option, context, &density, rate, dividend)?
+        match remote_knock_out_value(option, context, &density, rate, dividend)? {
+            Some(price) => Some(price),
+            None => density.narrow_knock_out(strike, call, discount)?,
+        }
     };
-    let mut value = if let Some(value) = unrestricted {
+    let mut value = if let Some(value) = direct_value {
         value
     } else {
         let bounds = if call {

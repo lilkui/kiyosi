@@ -132,13 +132,7 @@ fn narrow_strike_payoff(
     // Five-point Gauss-Legendre on the unit interval. The density varies slowly
     // here, and expm1 evaluates the payoff directly even at adjacent prices.
     let mut integral = 0.0;
-    for (fraction, weight) in [
-        (0.046_910_077_030_668, 0.118_463_442_528_095),
-        (0.230_765_344_947_158, 0.239_314_335_249_683),
-        (0.5, 0.284_444_444_444_444),
-        (0.769_234_655_052_842, 0.239_314_335_249_683),
-        (0.953_089_922_969_332, 0.118_463_442_528_095),
-    ] {
+    for (fraction, weight) in crate::numerics::GAUSS_LEGENDRE_UNIT_5 {
         let offset = width * fraction;
         integral +=
             weight * (span * fraction).exp_m1().abs() * (-(z + 0.5 * offset) * offset).exp();

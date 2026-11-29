@@ -46,6 +46,72 @@ fn double_barrier_preserves_rebates_when_the_vanilla_payoff_underflows() -> Resu
 }
 
 #[test]
+fn narrow_double_knock_out_payoffs_match_high_precision_killed_density() -> Result<()> {
+    // The benchmark reference integrates the absorbing image series using
+    // 110-digit Decimal arithmetic and the exact binary64 contract inputs.
+    let upper = 120.0;
+    let call = OptionType::Call;
+    let put = OptionType::Put;
+    for (spot, lower, strike, sigma, direction, expected) in [
+        (100.0, 70.0, 119.99, 0.2, call, 1.334_232_042_618_02e-10),
+        (
+            100.0,
+            70.0,
+            119.999_999_999_99,
+            0.2,
+            call,
+            1.335_927_242_439_007e-37,
+        ),
+        (
+            100.0,
+            70.0,
+            70.000_000_000_01,
+            0.2,
+            put,
+            2.338_087_628_593_86e-37,
+        ),
+        (
+            100.0,
+            80.0,
+            119.999_999_999_99,
+            0.3,
+            call,
+            2.672_050_907_677_928e-38,
+        ),
+        (
+            libm::nextafter(80.0, f64::INFINITY),
+            80.0,
+            119.999_999_999_99,
+            0.15,
+            call,
+            1.785_768_137_712_572e-52,
+        ),
+        (
+            libm::nextafter(upper, 0.0),
+            80.0,
+            119.999_999_999_99,
+            0.15,
+            call,
+            3.112_062_778_205_047e-52,
+        ),
+    ] {
+        let input = DoubleBarrierOptionTerms {
+            lower_barrier: lower,
+            strike,
+            ..terms(direction, DoubleBarrierType::KnockOut)
+        };
+        let context = market(spot, input.effective_time, sigma, 0.04, 0.02);
+        let option = DoubleBarrierOption::new(input)?;
+        let price = AnalyticDoubleBarrierEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-11,
+            "{price} != {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn remote_double_knockouts_preserve_small_at_the_money_payoffs() -> Result<()> {
     let spot = 1e13;
     let sigma = 1e-12;
