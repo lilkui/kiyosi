@@ -433,6 +433,12 @@ impl TradingCalendar {
         mut open: bool,
     ) -> Result<Vec<Timestamp>> {
         let mut date = start.date();
+        if open && matches!(self.kind, CalendarKind::AllDays) {
+            if date < end.date() {
+                crate::cancellation::check()?;
+            }
+            return Ok(Vec::new());
+        }
         let mut times = Vec::new();
         while date < end.date() {
             crate::cancellation::check()?;
