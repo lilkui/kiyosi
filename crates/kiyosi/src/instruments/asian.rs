@@ -202,6 +202,19 @@ impl AverageTerms {
     pub(crate) fn period(&self) -> f64 {
         self.averaging_start.years_until(self.terms.expiry_time())
     }
+
+    pub(crate) fn geometric_moneyness(&self, spot: f64, valuation: Timestamp) -> f64 {
+        let strike = self.terms.strike();
+        let spot_ratio = log_ratio(spot, strike);
+        let Some(realized) = self.realized else {
+            return spot_ratio;
+        };
+        let period = self.period();
+        let remaining = valuation.years_until(self.terms.expiry_time()) / period;
+        let elapsed = self.averaging_start.years_until(valuation) / period;
+        // Keep each contribution relative to strike so a short remaining period survives.
+        remaining.mul_add(spot_ratio, elapsed * log_ratio(realized, strike))
+    }
     pub(crate) fn sign(&self) -> f64 {
         if self.terms.option_type() == OptionType::Call {
             1.0
@@ -224,9 +237,9 @@ impl AverageTerms {
         let start = self.averaging_start.max(valuation);
         let period = self.period();
         let spot = context.spot_price();
-        let scaled_average = |growth| {
+        let scaled_average = |reference, growth| {
             finite_price(growth).map(|growth| DeterministicAverage::Log {
-                reference: spot,
+                reference,
                 growth,
                 geometric,
             })
@@ -265,15 +278,17 @@ impl AverageTerms {
             }
         }
         if geometric {
-            if let Some(realized) = self.realized {
-                let prior_weight = self.averaging_start.years_until(start) / period;
-                log_growth.add(prior_weight * log_ratio(realized, spot));
-            }
             let growth = log_growth.total();
-            if growth == 0.0 {
+            if self
+                .realized
+                .is_some_and(|realized| realized.to_bits() != spot.to_bits())
+            {
+                let moneyness = self.geometric_moneyness(spot, valuation) + growth;
+                scaled_average(self.terms.strike(), moneyness)
+            } else if growth == 0.0 {
                 Ok(DeterministicAverage::Cash(spot))
             } else {
-                scaled_average(growth)
+                scaled_average(spot, growth)
             }
         } else if let Some(change) = arithmetic_change {
             Ok(DeterministicAverage::ArithmeticChange {
@@ -281,7 +296,7 @@ impl AverageTerms {
                 change: change.total(),
             })
         } else {
-            scaled_average(log_total)
+            scaled_average(spot, log_total)
         }
     }
 

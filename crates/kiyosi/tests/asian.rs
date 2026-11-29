@@ -392,6 +392,39 @@ fn arithmetic_asian_preserves_one_microsecond_of_history() -> Result<()> {
 }
 
 #[test]
+fn geometric_average_preserves_moneyness_in_the_last_microsecond() -> Result<()> {
+    let (start, _) = dates();
+    let end = start.add_days(20 * 365)?;
+    let valuation = end.add_micros(-1)?;
+    let realized = libm::nextafter(100.0, 0.0);
+    let weight = valuation.years_until(end) / start.years_until(end);
+    let expected = 100.0
+        * (weight * 0.1_f64.ln_1p() + (1.0 - weight) * ((realized - 100.0) / 100.0).ln_1p())
+            .exp_m1();
+    let option = GeometricAveragePriceOption::new(
+        OptionType::Call,
+        100.0,
+        start,
+        start,
+        end,
+        Some(realized),
+    )?;
+    for volatility in [0.0, 0.2] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, volatility)?,
+            110.0,
+            valuation,
+        )?;
+        let price = AnalyticGeometricAveragePriceEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-12,
+            "{price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn geometric_microsecond_window_preserves_carry() -> Result<()> {
     let (start, end) = dates();
     let context = PricingContext::new(

@@ -141,8 +141,9 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         // Keep the averaging weight with the time scale so volatility retains its precision.
         let root_time = weight * (lead + future / 3.0).sqrt();
         let deviation = sigma * root_time;
-        let mut log_forward = carry - weight * 0.5 * sigma * sigma * (lead + future / 2.0)
+        let growth = carry - weight * 0.5 * sigma * sigma * (lead + future / 2.0)
             + 0.5 * deviation * deviation;
+        let mut log_forward = growth;
         if valuation > start {
             log_forward += (start.years_until(valuation) / period)
                 * log_ratio(o.realized.unwrap_or(0.0), context.spot_price());
@@ -151,7 +152,7 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         checked(crate::engines::analytic::european::lognormal_price(
             context.spot_price(),
             o.terms.strike(),
-            log_ratio(context.spot_price(), o.terms.strike()) + log_forward,
+            o.geometric_moneyness(context.spot_price(), valuation) + growth,
             (log_forward + log_discount, log_discount),
             sigma,
             root_time,
