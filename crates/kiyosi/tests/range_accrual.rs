@@ -29,7 +29,7 @@ fn market(at: impl Into<Timestamp>, spot: f64) -> PricingContext {
 }
 
 #[test]
-fn range_accrual_combines_certain_hits_before_discounting() -> Result<()> {
+fn range_accrual_combines_hits_before_discounting() -> Result<()> {
     let start = day(1);
     let mut terms = RangeAccrualTerms::new(
         1.0,
@@ -42,19 +42,18 @@ fn range_accrual_combines_certain_hits_before_discounting() -> Result<()> {
     );
     terms.calendar = TradingCalendar::all_days();
     let option = RangeAccrualOption::new(terms)?;
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(744.0, 744.0, 0.0)?,
-        100.0,
-        start,
-    )?;
     let expected = (-744.0_f64).exp();
     assert!(expected > 0.0);
-    assert_eq!(
-        AnalyticRangeAccrualEngine
-            .price(&option, &context)?
-            .to_bits(),
-        expected.to_bits()
-    );
+    // Both bounds are over 90 standard deviations away at the positive volatility.
+    for volatility in [0.0, 0.001] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(744.0, 744.0, volatility)?,
+            100.0,
+            start,
+        )?;
+        let price = AnalyticRangeAccrualEngine.price(&option, &context)?;
+        assert_eq!(price.to_bits(), expected.to_bits(), "{volatility}: {price}");
+    }
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 use crate::RangeAccrualOption;
 use crate::numerics::{
-    Sum, checked, log_interval_mass, log_narrow_interval_mass, log_ratio, scaled_cash, standardize,
+    checked, log_add, log_interval_mass, log_narrow_interval_mass, log_ratio, scaled_cash,
+    standardize,
 };
 use crate::{Error, PricingContext, PricingEngine, Result};
 
@@ -112,7 +113,7 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
         } else {
             f64::INFINITY
         };
-        let mut value = Sum::default();
+        let mut log_expected_hits = f64::NEG_INFINITY;
         let mut forward_to = crate::engines::deterministic::forward_factors(context);
         let volatility = model.volatility();
         for date in &dates[future..] {
@@ -147,9 +148,13 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
                 log_narrow_interval_mass(start + 0.5 * width, width).unwrap_or_else(|| {
                     log_interval_mass(start, standardized_bound(option.upper_bound()))
                 });
-            value.add((scale + probability).exp());
+            log_expected_hits = log_add(log_expected_hits, probability);
         }
-        value.add(scaled_cash(hits, scale));
-        checked(value.total())
+        let value = if log_expected_hits == f64::NEG_INFINITY {
+            scaled_cash(hits, scale)
+        } else {
+            (scale + log_add(hits.ln(), log_expected_hits)).exp()
+        };
+        checked(value)
     }
 }
