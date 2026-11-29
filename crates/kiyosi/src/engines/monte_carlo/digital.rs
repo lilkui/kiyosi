@@ -116,7 +116,23 @@ impl MonteCarloDigitalEngine {
             if !(if call { distance > 0.0 } else { distance < 0.0 }) {
                 return Ok([0.0; 3]);
             }
-            let exponent = drift + if asset { width * normal } else { 0.0 };
+            let score = (-width).mul_add(normal, normal * normal - 1.0);
+            if !asset {
+                return Ok([
+                    1.0,
+                    if request.has(Greek::Delta) {
+                        normal
+                    } else {
+                        0.0
+                    },
+                    if request.has(Greek::Gamma) {
+                        score
+                    } else {
+                        0.0
+                    },
+                ]);
+            }
+            let exponent = drift + width * normal;
             let payoff = scaled_value(amount, 1.0, exponent)?;
             let log_payoff = amount.ln() + exponent;
             let delta = if request.has(Greek::Delta) && normal != 0.0 {
@@ -126,7 +142,6 @@ impl MonteCarloDigitalEngine {
             } else {
                 0.0
             };
-            let score = (-width).mul_add(normal, normal * normal - 1.0);
             let gamma = if request.has(Greek::Gamma) && score != 0.0 {
                 (log_payoff + score.abs().ln() - 2.0 * log_spot - 2.0 * log_width)
                     .exp()
@@ -139,13 +154,29 @@ impl MonteCarloDigitalEngine {
             }
             Ok([payoff, delta, gamma])
         })?;
-        let mut result = PricingResult::new(means[0])?;
+        let scale = |mean, exponent| {
+            if asset {
+                Ok(mean)
+            } else {
+                scaled_value(amount, mean, drift + exponent)
+            }
+        };
+        let mut result = PricingResult::new(scale(means[0], 0.0)?)?;
         if request.has(Greek::Delta) {
-            result.set(request, Greek::Delta, means[1])?;
+            result.set(
+                request,
+                Greek::Delta,
+                scale(means[1], -log_spot - log_width)?,
+            )?;
         }
         if request.has(Greek::Gamma) {
-            result.set(request, Greek::Gamma, means[2])?;
+            result.set(
+                request,
+                Greek::Gamma,
+                scale(means[2], -2.0 * log_spot - 2.0 * log_width)?,
+            )?;
         }
+        let standard_error = standard_error.map(|error| scale(error, 0.0)).transpose()?;
         Ok((result.with_seed(Some(seed)), standard_error))
     }
 }

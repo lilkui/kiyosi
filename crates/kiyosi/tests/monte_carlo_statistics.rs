@@ -148,6 +148,43 @@ fn statistics_preserve_prices_and_report_uncertainty_across_products_and_threads
 }
 
 #[test]
+fn cash_digital_statistics_scale_after_averaging() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(-0.05, -0.05, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let option =
+        |payout| DigitalOption::cash_or_nothing(OptionType::Call, 100.0, payout, start, end);
+    let engine = MonteCarloDigitalEngine::new(MonteCarloSettings {
+        seed: Some(42),
+        path_count: 1024,
+        max_active_workers: 1,
+        ..Default::default()
+    })?;
+    let reference = engine.price_with_statistics(&option(1.0)?, &context)?;
+    let payout = 1.75e308;
+    let cash = option(payout)?;
+    let estimate = engine.price_with_statistics(&cash, &context)?;
+    assert_eq!(
+        estimate.price().to_bits(),
+        engine.price(&cash, &context)?.to_bits()
+    );
+    assert!((estimate.price() / payout - reference.price()).abs() < 1e-13);
+    let error = estimate
+        .standard_error()
+        .expect("the sample has positive variance");
+    let reference_error = reference
+        .standard_error()
+        .expect("the same draws have positive variance");
+    assert!((error / payout - reference_error).abs() < 1e-13);
+    assert!(estimate.confidence_interval().is_some());
+    Ok(())
+}
+
+#[test]
 fn digital_uncertainty_matches_independent_bernoulli_and_pair_formulas() {
     let (start, end) = dates();
     let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end).unwrap();
