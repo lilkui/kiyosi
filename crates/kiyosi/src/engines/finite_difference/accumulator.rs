@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::{
     Diffusion, FiniteDifferenceAccumulatorEngine, FiniteDifferenceSettings, Greek, GreeksRequest,
     NumericalShiftSettings, OptionContract, PricingContext, PricingEngine, PricingResult, Result,
@@ -37,6 +39,7 @@ impl PricingEngine<Accumulator> for FiniteDifferenceAccumulatorEngine {
     /// spot path, with inclusive knock-out and direction-dependent acceleration.
     /// Supports flat and nonconstant rate curves. Default settings value calendar-time
     /// flat-rate BSM contracts without future knock-out by integrating each fixing.
+    /// Drift-dominated calendar-time BSM grids track the deterministic forward.
     /// Changing the grid controls or preparing a saved grid uses finite differences.
     /// Accepts BSM or local volatility; surface coverage is required only for
     /// remaining stochastic evolution, after immediate settlement is resolved.
@@ -50,6 +53,7 @@ impl PricingEngine<Accumulator> for FiniteDifferenceAccumulatorEngine {
     /// Returns [`Error::InvalidInput`][crate::Error::InvalidInput] outside contract life or curve coverage,
     /// for impossible history, clipped domains, unstable explicit steps or more than one
     /// billion spatial intervals times time intervals across both active rollback layers.
+    /// Returns [`crate::Error::NonConvergence`] when the grid cannot resolve forward-shifted fixings.
     /// Numerical failures return [`Error::ComputationFailure`][crate::Error::ComputationFailure].
     ///
     /// # Greeks
@@ -216,13 +220,6 @@ fn solve_grid<D: Diffusion>(
     let mut space = SpatialGrid::new(settings.asset_step_count, [lower, upper], option.strike())?;
     let horizon_width = diffusion.sigma(0.0, option.strike())
         * (context.valuation_time().years_until(expiry) * diffusion.variance_rate(0.0)).sqrt();
-    if settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler && horizon_width < 0.04 {
-        super::grid::concentrate(
-            &mut space,
-            vec![option.strike(), option.knock_out_level()],
-            (0.1 * horizon_width).max(1e-4),
-        )?;
-    }
     let fixed = option.fixed_purchase_events(context)?;
     let dates = if let Some(events) = &fixed {
         events.iter().map(|event| event.time).collect()
@@ -236,27 +233,94 @@ fn solve_grid<D: Diffusion>(
         space.count as u64 * count as u64,
         grid.rollback_steps(settings.scheme, &trading)?,
     )?;
+    // Remove carry from the PDE when one-sided drift would swamp the actual diffusion.
+    let forward_grid = !D::LOCAL && horizon_width < 0.005 && width > 8.0 * horizon_width;
+    let levels = [option.strike(), option.knock_out_level()];
+    let event_grid = |time| {
+        let carry = if forward_grid {
+            dividend.log_factor(0.0, time) - risk.log_factor(0.0, time)
+        } else {
+            0.0
+        };
+        (carry, levels.map(|level| super::scaled(level, -carry)))
+    };
+    if forward_grid {
+        let unresolved = || {
+            crate::Error::NonConvergence(
+                "finite-difference grid cannot resolve forward-shifted accumulator fixings".into(),
+            )
+        };
+        let mut anchors = BTreeSet::from([minimum_spot.to_bits(), context.spot_price().to_bits()]);
+        let anchor_limit = space.count / 2;
+        let margin = 12.0 * horizon_width;
+        let near_lower = super::scaled(minimum_spot, -margin);
+        let near_upper = super::scaled(context.spot_price(), margin);
+        let mut below = lower;
+        let mut above = upper;
+        for &time in &trading {
+            crate::cancellation::check()?;
+            for level in event_grid(time).1 {
+                if level < near_lower {
+                    below = below.max(level);
+                } else if level > near_upper {
+                    above = above.min(level);
+                } else if level > lower && level < upper {
+                    anchors.insert(level.to_bits());
+                    if anchors.len() > anchor_limit {
+                        return Err(unresolved());
+                    }
+                }
+            }
+        }
+        anchors.extend(
+            [below, above]
+                .into_iter()
+                .filter(|&level| level > lower && level < upper)
+                .map(f64::to_bits),
+        );
+        if anchors.len() > anchor_limit {
+            return Err(unresolved());
+        }
+        super::grid::concentrate(
+            &mut space,
+            anchors.into_iter().map(f64::from_bits).collect(),
+            (0.1 * horizon_width).max(1e-12),
+        )?;
+    } else if settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler
+        && horizon_width < 0.04
+    {
+        super::grid::concentrate(&mut space, levels.to_vec(), (0.1 * horizon_width).max(1e-4))?;
+    }
     if !D::LOCAL {
         grid.validate_stability(
             &space,
             diffusion.sigma(0.0, 0.0),
             settings.scheme.theta(),
             &risk,
-            &dividend,
+            if forward_grid { &risk } else { &dividend },
         )?;
     }
     let mut layers = [vec![0.0; space.count + 1], vec![0.0; space.count + 1]];
     let mut next = layers.clone();
-    let mut breaks = vec![option.strike(), option.knock_out_level()];
-    breaks.sort_by(f64::total_cmp);
-    breaks.dedup();
-    let mut split_cells = [None; 2];
-    for (split, &asset) in split_cells.iter_mut().zip(&breaks) {
-        *split = space.split_cell_at(asset);
-    }
-    if split_cells[0] == split_cells[1] {
-        split_cells[1] = None;
-    }
+    let to_asset = |spot: f64, carry, factor: f64, breaks: [f64; 2]| {
+        if !forward_grid {
+            return spot;
+        }
+        breaks
+            .iter()
+            .position(|level| level.to_bits() == spot.to_bits())
+            .map_or_else(
+                || {
+                    let asset = spot * factor;
+                    if factor.is_normal() && asset.is_normal() {
+                        asset
+                    } else {
+                        super::scaled(spot, carry)
+                    }
+                },
+                |index| levels[index],
+            )
+    };
     let event =
         |index: usize, asset: f64, slope: f64, intercept: f64, observe: bool, accumulate: bool| {
             let (before, purchase) = if let Some(events) = &fixed {
@@ -282,9 +346,12 @@ fn solve_grid<D: Diffusion>(
         };
     let accumulate = option.accumulates_at(expiry, option.calendar());
     let observe = option.observes_knock_out(expiry, accumulate);
+    let (carry, breaks) = event_grid(context.valuation_time().years_until(expiry));
+    let factor = carry.exp();
     let [slope, intercept] = &mut layers;
     for (i, (slope, intercept)) in slope.iter_mut().zip(intercept).enumerate() {
-        let value = super::grid::project_in_coordinates(&space, &breaks, i, |asset| {
+        let value = super::grid::project_in_coordinates(&space, &breaks, i, |spot| {
+            let asset = to_asset(spot, carry, factor, breaks);
             event(
                 dates.len() - 1,
                 asset,
@@ -304,7 +371,11 @@ fn solve_grid<D: Diffusion>(
         for (current, dt, weight) in grid.substeps(step, settings.scheme, &mut damping) {
             let middle = current + 0.5 * dt;
             let rate = risk.rate(middle);
-            let q = dividend.rate(middle);
+            let q = if forward_grid {
+                rate
+            } else {
+                dividend.rate(middle)
+            };
             let [slope, intercept] = &layers;
             let [next_slope, next_intercept] = &mut next;
             let discount = (-rate * dt).exp();
@@ -324,6 +395,12 @@ fn solve_grid<D: Diffusion>(
         }
         if let Ok(event_index) = trading.binary_search_by(|t| t.total_cmp(&grid.times[step])) {
             let date = dates[event_index];
+            let (carry, breaks) = event_grid(trading[event_index]);
+            let factor = carry.exp();
+            let mut split_cells = breaks.map(|asset| space.split_cell_at(asset));
+            if split_cells[0] == split_cells[1] {
+                split_cells[1] = None;
+            }
             let accumulate = option.accumulates_at(date, option.calendar());
             let observe = option.observes_knock_out(date, accumulate);
             // Compute the split cells before modifying their neighbors. Ordinary
@@ -331,12 +408,13 @@ fn solve_grid<D: Diffusion>(
             let corrections = split_cells.map(|cell| {
                 cell.map(|i| {
                     let correction =
-                        super::grid::project_grid_node(&space, &breaks, i, |asset, node| {
+                        super::grid::project_grid_node(&space, &breaks, i, |spot, node| {
                             let at = |layer: &[f64]| {
-                                node.map_or_else(|| space.linear(layer, asset), |j| layer[j])
+                                node.map_or_else(|| space.linear(layer, spot), |j| layer[j])
                             };
                             let slope = at(&layers[0]);
                             let intercept = at(&layers[1]);
+                            let asset = to_asset(spot, carry, factor, breaks);
                             let value =
                                 event(event_index, asset, slope, intercept, observe, accumulate);
                             [value[0] - slope, value[1] - intercept]
@@ -348,7 +426,7 @@ fn solve_grid<D: Diffusion>(
                 })
             });
             let [slope, intercept] = &mut layers;
-            for (i, ((slope, intercept), &asset)) in slope
+            for (i, ((slope, intercept), &spot)) in slope
                 .iter_mut()
                 .zip(intercept)
                 .zip(&space.spots)
@@ -357,7 +435,14 @@ fn solve_grid<D: Diffusion>(
                 if i % 1024 == 0 {
                     crate::cancellation::check()?;
                 }
-                let value = event(event_index, asset, *slope, *intercept, observe, accumulate);
+                let value = event(
+                    event_index,
+                    to_asset(spot, carry, factor, breaks),
+                    *slope,
+                    *intercept,
+                    observe,
+                    accumulate,
+                );
                 *slope += value[0] - *slope;
                 if count == 2 {
                     *intercept += value[1] - *intercept;

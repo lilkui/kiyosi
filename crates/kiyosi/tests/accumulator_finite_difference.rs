@@ -27,6 +27,42 @@ fn market(spot: f64, at: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn drift_dominated_grid_resolves_the_accumulator_knock_out_fixing() -> Result<()> {
+    let start = day(1, 1);
+    let expiry = start.add_days(30)?;
+    let option = Accumulator::new(AccumulatorTerms {
+        calendar: Some(TradingCalendar::all_days()),
+        ..AccumulatorTerms::new(100.0, 110.0, 1.0, 2.0, start, expiry, start.time_of_day())
+    })?;
+    let rate = 0.11;
+    let dividend = -0.03;
+    let spot = 109.8;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, dividend, 1e-6)?,
+        spot,
+        start,
+    )?;
+    let engine = FiniteDifferenceAccumulatorEngine::default();
+    let saved = engine.solve(&option, &context, 109.77..=109.81)?;
+    for (spot, fixing_day) in [(109.78, 6.0), (spot, 5.0)] {
+        let time = fixing_day / 365.0;
+        let expected =
+            fixing_day * (spot * ((rate - dividend) * time).exp() - 100.0) * (-rate * time).exp();
+        let at_spot = context.replace(PricingContextChanges {
+            spot_price: Some(spot),
+            ..Default::default()
+        })?;
+        for price in [engine.price(&option, &at_spot)?, saved.price(spot)?] {
+            assert!(
+                (price - expected).abs() < 1e-5,
+                "{spot}: {price} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn accumulator_calendar_queries_scale_with_observations() -> Result<()> {
     use std::sync::{
         Arc,
