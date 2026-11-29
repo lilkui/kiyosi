@@ -354,7 +354,7 @@ impl PricingEngine<AmericanOption> for BjerksundStenslandVanillaEngine {
         let valuation = context.valuation_time();
         let expiry = option.expiry_time();
         let time = valuation.years_until(expiry);
-        context.validate_curve_horizon(option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         let volatility = context.bsm_parameters()?.volatility();
         let call = option.option_type() == OptionType::Call;
         if time > 0.0 && (if call { rate } else { dividend }) < 0.0 {

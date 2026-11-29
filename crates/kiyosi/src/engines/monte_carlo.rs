@@ -1207,7 +1207,7 @@ enum EuropeanPayoff {
 impl EuropeanPayoff {
     fn new(option: &EuropeanOption, context: &PricingContext) -> Result<Self> {
         let model = context.natural_bsm_parameters()?;
-        context.validate_curve_horizon(option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         let rate = model.flat_risk_free_rate()?;
         let dividend = model.flat_dividend_yield()?;
         let valuation = context.valuation_time();

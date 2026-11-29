@@ -99,7 +99,7 @@ impl PricingEngine<DigitalOption> for QuadratureDigitalEngine {
                 context,
             );
         }
-        context.validate_curve_horizon(option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         let spot = context.spot_price();
         let call = option.option_type() == OptionType::Call;
         let valuation = context.valuation_time();

@@ -85,7 +85,7 @@ impl MonteCarloDigitalEngine {
             return Ok((result, error));
         }
         let model = context.natural_bsm_parameters()?;
-        context.validate_curve_horizon(option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         let rate = model.flat_risk_free_rate()?;
         let dividend = model.flat_dividend_yield()?;
         let sigma = model.volatility();

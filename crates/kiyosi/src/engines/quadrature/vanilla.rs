@@ -186,7 +186,7 @@ impl QuadratureVanillaEngine {
         let (rate, dividend) = flat_rates(context)?;
         validate_life(option, context)?;
         let expiry = option.expiry_time();
-        context.validate_curve_horizon(expiry)?;
+        context.validate_curve_coverage(expiry)?;
         for &strike in strikes {
             crate::cancellation::check()?;
             crate::error::finite(strike, true, "strike")?;
@@ -297,7 +297,7 @@ impl PricingEngine<EuropeanOption> for QuadratureVanillaEngine {
         let (rate, dividend) = flat_rates(context)?;
         validate_life(option, context)?;
         let expiry = option.expiry_time();
-        context.validate_curve_horizon(expiry)?;
+        context.validate_curve_coverage(expiry)?;
         let payoff = Payoff::vanilla(option.option_type(), option.strike(), false);
         if crate::engines::deterministic::enabled(context) {
             return crate::engines::deterministic::vanilla(option, payoff, context);
@@ -376,7 +376,7 @@ fn price_american(
 ) -> Result<f64> {
     let rates = flat_rates(context)?;
     validate_life(option, context)?;
-    context.validate_curve_horizon(option.expiry_time())?;
+    context.validate_curve_coverage(option.expiry_time())?;
     price_american_validated(option, context, settings, rates, cache, None)
 }
 

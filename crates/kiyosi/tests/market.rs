@@ -5,6 +5,61 @@ fn at(year: i32, month: u32, day: u32) -> Timestamp {
 }
 
 #[test]
+fn flat_rate_engines_accept_nodes_that_are_unused_in_pricing_time() -> kiyosi::Result<()> {
+    use kiyosi::{
+        AmericanOption, BjerksundStenslandVanillaEngine, BlackScholesMertonParameters,
+        DigitalOption, EuropeanOption, MonteCarloDigitalEngine, MonteCarloVanillaEngine,
+        OptionType, PricingContext, QuadratureDigitalEngine, QuadratureVanillaEngine,
+        engines::MonteCarloSettings,
+    };
+
+    let start = at(2025, 1, 1);
+    let end = at(3025, 1, 1);
+    let previous = end.add_micros(-1)?;
+    assert_eq!(
+        start.years_until(previous).to_bits(),
+        start.years_until(end).to_bits()
+    );
+    let curve = RateTermStructure::new(start, vec![previous, end], vec![1.0, 1.0])?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(curve, 0.0, 0.02)?,
+        100.0,
+        start,
+    )?;
+    let flat = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.02)?,
+        100.0,
+        start,
+    )?;
+    let settings = MonteCarloSettings {
+        path_count: 1024,
+        seed: Some(42),
+        max_active_workers: 1,
+        ..Default::default()
+    };
+    let american = AmericanOption::new(OptionType::Call, 100.0, start, end)?;
+    let european = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end)?;
+    let quadrature = QuadratureVanillaEngine::default();
+    let quotes = |market: &PricingContext| -> kiyosi::Result<_> {
+        Ok([
+            BjerksundStenslandVanillaEngine.price(&american, market)?,
+            quadrature.price(&american, market)?,
+            quadrature.price_strikes(&american, market, &[100.0])?[0],
+            quadrature.price(&european, market)?,
+            QuadratureDigitalEngine::default().price(&digital, market)?,
+            MonteCarloVanillaEngine::new(settings.into())?.price(&european, market)?,
+            MonteCarloDigitalEngine::new(settings)?.price(&digital, market)?,
+        ])
+    };
+    assert_eq!(
+        quotes(&context)?.map(f64::to_bits),
+        quotes(&flat)?.map(f64::to_bits)
+    );
+    Ok(())
+}
+
+#[test]
 fn node_curve_enforces_workspace_limit() -> kiyosi::Result<()> {
     let limit = 1_048_576;
     let start = at(2025, 1, 1);
