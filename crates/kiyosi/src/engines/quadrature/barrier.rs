@@ -537,7 +537,7 @@ fn scheduled_price(
     let current = log_ratio(context.spot_price(), option.strike());
     let mean = |date, drift, deviation| {
         context
-            .quoted_log_forward_moneyness(date, option.strike())
+            .exact_factor_log_forward_moneyness(date, option.strike())
             .map_or(current + drift, |forward| {
                 forward - (0.5 * deviation) * deviation
             })

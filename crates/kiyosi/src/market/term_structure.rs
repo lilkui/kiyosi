@@ -485,7 +485,31 @@ impl RateTermStructure {
         }
     }
 
-    pub(crate) fn unshifted_factor_quotes(
+    fn exact_factor_at(&self, time: Timestamp) -> Option<f64> {
+        let reference = self.reference?;
+        if time <= reference {
+            return (time == reference).then_some(1.0);
+        }
+        match self.nodes.binary_search(&time) {
+            Ok(index) => Some(self.factors[index]),
+            Err(index) if index < self.nodes.len() => {
+                let (left_time, left) = if index == 0 {
+                    (reference, 1.0)
+                } else {
+                    (self.nodes[index - 1], self.factors[index - 1])
+                };
+                crate::numerics::exact_geometric_interpolation(
+                    left,
+                    self.factors[index],
+                    left_time.micros_until(time).unsigned_abs(),
+                    left_time.micros_until(self.nodes[index]).unsigned_abs(),
+                )
+            }
+            Err(_) => None,
+        }
+    }
+
+    pub(crate) fn unshifted_exact_factors(
         &self,
         start: Timestamp,
         end: Timestamp,
@@ -493,10 +517,10 @@ impl RateTermStructure {
         if self.rate == Some(0.0) || self.calendar_quote().is_some_and(|(rate, _)| rate == 0.0) {
             return Some([1.0, 1.0]);
         }
-        if self.spread != 0.0 {
+        if self.spread != 0.0 || self.factors.is_empty() {
             return None;
         }
-        Some([self.quoted_factor_at(start)?, self.quoted_factor_at(end)?])
+        Some([self.exact_factor_at(start)?, self.exact_factor_at(end)?])
     }
 
     pub(crate) fn accrual_year_fraction(&self, start: Timestamp, end: Timestamp) -> f64 {

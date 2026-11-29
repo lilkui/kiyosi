@@ -73,7 +73,7 @@ pub(super) fn vanilla_to_expiry(
     }
     let carry = dividend_log - risk_log;
     if payoff.is_digital() {
-        let forward = quoted_spot_distance(context, end, payoff.strike)
+        let forward = exact_spot_distance(context, end, payoff.strike)
             .unwrap_or_else(|| log_ratio(spot, payoff.strike) + carry);
         return checked(if payoff.sign * forward <= 0.0 {
             0.0
@@ -301,10 +301,10 @@ fn market_exercise_value(
     let model = context.model_parameters();
     let quoted_start = [model.risk_free_curve(), model.dividend_curve()]
         .iter()
-        .all(|curve| curve.unshifted_factor_quotes(start, start).is_some());
+        .all(|curve| curve.unshifted_exact_factors(start, start).is_some());
     let knots = times.iter().map(|&time| {
         let moneyness = if quoted_start {
-            context.quoted_log_forward_moneyness(time, payoff.strike)
+            context.exact_factor_log_forward_moneyness(time, payoff.strike)
         } else {
             None
         };
@@ -779,13 +779,13 @@ fn spot_after_carry(spot: f64, carry: f64) -> Result<f64> {
     }
 }
 
-pub(super) fn quoted_spot_distance(
+pub(super) fn exact_spot_distance(
     context: &PricingContext,
     time: Timestamp,
     level: f64,
 ) -> Option<f64> {
     context
-        .quoted_spot_cmp(time, context.spot_price(), level)
+        .exact_spot_cmp(time, context.spot_price(), level)
         .map(|ordering| f64::from(ordering as i8))
 }
 
@@ -978,14 +978,14 @@ fn first_touch(
     let upper_log = upper.map(|level| log_ratio(level, initial));
     let hit = |time, carry: f64| {
         let level = monitoring.barrier_level();
-        let distance = quoted_spot_distance(context, time, level).unwrap_or(carry - lower);
+        let distance = exact_spot_distance(context, time, level).unwrap_or(carry - lower);
         if monitoring.barrier_type().is_up() {
             (distance >= 0.0).then_some((level, distance))
         } else if distance <= 0.0 {
             Some((level, distance))
         } else {
             upper.zip(upper_log).and_then(|(level, log)| {
-                let distance = quoted_spot_distance(context, time, level).unwrap_or(carry - log);
+                let distance = exact_spot_distance(context, time, level).unwrap_or(carry - log);
                 (distance >= 0.0).then_some((level, distance))
             })
         }
@@ -1539,7 +1539,7 @@ impl AccumulatorPrefix {
         let strike_distance = log_ratio(spot, option.strike());
         let accelerated = |i: usize| {
             let fixing = self.fixings[i].forward;
-            let distance = quoted_spot_distance(context, fixing.time, option.strike())
+            let distance = exact_spot_distance(context, fixing.time, option.strike())
                 .unwrap_or(strike_distance + fixing.carry);
             if call { distance < 0.0 } else { distance > 0.0 }
         };
@@ -1607,7 +1607,7 @@ fn replay_accumulator(
         let spot = spot_after_carry(initial, forward.carry)?;
         let knocked_out = knock_out && accumulator_knocks_out(option, context, forward);
         if !knocked_out && purchase {
-            let distance = quoted_spot_distance(context, forward.time, option.strike())
+            let distance = exact_spot_distance(context, forward.time, option.strike())
                 .unwrap_or(strike_distance + forward.carry);
             quantity += option.purchase_from_strike_distance(distance);
         }
@@ -1639,7 +1639,7 @@ fn accumulator_settlement(
     let distance = context.log_forward_moneyness(time, strike, carry);
     let unchanged_spot = carry == 0.0
         && context
-            .quoted_spot_cmp(time, 1.0, 1.0)
+            .exact_spot_cmp(time, 1.0, 1.0)
             .is_none_or(std::cmp::Ordering::is_eq);
     let value = if !unchanged_spot && distance.abs() < 0.5 {
         let difference = match option.option_type() {

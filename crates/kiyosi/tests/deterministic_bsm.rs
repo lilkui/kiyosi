@@ -7,6 +7,40 @@ use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 #[test]
+fn deterministic_digital_preserves_exact_interpolated_forward_boundary() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    let strike = 100.0_f64;
+    let payout = 10.0;
+    for (factor, years) in [(15.0_f64 / 16.0, 2), (17.0 / 16.0, 3)] {
+        let quoted = RateTermStructure::new(start, vec![expiry], vec![factor])?;
+        let interpolated = RateTermStructure::new(
+            start,
+            vec![start.add_days(365 * i64::from(years))?],
+            vec![factor.powi(years)],
+        )?;
+        let model = BlackScholesMertonParameters::new(quoted, interpolated, 0.0)?;
+        for (spot, expected) in [
+            (f64::from_bits(strike.to_bits() - 1), [0.0, payout * factor]),
+            (strike, [0.0, 0.0]),
+            (f64::from_bits(strike.to_bits() + 1), [payout * factor, 0.0]),
+        ] {
+            let context = PricingContext::new(model.clone(), spot, start)?;
+            for (direction, expected) in [OptionType::Call, OptionType::Put]
+                .into_iter()
+                .zip(expected)
+            {
+                let option =
+                    DigitalOption::cash_or_nothing(direction, strike, payout, start, expiry)?;
+                let price = AnalyticDigitalEngine.price(&option, &context)?;
+                assert_eq!(price.to_bits(), expected.to_bits(), "{direction:?}, {spot}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_european_expiry_uses_exact_payoff() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let expiry = start.add_days(365)?;

@@ -120,7 +120,7 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
             let (carry, _) = forward_to(*date)?;
             if volatility == 0.0 {
                 let distance = |bound, log| {
-                    crate::engines::deterministic::quoted_spot_distance(context, *date, bound)
+                    crate::engines::deterministic::exact_spot_distance(context, *date, bound)
                         .unwrap_or(carry - log)
                 };
                 if (option.lower_bound() == 0.0 || distance(option.lower_bound(), lower) >= 0.0)

@@ -410,17 +410,17 @@ impl PricingContext {
         Ok(q - r)
     }
 
-    pub(crate) fn quoted_spot_cmp(
+    pub(crate) fn exact_spot_cmp(
         &self,
         time: Timestamp,
         spot: f64,
         level: f64,
     ) -> Option<Ordering> {
-        let (left, right) = self.quoted_spot_products(time, spot, level)?;
+        let (left, right) = self.exact_spot_products(time, spot, level)?;
         Some(crate::numerics::compare_positive_products(left, right))
     }
 
-    fn quoted_spot_products(
+    fn exact_spot_products(
         &self,
         time: Timestamp,
         spot: f64,
@@ -432,10 +432,10 @@ impl PricingContext {
         let model = self.model_parameters();
         let [risk_start, risk_end] = model
             .risk_free_curve()
-            .unshifted_factor_quotes(self.valuation_time, time)?;
+            .unshifted_exact_factors(self.valuation_time, time)?;
         let [dividend_start, dividend_end] = model
             .dividend_curve()
-            .unshifted_factor_quotes(self.valuation_time, time)?;
+            .unshifted_exact_factors(self.valuation_time, time)?;
         Some((
             [spot, dividend_end, risk_start],
             [level, risk_end, dividend_start],
@@ -448,12 +448,16 @@ impl PricingContext {
         strike: f64,
         log_carry: f64,
     ) -> f64 {
-        self.quoted_log_forward_moneyness(time, strike)
+        self.exact_factor_log_forward_moneyness(time, strike)
             .unwrap_or_else(|| crate::numerics::log_ratio(self.spot_price, strike) + log_carry)
     }
 
-    pub(crate) fn quoted_log_forward_moneyness(&self, time: Timestamp, strike: f64) -> Option<f64> {
-        self.quoted_spot_products(time, self.spot_price, strike)
+    pub(crate) fn exact_factor_log_forward_moneyness(
+        &self,
+        time: Timestamp,
+        strike: f64,
+    ) -> Option<f64> {
+        self.exact_spot_products(time, self.spot_price, strike)
             .and_then(|(left, right)| crate::numerics::nearby_product_log_ratio(left, right))
     }
 
@@ -464,7 +468,7 @@ impl PricingContext {
         level: f64,
         carry: f64,
     ) -> Option<Ordering> {
-        self.quoted_spot_cmp(time, spot, level).or_else(|| {
+        self.exact_spot_cmp(time, spot, level).or_else(|| {
             if spot > 0.0 && level > 0.0 {
                 (crate::numerics::log_ratio(spot, level) + carry).partial_cmp(&0.0)
             } else {

@@ -93,22 +93,29 @@ pub(crate) fn log_ratio(numerator: f64, denominator: f64) -> f64 {
 }
 
 #[expect(
+    clippy::cast_possible_wrap,
+    reason = "Exponent and shift fields fit in i32."
+)]
+fn positive_float_parts(value: f64) -> (i32, u64) {
+    const FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;
+    const EXPONENT_BIAS: i32 = 1023;
+    debug_assert!(value.is_finite() && value > 0.0, "invalid factor {value}");
+    let bits = value.to_bits();
+    let exponent = (bits >> FRACTION_BITS) as i32;
+    let fraction = bits & ((1_u64 << FRACTION_BITS) - 1);
+    let significand = fraction | (u64::from(exponent != 0) << FRACTION_BITS);
+    let shift = significand.leading_zeros() - (u64::BITS - f64::MANTISSA_DIGITS);
+    let power = exponent.max(1) - EXPONENT_BIAS - FRACTION_BITS as i32 - shift as i32;
+    (power, significand << shift)
+}
+
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     reason = "Exponent and shift fields fit in i32; narrowing extracts the low product limb."
 )]
 fn positive_product_key(factors: [f64; 3]) -> (i32, u128, u64) {
-    const FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;
-    let parts = factors.map(|value| {
-        debug_assert!(value.is_finite() && value > 0.0, "invalid factor {value}");
-        let bits = value.to_bits();
-        let exponent = (bits >> FRACTION_BITS) as i32;
-        let fraction = bits & ((1_u64 << FRACTION_BITS) - 1);
-        let significand = fraction | (u64::from(exponent != 0) << FRACTION_BITS);
-        let shift = significand.leading_zeros() - (u64::BITS - f64::MANTISSA_DIGITS);
-        (exponent.max(1) - shift as i32, significand << shift)
-    });
-    let [(a_power, a), (b_power, b), (c_power, c)] = parts;
+    let [(a_power, a), (b_power, b), (c_power, c)] = factors.map(positive_float_parts);
     // Three binary64 significands need at most 159 bits.
     let ab = u128::from(a) * u128::from(b);
     let low_with_carry = u128::from(ab as u64) * u128::from(c);
@@ -125,6 +132,79 @@ fn positive_product_key(factors: [f64; 3]) -> (i32, u128, u64) {
 
 pub(crate) fn compare_positive_products(left: [f64; 3], right: [f64; 3]) -> std::cmp::Ordering {
     positive_product_key(left).cmp(&positive_product_key(right))
+}
+
+fn gcd(mut left: u64, mut right: u64) -> u64 {
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
+}
+
+fn exact_integer_root(value: u64, degree: u32) -> Option<u64> {
+    if value == 1 {
+        return Some(1);
+    }
+    let bits = value.ilog2() + 1;
+    if degree >= bits {
+        return None;
+    }
+    let (mut lower, mut upper) = (2, 1_u64 << bits.div_ceil(degree));
+    while lower < upper {
+        let middle = lower.midpoint(upper);
+        if middle
+            .checked_pow(degree)
+            .is_some_and(|power| power < value)
+        {
+            lower = middle + 1;
+        } else {
+            upper = middle;
+        }
+    }
+    (lower.checked_pow(degree) == Some(value)).then_some(lower)
+}
+
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "Bit shifts fit i32 and the interpolated odd significand fits f64 exactly."
+)]
+pub(crate) fn exact_geometric_interpolation(
+    left: f64,
+    right: f64,
+    elapsed: u64,
+    duration: u64,
+) -> Option<f64> {
+    debug_assert!(
+        0 < elapsed && elapsed < duration,
+        "interpolation needs an interior time, got {elapsed} of {duration}"
+    );
+    if left.to_bits() == right.to_bits() {
+        return Some(left);
+    }
+    let time_divisor = gcd(elapsed, duration);
+    let degree = i32::try_from(duration / time_divisor).ok()?;
+    let steps = i32::try_from(elapsed / time_divisor).ok()?;
+    let odd_parts = |factor| {
+        let (power, significand) = positive_float_parts(factor);
+        let zeros = significand.trailing_zeros();
+        (power + zeros as i32, significand >> zeros)
+    };
+    let (left_power, left_odd) = odd_parts(left);
+    let (right_power, right_odd) = odd_parts(right);
+    let power_change = right_power - left_power;
+    if power_change % degree != 0 {
+        return None;
+    }
+    // With time weight m/n in lowest terms, the factor ratio must be an exact nth power.
+    let common = gcd(left_odd, right_odd);
+    let numerator = exact_integer_root(right_odd / common, degree.unsigned_abs())?;
+    let denominator = exact_integer_root(left_odd / common, degree.unsigned_abs())?;
+    // The interpolated odd significand and exponent stay between their endpoint values.
+    let odd =
+        (left_odd / denominator.pow(steps.unsigned_abs())) * numerator.pow(steps.unsigned_abs());
+    let power = left_power + (power_change / degree) * steps;
+    Some(libm::scalbn(odd as f64, power))
 }
 
 #[expect(
@@ -428,6 +508,25 @@ mod price_validation_tests {
         ] {
             assert_eq!(compare_positive_products(left, right), expected);
         }
+    }
+
+    #[test]
+    fn exact_geometric_interpolation_recovers_only_representable_binary_factors() {
+        let tiny = f64::from_bits(1);
+        assert_eq!(
+            exact_geometric_interpolation(tiny, 4.0 * tiny, 1, 2),
+            Some(2.0 * tiny)
+        );
+        assert_eq!(
+            exact_geometric_interpolation(f64::MAX / 4.0, f64::MAX, 1, 2),
+            Some(f64::MAX / 2.0)
+        );
+        assert_eq!(
+            exact_geometric_interpolation(1.0, (15.0_f64 / 16.0).powi(3), 2, 3),
+            Some((15.0_f64 / 16.0).powi(2))
+        );
+        assert_eq!(exact_geometric_interpolation(1.0, 2.0, 1, 2), None);
+        assert_eq!(exact_geometric_interpolation(1.0, 3.0, 1, 2), None);
     }
 
     #[test]
