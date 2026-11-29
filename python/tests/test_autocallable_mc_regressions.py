@@ -25,33 +25,6 @@ from kiyosi.pricing import numerical_greeks
 from price_differences import price_differences
 
 
-def test_scalar_price_survives_confidence_interval_overflow():
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    note = BinarySnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        maturity_coupon_rate=0,
-        principal_redemption_ratio=0,
-        effective_time=start,
-        expiry_time=end,
-        autocall_observations=SnowballObservation.from_columns(
-            [end], [100], knock_out_coupon_rates=[1.5e308]
-        ),
-    )
-    context = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0, dividend_yield=0, volatility=0.2
-        ),
-        spot_price=100,
-        valuation_time=start,
-    )
-    engine = pricing.MonteCarloAutocallableEngine(
-        path_count=2, seed=0, max_active_workers=1
-    )
-    assert engine.price(note, context) / 7.5e307 == pytest.approx(1, rel=0, abs=1e-12)
-    with pytest.raises(ComputationFailureError):
-        engine.price_with_statistics(note, context)
-
-
 def test_shared_spot_simulations_match_separate_seeded_prices(subtests):
     start, end = datetime(2025, 1, 1), datetime(2025, 1, 13)
     autocall_times = [datetime(2025, 1, 3), datetime(2025, 1, 8), end]

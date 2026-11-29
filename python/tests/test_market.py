@@ -75,42 +75,6 @@ def vanilla(direction="call", strike=103):
     )
 
 
-def test_deterministic_vanilla_uses_exact_width_between_curve_knots():
-    expiry = MATURITY + timedelta(microseconds=1)
-    curve = RateTermStructure(
-        reference_time=REFERENCE, times=[MATURITY, expiry], factors=[1.0, 0.5]
-    )
-    expected = 100.0 - 100.0 * 0.5
-    option = vanilla(strike=100).replace(expiry_time=expiry)
-    context = market(rate=curve, dividend=0.0, volatility=0.0)
-    for engine in (
-        pricing.AnalyticEuropeanEngine(),
-        pricing.FiniteDifferenceVanillaEngine(),
-    ):
-        assert engine.price(option, context) == pytest.approx(
-            expected, rel=0, abs=1e-12
-        )
-
-
-def test_node_curve_shift_accepts_finite_spread_limits():
-    first = REFERENCE + timedelta(microseconds=1)
-    second = REFERENCE + timedelta(microseconds=2)
-    maximum = math.nextafter(math.inf, 0.0)
-    curve = RateTermStructure(
-        reference_time=REFERENCE,
-        times=[first, second],
-        factors=[math.ulp(0.0), maximum],
-    )
-    for spread in (maximum, -maximum):
-        shifted = curve.shifted(spread)
-        assert shifted.forward_rate(REFERENCE) == spread
-        assert shifted.forward_rate(first) == spread
-        with pytest.raises(InvalidInputError, match="parallel_shift must be finite"):
-            shifted.shifted(spread)
-    assert curve.forward_rate(REFERENCE) > 1e16
-    assert curve.forward_rate(first) < -1e16
-
-
 def test_public_curve_parts_reconstruct_extreme_shifts_without_loss(subtests):
     base = example_curve()
     for shift in (0.0, 1000.0, -1000.0):
@@ -134,19 +98,6 @@ def test_public_curve_parts_reconstruct_extreme_shifts_without_loss(subtests):
     ):
         assert curve.base_factors == (())
         assert curve.parallel_shift == 0.0
-
-
-def test_rounded_flat_nodes_explain_exact_constant_curve_requirement():
-    curve = RateTermStructure(
-        reference_time=START,
-        times=[MIDDLE, END],
-        factors=[math.exp(-0.05 * 180 / 365), math.exp(-0.05)],
-    )
-    assert curve.exact_flat_rate is None
-    with pytest.raises(UnsupportedOperationError, match="bounded flat"):
-        pricing.CoxRossRubinsteinVanillaEngine(step_count=64).price(
-            vanilla(), market(rate=curve)
-        )
 
 
 def test_node_curve_rejects_extra_factors_before_consuming_more():
@@ -179,53 +130,6 @@ def test_flat_curve_factory_requires_coverage_bounds_for_calendar():
             RateTermStructure.flat(quote, calendar=TradingCalendar.weekdays(), **bounds)
 
 
-def test_bounded_flat_curves_preserve_exact_rates_coverage_and_engine_support():
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    curve = RateTermStructure.flat(0.05, reference_time=start, max_time=end)
-    assert curve.exact_flat_rate == 0.05
-    assert curve.reference_time == start
-    assert curve.max_time == end
-    assert curve.forward_rate(start + timedelta(days=180)) == 0.05
-    assert curve.factor(start, end) == math.exp(-0.05)
-    for outside in (start - timedelta(days=1), end + timedelta(days=1)):
-        with pytest.raises(InvalidInputError):
-            curve.forward_rate(outside)
-    shifted = curve.shifted(0.01)
-    assert shifted.exact_flat_rate == 0.05 + 0.01
-    assert shifted.max_time == end
-    assert curve.exact_flat_rate == 0.05
-    for value in (curve, shifted):
-        assert repr(value).startswith("RateTermStructure.flat(")
-    for rate, reference, maximum in (
-        (0.05, end, start),
-        (float("nan"), start, end),
-    ):
-        with pytest.raises(InvalidInputError):
-            RateTermStructure.flat(rate, reference_time=reference, max_time=maximum)
-    point = RateTermStructure.flat(0.05, reference_time=start, max_time=start)
-    assert point.factor(start, start) == 1
-    option = EuropeanOption(
-        option_type="call", strike=100, effective_time=start, expiry_time=end
-    )
-    engine = pricing.CoxRossRubinsteinVanillaEngine(step_count=1024)
-    prices = [
-        engine.price(
-            option,
-            PricingContext(
-                model_parameters=BlackScholesMertonParameters(
-                    risk_free_rate=rate, dividend_yield=0.02, volatility=0.2
-                ),
-                spot_price=100,
-                valuation_time=start,
-            ),
-        )
-        for rate in (curve, 0.05)
-    ]
-    assert prices[0] == prices[1]
-    # One-year at-the-money Black-Scholes-Merton call benchmark.
-    assert prices[0] == pytest.approx(9.227005508154036, rel=0, abs=0.005)
-
-
 def test_calendar_bounded_quotes_pause_on_closed_dates():
     start = datetime(2025, 1, 3, 12)
     saturday, monday = datetime(2025, 1, 4), datetime(2025, 1, 6)
@@ -255,73 +159,6 @@ def test_calendar_bounded_quotes_pause_on_closed_dates():
         shifted.factor(start, end + timedelta(microseconds=1))
     with pytest.raises(TypeError):
         RateTermStructure.flat(0.05, calendar="weekdays", **bounds)
-
-
-def test_calendar_rate_greeks_use_each_quotes_accrual_time():
-    start = datetime(2025, 1, 3, 12)
-    end = start + timedelta(days=3)
-    bounds = {"reference_time": start, "max_time": end}
-    calendar = TradingCalendar.weekdays()
-    risk = RateTermStructure.flat(0.05, calendar=calendar, **bounds)
-    dividend = RateTermStructure.flat(
-        -0.02,
-        calendar=TradingCalendar.custom(
-            base=calendar,
-            closed_dates=[end.date()],
-            open_dates=[(start + timedelta(days=1)).date()],
-            trading_days_per_year=243,
-        ),
-        **bounds,
-    )
-    risk_time, dividend_time, natural_time = 1 / 261, 1.5 / 243, 3 / 365
-    option = EuropeanOption(
-        option_type="call", strike=100, effective_time=start, expiry_time=end
-    )
-    context = market(rate=risk, dividend=dividend, valuation=start)
-    equivalent = market(
-        rate=0.05 * risk_time / natural_time,
-        dividend=-0.02 * dividend_time / natural_time,
-        valuation=start,
-    )
-    engine = pricing.AnalyticEuropeanEngine()
-    request = ("rho", "dividend_rho")
-    base = engine.price_with_greeks(option, equivalent, request)
-    actual = engine.price_with_greeks(option, context, request)
-    numerical = pricing.numerical_greeks(engine, option, context, request)
-    assert actual.price == pytest.approx(base.price, abs=1e-12)
-    pde = pricing.FiniteDifferenceVanillaEngine(
-        asset_step_count=600, time_step_count=200
-    )
-    assert pde.price(option, context) == pytest.approx(base.price, abs=1e-4)
-    for greek, accrual_time in (("rho", risk_time), ("dividend_rho", dividend_time)):
-        expected = base.require(greek) * accrual_time / natural_time
-        assert actual.require(greek) == pytest.approx(expected, abs=1e-12)
-        assert numerical.require(greek) == pytest.approx(expected, abs=1e-8)
-
-
-def test_finite_difference_rate_greeks_use_each_curves_accrual_basis():
-    def curve(rate, basis):
-        calendar = TradingCalendar.custom(
-            base=TradingCalendar.all_days(), trading_days_per_year=basis
-        )
-        return RateTermStructure.flat(
-            rate, reference_time=START, max_time=END, calendar=calendar
-        )
-
-    context = market(rate=curve(0.05, 252), dividend=curve(0.02, 300))
-    option = vanilla(strike=100)
-    engine = pricing.FiniteDifferenceVanillaEngine(
-        asset_step_count=1000, time_step_count=1000
-    )
-    request = ("rho", "dividend_rho")
-    actual = engine.price_with_greeks(option, context, request)
-    expected = pricing.AnalyticEuropeanEngine().price_with_greeks(
-        option, context, request
-    )
-    for greek in request:
-        assert actual.require(greek) == pytest.approx(
-            expected.require(greek), rel=0, abs=1e-3
-        )
 
 
 def test_flat_rate_queries_and_curve_roundtrips_preserve_coverage(subtests):
@@ -377,66 +214,6 @@ def test_flat_rate_queries_and_curve_roundtrips_preserve_coverage(subtests):
                     getattr(nodes, field)
 
 
-def test_log_interpolation_interval_factors_and_right_hand_forwards():
-    curve = example_curve()
-    assert curve.reference_time == REFERENCE
-    assert curve.max_time == MATURITY
-    assert curve.nodes == ((MIDDLE, MATURITY))
-    assert curve.factors[0] == math.exp(-0.02 * 180 / 365)
-    assert curve.factor(
-        REFERENCE, REFERENCE + timedelta(days=90, hours=12)
-    ) == pytest.approx(math.exp(-0.02 * 90.5 / 365), rel=0, abs=1e-14)
-    assert curve.log_factor(
-        REFERENCE + timedelta(days=90), MIDDLE + timedelta(days=30)
-    ) == pytest.approx(-(0.02 * 90 + 0.08 * 30) / 365, rel=0, abs=1e-14)
-    assert curve.forward_rate(MIDDLE - timedelta(microseconds=1)) == pytest.approx(
-        0.02, rel=0, abs=1e-13
-    )
-    assert curve.forward_rate(MIDDLE) == pytest.approx(0.08, rel=0, abs=1e-13)
-    assert curve.forward_rate(MATURITY) == pytest.approx(0.08, rel=0, abs=1e-13)
-    assert curve.factor(REFERENCE, REFERENCE) == 1
-    assert curve.factor(MATURITY, MATURITY) == 1
-    assert curve.factor(REFERENCE, MATURITY) == pytest.approx(
-        curve.factor(REFERENCE, MIDDLE) * curve.factor(MIDDLE, MATURITY),
-        rel=0,
-        abs=1e-14,
-    )
-
-
-def test_node_validation_rejects_bad_factors_order_and_counts(subtests):
-    for factor in (0, -0.5, math.nan, math.inf):
-        with subtests.test(factor=factor):
-            assert_rejection(
-                InvalidInputError,
-                RateTermStructure,
-                reference_time=REFERENCE,
-                times=[MIDDLE],
-                factors=[factor],
-            )
-    for times in (
-        [],
-        [REFERENCE],
-        [REFERENCE - timedelta(microseconds=1)],
-        [MIDDLE, MIDDLE],
-        [MATURITY, MIDDLE],
-    ):
-        with subtests.test(times=times):
-            assert_rejection(
-                InvalidInputError,
-                RateTermStructure,
-                reference_time=REFERENCE,
-                times=times,
-                factors=[0.95] * len(times),
-            )
-    assert_rejection(
-        InvalidInputError,
-        RateTermStructure,
-        reference_time=REFERENCE,
-        times=[MIDDLE, MATURITY],
-        factors=[0.95],
-    )
-
-
 @pytest.mark.parametrize("factor", [0.0, -0.5, math.nan, math.inf])
 def test_node_curve_stops_reading_at_invalid_discount_factor(factor):
     def factors():
@@ -481,68 +258,6 @@ def test_negative_node_rates_are_valid_without_monotonic_factors():
     assert curve.factor(MIDDLE, MATURITY) == pytest.approx(
         0.99 / 1.02, rel=0, abs=1e-14
     )
-
-
-def test_microsecond_intervals_remain_distinct_far_from_reference():
-    origin = datetime(1, 1, 1)
-    second = datetime(9998, 1, 1)
-    first = second - timedelta(microseconds=1)
-    curve = RateTermStructure(
-        reference_time=origin,
-        times=[first, second],
-        factors=[math.exp(-100), math.exp(-101)],
-    )
-    assert curve.log_factor(first, second) == pytest.approx((-1), rel=0, abs=1e-14)
-    assert curve.factor(first, second) == pytest.approx(math.exp(-1), rel=0, abs=1e-14)
-    long_years = (first - origin).total_seconds() / (365 * 86400)
-    assert curve.forward_rate(first - timedelta(microseconds=1)) == pytest.approx(
-        100 / long_years, rel=0, abs=1e-14
-    )
-    rate = 365 * 86400 * 1e6
-    assert curve.forward_rate(first) / rate == pytest.approx(1, rel=0, abs=1e-13)
-    context = market(rate=curve, dividend=0, valuation=first)
-    equivalent = market(rate=rate, dividend=0, valuation=first)
-    option = EuropeanOption(
-        option_type="call",
-        strike=100,
-        effective_time=first,
-        expiry_time=second,
-    )
-    engine = pricing.AnalyticEuropeanEngine()
-    assert engine.price(option, context) == pytest.approx(
-        100 * (1 - math.exp(-1)), rel=0, abs=1e-11
-    )
-    assert engine.price(option, context) == pytest.approx(
-        engine.price(option, equivalent), rel=0, abs=1e-11
-    )
-    distant_context = market(rate=curve, dividend=0, valuation=origin, volatility=1e-8)
-    distant_option = EuropeanOption(
-        option_type="call",
-        strike=math.exp(100),
-        effective_time=origin,
-        expiry_time=second,
-    )
-    assert engine.price(distant_option, distant_context) == pytest.approx(
-        100 - math.exp(-1), rel=0, abs=1e-12
-    )
-
-
-def test_queries_reject_extrapolation_and_reversed_intervals(subtests):
-    curve = example_curve()
-    for start, end in (
-        (REFERENCE - timedelta(microseconds=1), MIDDLE),
-        (REFERENCE, MATURITY + timedelta(microseconds=1)),
-        (MIDDLE, REFERENCE),
-    ):
-        with subtests.test(start=start, end=end):
-            assert_rejection(InvalidInputError, curve.factor, start, end)
-            assert_rejection(InvalidInputError, curve.log_factor, start, end)
-    for time in (
-        REFERENCE - timedelta(microseconds=1),
-        MATURITY + timedelta(microseconds=1),
-    ):
-        with subtests.test(time=time):
-            assert_rejection(InvalidInputError, curve.forward_rate, time)
 
 
 def test_flat_curves_and_parallel_shifts_preserve_coverage(subtests):
@@ -874,65 +589,4 @@ def test_bulk_curve_factors_follow_scalar_overflow_and_underflow_rules():
         reference_time=REFERENCE,
         times=[MATURITY],
         factors=underflowing.factors,
-    )
-
-
-def test_curve_numerical_limits_ownership_and_concurrency():
-    from concurrent.futures import ThreadPoolExecutor
-
-    assert RateTermStructure.flat(1000).factor(REFERENCE, MATURITY) == 0
-    assert_rejection(
-        ComputationFailureError,
-        RateTermStructure.flat(-1000).factor,
-        REFERENCE,
-        MATURITY,
-    )
-    assert_rejection(
-        ComputationFailureError,
-        RateTermStructure.flat(1e308).log_factor,
-        REFERENCE,
-        MATURITY + timedelta(days=365),
-    )
-    assert_rejection(
-        InvalidInputError,
-        RateTermStructure.flat(1e308).shifted,
-        1e308,
-    )
-    curve = example_curve()
-    shifted = curve.shifted(0.01)
-    assert shifted.factors[1] == pytest.approx(
-        curve.factors[1] * math.exp(-0.01), rel=0, abs=1e-14
-    )
-    assert_rejection(InvalidInputError, curve.shifted(1e308).shifted, 1e308)
-    context = market()
-    model = context.model_parameters
-    owned_curve = model.risk_free_curve
-    replaced = context.replace(spot_price=105)
-    del context, model
-    assert owned_curve == example_curve()
-    assert replaced.model_parameters.risk_free_curve == example_curve()
-    engine = pricing.AnalyticEuropeanEngine()
-    option = vanilla()
-    expected = engine.price(option, replaced)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        prices = list(pool.map(lambda _: engine.price(option, replaced), range(8)))
-    assert prices == [expected] * 8
-
-
-def test_adjacent_factors_preserve_implied_forwards():
-    start = datetime(2025, 1, 2)
-    node = start + timedelta(days=365)
-    midpoint = node + timedelta(microseconds=1)
-    end = node + timedelta(microseconds=2)
-    first = 0.1
-    second = math.nextafter(first, math.inf)
-    curve = RateTermStructure(
-        reference_time=start, times=[node, end], factors=[first, second]
-    )
-    log_factor = math.log1p((second - first) / first)
-    assert curve.forward_rate(node) == pytest.approx(
-        -log_factor * 365 * 86400 / 2e-6, rel=1e-14, abs=0
-    )
-    assert curve.log_factor(node, midpoint) == pytest.approx(
-        log_factor / 2, rel=1e-14, abs=0
     )

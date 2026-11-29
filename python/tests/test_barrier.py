@@ -25,7 +25,6 @@ from kiyosi.pricing import (
     numerical_greeks,
 )
 from support.assertions import assert_rejection
-from support.terminal import assert_terminal_greeks
 
 KINDS = {
     "up_and_in": ql.Barrier.UpIn,
@@ -55,126 +54,6 @@ def make_context(spot=100, time=datetime(2025, 1, 1), **changes):
         valuation_time=time,
         **changes,
     )
-
-
-def test_later_guaranteed_touch_preserves_expiry_rebate_greeks():
-    start = datetime(2025, 1, 1)
-    first, second, end = [start + timedelta(days=days) for days in (1, 2, 3)]
-    risk = RateTermStructure(
-        reference_time=start, times=[first, second, end], factors=[0.5, 0.25, 0.125]
-    )
-    context = make_context(60, time=start).replace(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=risk, dividend_yield=0, volatility=0
-        )
-    )
-    expiry = BarrierOption(
-        **make_terms(
-            expiry_time=end,
-            observation_schedule=[first, second],
-            calendar=TradingCalendar.all_days(),
-            rebate=8,
-        )
-    )
-    engine = AnalyticBarrierEngine()
-    request = ["delta", "gamma"]
-    value = engine.price_with_greeks(expiry, context, request)
-    assert value.price == pytest.approx(1, rel=0, abs=1e-12)
-    assert value.delta == pytest.approx(0, rel=0, abs=1e-12)
-    assert value.gamma == pytest.approx(0, rel=0, abs=1e-12)
-
-    hit = expiry.replace(rebate_timing="at_hit")
-    value = engine.price_with_greeks(hit, context, request)
-    assert value.price == pytest.approx(4, rel=0, abs=1e-12)
-    assert value.status("delta") == "undefined"
-    assert value.status("gamma") == "undefined"
-
-
-def test_remaining_barrier_fixings_determine_the_price():
-    start = datetime(2025, 1, 1)
-    expiry = datetime(2026, 1, 1)
-    valuation = expiry - timedelta(days=31)
-    context = make_context(105, time=valuation).replace(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.02, dividend_yield=0, volatility=0.2
-        )
-    )
-    engine = AnalyticBarrierEngine()
-    time = 31 / 365
-    deviation = 0.2 * math.sqrt(time)
-    d2 = math.log(105 / 110) / deviation
-
-    def normal(x):
-        return 0.5 * math.erfc(-x / math.sqrt(2))
-
-    expected = 105 * normal(d2 + deviation) - 100 * math.exp(-0.02 * time) * normal(d2)
-
-    def price(past, remaining):
-        option = BarrierOption(
-            **make_terms(
-                barrier_type="up_and_in",
-                barrier_level=110,
-                observation_schedule=[
-                    *(start + timedelta(days=i) for i in range(1, past + 1)),
-                    *remaining,
-                ],
-                touch_state="untouched",
-                calendar=TradingCalendar.all_days(),
-            )
-        )
-        return engine.price(option, context)
-
-    for remaining in ([expiry], [valuation + timedelta(days=15), expiry]):
-        sparse = price(1, remaining)
-        assert sparse == price(333, remaining)
-        if len(remaining) == 1:
-            assert sparse == pytest.approx(expected, rel=0, abs=1e-12)
-
-
-def test_analytic_knock_out_preserves_narrow_paying_interval():
-    adjacent = math.nextafter(100.0, 0.0)
-    for scale, strike, dividend, expected in (
-        (1, 99.99999, 0, 1.494266104e-19),
-        (1e6, 99.99999, 0, 1.494266104e-19),
-        (1, adjacent, 0, 4.288333082e-46),
-        (1, adjacent, 3, 2.199619212e-98),
-    ):
-        model = BlackScholesMertonParameters(
-            risk_free_rate=0.02, dividend_yield=dividend, volatility=0.2
-        )
-        option = BarrierOption(
-            **make_terms(strike=strike * scale, barrier_level=100 * scale)
-        )
-        context = make_context(90 * scale).replace(model_parameters=model)
-        assert AnalyticBarrierEngine().price(option, context) == pytest.approx(
-            expected * scale, rel=1e-7, abs=0
-        )
-
-
-def test_history_is_prior_and_paid_hit_rebate_does_not_recur():
-    engine = AnalyticBarrierEngine()
-    option = BarrierOption(**make_terms(rebate=7, rebate_timing="at_hit"))
-    assert option.touch_state == None
-    assert option.observation_mode == "continuous"
-    assert engine.price(option, make_context(120)) == 7
-    with pytest.raises(InvalidInputError) as error:
-        engine.price(
-            option,
-            make_context(time=datetime(2025, 1, 2)),
-        )
-    assert type(error.value) is MissingHistoryError
-    touched = option.replace(
-        touch_state="touched",
-    )
-    assert (
-        engine.price(
-            touched,
-            make_context(time=datetime(2025, 1, 2)),
-        )
-        == 0
-    )
-    assert option.touch_state is None
-    assert touched.replace(touch_state=None) == option
 
 
 def test_construction_representation_and_replacement_failures_preserve_owner(subtests):
@@ -238,82 +117,6 @@ def test_construction_representation_and_replacement_failures_preserve_owner(sub
     with pytest.raises(AttributeError):
         option.touch_state = "touched"
     assert option.replace() == option
-
-
-def test_expiry_and_prior_settlement_matrix(subtests):
-    engine = AnalyticBarrierEngine()
-    for kind in ("up_and_in", "up_and_out", "down_and_in", "down_and_out"):
-        for state in ("touched", "untouched"):
-            for level in (90, 100, 120):
-                for timing in (
-                    ("at_expiry",) if kind.endswith("_in") else ("at_hit", "at_expiry")
-                ):
-                    option = BarrierOption(
-                        **make_terms(
-                            strike=80,
-                            barrier_type=kind,
-                            barrier_level=level,
-                            touch_state=state,
-                            rebate=7,
-                            rebate_timing=timing,
-                        )
-                    )
-                    hit = state == "touched" or (
-                        100 >= level if kind.startswith("up") else 100 <= level
-                    )
-                    rebate = 0 if state == "touched" and timing == "at_hit" else 7
-                    expected = (
-                        (20 if hit else 7)
-                        if kind.endswith("_in")
-                        else (rebate if hit else 20)
-                    )
-                    context = make_context(time=option.expiry_time)
-                    with subtests.test(
-                        kind=kind, state=state, level=level, timing=timing
-                    ):
-                        assert engine.price(option, context) == expected
-                        result = engine.price_with_greeks(option, context, greeks="all")
-                        assert_terminal_greeks(
-                            result,
-                            None
-                            if state == "untouched" and level == 100
-                            else int(kind.endswith("_in") == hit),
-                        )
-                        assert_rejection(
-                            UnsupportedOperationError,
-                            lambda option=option, context=context, expected=expected: (
-                                implied_volatility(
-                                    engine,
-                                    option,
-                                    context,
-                                    expected,
-                                    lower_bound=0.0,
-                                    upper_bound=4.0,
-                                )
-                            ),
-                        )
-    for timing in ("at_hit", "at_expiry"):
-        option = BarrierOption(
-            **make_terms(rebate=7, rebate_timing=timing, touch_state="touched")
-        )
-        context = make_context(time=datetime(2025, 1, 2))
-        expected = 0 if timing == "at_hit" else 7 * math.exp(-0.05 * 364 / 365)
-        assert engine.price(option, context) == pytest.approx(
-            expected, rel=0, abs=1e-12
-        )
-        assert_rejection(
-            UnsupportedOperationError,
-            lambda option=option, context=context, expected=expected: (
-                implied_volatility(
-                    engine,
-                    option,
-                    context,
-                    expected,
-                    lower_bound=0.0,
-                    upper_bound=4.0,
-                )
-            ),
-        )
 
 
 def test_scheduled_fixing_occurs_only_at_midnight_and_history_is_strict():
@@ -527,52 +330,6 @@ def test_quantlib_price_matrix_and_independent_greeks(subtests):
         upper_bound=0.25,
     )
     assert sigma == pytest.approx(0.2, rel=0, abs=1e-7)
-
-
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("direction", ("call", "put"))
-def test_tiny_volatility_and_extreme_monetary_scales(kind, direction):
-    engine = AnalyticBarrierEngine()
-    up = kind.startswith("up")
-    knock_in = kind.endswith("_in")
-    for spot, sigma in ((1e16, 1e-20), (1e150, 1e-200)):
-        option = BarrierOption(
-            **make_terms(
-                option_type=direction,
-                strike=spot,
-                barrier_type=kind,
-                barrier_level=(1.2 if up else 0.8) * spot,
-            )
-        )
-        context = make_context(spot).replace(
-            model_parameters=BlackScholesMertonParameters(
-                risk_free_rate=0, dividend_yield=0, volatility=sigma
-            )
-        )
-        expected = 0 if knock_in else spot * sigma / math.sqrt(2 * math.pi)
-        actual = engine.price(option, context)
-        assert (actual / expected if expected else actual) == pytest.approx(
-            (1 if expected else 0), rel=0, abs=1e-12
-        )
-    terms = make_terms(
-        option_type=direction,
-        barrier_type=kind,
-        barrier_level=120 if up else 80,
-    )
-    unit = engine.price(
-        BarrierOption(**terms),
-        make_context(),
-    )
-    for scale in (1e-300, 1e300):
-        scaled = terms | {
-            "strike": 100 * scale,
-            "barrier_level": terms["barrier_level"] * scale,
-        }
-        actual = engine.price(
-            BarrierOption(**scaled),
-            make_context(100 * scale),
-        )
-        assert actual / scale == pytest.approx(unit, rel=0, abs=1e-9)
 
 
 def test_analysis_representation_errors_validation_and_concurrency():

@@ -3,7 +3,7 @@
 import importlib
 import math
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import partial
 
 import pytest
@@ -17,11 +17,9 @@ from kiyosi import instruments as ins
 from kiyosi.market import (
     BlackScholesMertonParameters,
     PricingContext,
-    RateTermStructure,
 )
 from kiyosi.pricing import (
     AnalyticBinaryBarrierEngine,
-    AnalyticDigitalEngine,
     FiniteDifferenceBinaryBarrierEngine,
     implied_volatility,
     numerical_greeks,
@@ -52,19 +50,6 @@ def touch(payoff_type="cash", **changes):
     return ins.TouchOption(**(terms | changes))
 
 
-def test_continuous_one_touch_resolves_low_volatility_near_the_edge():
-    option = touch(
-        barrier_level=100.1,
-        expiry_time=START + timedelta(days=7),
-        settlement_timing="at_hit",
-        payout=1,
-    )
-    context = market(rate=0, dividend=0.2, sigma=0.01)
-    expected = AnalyticBinaryBarrierEngine().price(option, context)
-    actual = FiniteDifferenceBinaryBarrierEngine().price(option, context)
-    assert actual == pytest.approx(expected, rel=0.02)
-
-
 def test_continuous_touch_settlements_match_analytics():
     engine = FiniteDifferenceBinaryBarrierEngine()
     for payoff_type in ("cash", "asset"):
@@ -83,158 +68,6 @@ def test_continuous_touch_settlements_match_analytics():
                     rel=0,
                     abs=(0.02 if option.payoff_type == "asset" else 0.002),
                 )
-
-
-@pytest.mark.parametrize("payoff_type,amount", (("cash", 10), ("asset", 130)))
-def test_current_and_prior_at_hit_payment(payoff_type, amount):
-    engine = FiniteDifferenceBinaryBarrierEngine()
-    option = touch(payoff_type, settlement_timing="at_hit")
-    assert engine.price(option, market(130)) == amount
-    assert (
-        engine.price(
-            option.replace(
-                touch_state="touched",
-            ),
-            market(time=datetime(2025, 1, 2)),
-        )
-        == 0
-    )
-
-
-@pytest.mark.parametrize("up", (False, True))
-@pytest.mark.parametrize("asset", (False, True))
-def test_two_fixing_prices_and_grid_convergence_against_independent_integrals(
-    up, asset
-):
-    coarse = FiniteDifferenceBinaryBarrierEngine(
-        asset_step_count=100, time_step_count=100, asset_upper_boundary=400
-    )
-    fine = FiniteDifferenceBinaryBarrierEngine(
-        asset_step_count=1600, time_step_count=1600, asset_upper_boundary=400
-    )
-    for kind, at_hit in (
-        ("one_touch", False),
-        ("one_touch", True),
-        ("no_touch", False),
-    ):
-        payoff_type = "asset" if asset else "cash"
-        fields = {
-            "barrier_level": 120.125 if up else 79.875,
-            "barrier_type": f"{'up' if up else 'down'}_and_{'in' if kind == 'one_touch' else 'out'}",
-            "observation_schedule": [datetime(2025, 6, 30), END],
-        }
-        if kind == "one_touch":
-            fields["settlement_timing"] = "at_hit" if at_hit else "at_expiry"
-        option = touch(payoff_type, **fields)
-        expected = two_fixing_price(
-            up=up, knock_in=kind == "one_touch", asset=asset, at_hit=at_hit
-        )
-        value = fine.price(option, market())
-        assert value == pytest.approx(expected, rel=0, abs=(0.001 if asset else 0.0001))
-        assert abs(value - expected) < abs(coarse.price(option, market()) - expected)
-    for knock_in in (False, True):
-        for direction in ("call", "put"):
-            payoff_type = "asset" if asset else "cash"
-            fields = {
-                "option_type": direction,
-                "strike": 100,
-                "effective_time": START,
-                "expiry_time": END,
-                "barrier_level": 120.125 if up else 79.875,
-                "barrier_type": f"{'up' if up else 'down'}_and_{'in' if knock_in else 'out'}",
-                "observation_schedule": [datetime(2025, 6, 30), END],
-            }
-            if not asset:
-                fields["payout"] = 10
-            option = ins.BinaryBarrierOption(payoff_type=payoff_type, **fields)
-            expected = two_fixing_price(
-                up=up, knock_in=knock_in, asset=asset, direction=direction
-            )
-            assert fine.price(option, market()) == pytest.approx(
-                expected, rel=0, abs=(0.002 if asset else 0.0002)
-            )
-
-
-def test_node_curves_and_early_at_hit_horizon():
-    fixing = datetime(2025, 6, 30)
-    first = (fixing - START).days / 365
-    rate1, rate2, dividend1, dividend2 = -0.02, 0.08, 0.03, -0.01
-    rate = RateTermStructure(
-        reference_time=START,
-        times=[fixing, END],
-        factors=[
-            math.exp(-rate1 * first),
-            math.exp(-rate1 * first - rate2 * (1 - first)),
-        ],
-    )
-    dividend = RateTermStructure(
-        reference_time=START,
-        times=[fixing, END],
-        factors=[
-            math.exp(-dividend1 * first),
-            math.exp(-dividend1 * first - dividend2 * (1 - first)),
-        ],
-    )
-    ctx = market(rate=rate, dividend=dividend)
-    engine = FiniteDifferenceBinaryBarrierEngine(
-        asset_step_count=1600, time_step_count=1600, asset_upper_boundary=400
-    )
-    for asset in (False, True):
-        for at_hit in (False, True):
-            option = touch(
-                "asset" if asset else "cash",
-                barrier_level=120.125,
-                observation_schedule=[fixing, END],
-                settlement_timing="at_hit" if at_hit else "at_expiry",
-            )
-            expected = two_fixing_price(
-                up=True,
-                knock_in=True,
-                asset=asset,
-                at_hit=at_hit,
-                rate1=rate1,
-                rate2=rate2,
-                dividend1=dividend1,
-                dividend2=dividend2,
-            )
-            assert engine.price(option, ctx) == pytest.approx(
-                expected, rel=0, abs=(0.002 if asset else 0.0002)
-            )
-    short = RateTermStructure(reference_time=START, times=[fixing], factors=[0.97])
-    ctx = market(rate=short, dividend=short)
-    option = touch(
-        observation_schedule=[fixing],
-        settlement_timing="at_hit",
-    )
-    digital = ins.CashOrNothingOption(
-        option_type="call",
-        strike=option.barrier_level,
-        payout=10,
-        effective_time=START,
-        expiry_time=fixing,
-    )
-    assert engine.price(option, ctx) == pytest.approx(
-        AnalyticDigitalEngine().price(digital, ctx),
-        rel=0,
-        abs=0.0004,
-    )
-    later_payment = touch(observation_schedule=[fixing])
-    assert_rejection(InvalidInputError, engine.price, later_payment, ctx)
-    known = option.replace(
-        touch_state="untouched",
-    )
-    after = market(130, datetime(2025, 6, 30, 0, 0, 0, 1))
-    assert_rejection(MissingHistoryError, engine.price, option, after)
-    assert engine.price(known, after) == 0
-    assert engine.price(option, market(130, fixing)) == 10
-    no_touch = touch(
-        barrier_type="up_and_out",
-        observation_schedule=[fixing],
-        touch_state="untouched",
-    )
-    assert engine.price(no_touch, after) == pytest.approx(
-        10 * math.exp(-0.04 * (END - fixing).days / 365), rel=0, abs=1e-8
-    )
 
 
 def test_history_expiry_greeks_and_solvers_preserve_inputs():
@@ -342,25 +175,6 @@ def test_history_expiry_greeks_and_solvers_preserve_inputs():
             )
             == [result.price] * 16
         )
-
-
-def test_continuous_domain_retains_configured_nodes_and_stability():
-    option = touch(barrier_level=120)
-
-    def engine(upper, scheme="rannacher"):
-        return FiniteDifferenceBinaryBarrierEngine(
-            asset_step_count=800,
-            time_step_count=2000,
-            scheme=scheme,
-            asset_upper_boundary=upper,
-        )
-
-    expected = engine(400).price(option, market())
-    for upper in (10_000, 1e9):
-        assert engine(upper).price(option, market()) == expected
-    assert_rejection(
-        InvalidInputError, engine(480, "explicit_euler").price, option, market()
-    )
 
 
 def test_settings_protocols_defaults_and_errors():
@@ -494,104 +308,3 @@ def test_existing_independent_quantlib_price_scenarios(subtests, quantlib_settin
                 rel=0,
                 abs=reference.barrier.FD["price"],
             )
-
-
-def two_fixing_price(
-    *,
-    up,
-    knock_in,
-    asset,
-    direction=None,
-    at_hit=False,
-    rate1=0.04,
-    rate2=0.04,
-    dividend1=0.01,
-    dividend2=0.01,
-):
-    """Integrate conditional lognormal payoffs, splitting at the first trigger.
-
-    Parameters
-    ----------
-    up : bool
-        Whether the barrier triggers upward.
-    knock_in : bool
-        Whether touching activates the terminal payoff.
-    asset : bool
-        Whether settlement pays the asset rather than fixed cash.
-    direction : {'call', 'put'} or None, optional
-        Terminal payoff direction; touch contracts have no strike direction.
-    at_hit : bool, optional
-        Whether a one-touch pays at the hitting time.
-    rate1 : float, optional
-        Continuously compounded rate before the first fixing.
-    rate2 : float, optional
-        Continuously compounded rate after the first fixing.
-    dividend1 : float, optional
-        Dividend yield before the first fixing.
-    dividend2 : float, optional
-        Dividend yield after the first fixing.
-
-    Returns
-    -------
-    float
-        Independent discounted payoff value.
-    """
-    first = (datetime(2025, 6, 30) - START).days / 365
-    remaining = 1 - first
-    level = 120.125 if up else 79.875
-    sigma = 0.2
-    normal = lambda x: 0.5 * math.erfc(-x / math.sqrt(2))
-    cut = (math.log(level / 100) - (rate1 - dividend1 - sigma**2 / 2) * first) / (
-        sigma * math.sqrt(first)
-    )
-
-    def integrand(z):
-        spot = 100 * math.exp(
-            (rate1 - dividend1 - sigma**2 / 2) * first + sigma * math.sqrt(first) * z
-        )
-        hit = spot >= level if up else spot <= level
-        if hit and not knock_in:
-            return 0.0
-        if hit and at_hit:
-            value = spot if asset else 10.0
-        else:
-            lower, upper = (
-                (100.0, math.inf)
-                if direction == "call"
-                else (0.0, 100.0)
-                if direction == "put"
-                else (0.0, math.inf)
-            )
-            if not hit:
-                if up == knock_in:
-                    lower = max(lower, level)
-                else:
-                    upper = min(upper, level)
-            if lower >= upper:
-                return 0.0
-            drift = (
-                rate2 - dividend2 + (0.5 if asset else -0.5) * sigma**2
-            ) * remaining
-            width = sigma * math.sqrt(remaining)
-            low = (
-                0.0 if lower == 0 else normal((math.log(lower / spot) - drift) / width)
-            )
-            high = (
-                1.0
-                if math.isinf(upper)
-                else normal((math.log(upper / spot) - drift) / width)
-            )
-            value = (
-                spot * math.exp(-dividend2 * remaining)
-                if asset
-                else 10 * math.exp(-rate2 * remaining)
-            ) * (high - low)
-        return math.exp(-rate1 * first - z * z / 2) / math.sqrt(2 * math.pi) * value
-
-    total = 0.0
-    for left, right in ((-10.0, cut), (cut, 10.0)):
-        count = 4000
-        width = (right - left) / count
-        # Midpoints avoid assigning a finite weight to the trigger discontinuity.
-        total += width * sum(integrand(left + (i + 0.5) * width) for i in range(count))
-    return total

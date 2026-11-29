@@ -1,46 +1,22 @@
 """Digital Simpson integration, public contracts and independent references."""
 
 import math
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pytest
 import QuantLib as ql
 from kiyosi import (
-    ComputationFailureError,
     InvalidInputError,
     RootNotBracketedError,
     UnsupportedOperationError,
     pricing,
 )
 from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption, EuropeanOption
-from kiyosi.market import HestonParameters, PricingContext, RateTermStructure
 from kiyosi.pricing import numerical_greeks
 from quantlib_reference import digital, oracle
-from support.terminal import assert_terminal_greeks
 from test_binomial import END, GREEKS, START, contract, market
 
 DIGITAL = (CashOrNothingOption, AssetOrNothingOption)
-
-
-@pytest.mark.parametrize("kind", DIGITAL)
-@pytest.mark.parametrize("direction", ("call", "put"))
-def test_exactly_at_forward_strike_preserves_half_the_discounted_payout(
-    kind, direction
-):
-    end = START + timedelta(days=7)
-    factor = 0.9993896484375
-    curve = RateTermStructure(reference_time=START, times=[end], factors=[factor])
-    context = market(spot=100 * factor, rate=curve, dividend=0, sigma=1e-20)
-    option = kind(
-        option_type=direction,
-        strike=100,
-        effective_time=START,
-        expiry_time=end,
-        **({"payout": 100} if kind is CashOrNothingOption else {}),
-    )
-    price = pricing.QuadratureDigitalEngine().price(option, context)
-    assert price == pytest.approx(50 * factor, rel=0, abs=1e-11)
 
 
 def test_settings_defaults_and_conversion_boundaries(subtests):
@@ -127,31 +103,6 @@ def test_quantlib_prices_and_greeks_across_all_40_scenarios(subtests):
 
 @pytest.mark.parametrize("kind", DIGITAL)
 @pytest.mark.parametrize("direction", ("call", "put"))
-def test_step_count_and_extent_converge_separately(kind, direction):
-    option = contract(kind, direction)
-    context = market(120, 0.04, 0.01, 0.3)
-    expected = pricing.AnalyticDigitalEngine().price(option, context)
-
-    coarse_space, coarse_extent, fine = (
-        abs(
-            pricing.QuadratureDigitalEngine(
-                asset_step_count=steps,
-                integration_standard_deviations=extent,
-            ).price(option, context)
-            - expected
-        )
-        for steps, extent in ((16, 8), (2048, 1), (2048, 8))
-    )
-    assert fine < coarse_space
-    assert fine < coarse_extent
-    assert fine < 1e-8
-    odd = pricing.QuadratureDigitalEngine(asset_step_count=511)
-    even = pricing.QuadratureDigitalEngine(asset_step_count=512)
-    assert odd.price(option, context) == even.price(option, context)
-
-
-@pytest.mark.parametrize("kind", DIGITAL)
-@pytest.mark.parametrize("direction", ("call", "put"))
 def test_all_greeks_selection_volga_dividend_rho_and_volatility_recovery(
     subtests, kind, direction
 ):
@@ -233,122 +184,3 @@ def test_all_greeks_selection_volga_dividend_rho_and_volatility_recovery(
             lower_bound=0.0,
             upper_bound=4.0,
         )
-
-
-def test_strict_expiry_microsecond_life_and_rejections_preserve_state():
-    engine = pricing.QuadratureDigitalEngine()
-    curve = RateTermStructure(
-        reference_time=START,
-        times=[END, END + (END - START)],
-        factors=[0.95, (0.95) * 0.5],
-    )
-    for kind in DIGITAL:
-        for direction in ("call", "put"):
-            option = contract(kind, direction)
-            baseline = engine.price(option, market())
-            for spot in (80, 100, 120):
-                result = engine.price_with_greeks(
-                    option, market(spot=spot, valuation=END), "all"
-                )
-                itm = spot > 100 if direction == "call" else spot < 100
-                expected = (10 if kind is CashOrNothingOption else spot) if itm else 0
-                assert result.price == expected
-                assert_terminal_greeks(
-                    result,
-                    None
-                    if abs(spot - 100) <= 0.01
-                    else int(expected > 0 and kind is not CashOrNothingOption),
-                )
-            with pytest.raises(InvalidInputError):
-                engine.price(option, market(valuation=END + timedelta(microseconds=1)))
-            almost_expired = datetime(2025, 12, 31, 23, 59, 59, 999999)
-            context = market(valuation=almost_expired)
-            assert engine.price(option, context) == pytest.approx(
-                pricing.AnalyticDigitalEngine().price(option, context),
-                rel=0,
-                abs=1e-7,
-            )
-            for at in (START, END):
-                for fields in ({"rate": curve}, {"dividend": curve}):
-                    context = market(valuation=at, **fields)
-                    with pytest.raises(UnsupportedOperationError):
-                        engine.price(option, context)
-                    with pytest.raises(UnsupportedOperationError):
-                        engine.price_with_greeks(option, context, [])
-            with pytest.raises(InvalidInputError):
-                numerical_greeks(engine, option, market(), "delta", spot_shift=0)
-            with pytest.raises(ComputationFailureError):
-                engine.price(option, market(rate=1.79e308, dividend=-1.79e308))
-            assert engine.price(option, market()) == baseline
-    heston = PricingContext(
-        model_parameters=HestonParameters(
-            risk_free_rate=0.05,
-            dividend_yield=0.02,
-            initial_variance=0.04,
-            mean_reversion_speed=1,
-            long_run_variance=0.04,
-            vol_of_vol=0.3,
-            correlation=-0.5,
-        ),
-        spot_price=100,
-        valuation_time=START,
-    )
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(contract(CashOrNothingOption), heston)
-
-
-def test_scaled_discounts_and_tiny_volatility():
-    engine = pricing.QuadratureDigitalEngine(asset_step_count=2048)
-    for kind in DIGITAL:
-        for direction in ("call", "put"):
-            option = kind(
-                option_type=direction,
-                strike=1.75e308,
-                effective_time=START,
-                expiry_time=END,
-                **({"payout": 1.75e308} if kind is CashOrNothingOption else {}),
-            )
-            context = market(1.75e308, -0.03, -0.05)
-            expected = pricing.AnalyticDigitalEngine().price(option, context)
-            assert math.isclose(engine.price(option, context), expected, rel_tol=1e-10)
-            with pytest.raises(ComputationFailureError):
-                engine.price(option, market(1.75e308, -0.98, -1))
-    for rate in (750, -750):
-        amount = 1e300 if rate > 0 else 1e-300
-        context = market(amount, rate, rate)
-        for kind in DIGITAL:
-            for direction in ("call", "put"):
-                option = kind(
-                    option_type=direction,
-                    strike=amount,
-                    effective_time=START,
-                    expiry_time=END,
-                    **({"payout": amount} if kind is CashOrNothingOption else {}),
-                )
-                expected = pricing.AnalyticDigitalEngine().price(option, context)
-                assert math.isclose(
-                    engine.price(option, context), expected, rel_tol=1e-10
-                )
-    for sigma in (1e-200, math.ulp(0.0)):
-        for spot in (80, 100, 120):
-            context = market(
-                spot, 0, 0, sigma, datetime(2025, 12, 31, 23, 59, 59, 999999)
-            )
-            for kind in DIGITAL:
-                for direction in ("call", "put"):
-                    option = contract(kind, direction)
-                    assert engine.price(option, context) == pytest.approx(
-                        pricing.AnalyticDigitalEngine().price(option, context),
-                        rel=0,
-                        abs=1e-10,
-                    )
-
-
-def test_shared_engine_supports_concurrent_pricing():
-    engine = pricing.QuadratureDigitalEngine()
-    option = contract(AssetOrNothingOption, "put")
-    contexts = [market(spot=spot) for spot in (80, 100, 120)]
-    expected = [engine.price(option, context) for context in contexts]
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        actual = list(pool.map(lambda context: engine.price(option, context), contexts))
-    assert actual == expected

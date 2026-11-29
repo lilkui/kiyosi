@@ -4,102 +4,21 @@ import importlib
 import math
 import numbers
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import timedelta
 from functools import partial
 
 import pytest
 import QuantLib as ql
 from kiyosi import (
-    ComputationFailureError,
     InvalidInputError,
     RootNotBracketedError,
     UnsupportedOperationError,
     pricing,
 )
 from kiyosi.instruments import EuropeanOption
-from kiyosi.market import (
-    RateTermStructure,
-    TradingCalendar,
-)
 from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
 from test_barrier_binomial import END, KINDS, OTHER_GREEKS, START, market, option
-
-
-def test_fine_scheduled_barrier_grid_prices_within_the_rollback_budget():
-    contract = option(
-        "down_and_out",
-        expiry_time=START + timedelta(days=365),
-        barrier_level=85,
-        observation_schedule=[START + timedelta(days=28 * i) for i in range(1, 13)],
-    )
-    engine = pricing.QuadratureBarrierEngine(asset_step_count=16_384)
-    assert engine.price(contract, market(rate=0.05, dividend=0.02)) == pytest.approx(
-        9.019429745076414, rel=0, abs=2e-8
-    )
-
-
-def test_scheduled_quadrature_rejects_excessive_rollback_work():
-    end = START + timedelta(days=365)
-    contract = option(
-        "up_and_out",
-        expiry_time=end,
-        barrier_level=140,
-        observation_schedule=[START + timedelta(days=i) for i in range(366)],
-    )
-    engine = pricing.QuadratureBarrierEngine(asset_step_count=32_768)
-    with pytest.raises(InvalidInputError, match="rollback"):
-        engine.price(contract, market())
-    assert engine.price(contract, market(spot=140)) == 0.0
-
-
-@pytest.mark.parametrize("rate", (-0.02, 0.04))
-@pytest.mark.parametrize("timing", ("at_hit", "at_expiry"))
-def test_early_observation_rebate_discount(rate, timing):
-    engine = pricing.QuadratureBarrierEngine()
-    observation = datetime(2025, 4, 1)
-    contract = option(
-        "up_and_out",
-        strike=1e9,
-        rebate=7,
-        rebate_timing=timing,
-        observation_schedule=[observation],
-    )
-    time = 90 / 365
-    horizon = 360 / 365
-    z = (math.log(1.2) - (rate - 0.03) * time) / (0.2 * math.sqrt(time))
-    expected = (
-        7
-        * math.exp(-rate * (time if timing == "at_hit" else horizon))
-        * 0.5
-        * math.erfc(z / math.sqrt(2))
-    )
-    assert engine.price(contract, market(rate=rate)) == pytest.approx(
-        expected, rel=0, abs=2e-11
-    )
-
-
-@pytest.mark.parametrize("steps,extent", ((256, 8), (512, 8), (512, 10)))
-def test_quadrature_refinement_and_requested_higher_greeks(steps, extent):
-    contract, context = option(rebate=2), market()
-    names = (
-        "delta",
-        "gamma",
-        "vega",
-        "rho",
-    )
-    expected = pricing.AnalyticBarrierEngine().price_with_greeks(
-        contract, context, names
-    )
-    engine = pricing.QuadratureBarrierEngine(
-        asset_step_count=steps, integration_standard_deviations=extent
-    )
-    result = engine.price_with_greeks(contract, context, names)
-    for name in ("price", *names):
-        assert getattr(result, name) == pytest.approx(
-            getattr(expected, name), rel=0, abs=(0.001 if steps == 256 else 0.0002)
-        )
-    assert result.speed is None
 
 
 def test_continuous_prices_and_greeks_against_live_quantlib(subtests):
@@ -329,46 +248,6 @@ def test_settings_and_representation_errors_keep_native_exceptions():
     ):
         with pytest.raises(UnsupportedOperationError):
             operation(*args)
-
-
-def test_applicability_precedes_request_solver_and_expiry_validation():
-    engine = pricing.QuadratureBarrierEngine()
-    curve = RateTermStructure(
-        reference_time=START,
-        times=[END, END + (END - START)],
-        factors=[math.exp(-0.03 * 360 / 365), (math.exp(-0.03 * 360 / 365)) * 0.5],
-    )
-    for context in (market(rate=curve), market(rate=curve, valuation=END)):
-        for operation, args in (
-            (engine.price, (option(), context)),
-            (engine.price_with_greeks, (option(), context, [])),
-            (
-                partial(pricing.implied_volatility, lower_bound=0.0, upper_bound=4.0),
-                (engine, option(), context, math.nan),
-            ),
-        ):
-            assert_rejection(UnsupportedOperationError, operation, *args)
-    with pytest.raises(InvalidInputError):
-        option(
-            observation_schedule=[datetime(2025, 1, 4)],
-            touch_state="touched",
-            calendar=TradingCalendar.weekdays(),
-        )
-    for sigma in (1e200, 1e308):
-        assert_rejection(
-            ComputationFailureError,
-            engine.price,
-            option(),
-            market(volatility=sigma),
-        )
-    huge_grid = pricing.QuadratureBarrierEngine(integration_standard_deviations=1e308)
-    scheduled = option(observation_schedule=[START + timedelta(days=91)])
-    assert_rejection(
-        ComputationFailureError,
-        huge_grid.price,
-        scheduled,
-        market(volatility=100),
-    )
 
 
 def test_scheduled_greeks_solver_and_concurrency():

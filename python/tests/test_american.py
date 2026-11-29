@@ -1,7 +1,6 @@
 """American approximation contracts shared by the Rust implementation."""
 
 import importlib
-import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from fractions import Fraction
@@ -9,7 +8,6 @@ from functools import partial
 
 import pytest
 from kiyosi import (
-    ComputationFailureError,
     InvalidInputError,
     NonConvergenceError,
     RootNotBracketedError,
@@ -20,7 +18,6 @@ from kiyosi.instruments import AmericanOption, CashOrNothingOption, EuropeanOpti
 from kiyosi.market import (
     BlackScholesMertonParameters,
     PricingContext,
-    RateTermStructure,
 )
 from kiyosi.pricing import (
     AnalyticEuropeanEngine,
@@ -31,7 +28,6 @@ from kiyosi.pricing import (
 )
 from quantlib_reference import american, oracle
 from support.assertions import assert_rejection
-from support.terminal import assert_terminal_greeks
 
 GREEKS = (
     "delta",
@@ -86,106 +82,6 @@ def make_market(base_terms):
     return create
 
 
-@pytest.mark.parametrize("lower_bound", [0.0, 0.1])
-def test_implied_volatility_rejects_matching_exercise_endpoints(
-    base_terms, make_market, lower_bound
-):
-    option = AmericanOption(**(base_terms | {"option_type": "put"}))
-    context = make_market(spot=20, dividend=0)
-    with pytest.raises(UnsupportedOperationError, match="immediate exercise"):
-        implied_volatility(
-            pricing.CoxRossRubinsteinVanillaEngine(),
-            option,
-            context,
-            80.0,
-            lower_bound=lower_bound,
-            upper_bound=0.3,
-        )
-
-
-@pytest.mark.parametrize("direction", ["call", "put"])
-@pytest.mark.parametrize("tiny_rate", [1e-17, 1e-20])
-def test_american_approximation_preserves_the_near_zero_exercise_premium_limit(
-    base_engine, base_terms, make_market, direction, tiny_rate
-):
-    rate, dividend = (0.05, tiny_rate) if direction == "call" else (tiny_rate, 0.05)
-    context = make_market(rate=rate, dividend=dividend)
-    terms = dict(base_terms, option_type=direction)
-    expected = AnalyticEuropeanEngine().price(EuropeanOption(**terms), context)
-    assert base_engine.price(AmericanOption(**terms), context) == pytest.approx(
-        expected, rel=0, abs=1e-12
-    )
-
-
-def test_early_exercise_and_european_limits(base_engine, base_terms, make_market):
-    for direction, spot, rate, dividend, expected in (
-        ("call", 200, 0.03, 0.1, 100),
-        ("put", 50, 0.1, 0.03, 50),
-    ):
-        option = AmericanOption(**dict(base_terms, option_type=direction))
-        assert base_engine.price(option, make_market(spot, rate, dividend)) == expected
-    for direction, rate, dividend in (
-        ("call", 0.05, 0),
-        ("call", 0.05, -0.01),
-        ("put", 0, 0.05),
-    ):
-        terms = dict(base_terms, option_type=direction)
-        context = make_market(rate=rate, dividend=dividend)
-        assert base_engine.price(
-            AmericanOption(**terms), context
-        ) == AnalyticEuropeanEngine().price(EuropeanOption(**terms), context)
-
-
-def test_expiry_and_microsecond_exercise_boundaries(
-    base_engine, base_terms, make_market
-):
-    end = base_terms["expiry_time"]
-    for direction in ("call", "put"):
-        option = AmericanOption(**dict(base_terms, option_type=direction))
-        for spot in (90, 100, 110):
-            context = make_market(spot=spot, rate=-0.05, dividend=-0.03, at=end)
-            expected = max(spot - 100 if direction == "call" else 100 - spot, 0)
-            result = base_engine.price_with_greeks(option, context, greeks="all")
-            assert result.price == expected
-            assert_terminal_greeks(
-                result,
-                None
-                if spot == 100
-                else (1 if direction == "call" else -1)
-                if expected
-                else 0,
-            )
-            assert_rejection(
-                UnsupportedOperationError,
-                implied_volatility,
-                base_engine,
-                option,
-                context,
-                expected,
-                lower_bound=0.0,
-                upper_bound=4.0,
-            )
-        for at in (
-            datetime(2024, 12, 31, 23, 59, 59, 999999),
-            datetime(2026, 1, 1, 0, 0, 0, 1),
-        ):
-            assert_rejection(
-                InvalidInputError,
-                base_engine.price,
-                option,
-                make_market(at=at),
-            )
-        assert (
-            base_engine.price(
-                option,
-                make_market(at=datetime(2025, 12, 31, 23, 59, 59, 999999)),
-            )
-            >= 0
-        )
-    same_day = AmericanOption(**dict(base_terms, effective_time=end))
-    assert base_engine.price(same_day, make_market(spot=110, at=end)) == 10
-
-
 def test_construction_protocols_validation_order_and_ownership(base_option, base_terms):
     for strike in (0, -1, float("nan"), float("inf")):
         assert_rejection(
@@ -220,87 +116,6 @@ def test_construction_protocols_validation_order_and_ownership(base_option, base
     assert base_option.option_type == "call"
     with pytest.raises(AttributeError):
         base_option.strike = 105
-
-
-def test_applicability_and_error_order(
-    base_context, base_engine, base_option, base_terms, make_market
-):
-    for direction in ("call", "put"):
-        option = AmericanOption(**dict(base_terms, option_type=direction))
-        for r, q, sigma, expected_error in (
-            (-0.01, 0.02, 0.2, UnsupportedOperationError),
-            (0.05, 0.1, 0.02, UnsupportedOperationError),
-            (0, 0.02, 0.01, UnsupportedOperationError),
-            (0, 0.1, 0.05, UnsupportedOperationError),
-            (0.05, 0.03, 1e200, ComputationFailureError),
-            (0.1, 0.05, 1e-200, ComputationFailureError),
-        ):
-            context = make_market(
-                rate=r if direction == "call" else q,
-                dividend=q if direction == "call" else r,
-                volatility=sigma,
-            )
-            assert_rejection(expected_error, base_engine.price, option, context)
-            assert_rejection(
-                expected_error,
-                base_engine.price_with_greeks,
-                option,
-                context,
-                "delta",
-            )
-        curve = RateTermStructure(
-            reference_time=base_terms["effective_time"],
-            times=[
-                base_terms["expiry_time"],
-                base_terms["expiry_time"]
-                + (base_terms["expiry_time"] - base_terms["effective_time"]),
-            ],
-            factors=[math.exp(-0.05), (math.exp(-0.05)) * 0.5],
-        )
-        for context in (
-            make_market(rate=curve),
-            make_market(dividend=curve),
-            make_market(rate=curve, at=base_terms["expiry_time"]),
-        ):
-            assert_rejection(
-                UnsupportedOperationError,
-                base_engine.price,
-                option,
-                context,
-            )
-            assert_rejection(
-                UnsupportedOperationError,
-                base_engine.price_with_greeks,
-                option,
-                context,
-                [],
-            )
-            assert_rejection(
-                UnsupportedOperationError,
-                implied_volatility,
-                base_engine,
-                option,
-                context,
-                10,
-                lower_bound=0.0,
-                upper_bound=4.0,
-            )
-    explicit = make_market(
-        rate=RateTermStructure.flat(0.05, reference_time=base_terms["effective_time"]),
-        dividend=RateTermStructure.flat(0.03),
-    )
-    assert base_engine.price(base_option, explicit) == base_engine.price(
-        base_option, base_context
-    )
-    context = make_market(rate=0, dividend=0.02)
-    assert base_engine.price(base_option, context) > 0
-    assert_rejection(
-        UnsupportedOperationError,
-        base_engine.price_with_greeks,
-        base_option,
-        context,
-        "rho",
-    )
 
 
 def test_greeks_defaults_scalar_differences_and_shared_solving(

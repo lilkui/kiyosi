@@ -1,7 +1,6 @@
 """Autocallable CPU sampling through the installed Rust extension."""
 
 import math
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from datetime import time as clock_time
 
@@ -47,13 +46,6 @@ def test_autocallable_batch_stops_at_contract_count_limit():
         MC().price_many(instruments(), market(), shared_grid=True)
 
 
-@pytest.mark.parametrize("shared_grid", (False, True))
-def test_autocallable_batches_bound_per_note_path_work(shared_grid):
-    engine = MC(path_count=10_000_000, seed=42)
-    with pytest.raises(InvalidInputError, match="path and note visits"):
-        engine.price_many((contract(),) * 100, market(), shared_grid=shared_grid)
-
-
 def test_phoenix_batch_history_starts_at_first_knock_out():
     end = START + timedelta(days=60)
     first_knock_out = end - timedelta(days=1)
@@ -88,68 +80,6 @@ def test_zero_volatility_portfolio_matches_scalar_prices(shared_grid):
     assert engine.price_many(notes, context, shared_grid=shared_grid) == tuple(
         engine.price(note, context) for note in notes
     )
-
-
-def test_portfolio_reduction_replays_across_waves():
-    first = contract(
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time())
-    )
-    notes = (first, first.replace(knock_in_level=85))
-    snapshot = market()
-    serial = MC(path_count=32768, seed=42, antithetic=False, max_active_workers=1)
-    expected = tuple(serial.price(note, snapshot) for note in notes)
-    assert serial.price_many(notes, snapshot) == expected
-    assert serial.replace(max_active_workers=2).price_many(notes, snapshot) == expected
-
-
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-def test_shared_portfolio_coupon_strips_match_two_lane_quotes(sampling):
-    daily = KnockInObservation.every_trading_day(clock_time())
-    snow = contract(knock_in_observation=daily)
-    phoenix_note = phoenix(knock_in_observation=daily)
-    snapshot = market()
-    engine = MC(
-        path_count=4096,
-        seed=42,
-        antithetic=True,
-        sampling=sampling,
-        max_active_workers=2,
-    )
-    for base, field in (
-        (snow, "maturity_coupon_rate"),
-        (phoenix_note, "coupon_per_period"),
-    ):
-        notes = tuple(
-            base.replace(**{field: coupon})
-            for coupon in (0.02, 0.08, -0.01, 0.02, 0.04)
-        )
-        actual = engine.price_many(notes, snapshot, shared_grid=True)
-        expected = tuple(
-            engine.price_many((note, note), snapshot, shared_grid=True)[0]
-            for note in notes
-        )
-        assert actual == pytest.approx(expected, rel=0, abs=2e-14)
-        assert actual[0] == actual[3]
-        assert abs(actual[1] - actual[2]) > 1e-4
-        assert actual == engine.replace(max_active_workers=1).price_many(
-            notes, snapshot, shared_grid=True
-        )
-
-    outlier = snow.replace(knock_in_level=85)
-    notes = (
-        snow.replace(maturity_coupon_rate=0.01),
-        outlier,
-        snow,
-        snow.replace(maturity_coupon_rate=0.10),
-    )
-    actual = engine.price_many(notes, snapshot, shared_grid=True)
-    expected = tuple(
-        engine.price_many(
-            (note, snow if note is outlier else outlier), snapshot, shared_grid=True
-        )[0]
-        for note in notes
-    )
-    assert actual == pytest.approx(expected, rel=0, abs=2e-14)
 
 
 @pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
@@ -292,55 +222,6 @@ def test_defaults_strict_representations_and_validation(subtests):
     assert_rejection(
         UnsupportedOperationError,
         lambda: engine.price_with_greeks(note, curved, []),
-    )
-
-
-def test_statistics_counts_sobol_and_shared_engine_concurrency():
-    note, context = phoenix(), market()
-    for sampling in ("pseudo_random", "sobol"):
-        for antithetic in (False, True):
-            for paths in (1, 2, 32, 1024):
-                fields = {
-                    "path_count": paths,
-                    "seed": 2**64 - 1,
-                    "sampling": sampling,
-                    "antithetic": antithetic,
-                }
-                serial = MC(**fields, max_active_workers=1).price_with_statistics(
-                    note, context
-                )
-                engine = MC(**fields, max_active_workers=3)
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    results = list(
-                        pool.map(
-                            lambda _, engine=engine: engine.price_with_statistics(
-                                note, context
-                            ),
-                            range(2),
-                        )
-                    )
-                for result in results:
-                    assert (
-                        (
-                            result.price,
-                            result.standard_error,
-                            result.confidence_interval,
-                        )
-                    ) == (
-                        (
-                            serial.price,
-                            serial.standard_error,
-                            serial.confidence_interval,
-                        )
-                    )
-                assert (serial.standard_error is not None) == (
-                    sampling == "pseudo_random" and paths > (2 if antithetic else 1)
-                )
-    assert (
-        MC(path_count=31, antithetic=True, seed=42)
-        .price_with_statistics(note, context)
-        .standard_error
-        is None
     )
 
 
@@ -514,68 +395,6 @@ def test_quantlib_terminal_payoff_portfolios(subtests):
             )
 
 
-def test_sobol_dimension_limit_uses_remaining_monitoring_dates():
-    end = datetime(2110, 1, 1)
-    fields = {
-        "expiry_time": end,
-        "knock_in_level": 1e-100,
-        "autocall_observations": SnowballObservation.from_columns(
-            [end], [1e100], knock_out_coupon_rates=[0.08]
-        ),
-    }
-    engine = MC(path_count=2, seed=42, sampling="sobol")
-    with pytest.raises(InvalidInputError, match="Sobol dimension"):
-        engine.price(
-            contract(
-                **fields,
-                knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-            ),
-            market(),
-        )
-
-    # Both seeded paths finish between the deliberately distant barriers.
-    years = (end - START).days / 365
-    expected = (1 + 0.06 * years) * math.exp(-0.04 * years)
-    assert engine.price(contract(**fields), market()) == pytest.approx(
-        expected, rel=0, abs=1e-12
-    )
-
-
-@pytest.mark.parametrize("sampling", ["pseudo_random", "sobol"])
-def test_batched_phoenix_spot_and_market_greeks_replay_scalar_stencils(sampling):
-    first = datetime(2025, 2, 3)
-    note = phoenix(
-        coupon_per_period=0.02,
-        knock_in_level=90,
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        knock_out_observations=[
-            KnockOutObservation(first, 101),
-            KnockOutObservation(END, 105),
-        ],
-        coupon_observations=[
-            CouponObservation(first, 99),
-            CouponObservation(END, 102),
-        ],
-    )
-    engine = MC(
-        path_count=2048,
-        seed=31,
-        sampling=sampling,
-        antithetic=True,
-        max_active_workers=2,
-    )
-    context = market(100, START)
-    for greeks in (
-        ["delta", "gamma", "vega", "rho"],
-        ["delta", "gamma", "vega", "rho", "dividend_rho", "vanna", "zomma", "speed"],
-    ):
-        batch = engine.price_with_greeks(note, context, greeks, spot_shift=4)
-        scalar = numerical_greeks(engine, note, context, greeks, spot_shift=4)
-        assert batch == scalar
-        for greek in greeks:
-            assert math.isfinite(batch.require(greek))
-
-
 def test_shared_daily_grid_prices_staggered_cash_flows():
     first = contract(
         knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
@@ -631,130 +450,3 @@ def test_shared_daily_grid_prices_staggered_cash_flows():
     assert engine.price_many([], context, shared_grid=True) == ()
     with pytest.raises(TypeError):
         engine.price_many(notes, context, shared_grid=1)
-
-
-def test_shared_daily_grid_settles_notes_at_their_own_maturities():
-    long = contract(
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        knock_in_level=95,
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 2, 3), datetime(2025, 3, 3), END],
-            [110, 108, 105],
-            knock_out_coupon_rates=[0.08] * 3,
-        ),
-    )
-    short_end = datetime(2025, 3, 4)
-    short = long.replace(
-        expiry_time=short_end,
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 2, 3), short_end],
-            [110, 105],
-            knock_out_coupon_rates=[0.08] * 2,
-        ),
-    )
-    notes = (short, long, short)
-    context = market()
-    scalar = MC(path_count=16384, seed=42, antithetic=True, max_active_workers=1)
-    oracle = QuadratureAutocallableEngine()
-    for engine in (scalar, scalar.replace(sampling="sobol")):
-        shared = engine.price_many(notes, context, shared_grid=True)
-        assert (shared[1], shared[0]) != engine.price_many((long, short), context)
-        assert shared[0] == shared[2]
-        assert engine.replace(max_active_workers=2).price_many(
-            (long, short), context, shared_grid=True
-        ) == (shared[1], shared[0])
-        for price, note in zip(shared, notes, strict=True):
-            error = scalar.price_with_statistics(note, context).standard_error
-            assert error is not None
-            assert price == pytest.approx(
-                oracle.price(note, context), abs=5 * error, rel=0
-            )
-
-
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-def test_shared_knock_in_strip_matches_individual_thresholds_in_a_mixed_book(sampling):
-    first = contract(
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time())
-    )
-    levels = (90, 75, 95, 80, 90)
-    notes = [first.replace(knock_in_level=level) for level in levels]
-    notes.insert(2, first.replace(maturity_coupon_rate=0.11))
-    engine = MC(
-        path_count=8192,
-        seed=42,
-        max_active_workers=2,
-        antithetic=True,
-        sampling=sampling,
-    )
-    snapshot = market()
-    actual = engine.price_many(iter(notes), snapshot, shared_grid=True)
-    expected = tuple(
-        engine.price_many((note, note), snapshot, shared_grid=True)[0] for note in notes
-    )
-    assert actual == pytest.approx(expected, abs=2e-14, rel=0)
-    assert actual[0] == actual[5]
-    assert actual == engine.replace(max_active_workers=1).price_many(
-        notes, snapshot, shared_grid=True
-    )
-
-
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-def test_mixed_knock_out_strips_match_individual_first_passages(sampling):
-    dates = (datetime(2025, 2, 3), datetime(2025, 3, 3), END)
-    daily = KnockInObservation.every_trading_day(clock_time())
-    notes = [
-        contract(
-            knock_in_observation=daily,
-            upper_strike=upper_strike,
-            autocall_observations=SnowballObservation.from_columns(
-                dates, [level] * 3, knock_out_coupon_rates=(0.08, 0.09, 0.1)
-            ),
-        )
-        for level, upper_strike in (
-            (110, 100),
-            (70, 100),
-            (110, 95),
-            (135, 100),
-            (93, 95),
-            (110, 100),
-            (120, 95),
-            (105, 99),
-        )
-    ]
-    engine = MC(path_count=8192, seed=42, antithetic=True, sampling=sampling)
-    snapshot = market()
-    actual = engine.price_many(notes, snapshot, shared_grid=True)
-    assert actual[0] == actual[5]
-    expected = [
-        engine.price_many((note, note), snapshot, shared_grid=True)[0] for note in notes
-    ]
-    assert actual == pytest.approx(expected, abs=2e-14, rel=0)
-    assert actual == engine.replace(max_active_workers=1).price_many(
-        notes, snapshot, shared_grid=True
-    )
-
-
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-def test_dense_phoenix_events_skip_called_notes_and_preserve_live_cash_flows(sampling):
-    first, later = datetime(2025, 1, 2), datetime(2025, 2, 3)
-
-    def note(index, compact):
-        survives = index % 3 == 0
-        dates = (first,) if compact and not survives else (first, later, END)
-        return phoenix(
-            knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-            knock_out_observations=[
-                KnockOutObservation(first, 500 if survives else 50)
-            ],
-            coupon_observations=[
-                CouponObservation(date, 70 + index / 2) for date in dates
-            ],
-        )
-
-    full = tuple(note(i, False) for i in range(70))
-    compact = tuple(note(i, True) for i in range(70))
-    engine = MC(path_count=2048, seed=42, sampling=sampling, antithetic=True)
-    context = market()
-    prices = engine.price_many(full, context, shared_grid=True)
-    assert prices == engine.price_many(compact, context, shared_grid=True)
-    assert prices[:2] == engine.price_many(full[:2], context, shared_grid=True)

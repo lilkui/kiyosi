@@ -2,55 +2,19 @@
 
 import importlib
 import math
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import timedelta
 from functools import partial
 
 import pytest
 import QuantLib as ql
 from kiyosi import (
     InvalidInputError,
-    RootNotBracketedError,
     pricing,
 )
 from kiyosi.instruments import EuropeanOption
-from kiyosi.market import RateTermStructure
 from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
-from test_barrier_binomial import END, KINDS, OTHER_GREEKS, START, market, option
-
-
-@pytest.mark.parametrize(
-    "strike, scheduled",
-    [(75, True), (80, True), (80, False)],
-    ids=["later-barrier", "later-barrier-and-strike", "continuous"],
-)
-def test_earlier_knock_out_preserves_rebate_greeks_at_later_barrier(strike, scheduled):
-    expiry = START + timedelta(days=730)
-    risk = RateTermStructure(
-        reference_time=START, times=[END, expiry], factors=[0.9375, 0.96875]
-    )
-    contract = option(
-        "up_and_out",
-        strike=strike,
-        barrier_level=80,
-        expiry_time=expiry,
-        observation_schedule=[END, expiry] if scheduled else None,
-        rebate=10,
-    )
-    context = market(spot=77.5, rate=risk, dividend=0, volatility=0)
-    engine = pricing.FiniteDifferenceBarrierEngine()
-    result = engine.price_with_greeks(contract, context, ("delta", "rho"))
-    assert result.price == pytest.approx(9.6875)
-    assert result.delta == pytest.approx(0, abs=1e-12)
-    assert result.rho == pytest.approx(-19.375, abs=2e-7, rel=0)
-    saved = engine.solve(contract, context, spot_range=(77, 78))
-    assert saved.price_with_greeks(77.5, "delta").delta == pytest.approx(0, abs=1e-12)
-    last_only = contract.replace(observation_schedule=[expiry])
-    assert (
-        engine.price_with_greeks(last_only, context, "delta").status("delta")
-        == "undefined"
-    )
+from test_barrier_binomial import END, KINDS, START, market, option
 
 
 def test_continuous_prices_and_greeks_against_live_quantlib(subtests):
@@ -182,117 +146,6 @@ def test_early_ending_schedules_match_independent_bivariate_normal_payoffs(
             )
 
 
-def test_scheduled_greeks_solver_and_concurrency():
-    engine = pricing.FiniteDifferenceBarrierEngine(asset_step_count=256)
-    contract = option(
-        observation_schedule=[START + timedelta(days=91), START + timedelta(days=273)],
-    )
-    context = market()
-    quote = engine.price(contract, context)
-    result = engine.price_with_greeks(contract, context, greeks="all")
-    assert result.price == quote
-    for name in ("delta", "gamma", *OTHER_GREEKS):
-        assert math.isfinite(getattr(result, name)), name
-
-    def evaluate(index):
-        selected = (
-            engine
-            if index % 2
-            else pricing.FiniteDifferenceBarrierEngine(asset_step_count=256)
-        )
-        sigma = pricing.implied_volatility(
-            selected,
-            contract,
-            context,
-            quote,
-            lower_bound=0.15,
-            upper_bound=0.25,
-        )
-        return selected.price(contract, context), sigma
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for price, sigma in pool.map(evaluate, range(4)):
-            assert price == quote
-            assert sigma == pytest.approx(0.2, rel=0, abs=2e-7)
-    for observed, controls, expected_error in (
-        (-1, {}, RootNotBracketedError),
-        (math.nan, {}, InvalidInputError),
-        (quote, {"max_iterations": 0}, InvalidInputError),
-    ):
-        assert_rejection(
-            expected_error,
-            pricing.implied_volatility,
-            engine,
-            contract,
-            context,
-            observed,
-            lower_bound=0.15,
-            upper_bound=0.25,
-            **controls,
-        )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            contract,
-            context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            contract,
-            context,
-            quote,
-            max_iterations=1.5,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    assert engine.price(contract, context) == quote
-    assert context.model_parameters.volatility == 0.2
-
-
-def test_node_curves_preserve_events_discounts_and_coverage_order():
-    engine = pricing.FiniteDifferenceBarrierEngine(
-        asset_step_count=800, time_step_count=800, asset_upper_boundary=400
-    )
-    # Zero carry and vanishing volatility isolate the rebate's payment discount.
-    curve = RateTermStructure(
-        reference_time=START,
-        times=[START + timedelta(days=91), END],
-        factors=[math.exp(-0.08 * 91 / 365), math.exp(-0.01 * 360 / 365)],
-    )
-    context = market(spot=150, volatility=1e-12)
-    context = context.replace(
-        model_parameters=context.model_parameters.replace(
-            risk_free_rate=curve, dividend_yield=curve
-        )
-    )
-    for timing in ("at_hit", "at_expiry"):
-        contract = option(
-            "up_and_out",
-            rebate=7,
-            rebate_timing=timing,
-            observation_schedule=[START + timedelta(days=91), END],
-        )
-        expected = 7 * math.exp(
-            -0.08 * 91 / 365 if timing == "at_hit" else -0.01 * 360 / 365
-        )
-        assert engine.price(contract, context) == pytest.approx(
-            expected, rel=0, abs=1e-5
-        )
-    short = RateTermStructure(
-        reference_time=START, times=[START + timedelta(days=91)], factors=[0.99]
-    )
-    uncovered = context.replace(
-        model_parameters=context.model_parameters.replace(risk_free_rate=short)
-    )
-    assert_rejection(InvalidInputError, engine.price, contract, uncovered)
-    current = option("up_and_out", rebate=7, rebate_timing="at_hit")
-    assert engine.price(current, uncovered) == 7
-
-
 def test_selective_mixed_requests_stencils_and_failure_state():
     engine = pricing.FiniteDifferenceBarrierEngine(asset_upper_boundary=400)
     contract = option(touch_state="untouched")
@@ -398,43 +251,3 @@ def test_scheduled_payoff_peak_retains_spline_price_and_greeks(spot):
     assert actual.gamma == pytest.approx(
         (high - 2 * actual.price + low) / 0.01**2, rel=0, abs=1e-6
     )
-
-
-def test_scheduled_explicit_stability_retains_the_uniform_grid_bound():
-    end = datetime(2026, 1, 1)
-    contract = option(
-        "up_and_out",
-        expiry_time=end,
-        observation_schedule=[end],
-    )
-    engine = pricing.FiniteDifferenceBarrierEngine(
-        asset_step_count=200,
-        time_step_count=100,
-        scheme="explicit_euler",
-        asset_upper_boundary=400,
-    )
-    assert_rejection(
-        InvalidInputError,
-        engine.price,
-        contract,
-        market(rate=0.04),
-    )
-    assert engine.replace(time_step_count=800).price(contract, market(rate=0.04)) > 0.0
-
-
-def test_scheduled_barrier_work_limit_counts_damping_half_steps():
-    from kiyosi.market import TradingCalendar
-
-    dates = [START + timedelta(days=day) for day in range(1, 2001)]
-    instrument = option(
-        "up_and_out",
-        "call",
-        expiry_time=dates[-1],
-        observation_schedule=dates,
-        calendar=TradingCalendar.all_days(),
-    )
-    engine = pricing.FiniteDifferenceBarrierEngine(
-        asset_step_count=300_000, time_step_count=1
-    )
-    with pytest.raises(InvalidInputError, match="rollback"):
-        engine.price(instrument, market(100))

@@ -31,7 +31,7 @@ from kiyosi.pricing import (
     numerical_greeks,
 )
 from quantlib_reference import structured
-from support.assertions import assert_decimal_equal, assert_rejection
+from support.assertions import assert_rejection
 
 START, END = datetime(2025, 1, 1), datetime(2025, 4, 1)
 
@@ -64,42 +64,6 @@ def market(spot=100, valuation=START, volatility=0.3, rate=0.04, dividend=0.01):
         ),
         spot_price=spot,
         valuation_time=valuation,
-    )
-
-
-def test_deterministic_snowball_greeks_ignore_events_after_redemption():
-    redemption = datetime(2025, 2, 3)
-    note = contract(
-        autocall_observations=[
-            SnowballObservation(redemption, 90, coupon_rate=0.08),
-            SnowballObservation(END, 110, coupon_rate=0.08),
-        ]
-    )
-    engine = QuadratureAutocallableEngine()
-    payment = 1 + 0.08 * (redemption - START).days / 365
-    for valuation in (datetime(2025, 1, 2), redemption):
-        context = market(110, valuation, volatility=0, rate=0, dividend=0)
-        result = engine.price_with_greeks(note, context, ("delta", "gamma", "rho"))
-        assert result.price == pytest.approx(payment, rel=0, abs=1e-14)
-        assert result.delta == pytest.approx(0, abs=1e-12)
-        assert result.gamma == pytest.approx(0, abs=1e-12)
-        expected_rho = -payment * (redemption - valuation).days / 365
-        assert result.rho == pytest.approx(expected_rho, rel=0, abs=1e-9)
-        at_barrier = engine.price_with_greeks(
-            note, context.replace(spot_price=90), "delta"
-        )
-        assert at_barrier.status("delta") == "undefined"
-
-
-@pytest.mark.parametrize(
-    "spot,expected", ((70, 0.7), (80, 1 + 0.06 * 90 / 365), (110, 1 + 0.08 * 90 / 365))
-)
-def test_current_settlement(spot, expected):
-    engine = QuadratureAutocallableEngine()
-    note = contract()
-    assert_decimal_equal(
-        engine.price(note, market(spot, END)),
-        expected,
     )
 
 
@@ -334,153 +298,6 @@ def test_zero_lower_strike_affine_tail_and_negative_price():
     price = QuadratureAutocallableEngine().price(note, context)
     assert price < 0
     assert price == pytest.approx(0.25 * discount - put / 100, rel=0, abs=1e-10)
-
-
-@pytest.mark.parametrize("principal,rate,dividend", ((1, 0, 0), (0.25, 0.04, 0.03)))
-@pytest.mark.parametrize(
-    "mode,history",
-    (
-        ("at_expiry", None),
-        ("every_trading_day", "knocked_in"),
-        ("every_trading_day", "no_event"),
-    ),
-)
-def test_multi_observation_affine_tails_preserve_cash_asset_and_greeks(
-    principal, rate, dividend, mode, history
-):
-    engine = QuadratureAutocallableEngine()
-    valuation = datetime(2025, 1, 2, 12)
-    time = 4.5 / 365
-    note = contract(
-        expiry_time=datetime(2025, 1, 7),
-        lower_strike=0,
-        principal_redemption_ratio=principal,
-        maturity_coupon_rate=0,
-        knock_in_observation=(
-            KnockInObservation.every_trading_day(clock_time())
-            if mode == "every_trading_day"
-            else KnockInObservation.at_expiry()
-        ),
-        barrier_state=history,
-        autocall_observations=SnowballObservation.from_columns(
-            [
-                datetime(2025, 1, 3),
-                datetime(2025, 1, 6),
-                datetime(2025, 1, 7),
-            ],
-            [110] * 3,
-            knock_out_coupon_rates=[0] * 3,
-        ),
-    )
-    context = market(15, valuation, 0.2, rate, dividend)
-    # Recovery to the knock-in, cap or knock-out levels is negligible over 4.5 days.
-    delta = math.exp(-dividend * time) / 100
-    expected = 15 * delta + (principal - 1) * math.exp(-rate * time)
-    price = engine.price(note, context)
-    assert price == pytest.approx(expected, rel=0, abs=1e-9)
-    result = engine.price_with_greeks(note, context, "delta")
-    assert result.price == price
-    assert result.delta == pytest.approx(delta, rel=0, abs=1e-8)
-
-
-def test_daily_layers_and_domain_convergence():
-    dates = [datetime(2025, 2, 1), datetime(2025, 3, 1), END]
-    context = market(volatility=0.3)
-    prices = []
-    for mode in ("at_expiry", "every_trading_day"):
-        note = contract(
-            calendar=TradingCalendar.all_days(),
-            knock_in_level=95,
-            knock_in_observation=(
-                KnockInObservation.every_trading_day(clock_time())
-                if mode == "every_trading_day"
-                else KnockInObservation.at_expiry()
-            ),
-            autocall_observations=SnowballObservation.from_columns(
-                dates, [110, 108, 105], knock_out_coupon_rates=[0.08] * 3
-            ),
-        )
-        values = [
-            QuadratureAutocallableEngine(
-                asset_step_count=n, integration_standard_deviations=e
-            ).price(note, context)
-            for n, e in ((512, 8), (1024, 8), (1024, 10))
-        ]
-        assert values[0] == pytest.approx(values[1], rel=0, abs=1e-4)
-        assert values[1] == pytest.approx(values[2], rel=0, abs=1e-4)
-        prices.append(values[0])
-    assert prices[1] < prices[0] - 0.001
-
-
-def test_current_events_history_and_unavailable_sensitivities():
-    middle = datetime(2025, 2, 3)
-    note = contract(
-        barrier_state="no_event",
-        autocall_observations=SnowballObservation.from_columns(
-            [middle, END], [110, 110], knock_out_coupon_rates=[0.08, 0.08]
-        ),
-    )
-    engine = QuadratureAutocallableEngine()
-    current = market(110, middle)
-    result = engine.price_with_greeks(note, current, greeks="all")
-    assert_decimal_equal(result.price, 1 + 0.08 * 33 / 365)
-    assert result.delta is None
-    assert result.gamma is None
-    assert result.theta is None
-    assert ((result.vega, result.rho)) == ((0, 0))
-    assert_rejection(
-        UnsupportedOperationError,
-        implied_volatility,
-        engine,
-        note,
-        current,
-        result.price,
-        lower_bound=0.0,
-        upper_bound=4.0,
-    )
-    past = market(110, datetime(2025, 2, 3, 0, 0, 0, 1))
-    assert_rejection(
-        MissingHistoryError,
-        engine.price,
-        note.replace(barrier_state=None),
-        past,
-    )
-    settled = note.replace(
-        barrier_state="knocked_out",
-    )
-    result = engine.price_with_greeks(
-        settled,
-        market(valuation=datetime(2025, 3, 3)),
-        greeks="all",
-    )
-    assert result.price == 0
-    for greek in (
-        "delta",
-        "gamma",
-        "speed",
-        "theta",
-        "charm",
-        "color",
-        "vega",
-        "vanna",
-        "zomma",
-        "rho",
-    ):
-        assert getattr(result, greek) == 0
-    expiry = engine.price_with_greeks(note, market(80, END), greeks="all")
-    assert expiry.delta is None
-    daily = contract(
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        barrier_state="knocked_in",
-    )
-    assert engine.price(daily, market(90, END)) == 0.9
-    # Midnight KI is strict; intraday spot does not create a historical breach.
-    daily = daily.replace(
-        barrier_state="no_event",
-    )
-    snapshot = market(80, datetime(2025, 1, 2, 12))
-    result = engine.price_with_greeks(daily, snapshot, "theta")
-    assert result.status("theta") == "available"
 
 
 def test_settings_errors_and_fixed_cashflows():

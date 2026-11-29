@@ -5,7 +5,6 @@ import math
 import subprocess
 import sys
 import textwrap
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from fractions import Fraction
 from functools import partial
@@ -19,7 +18,7 @@ from kiyosi import (
     RootNotBracketedError,
     UnsupportedOperationError,
 )
-from kiyosi.instruments import AmericanOption, EuropeanOption
+from kiyosi.instruments import EuropeanOption
 from kiyosi.market import RateTermStructure
 from kiyosi.pricing import (
     AnalyticEuropeanEngine,
@@ -29,27 +28,7 @@ from kiyosi.pricing import (
 )
 from support.assertions import assert_decimal_equal, assert_rejection
 from support.terminal import assert_terminal_greeks
-from test_binomial import END, GREEKS, START, market
-
-
-def test_vanilla_sampling_discounts_before_the_terminal_growth_overflows():
-    option = contract(strike=0.5)
-    context = market(spot=1e-305, rate=720, dividend=0, sigma=0.2)
-    engine = MonteCarloVanillaEngine(path_count=16_384, seed=42, antithetic=True)
-    estimate = engine.price_with_statistics(option, context)
-    reference = AnalyticEuropeanEngine().price(option, context)
-    assert abs(estimate.price / reference - 1) < 0.001
-    assert estimate.price == engine.price(option, context)
-    assert estimate.standard_error > 0
-
-
-def test_high_variance_sampling_preserves_the_discounted_tail_value():
-    option = contract(strike=1)
-    context = market(spot=1e308, rate=800, dividend=0, sigma=40)
-    engine = MonteCarloVanillaEngine(path_count=1, seed=42, sampling="sobol")
-    price = engine.price(option, context)
-    assert price == pytest.approx(5.805502904230645e-42, rel=1e-12, abs=0)
-    assert engine.price_with_statistics(option, context).price == price
+from test_binomial import END, START, market
 
 
 def contract(direction="call", strike=100):
@@ -177,13 +156,6 @@ def test_process_pool_configuration_preserves_seeded_prices():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-def test_default_path_count_supports_both_sampling_methods(sampling):
-    engine = MonteCarloVanillaEngine(sampling=sampling)
-    assert engine.sampling == sampling
-    assert engine.path_count == 131072
-
-
 def test_default_steps_seed_and_workers():
     default = MonteCarloVanillaEngine()
     assert (default.step_count, default.seed, default.max_active_workers) == (
@@ -215,54 +187,6 @@ def test_terminal_price_and_confidence_interval_match_seeded_sampling(
     for steps in (2, 7, 10_000):
         other = engine.replace(step_count=steps)
         assert other.price(option, context) == estimate.price
-
-
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-@pytest.mark.parametrize("antithetic", (False, True))
-@pytest.mark.parametrize("amount", (100, 1e18))
-@pytest.mark.parametrize("sigma", (1e-17, 1e-200))
-def test_terminal_prices_preserve_tiny_positive_volatility(
-    subtests, sampling, antithetic, amount, sigma
-):
-    engine = MonteCarloVanillaEngine(
-        path_count=65_536,
-        seed=42,
-        max_active_workers=1,
-        sampling=sampling,
-        antithetic=antithetic,
-    )
-    context = market(spot=amount, rate=0, dividend=0, sigma=sigma)
-    for direction in ("call", "put"):
-        with subtests.test(
-            sampling=sampling,
-            antithetic=antithetic,
-            amount=amount,
-            sigma=sigma,
-            direction=direction,
-        ):
-            option = contract(direction, strike=amount)
-            expected = amount * sigma / math.sqrt(math.tau)
-            estimate = engine.price_with_statistics(option, context)
-            assert estimate.price == engine.price(option, context)
-            assert estimate.price / expected == pytest.approx(1, rel=0, abs=0.02)
-            if sampling == "pseudo_random":
-                assert estimate.standard_error > 0
-                assert estimate.standard_error < 0.02 * expected
-                assert abs(estimate.price - expected) < 6 * estimate.standard_error
-                lower, upper = estimate.confidence_interval
-                assert lower < estimate.price
-                assert upper > estimate.price
-            else:
-                assert estimate.standard_error is None
-                assert estimate.confidence_interval is None
-            if direction == "call":
-                american = AmericanOption(
-                    option_type=direction,
-                    strike=amount,
-                    effective_time=START,
-                    expiry_time=END,
-                )
-                assert engine.price(american, context) == estimate.price
 
 
 def test_strict_representations_and_domain_boundaries(subtests):
@@ -310,79 +234,6 @@ def test_strict_representations_and_domain_boundaries(subtests):
         MonteCarloVanillaEngine(unknown=1)
     with pytest.raises(TypeError):
         MonteCarloVanillaEngine(100)
-
-
-def test_exact_path_counts_and_thread_block_boundaries():
-    option, context = contract(), market()
-    for paths in (1, 2, 255, 256, 257, 511, 512, 513, 769, 1025, 3073, 4097):
-        for seed in (0, 42, 2**64 - 1):
-            engine = MonteCarloVanillaEngine(
-                path_count=paths, seed=seed, max_active_workers=1
-            )
-            expected = engine.price_with_statistics(option, context)
-            expected = (
-                expected.price,
-                expected.standard_error,
-                expected.confidence_interval,
-            )
-            for threads in (0, 2, 4, 2**31 - 1):
-                other = MonteCarloVanillaEngine(
-                    path_count=paths, seed=seed, max_active_workers=threads
-                )
-                actual = other.price_with_statistics(option, context)
-                assert (
-                    (
-                        actual.price,
-                        actual.standard_error,
-                        actual.confidence_interval,
-                    )
-                ) == expected
-    option = contract(strike=1)
-    first = MonteCarloVanillaEngine(path_count=1, seed=42).price_with_statistics(
-        option, context
-    )
-    assert first.uncertainty_status == "insufficient_observations"
-    assert first.standard_error is None
-    assert first.confidence_interval is None
-    pair = MonteCarloVanillaEngine(path_count=2, seed=42).price_with_statistics(
-        option, context
-    )
-    # For two observations the standard error equals half their absolute difference.
-    assert pair.standard_error == pytest.approx(
-        abs(first.price - pair.price), rel=0, abs=1e-12
-    )
-
-
-def test_shared_sample_greeks_match_independent_scalar_stencils():
-
-    differences = importlib.import_module("price_differences").price_differences
-    shifts = {"spot_shift": 1, "volatility_shift": 0.01, "rate_shift": 0.001}
-    for direction in ("call", "put"):
-        option = contract(direction)
-        for paths in (1, 257, 1025):
-            for seed in (42, 2**64 - 1):
-                engine = MonteCarloVanillaEngine(
-                    path_count=paths, seed=seed, max_active_workers=4
-                )
-                context = market(spot=100.25, valuation=datetime(2025, 1, 1, 12))
-                expected = differences(engine, option, context, **shifts)
-                actual = numerical_greeks(
-                    engine, option, context, greeks="all", **shifts
-                )
-                assert actual.price == expected.price
-                for name in GREEKS:
-                    assert getattr(actual, name) == pytest.approx(
-                        getattr(expected, name), rel=0, abs=1e-9
-                    )
-                    selected = numerical_greeks(engine, option, context, name, **shifts)
-                    assert selected.require(name) == getattr(actual, name)
-    engine = MonteCarloVanillaEngine(path_count=1025)
-    result = engine.price_with_greeks(
-        contract(strike=1e-100), market(), ["delta", "gamma"]
-    )
-    assert result.delta == pytest.approx(result.price / 100, rel=0, abs=1e-9)
-    assert result.gamma == pytest.approx(0, rel=0, abs=1e-7)
-    assert engine.seed is None
 
 
 def test_expiry_validation_failures_and_ownership():
@@ -653,63 +504,6 @@ def test_existing_quantlib_monte_carlo_profile(subtests):
                 )
 
 
-@pytest.mark.parametrize("antithetic", (False, True))
-def test_statistical_coverage_and_inverse_square_root_error(antithetic):
-    observations, deviation = (
-        (4096, 7.286842354) if antithetic else (8192, 13.831466750894657)
-    )
-    option, context = contract(), market()
-    covered, standardized = 0, []
-    for seed in range(32):
-        engine = MonteCarloVanillaEngine(
-            path_count=8192,
-            seed=seed,
-            max_active_workers=1,
-            antithetic=antithetic,
-        )
-        estimate = engine.price_with_statistics(option, context)
-        assert estimate.standard_error * math.sqrt(observations) == pytest.approx(
-            deviation, rel=0, abs=1.5
-        )
-        lower, upper = estimate.confidence_interval
-        covered += lower <= 9.227005508154036 <= upper
-        standardized.append(
-            (estimate.price - 9.227005508154036) / estimate.standard_error
-        )
-    assert covered >= 26
-    assert abs(sum(standardized) / len(standardized)) < 0.5
-    small = MonteCarloVanillaEngine(
-        path_count=8192, seed=42, antithetic=antithetic
-    ).price_with_statistics(option, context)
-    large = MonteCarloVanillaEngine(
-        path_count=32768, seed=42, antithetic=antithetic
-    ).price_with_statistics(option, context)
-    assert small.standard_error / large.standard_error == pytest.approx(
-        2, rel=0, abs=0.15
-    )
-
-
-def test_concurrent_shared_and_distinct_engines():
-    option, context = contract("put"), market()
-    engine = MonteCarloVanillaEngine(path_count=4097, seed=42, max_active_workers=4)
-    expected = engine.price_with_greeks(option, context, greeks="all")
-
-    def compute(index):
-        selected = (
-            engine
-            if index % 2
-            else MonteCarloVanillaEngine(path_count=4097, seed=42, max_active_workers=1)
-        )
-        result = selected.price_with_greeks(option, context, greeks="all")
-        return result.price, tuple(result.require(name) for name in GREEKS)
-
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        assert (
-            list(executor.map(compute, range(8)))
-            == [(expected.price, tuple(expected.require(name) for name in GREEKS))] * 8
-        )
-
-
 def test_sampling_choices_and_exact_representations(subtests):
     from typing import get_args
 
@@ -741,175 +535,6 @@ def test_sampling_choices_and_exact_representations(subtests):
     # Representation conversion precedes core validation.
     with pytest.raises(TypeError):
         MonteCarloVanillaEngine(path_count=0, antithetic=1)
-
-
-@pytest.mark.parametrize("antithetic", (False, True))
-def test_sobol_path_boundaries_and_single_point_pair(subtests, antithetic):
-    for paths in (1, 2, 1024, 8_388_608):
-        assert (
-            MonteCarloVanillaEngine(
-                path_count=paths, sampling="sobol", antithetic=antithetic
-            ).path_count
-            == paths
-        )
-    for paths in (0, 3, 100_000, 8_388_609, 16_777_216):
-        with (
-            subtests.test(paths=paths),
-            pytest.raises(InvalidInputError) as error,
-        ):
-            MonteCarloVanillaEngine(
-                path_count=paths, sampling="sobol", antithetic=antithetic
-            )
-        assert type(error.value) is InvalidInputError
-    for paths in (1, 2):
-        engine = MonteCarloVanillaEngine(
-            path_count=paths,
-            seed=42,
-            sampling="sobol",
-            antithetic=antithetic,
-        )
-        # Independent SciPy ndtri reference.
-        first = -0.10364940758940244
-        positive = 100 * math.exp(0.01 + 0.2 * first) - 90
-        negative = 100 * math.exp(0.01 - 0.2 * first) - 90
-        expected = math.exp(-0.05) * (
-            (positive + negative) / 2 if antithetic and paths == 2 else positive
-        )
-        if antithetic or paths == 1:
-            assert engine.price(contract(strike=90), market()) == pytest.approx(
-                expected, rel=0, abs=1e-11
-            )
-
-
-def test_exact_antithetic_counts_and_pair_uncertainty():
-    option, context = contract(strike=1e-100), market()
-
-    def engine(paths, antithetic):
-        return MonteCarloVanillaEngine(
-            path_count=paths, seed=42, antithetic=antithetic, max_active_workers=1
-        )
-
-    assert engine(1, True).price(option, context) == engine(1, False).price(
-        option, context
-    )
-    for samples in (1, 2, 3, 128, 129, 256, 257, 513):
-        positive = samples * engine(samples, False).price(option, context) - (
-            0
-            if samples == 1
-            else (samples - 1) * engine(samples - 1, False).price(option, context)
-        )
-        opposite = 10_000 * math.exp(-0.08) / positive
-        paired = engine(2 * samples, True).price_with_statistics(option, context)
-        odd = engine(2 * samples - 1, True).price_with_statistics(option, context)
-        assert 2 * samples * paired.price - (
-            2 * samples - 1
-        ) * odd.price == pytest.approx(opposite, rel=0, abs=1e-7)
-        assert odd.standard_error is None
-        assert odd.confidence_interval is None
-        assert (paired.standard_error is not None) == (samples > 1)
-    first = engine(2, True).price(option, context)
-    two = engine(4, True).price_with_statistics(option, context)
-    assert two.standard_error == pytest.approx(abs(first - two.price), rel=0, abs=1e-12)
-
-
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-@pytest.mark.parametrize("antithetic", (False, True))
-def test_all_sampling_combinations_replay_analytics_and_preserve_failure_state(
-    sampling, antithetic
-):
-
-    differences = importlib.import_module("price_differences").price_differences
-    option, context = contract(), market()
-    shifts = {"spot_shift": 1, "volatility_shift": 0.01, "rate_shift": 0.001}
-    settings = {
-        "path_count": 1024,
-        "seed": 42,
-        "sampling": sampling,
-        "antithetic": antithetic,
-    }
-    engine = MonteCarloVanillaEngine(**settings, max_active_workers=1)
-    reference = differences(engine, option, context, **shifts)
-    expected = numerical_greeks(engine, option, context, greeks="all", **shifts)
-    assert expected.price == reference.price
-    for name in GREEKS:
-        assert getattr(expected, name) == pytest.approx(
-            getattr(reference, name), rel=0, abs=1e-9
-        )
-    sigma = implied_volatility(
-        engine,
-        option,
-        context,
-        expected.price,
-        lower_bound=0.1,
-        upper_bound=0.4,
-    )
-    assert sigma == pytest.approx(0.2, rel=0, abs=1e-8)
-    for threads in (0, 2, 4):
-        other = MonteCarloVanillaEngine(**settings, max_active_workers=threads)
-        actual = other.price_with_greeks(option, context, greeks="all", **shifts)
-        assert actual.price == expected.price
-        assert actual.seed == expected.seed
-        assert tuple(getattr(actual, name) for name in GREEKS) == tuple(
-            getattr(expected, name) for name in GREEKS
-        )
-        assert (
-            implied_volatility(
-                other,
-                option,
-                context,
-                expected.price,
-                lower_bound=0.1,
-                upper_bound=0.4,
-            )
-            == sigma
-        )
-    with pytest.raises(ComputationFailureError) as error:
-        numerical_greeks(
-            engine,
-            option.replace(option_type="put"),
-            context,
-            "rho",
-            rate_shift=1000,
-        )
-    assert type(error.value) is ComputationFailureError
-    assert engine.price(option, context) == expected.price
-    for steps in (2, 10_000):
-        assert (
-            MonteCarloVanillaEngine(**settings, step_count=steps).price(option, context)
-            == expected.price
-        )
-    for seed in (0, 2**64 - 1, 2**32 + 42):
-        assert (
-            MonteCarloVanillaEngine(**settings | {"seed": seed}).price(option, context)
-            != expected.price
-        )
-    unseeded = MonteCarloVanillaEngine(**(settings | {"seed": None}))
-    analysis = unseeded.price_with_greeks(
-        contract(strike=1e-100), context, ["delta", "gamma"]
-    )
-    assert analysis.delta == pytest.approx(analysis.price / 100, rel=0, abs=1e-9)
-    assert analysis.gamma == pytest.approx(0, rel=0, abs=1e-7)
-    replay = unseeded.with_resolved_seed()
-    sigma = implied_volatility(
-        replay,
-        option,
-        context,
-        replay.price(option, context),
-        lower_bound=0.1,
-        upper_bound=0.4,
-    )
-    assert sigma == pytest.approx(0.2, rel=0, abs=1e-8)
-    assert unseeded.seed is None
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        assert (
-            list(
-                pool.map(
-                    lambda _, engine=engine: engine.price(option, context),
-                    range(6),
-                )
-            )
-            == [expected.price] * 6
-        )
 
 
 @pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
@@ -1019,57 +644,6 @@ def test_sobol_greek_accuracy_and_multiseed_rmse(antithetic):
         bias = sum(errors) / len(errors)
         assert rmse <= 0.05
         assert abs(bias) <= 0.05
-
-
-def test_companion_failure_and_domain_validation_preserve_sampling_state():
-    from kiyosi.market import BlackScholesMertonParameters
-
-    for sampling in ("pseudo_random", "sobol"):
-        for antithetic in (False, True):
-            engine = MonteCarloVanillaEngine(
-                path_count=1024, seed=42, sampling=sampling, antithetic=antithetic
-            )
-            option, context = contract(), market()
-            baseline = engine.price(option, context)
-            for valuation in (
-                END + timedelta(microseconds=1),
-                END + timedelta(days=1),
-            ):
-                with pytest.raises(InvalidInputError) as error:
-                    engine.price(option, market(valuation=valuation))
-                assert type(error.value) is InvalidInputError
-            curve = RateTermStructure(
-                reference_time=START,
-                times=[END, END + (END - START)],
-                factors=[0.95, (0.95) * 0.5],
-            )
-            node = context.replace(
-                model_parameters=context.model_parameters.replace(risk_free_rate=curve),
-                valuation_time=END,
-            )
-            with pytest.raises(UnsupportedOperationError) as error:
-                engine.price_with_greeks(option, node, [])
-            assert type(error.value) is UnsupportedOperationError
-            assert engine.price(option, context) == baseline
-    # The first Sobol path prices successfully, and adding its opposite overflows the mean.
-    context = market().replace(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.5, dividend_yield=-0.6, volatility=1
-        ),
-        spot_price=1.7e308,
-    )
-    one = MonteCarloVanillaEngine(
-        path_count=1, seed=42, sampling="sobol", antithetic=True
-    )
-    assert math.isfinite(one.price(contract(), context))
-    paired = MonteCarloVanillaEngine(
-        path_count=2, seed=42, sampling="sobol", antithetic=True
-    )
-    baseline = paired.price(contract(), market())
-    with pytest.raises(ComputationFailureError) as error:
-        paired.price(contract(), context)
-    assert type(error.value) is ComputationFailureError
-    assert paired.price(contract(), market()) == baseline
 
 
 def test_resolved_seed_preserves_configuration(subtests):

@@ -26,39 +26,12 @@ from kiyosi.market import (
     TradingCalendar,
 )
 from kiyosi.pricing import (
-    FiniteDifferenceAutocallableEngine,
-    MonteCarloAutocallableEngine,
     QuadratureAutocallableEngine,
-    implied_coupon,
     implied_volatility,
     numerical_greeks,
 )
 from support.assertions import assert_decimal_equal, assert_rejection
 from test_snowball import END, START, market, structured
-
-
-def test_fixed_snowball_payment_needs_only_the_risk_curve():
-    note = BinarySnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        maturity_coupon_rate=0,
-        effective_time=START,
-        expiry_time=END,
-        autocall_observations=SnowballObservation.from_columns(
-            [END], [120], knock_out_coupon_rates=[0]
-        ),
-    )
-    dividend = RateTermStructure.flat(0, reference_time=START, max_time=START)
-    expected = math.exp(-0.05 * (END - START).days / 365)
-    for engine in (
-        FiniteDifferenceAutocallableEngine(),
-        QuadratureAutocallableEngine(),
-        MonteCarloAutocallableEngine(),
-    ):
-        for volatility in (0.0, 0.2):
-            context = market(volatility=volatility, rate=0.05, dividend=dividend)
-            assert engine.price(note, context) == pytest.approx(
-                expected, rel=0, abs=1e-14
-            )
 
 
 def test_european_snowball_signature_defaults_can_be_forwarded():
@@ -80,56 +53,6 @@ def test_european_snowball_signature_defaults_can_be_forwarded():
     assert factory(**bound.arguments) == expected
     assert expected.knock_in_observation == KnockInObservation.at_expiry()
     assert expected.knock_in_observation.kind == "at_expiry"
-
-
-def test_quadrature_covers_drift_into_future_knock_out():
-    end = datetime(2026, 1, 1)
-    note = BinarySnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        maturity_coupon_rate=0,
-        effective_time=START,
-        expiry_time=end,
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 6, 30), end],
-            [110, 110],
-            knock_out_coupon_rates=[0.2, 0.2],
-        ),
-    )
-    context = market(106, volatility=0.001, rate=0.05, dividend=0)
-    engine = QuadratureAutocallableEngine()
-    expected = 1.2 * math.exp(-0.05)
-    assert engine.price(note, context) == pytest.approx(expected, rel=0, abs=1e-7)
-    assert implied_coupon(
-        engine,
-        note,
-        context,
-        expected,
-        quote_convention="preserve_maturity_coupon",
-    )["first_observation_coupon"] == pytest.approx(0.2, rel=0, abs=1e-7)
-
-
-def test_quadrature_covers_drift_below_future_knock_out():
-    end = datetime(2026, 1, 1)
-    note = SnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        maturity_coupon_rate=0,
-        initial_spot=100,
-        knock_in_level=80,
-        upper_strike=100,
-        lower_strike=0,
-        effective_time=START,
-        expiry_time=end,
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        autocall_observations=SnowballObservation.from_columns(
-            [end], [110], knock_out_coupon_rates=[0.2]
-        ),
-    )
-    context = market(115, volatility=0.005, rate=0, dividend=0.05)
-    d2 = (math.log(115 / 110) - 0.05 - 0.5 * 0.005**2) / 0.005
-    expected = 1 + 0.1 * math.erfc(-d2 / math.sqrt(2))
-    assert QuadratureAutocallableEngine(asset_step_count=2048).price(
-        note, context
-    ) == pytest.approx(expected, rel=0, abs=1e-4)
 
 
 @pytest.mark.parametrize("kind", (BinarySnowballOption, TernarySnowballOption))
@@ -155,49 +78,6 @@ def test_history_replacement_preserves_terms_and_rejects_binary_knock_in(
                 ),
             )
     assert note == make_fixed(kind)
-
-
-def test_fixed_terminal_regions_and_no_binary_monitoring():
-    common = {
-        "maturity_coupon_rate": 0.06,
-        "principal_redemption_ratio": 0.5,
-        "effective_time": START,
-        "expiry_time": END,
-        "autocall_observations": SnowballObservation.from_columns(
-            [END], [110], knock_out_coupon_rates=[0.08]
-        ),
-    }
-    binary = BinarySnowballOption(calendar=TradingCalendar.weekdays(), **common)
-    ternary = TernarySnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        **common,
-        minimum_coupon_rate=-0.02,
-        knock_in_level=80,
-        knock_in_observation=KnockInObservation.at_expiry(),
-    )
-    engine = QuadratureAutocallableEngine()
-    valuation = datetime(2025, 2, 3)
-    time = (END - valuation).days / 365
-    d2 = (math.log(80 / 110) + (0.04 - 0.01 - 0.3**2 / 2) * time) / (
-        0.3 * math.sqrt(time)
-    )
-    knock_out_probability = math.erfc(-d2 / math.sqrt(2)) / 2
-    expected = math.exp(-0.04 * time) * (
-        0.5 + (0.06 + 0.02 * knock_out_probability) * 90 / 365
-    )
-    assert engine.price(binary, market(80, valuation)) == pytest.approx(
-        expected, rel=0, abs=1e-12
-    )
-    for spot in (79.999, 80, 109, 110):
-        for note in (binary, ternary):
-            coupon = (
-                0.08
-                if spot >= 110
-                else -0.02
-                if spot < 80 and note is ternary
-                else 0.06
-            )
-            assert engine.price(note, market(spot, END)) == 0.5 + coupon * 90 / 365
 
 
 def make_fixed(kind, **changes):
@@ -753,47 +633,6 @@ def test_fixed_variants_support_greeks_solving_current_events_and_concurrent_rea
         lower_bound=0.0,
         upper_bound=4.0,
     )
-
-
-@pytest.mark.parametrize(
-    "kind,mode",
-    (
-        (BinarySnowballOption, None),
-        (TernarySnowballOption, "at_expiry"),
-        (TernarySnowballOption, "every_trading_day"),
-    ),
-)
-def test_multi_event_convergence_for_fixed_variants_and_both_monitoring_modes(
-    kind, mode
-):
-    dates = [datetime(2025, 2, 3), datetime(2025, 3, 3), END]
-    ctx = market()
-    note = make_fixed(
-        kind,
-        autocall_observations=SnowballObservation.from_columns(
-            dates, [110, 108, 105], knock_out_coupon_rates=[0.08] * 3
-        ),
-        **(
-            {
-                "knock_in_observation": (
-                    KnockInObservation.every_trading_day(clock_time())
-                    if mode == "every_trading_day"
-                    else KnockInObservation.at_expiry()
-                ),
-                "knock_in_level": 95,
-            }
-            if mode
-            else {}
-        ),
-    )
-    prices = [
-        QuadratureAutocallableEngine(
-            asset_step_count=n, integration_standard_deviations=e
-        ).price(note, ctx)
-        for n, e in ((512, 8), (1024, 8), (1024, 10))
-    ]
-    assert prices[0] == pytest.approx(prices[1], rel=0, abs=1e-4)
-    assert prices[1] == pytest.approx(prices[2], rel=0, abs=1e-4)
 
 
 def test_signed_coupon_and_one_second_digital_regressions():

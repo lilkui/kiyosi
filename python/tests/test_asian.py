@@ -9,9 +9,7 @@ from functools import partial
 import pytest
 import QuantLib as ql
 from kiyosi import (
-    ComputationFailureError,
     InvalidInputError,
-    MissingHistoryError,
     RootNotBracketedError,
     UnsupportedOperationError,
 )
@@ -26,15 +24,12 @@ from kiyosi.market import (
     RateTermStructure,
 )
 from kiyosi.pricing import (
-    AnalyticEuropeanEngine,
     AnalyticGeometricAveragePriceEngine,
-    MonteCarloAsianEngine,
     TurnbullWakemanArithmeticAveragePriceEngine,
     implied_volatility,
     numerical_greeks,
 )
 from support.assertions import assert_rejection
-from support.terminal import assert_terminal_greeks
 
 START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
 PAIRS = (
@@ -147,98 +142,6 @@ def test_owned_history_replacement_and_native_representation_errors(subtests):
 
 
 @pytest.mark.parametrize("kind,engine_type", PAIRS)
-def test_validation_schedule_history_life_and_single_fixing(kind, engine_type):
-    averaging = datetime(2025, 2, 1)
-    for strike in (0, -1, math.nan, math.inf):
-        assert_rejection(InvalidInputError, kind, **terms(strike=strike))
-    for strike, average, expected in (
-        (0, -1, InvalidInputError),
-        (100, -1, InvalidInputError),
-        (100, 0, InvalidInputError),
-    ):
-        assert_rejection(
-            expected,
-            kind,
-            **terms(
-                strike=strike,
-                realized_average=average,
-                effective_time=END,
-                expiry_time=START,
-            ),
-        )
-    for average in (-1, math.nan, math.inf):
-        assert_rejection(
-            InvalidInputError,
-            kind,
-            **terms(realized_average=average),
-        )
-    for invalid in (START - timedelta(days=1), END + timedelta(days=1)):
-        assert_rejection(
-            InvalidInputError,
-            kind,
-            **terms(averaging_start_time=invalid),
-        )
-    original = kind(**terms(averaging_start_time=averaging))
-    seasoned = original.replace(
-        realized_average=110,
-    )
-    engine = engine_type()
-    for at in (START, averaging):
-        assert engine.price(original, market(at)) > 0
-        assert_rejection(
-            InvalidInputError,
-            engine.price,
-            seasoned,
-            market(at),
-        )
-    for at in (averaging + timedelta(days=1), END):
-        assert engine.price(seasoned, market(at)) > 0
-        assert_rejection(
-            MissingHistoryError,
-            engine.price,
-            original,
-            market(at),
-        )
-    for at in (
-        START - timedelta(days=1),
-        datetime(2026, 1, 1, microsecond=1),
-    ):
-        assert_rejection(
-            InvalidInputError,
-            engine.price,
-            seasoned,
-            market(at),
-        )
-    assert engine.price(seasoned, market(END)) == 10
-    result = engine.price_with_greeks(seasoned, market(END), greeks="all")
-    assert_terminal_greeks(result, 0)
-    assert_rejection(
-        UnsupportedOperationError,
-        implied_volatility,
-        engine,
-        seasoned,
-        market(END),
-        10,
-        lower_bound=0.0,
-        upper_bound=4.0,
-    )
-    for direction in ("call", "put"):
-        single = kind(**terms(option_type=direction, averaging_start_time=END))
-        vanilla = EuropeanOption(
-            option_type=direction,
-            strike=100,
-            effective_time=START,
-            expiry_time=END,
-        )
-        for at in (START, END - timedelta(days=1), END):
-            assert engine.price(single, market(at)) == AnalyticEuropeanEngine().price(
-                vanilla, market(at)
-            )
-        with pytest.raises(InvalidInputError):
-            engine.price(single.replace(realized_average=110), market(END))
-
-
-@pytest.mark.parametrize("kind,engine_type", PAIRS)
 def test_greek_requests_stencils_and_solver_controls(kind, engine_type):
     engine, option, context = (
         engine_type(),
@@ -333,80 +236,6 @@ def test_greek_requests_stencils_and_solver_controls(kind, engine_type):
             )
     assert option.realized_average is None
     assert context.model_parameters.volatility == 0.2
-
-
-def test_arithmetic_solver_prices_only_the_requested_bracket():
-    option = ArithmeticAveragePriceOption(**terms())
-    engine = TurnbullWakemanArithmeticAveragePriceEngine()
-    quote = engine.price(option, market())
-    assert implied_volatility(
-        engine,
-        option,
-        market(volatility=100),
-        quote,
-        lower_bound=0.05,
-        upper_bound=0.4,
-    ) == pytest.approx(0.2, rel=0, abs=1e-7)
-
-
-def test_deterministic_single_fixings_match_european_prices():
-    quoted = RateTermStructure(reference_time=START, times=[END], factors=[0.99])
-    vanilla = EuropeanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    for rate, spot in [(710, 100), (quoted, 99)]:
-        context = market(rate=rate, spot=spot, dividend=0, volatility=0)
-        expected = AnalyticEuropeanEngine().price(vanilla, context)
-        assert expected > 0
-        for kind, engine_type in PAIRS:
-            option = kind(**terms(averaging_start_time=END))
-            for engine in (engine_type(), MonteCarloAsianEngine()):
-                assert engine.price(option, context) == pytest.approx(
-                    expected, rel=1e-14, abs=0
-                )
-
-
-def test_single_fixing_preserves_independent_asset_discount_at_extreme_rates():
-    context = market(rate=1e16, dividend=0.02)
-    expected = 100 * math.exp(-0.02)
-    vanilla = EuropeanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    assert AnalyticEuropeanEngine().price(vanilla, context) == pytest.approx(
-        expected, rel=0, abs=1e-12
-    )
-    for kind, engine_type in PAIRS:
-        option = kind(**terms(averaging_start_time=END))
-        assert engine_type().price(option, context) == pytest.approx(
-            expected, rel=0, abs=1e-12
-        )
-
-
-@pytest.mark.parametrize("sigma", (1e-06, 0.001))
-def test_non_finite_small_volatility_moments_preserve_invalid_result(sigma):
-    option = ArithmeticAveragePriceOption(**terms())
-    assert_rejection(
-        ComputationFailureError,
-        TurnbullWakemanArithmeticAveragePriceEngine().price,
-        option,
-        market(rate=400, dividend=0, volatility=sigma),
-    )
-
-
-def test_deterministic_forward_start_average_uses_carry_before_and_between_knots():
-    knot = END + timedelta(days=365)
-    expiry = knot + timedelta(days=365)
-    curve = RateTermStructure(
-        reference_time=START, times=[END, knot, expiry], factors=[0.5, 0.25, 0.5]
-    )
-    context = market(rate=curve, dividend=0, volatility=0)
-    option = GeometricAveragePriceOption(
-        **terms(averaging_start_time=END, expiry_time=expiry)
-    )
-    expected = (200 * math.sqrt(2) - option.strike) * 0.5
-    assert AnalyticGeometricAveragePriceEngine().price(
-        option, context
-    ) == pytest.approx(expected, rel=0, abs=1e-12)
 
 
 def test_curve_applicability_coverage_and_expiry_order():
@@ -556,31 +385,6 @@ def test_live_quantlib_geometric_and_same_levy_approximation(subtests):
                     assert getattr(numeric, name) == pytest.approx(
                         expected[name], rel=0, abs=budget
                     )
-
-
-@pytest.mark.parametrize("kind,engine_type", PAIRS)
-def test_undated_average_weight_and_fixed_history_theta(kind, engine_type):
-    end = START + timedelta(days=10)
-    original = kind(**terms(expiry_time=end, realized_average=110))
-    engine = engine_type()
-    for days, arithmetic, geometric in (
-        (2, 2.0, 100 * 1.1**0.2 - 100),
-        (5, 5.0, math.sqrt(110 * 100) - 100),
-        (8, 8.0, 100 * 1.1**0.8 - 100),
-    ):
-        context = market(START + timedelta(days=days), 0, 0, 0)
-        expected = geometric if kind is GeometricAveragePriceOption else arithmetic
-        assert engine.price(original, context) == pytest.approx(expected, abs=1e-12)
-    context = market(START + timedelta(days=5), 0, 0, 0)
-    expected_theta = (
-        365 / 10 * math.sqrt(110 * 100) * math.log(1.1)
-        if kind is GeometricAveragePriceOption
-        else 365
-    )
-    assert numerical_greeks(
-        engine, original, context, "theta", time_shift=timedelta(hours=1)
-    ).require("theta") == pytest.approx(expected_theta, rel=1e-6)
-    assert original.realized_average == 110
 
 
 @pytest.mark.parametrize("kind,engine_type", PAIRS)

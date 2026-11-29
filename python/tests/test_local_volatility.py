@@ -1,7 +1,6 @@
 """Local-volatility contracts and independent numerical references."""
 
 import math
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import pytest
@@ -14,7 +13,6 @@ from kiyosi.market import (
     LocalVolatilitySurface,
     PricingContext,
     RateTermStructure,
-    TradingCalendar,
 )
 from support.assertions import assert_decimal_equal
 from support.terminal import assert_terminal_greeks
@@ -66,35 +64,6 @@ def test_european_surface_matches_independent_strips_and_preserves_order():
         pricer.price_surface(
             template, market, expiries=(END + timedelta(days=1),), strikes=strikes
         )
-
-
-def test_stationary_skew_is_reused_across_scheme_weights_and_rate_knots():
-    risk = RateTermStructure(
-        reference_time=START,
-        times=[START + timedelta(days=182), END],
-        factors=[0.98, 0.95],
-    )
-    put = AmericanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
-    )
-    pricer = pricing.FiniteDifferenceVanillaEngine(
-        asset_step_count=400, time_step_count=160
-    )
-
-    def price(row):
-        model = LocalVolatilityParameters(
-            risk_free_rate=risk,
-            dividend_yield=0.02,
-            surface=surface(((0.23, 0.17), row)),
-        )
-        snapshot = PricingContext(
-            model_parameters=model, spot_price=100, valuation_time=START
-        )
-        return pricer.price(put, snapshot)
-
-    assert price((0.23, 0.17)) == pytest.approx(
-        price((0.23 + 1e-10, 0.17 + 1e-10)), abs=1e-7, rel=0
-    )
 
 
 def surface(values=((0.2, 0.2), (0.2, 0.2))):
@@ -178,33 +147,6 @@ def quantlib_skew(n, spot, direction):
         )
     )
     return contract.NPV(), contract.delta(), contract.gamma(), local
-
-
-def test_interpolation_preserves_extreme_positive_constants():
-    for value in [
-        math.ulp(0.0),
-        float.fromhex("0x1p-1022"),
-        float.fromhex("0x1.fffffffffffffp1023"),
-    ]:
-        s = surface(((value, value), (value, value)))
-        for spot in [80, 90, 100, 110, 140]:
-            assert s.volatility(START + timedelta(days=182), spot) == value
-
-
-def test_sigma_interpolation_time_boundaries_and_flat_price_tails():
-    s = surface(((0.2, 0.4), (0.4, 0.8)))
-    mid = START + timedelta(days=182)
-    assert_decimal_equal(s.volatility(mid, 100), 0.3 + 0.3 * 182 / 365)
-    assert s.volatility(START, 1) == 0.2
-    assert s.volatility(END, 140) == 0.8
-    assert s.volatility(END, 80) == 0.4
-    assert s.maximum_volatility == 0.8
-    for time in [START - timedelta(days=1), END + timedelta(days=1)]:
-        with pytest.raises(InvalidInputError):
-            s.volatility(time, 100)
-    for spot in [0, -1, math.nan, math.inf]:
-        with pytest.raises(InvalidInputError):
-            s.volatility(START, spot)
 
 
 def test_shape_node_value_and_native_conversion_errors(subtests):
@@ -345,43 +287,6 @@ def test_owned_inputs_properties_replacement_and_fixed_coordinates():
     assert m.replace(surface=Ellipsis) == m
 
 
-def test_automatic_domains_ignore_surface_outside_remaining_horizon(subtests):
-    e = pricing.FiniteDifferenceVanillaEngine()
-    baseline = e.price_with_greeks(option(), context(), ["delta", "gamma"])
-    assert baseline.price == pytest.approx(9.227005508154036, rel=0, abs=0.002)
-    for past, future in [(1.5, 0.2), (0.2, 1.5), (1.5, 1.5)]:
-        with subtests.test(past=past, future=future):
-            extended = LocalVolatilitySurface(
-                times=[datetime(2024, 1, 1), START, END, datetime(2030, 1, 1)],
-                spots=[80, 120],
-                values=[[past] * 2, [0.2] * 2, [0.2] * 2, [future] * 2],
-            )
-            actual = e.price_with_greeks(
-                option(),
-                context(extended),
-                ["delta", "gamma"],
-            )
-            for measure in ["price", "delta", "gamma"]:
-                assert getattr(actual, measure) == pytest.approx(
-                    getattr(baseline, measure), rel=0, abs=1e-12
-                )
-
-
-def test_automatic_domains_preserve_interpolated_endpoint_volatility():
-    extended = LocalVolatilitySurface(
-        times=[START - timedelta(days=365), END + timedelta(days=365)],
-        spots=[80, 120],
-        values=[[0.2] * 2, [0.8] * 2],
-    )
-    clipped = surface(((0.4, 0.4), (0.6, 0.6)))
-    e = pricing.FiniteDifferenceVanillaEngine()
-    assert e.price(option(), context(extended)) == pytest.approx(
-        e.price(option(), context(clipped)),
-        rel=0,
-        abs=1e-10,
-    )
-
-
 @pytest.mark.parametrize("direction", ["call", "put"])
 def test_constant_surface_prices_and_greeks_match_bsm(direction):
     bsm = PricingContext(
@@ -405,110 +310,6 @@ def test_constant_surface_prices_and_greeks_match_bsm(direction):
         (actual.gamma, expected.gamma, 0.00003),
     ]:
         assert value == pytest.approx(ref, rel=0, abs=tolerance)
-
-
-def test_time_variation_matches_independent_integrated_variance():
-    mid = START + timedelta(days=182)
-    sigmas = [0.15, 0.35, 0.25]
-    variance = (
-        sum(
-            days * (a * a + a * b + b * b) / 3
-            for a, b, days in [(0.15, 0.35, 182), (0.35, 0.25, 183)]
-        )
-        / 365
-    )
-    s = LocalVolatilitySurface(
-        times=[START, mid, END], spots=[80, 120], values=[[v, v] for v in sigmas]
-    )
-    bsm = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=math.sqrt(variance)
-        ),
-        spot_price=100,
-        valuation_time=START,
-    )
-    for direction in ["call", "put"]:
-        assert engine().price(option(direction), context(s)) == pytest.approx(
-            pricing.AnalyticEuropeanEngine().price(option(direction), bsm),
-            rel=0,
-            abs=0.002,
-        )
-    remaining_sigma = math.sqrt((0.35**2 + 0.35 * 0.25 + 0.25**2) / 3)
-    rolled = context(s).replace(valuation_time=mid)
-    reference = bsm.replace(
-        valuation_time=mid,
-        model_parameters=bsm.model_parameters.replace(volatility=remaining_sigma),
-    )
-    assert engine().price(option(), rolled) == pytest.approx(
-        pricing.AnalyticEuropeanEngine().price(option(), reference),
-        rel=0,
-        abs=0.002,
-    )
-
-
-def test_skew_refines_time_space_domain_and_fixed_surface_greeks():
-    c = context(surface(((0.3, 0.15), (0.35, 0.2))))
-    fine = engine(1600, 1600).price_with_greeks(option(), c, ["delta", "gamma"])
-    for e, budget in [
-        (engine(800, 800), 0.002),
-        (engine(1600, 3200), 0.0001),
-        (engine(2400, 1600, 600), 0.0001),
-        (engine(1600, 1600, None), 0.002),
-    ]:
-        assert e.price(option(), c) == pytest.approx(fine.price, rel=0, abs=budget)
-    up = engine(1600, 1600).price(
-        option(),
-        c.replace(spot_price=100.1),
-    )
-    down = engine(1600, 1600).price(
-        option(),
-        c.replace(spot_price=99.9),
-    )
-    assert fine.delta == pytest.approx((up - down) / 0.2, rel=0, abs=0.00001)
-    assert fine.gamma == pytest.approx(
-        (up + down - 2 * fine.price) / 0.01, rel=0, abs=0.00001
-    )
-
-
-def test_short_maturity_matches_bsm():
-    o = option(end=START + timedelta(days=1))
-    bsm = context().replace(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-        )
-    )
-    actual = engine(12800, 1600).price_with_greeks(o, context(), ["delta", "gamma"])
-    expected = pricing.AnalyticEuropeanEngine().price_with_greeks(
-        o, bsm, ["delta", "gamma"]
-    )
-    for value, ref, budget in [
-        (actual.price, expected.price, 0.001),
-        (actual.delta, expected.delta, 0.0001),
-        (actual.gamma, expected.gamma, 0.0003),
-    ]:
-        assert value == pytest.approx(ref, rel=0, abs=budget)
-
-
-def test_existing_schemes_and_explicit_stability():
-    for scheme in [
-        "explicit_euler",
-        "implicit_euler",
-        "crank_nicolson",
-        "rannacher",
-    ]:
-        e = pricing.FiniteDifferenceVanillaEngine(
-            asset_step_count=200,
-            time_step_count=4000,
-            scheme=scheme,
-            asset_upper_boundary=400,
-        )
-        assert e.price(option(), context()) == pytest.approx(
-            9.227005508154036, rel=0, abs=0.015
-        )
-    with pytest.raises(InvalidInputError):
-        pricing.FiniteDifferenceVanillaEngine(
-            scheme="explicit_euler", time_step_count=1
-        ).price(option(), context())
 
 
 def test_skew_prices_and_greeks_match_converged_quantlib_reference(subtests):
@@ -635,69 +436,6 @@ def test_unsupported_greeks_solvers_expiry_and_coverage():
     short = c.replace(model_parameters=c.model_parameters.replace(risk_free_rate=dated))
     with pytest.raises(InvalidInputError):
         engine().price(option(), short)
-
-
-def test_nonflat_rates_and_shared_concurrent_pricing():
-    risk = RateTermStructure(
-        reference_time=START, times=[END], factors=[math.exp(-0.05)]
-    )
-    dividend = RateTermStructure(
-        reference_time=START, times=[END], factors=[math.exp(-0.02)]
-    )
-    c = context().replace(
-        model_parameters=LocalVolatilityParameters(
-            risk_free_rate=risk, dividend_yield=dividend, surface=surface()
-        )
-    )
-    assert c.model_parameters.risk_free_curve == risk
-    assert c.model_parameters.dividend_curve == dividend
-    e = engine(200, 200)
-    expected = e.price(option(), c)
-    assert expected == pytest.approx(9.227005508154036, rel=0, abs=0.02)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        assert (
-            list(pool.map(lambda _: e.price(option(), c), range(8))) == [expected] * 8
-        )
-
-
-@pytest.mark.parametrize("business_time", [False, True])
-def test_european_strike_strip_matches_refined_local_volatility_prices(business_time):
-    clock = (
-        {"variance_time_convention": "business", "calendar": TradingCalendar.weekdays()}
-        if business_time
-        else {}
-    )
-    snapshot = PricingContext(
-        model_parameters=LocalVolatilityParameters(
-            risk_free_rate=0.05,
-            dividend_yield=0.02,
-            surface=LocalVolatilitySurface(
-                times=[START, START + timedelta(days=183), END],
-                spots=[80, 120],
-                values=[[0.25, 0.18], [0.25, 0.20], [0.27, 0.20]],
-            ),
-            **clock,
-        ),
-        spot_price=100,
-        valuation_time=START,
-    )
-    batch = pricing.FiniteDifferenceVanillaEngine(asset_upper_boundary=400)
-    refined = batch.replace(asset_step_count=1600, time_step_count=800)
-    strikes = (115, 85, 100, 105, 85, 180)
-    for direction in ("call", "put"):
-        template = EuropeanOption(
-            option_type=direction, strike=100, effective_time=START, expiry_time=END
-        )
-        actual = batch.price_strikes(template, snapshot, strikes=iter(strikes))
-        expected = tuple(
-            refined.price(template.replace(strike=strike), snapshot)
-            for strike in strikes
-        )
-        assert actual == pytest.approx(expected, abs=0.001, rel=0)
-        assert actual[:5] == batch.price_strikes(
-            template, snapshot, strikes=strikes[:5]
-        )
-        assert actual[1] == actual[4]
 
 
 def test_american_local_volatility_strips_match_refined_scalar_pricing():

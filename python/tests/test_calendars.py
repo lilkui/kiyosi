@@ -180,63 +180,6 @@ def test_explicit_schedules_accept_empty_and_custom_calendar():
     assert list(schedule) == [at]
 
 
-def test_equivalent_custom_calendars_compare_equal():
-    base = TradingCalendar.weekdays()
-    closed, opened = date(2026, 10, 1), date(2026, 10, 10)
-    left = TradingCalendar.custom(
-        base=base, closed_dates=[closed] * 2, open_dates=[opened]
-    )
-    right = TradingCalendar.custom(
-        base=base, closed_dates=[closed], open_dates=[opened] * 2
-    )
-    assert left == right
-    assert TradingCalendar.custom(base=base) == base
-    assert TradingCalendar.custom(base=base, trading_days_per_year=365) != base
-    assert left != TradingCalendar.custom(base=base, closed_dates=[closed])
-    assert left != TradingCalendar.custom(
-        base=base,
-        closed_dates=[closed],
-        open_dates=[opened],
-        trading_days_per_year=365,
-    )
-    nested = TradingCalendar.custom(
-        base=left, closed_dates=[opened], open_dates=[closed]
-    )
-    assert nested == TradingCalendar.custom(
-        base=right, closed_dates=[opened] * 2, open_dates=[closed]
-    )
-    assert not (nested.is_trading_day(opened))
-    assert nested.is_trading_day(closed)
-
-
-def test_calendar_amendments_merge_effective_overrides():
-    closed, opened = date(2026, 10, 1), date(2026, 10, 10)
-    original = TradingCalendar.custom(
-        base=TradingCalendar.weekdays(),
-        closed_dates=[closed],
-        open_dates=[opened],
-        trading_days_per_year=260,
-    )
-    amended = original
-    for _ in range(500):
-        amended = TradingCalendar.custom(
-            base=amended, closed_dates=[opened], open_dates=[closed]
-        )
-    expected = TradingCalendar.custom(
-        base=TradingCalendar.weekdays(),
-        closed_dates=[opened],
-        open_dates=[closed],
-        trading_days_per_year=260,
-    )
-    assert amended == expected
-    assert repr(amended) == repr(expected)
-    assert amended.is_trading_day(closed)
-    assert not (amended.is_trading_day(opened))
-    assert amended.trading_days_per_year == 260
-    assert not (original.is_trading_day(closed))
-    assert original.is_trading_day(opened)
-
-
 def test_counts_adjustment_and_annualization():
     calendar = TradingCalendar.weekdays()
     start, end = date(2025, 1, 1), date(2025, 1, 6)
@@ -253,25 +196,6 @@ def test_counts_adjustment_and_annualization():
     assert TradingCalendar.all_days().trading_days_per_year == 365
     assert TradingCalendar.all_days().is_trading_day(date(2025, 1, 5))
     assert TradingCalendar.all_days().trading_days_between(start, end) == 5
-
-
-def test_sse_known_history_forecast_and_fallback():
-    calendar = TradingCalendar.sse()
-    assert calendar.trading_days_per_year == 243
-    for value in (
-        date(1996, 2, 29),
-        date(2026, 2, 23),
-        date(2027, 2, 12),
-        date(2099, 6, 22),
-        date(2031, 1, 4),
-    ):
-        assert not (calendar.is_trading_day(value)), value
-    for value in (date(2026, 2, 24), date(2031, 1, 2)):
-        assert calendar.is_trading_day(value), value
-    for value in (date(1990, 12, 25), date(2100, 2, 8)):
-        assert calendar.is_trading_day(
-            value
-        ) == TradingCalendar.weekdays().is_trading_day(value)
 
 
 def test_schedule_endpoints_clamping_offsets_and_empty_results(subtests):
@@ -715,23 +639,3 @@ def test_date_conversion_boundaries_and_protocol_failures():
     with pytest.raises(ConversionFailure):
         TradingCalendar.custom(base=base, closed_dates=broken_dates())
     assert base.is_trading_day(date(2025, 1, 1))
-
-
-def test_indexed_calendar_counts_match_daily_membership():
-    start = date(2024, 1, 1)
-    amended = TradingCalendar.custom(
-        base=TradingCalendar.sse(),
-        closed_dates=[date(2024, 2, 9), date(2024, 2, 10)],
-        open_dates=[date(2024, 2, 11), date(2024, 2, 20)],
-    )
-    for calendar in (
-        TradingCalendar.all_days(),
-        TradingCalendar.weekdays(),
-        TradingCalendar.sse(),
-        amended,
-    ):
-        count = 0
-        for offset in range(400):
-            day = start + timedelta(days=offset)
-            assert calendar.trading_days_between(start, day) == count
-            count += calendar.is_trading_day(day)

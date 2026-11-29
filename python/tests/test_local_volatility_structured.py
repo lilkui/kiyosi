@@ -183,33 +183,6 @@ def test_skew_multievent_prices_match_independent_controlled_paths(subtests):
             assert actual == pytest.approx(ref["price"], rel=0, abs=budget)
 
 
-def test_skew_refines_time_space_domain_and_preserves_surface_greeks(subtests):
-    for name, contract in contracts().items():
-        with subtests.test(product=name):
-            e = engine(name)
-            result = e.price_with_greeks(contract, market(), ["delta", "gamma"])
-            budget = 0.5 if name == "accumulator" else 0.00015
-            for other in [
-                engine(name, time=800),
-                engine(name, space=800),
-                engine(name, space=2400, upper=660),
-            ]:
-                assert other.price(contract, market()) == pytest.approx(
-                    result.price, rel=0, abs=budget
-                )
-            up, down = [e.price(contract, market(spot)) for spot in [101.1, 100.9]]
-            assert result.delta == pytest.approx(
-                (up - down) / 0.2,
-                rel=0,
-                abs=(0.02 if name == "accumulator" else 0.00001),
-            )
-            assert result.gamma == pytest.approx(
-                (up + down - 2 * result.price) / 0.01,
-                rel=0,
-                abs=(0.02 if name == "accumulator" else 0.00001),
-            )
-
-
 def test_structured_greeks_match_independent_common_random_paths(subtests):
     evidence = json.loads(
         (

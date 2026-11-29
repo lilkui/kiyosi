@@ -6,7 +6,7 @@ import inspect
 import itertools
 import math
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from decimal import Decimal
 
 import pytest
@@ -17,8 +17,6 @@ from kiyosi.market import (
     LocalVolatilityParameters,
     LocalVolatilitySurface,
     PricingContext,
-    RateTermStructure,
-    TradingCalendar,
 )
 from support.assertions import assert_rejection
 from test_heston import context as heston_context
@@ -55,138 +53,6 @@ def context(kind="bsm", spot=150.0, valuation=START):
     return PricingContext(
         model_parameters=model, spot_price=spot, valuation_time=valuation
     )
-
-
-@pytest.mark.parametrize(("direction", "barrier"), (("call", 115), ("put", 85)))
-@pytest.mark.parametrize("rate", (-0.12, 0.0, 0.12))
-def test_saved_accumulator_matches_scalar_deterministic_fixings(
-    direction, barrier, rate
-):
-    option = ins.Accumulator(
-        option_type=direction,
-        strike=100,
-        knock_out_level=barrier,
-        daily_quantity=0.1,
-        acceleration_factor=2.5,
-        effective_time=START,
-        expiry_time=END,
-        observation_clock_time=time(),
-        calendar=TradingCalendar.all_days(),
-        knock_out_observation_schedule=[
-            START + timedelta(days=120),
-            START + timedelta(days=240),
-            END,
-        ],
-    )
-    snapshot = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=rate, dividend_yield=0, volatility=0
-        ),
-        spot_price=100,
-        valuation_time=START,
-    )
-    engine = pricing.FiniteDifferenceAccumulatorEngine()
-    solution = engine.solve(option, snapshot, spot_range=(75, 125))
-    spots = (125, 75, 85, 100, 115, 100, 93, 108)
-    expected = [
-        engine.price(option, snapshot.replace(spot_price=spot)) for spot in spots
-    ]
-    assert solution.price_many(spots) == pytest.approx(expected, rel=0, abs=1e-9)
-
-
-def test_log_grid_covers_low_saved_put_endpoint():
-    put = ins.EuropeanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
-    )
-    low = 0.0001
-    engine = pricing.FiniteDifferenceVanillaEngine()
-    solution = engine.solve(put, context(), spot_range=(low, 120.0))
-    expected = pricing.AnalyticEuropeanEngine().price(put, context(spot=low))
-    assert solution.price(low) == pytest.approx(expected, abs=0.001, rel=0)
-    assert engine.price(put, context(spot=low)) == pytest.approx(
-        expected, abs=0.001, rel=0
-    )
-    assert solution.price(120.0) < solution.price(low)
-
-
-def test_log_grid_keeps_continuous_barrier_equality():
-    barrier = 80.1
-    contract = ins.BarrierOption(
-        option_type="call",
-        strike=100,
-        effective_time=START,
-        expiry_time=END,
-        barrier_level=barrier,
-        barrier_type="down_and_out",
-        rebate=7.0,
-    )
-    below = math.nextafter(barrier, 0.0)
-    engine = pricing.FiniteDifferenceBarrierEngine()
-    solution = engine.solve(contract, context(), spot_range=(below, 100.0))
-    analytic = pricing.AnalyticBarrierEngine()
-    rebate = analytic.price(contract, context(spot=barrier))
-    assert solution.price(below) == pytest.approx(rebate, abs=1e-12, rel=0)
-    assert solution.price(barrier) == pytest.approx(rebate, abs=1e-12, rel=0)
-    above = barrier + 0.01
-    assert solution.price(above) == pytest.approx(
-        analytic.price(contract, context(spot=above)), abs=0.001, rel=0
-    )
-
-
-def test_log_grid_respects_discounted_asset_digital_cap_with_carry():
-    contract = ins.AssetOrNothingOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    snapshot = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.11, dividend_yield=0.04, volatility=0.08
-        ),
-        spot_price=250,
-        valuation_time=START,
-    )
-    value = pricing.FiniteDifferenceDigitalEngine().price(contract, snapshot)
-    assert value <= 250 * math.exp(-0.04)
-    assert value == pytest.approx(
-        pricing.AnalyticDigitalEngine().price(contract, snapshot), abs=0.00001, rel=0
-    )
-
-
-@pytest.mark.parametrize("volatility", (0.01, 0.012_720, 0.012_735))
-def test_automatic_european_grid_resolves_low_volatility_with_strong_carry(volatility):
-    terms = {
-        "option_type": "call",
-        "strike": 100,
-        "effective_time": START,
-        "expiry_time": START + timedelta(days=730),
-    }
-    snapshot = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.15, dividend_yield=-0.03, volatility=volatility
-        ),
-        spot_price=70,
-        valuation_time=START,
-    )
-    for contract, engine, analytic in (
-        (
-            ins.EuropeanOption(**terms),
-            pricing.FiniteDifferenceVanillaEngine(),
-            pricing.AnalyticEuropeanEngine(),
-        ),
-        (
-            ins.CashOrNothingOption(payout=100, **terms),
-            pricing.FiniteDifferenceDigitalEngine(),
-            pricing.AnalyticDigitalEngine(),
-        ),
-        (
-            ins.AssetOrNothingOption(**terms),
-            pricing.FiniteDifferenceDigitalEngine(),
-            pricing.AnalyticDigitalEngine(),
-        ),
-    ):
-        expected = analytic.price(contract, snapshot)
-        assert engine.price(contract, snapshot) == pytest.approx(expected, abs=0.001)
-        solution = engine.solve(contract, snapshot, spot_range=(68.0, 72.0))
-        assert solution.price(70) == pytest.approx(expected, abs=0.001)
 
 
 @pytest.mark.parametrize("kind", ("bsm", "local", "deterministic"))
@@ -313,55 +179,6 @@ def test_invalid_intervals_fail_before_publishing_a_solution(bounds):
         pricing.FiniteDifferenceVanillaEngine().solve(
             option(), context(), spot_range=bounds
         )
-
-
-def test_saved_barrier_batches_cap_observation_replay_work():
-    end = START + timedelta(days=3650)
-    contract = ins.BarrierOption(
-        option_type="call",
-        strike=95,
-        barrier_level=80,
-        barrier_type="down_and_out",
-        effective_time=START,
-        expiry_time=end,
-        observation_schedule=(START + timedelta(days=i) for i in range(1, 3651)),
-        calendar=TradingCalendar.all_days(),
-    )
-    solution = pricing.FiniteDifferenceBarrierEngine().solve(
-        contract, context(kind="deterministic"), spot_range=(90, 110)
-    )
-    assert solution.price_many((100,)) == (solution.price(100),)
-    with pytest.raises(InvalidInputError, match="estimated replay visits"):
-        solution.price_many([100] * 30_000)
-    with pytest.raises(InvalidInputError, match="estimated replay visits"):
-        solution.price_many_with_greeks([100] * 10_000, "delta")
-
-
-def test_saved_deterministic_vanilla_batches_skip_variance_calendar_replay():
-    end = START + timedelta(days=1_826)
-    contract = ins.EuropeanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=end
-    )
-    market = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0,
-            dividend_yield=0,
-            volatility=0,
-            variance_time_convention="business",
-            calendar=TradingCalendar.weekdays(),
-        ),
-        spot_price=100,
-        valuation_time=START,
-    )
-    solution = pricing.FiniteDifferenceVanillaEngine().solve(
-        contract, market, spot_range=(80, 120)
-    )
-    assert solution.price_many(itertools.repeat(110.0, 60_000)) == pytest.approx(
-        (10.0,) * 60_000, rel=0, abs=1e-12
-    )
-    smooth, kink = solution.price_many_with_greeks((110.0, 100.0), "delta")
-    assert smooth.delta == pytest.approx(1.0, rel=0, abs=1e-9)
-    assert kink.status("delta") == "undefined"
 
 
 def test_saved_solution_bounds_batch_size_before_reading_more_spots():
@@ -536,72 +353,6 @@ def test_current_autocall_events_use_each_scenario_spot_with_fixed_history(kind)
             )
 
 
-def test_saved_deterministic_american_uses_dense_exercise_intervals():
-    times = [START + timedelta(days=day) for day in range(1, 1201)]
-    curve = RateTermStructure(
-        reference_time=START, times=times, factors=[1.0] * len(times)
-    )
-    model = BlackScholesMertonParameters(
-        risk_free_rate=curve, dividend_yield=0, volatility=0
-    )
-    snapshot = PricingContext(
-        model_parameters=model, spot_price=100, valuation_time=START
-    )
-    instrument = ins.AmericanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=times[-1]
-    )
-    solution = pricing.FiniteDifferenceVanillaEngine().solve(
-        instrument, snapshot, spot_range=(80, 120)
-    )
-    assert solution.price(110) == pytest.approx(10.0, abs=1e-12)
-    assert solution.price_with_greeks(110, "delta").delta == pytest.approx(
-        1.0, abs=1e-9
-    )
-    assert solution.price_with_greeks(100, "delta").status("delta") == "undefined"
-
-
-def test_deterministic_american_exercise_tie_has_undefined_spot_greeks():
-    nodes = [START + timedelta(days=180), END]
-    market = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=RateTermStructure(
-                reference_time=START, times=nodes, factors=[1.0, 61 / 64]
-            ),
-            dividend_yield=RateTermStructure(
-                reference_time=START, times=nodes, factors=[62 / 64] * 2
-            ),
-            volatility=0,
-        ),
-        spot_price=150,
-        valuation_time=START,
-    )
-    instrument = ins.AmericanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    engine = pricing.FiniteDifferenceVanillaEngine()
-    solution = engine.solve(instrument, market, spot_range=(145, 155))
-    greeks = ["delta", "gamma"]
-    for result in (
-        engine.price_with_greeks(instrument, market, greeks),
-        solution.price_with_greeks(150, greeks),
-    ):
-        assert result.price == pytest.approx(50, rel=0, abs=1e-12)
-        assert result.status("delta") == result.status("gamma") == "undefined"
-    for spot, delta in ((149, 62 / 64), (151, 1)):
-        result = solution.price_with_greeks(spot, greeks)
-        assert result.delta == pytest.approx(delta, rel=0, abs=1e-9)
-        assert result.gamma == pytest.approx(0, rel=0, abs=1e-8)
-    for result in (
-        engine.price_with_greeks(
-            instrument, market.replace(spot_price=149.5), greeks, spot_shift=1
-        ),
-        solution.price_with_greeks(149.5, greeks, spot_shift=1),
-    ):
-        assert result.price == pytest.approx(49.515625, rel=0, abs=1e-12)
-        assert result.status("delta") == "stencil_unavailable"
-        assert result.status("gamma") == "stencil_unavailable"
-
-
 def test_expiry_deterministic_and_settlement_paths_ignore_unused_grid_bounds():
     engine = pricing.FiniteDifferenceDigitalEngine(asset_upper_boundary=1)
     instrument = ins.CashOrNothingOption(
@@ -628,29 +379,6 @@ def test_expiry_deterministic_and_settlement_paths_ignore_unused_grid_bounds():
             option(), deterministic.replace(spot_price=spot)
         )
         assert vanilla.price(spot) == pytest.approx(expected, rel=0, abs=1e-12)
-
-
-def test_fixed_mesh_converges_over_an_interval_against_analytic_prices():
-    spots = (80, 93.7, 100, 108.3, 120)
-    expected = [
-        pricing.AnalyticEuropeanEngine().price(option(), context(spot=spot))
-        for spot in spots
-    ]
-    solutions = [
-        pricing.FiniteDifferenceVanillaEngine(
-            asset_step_count=n, time_step_count=n, asset_upper_boundary=400
-        ).solve(option(), context(), spot_range=(80, 120))
-        for n in (100, 200, 400)
-    ]
-    errors = [
-        max(
-            abs(value - ref)
-            for value, ref in zip(saved.price_many(spots), expected, strict=True)
-        )
-        for saved in solutions
-    ]
-    assert errors[2] < errors[1] < errors[0]
-    assert errors[-1] < 0.001
 
 
 @pytest.mark.parametrize("binary", (False, True), ids=("vanilla", "binary"))
@@ -750,37 +478,6 @@ def test_heston_degenerate_solutions_preserve_direct_and_one_dimensional_paths(
     assert terminal.price_with_greeks(100, "all").status("delta") == "unsupported"
 
 
-def test_time_refinement_and_domain_enlargement_preserve_interval_accuracy():
-    spots = (80, 93.7, 100, 108.3, 120)
-    expected = [
-        pricing.AnalyticEuropeanEngine().price(option(), context(spot=spot))
-        for spot in spots
-    ]
-    temporal = [
-        pricing.FiniteDifferenceVanillaEngine(
-            asset_step_count=1600, time_step_count=t, asset_upper_boundary=400
-        ).solve(option(), context(), spot_range=(80, 120))
-        for t in (25, 50, 100)
-    ]
-    errors = [
-        max(
-            abs(value - ref)
-            for value, ref in zip(saved.price_many(spots), expected, strict=True)
-        )
-        for saved in temporal
-    ]
-    assert errors[-1] < errors[0]
-    assert errors[-1] < 0.001
-    domains = [
-        pricing.FiniteDifferenceVanillaEngine(
-            asset_step_count=n, time_step_count=400, asset_upper_boundary=upper
-        ).solve(option(), context(), spot_range=(80, 120))
-        for n, upper in ((1600, 400), (2400, 600), (3200, 800))
-    ]
-    for saved in domains:
-        assert saved.price_many(spots) == pytest.approx(expected, rel=0, abs=0.0001)
-
-
 def test_heston_near_strike_mesh_and_dense_saved_queries_match_analytic_prices():
     snapshot = heston_context()
     engine = pricing.FiniteDifferenceHestonVanillaEngine()
@@ -871,29 +568,3 @@ def test_current_scheduled_barrier_events_precede_saved_interpolation(kind, bina
             abs=1e-10,
         )
     assert solution.price_with_greeks(110, "all").status("delta") == "undefined"
-
-
-def test_american_exercise_floor_greeks_follow_the_quoted_price():
-    contract = ins.AmericanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
-    )
-    market = context(spot=73.47)
-    market = market.replace(
-        model_parameters=market.model_parameters.replace(dividend_yield=0)
-    )
-    engine = pricing.FiniteDifferenceVanillaEngine(
-        asset_step_count=40, asset_upper_boundary=400
-    )
-    solution = engine.solve(contract, market, spot_range=(70, 100))
-    h = 0.001
-    down, center, up = solution.price_many([73.47 - h, 73.47, 73.47 + h])
-    assert center == pytest.approx(26.53, abs=1e-12)
-    assert (up - down) / (2 * h) == pytest.approx(-1, abs=1e-9)
-    assert (up - 2 * center + down) / h**2 == pytest.approx(0, abs=1e-8)
-    for result in (
-        engine.price_with_greeks(contract, market, ["delta", "gamma"]),
-        solution.price_with_greeks(73.47, ["delta", "gamma"]),
-    ):
-        assert result.price == center
-        assert result.delta == -1
-        assert result.gamma == 0

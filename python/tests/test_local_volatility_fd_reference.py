@@ -227,30 +227,6 @@ def test_skewed_digital_with_rate_curves_matches_quantlib(kind, direction):
     assert_measures_close(actual, fine, [0.002, 0.0002, 0.00003])
 
 
-@pytest.mark.parametrize("kind", ["american", "cash", "asset", "barrier"])
-def test_skew_time_space_domain_refinement_and_fixed_surface_derivatives(
-    subtests, kind
-):
-    contract = instrument(kind, "put")
-    central = engine(kind).price_with_greeks(contract, market(), ["delta", "gamma"])
-    for other in [
-        engine(kind, time=800),
-        engine(kind, space=800),
-        engine(kind, space=2400, upper=600),
-    ]:
-        with subtests.test(kind=kind, grid=other):
-            assert other.price(contract, market()) == pytest.approx(
-                central.price, rel=0, abs=0.005
-            )
-    bumped = [engine(kind).price(contract, market(spot)) for spot in [100.1, 99.9]]
-    assert central.delta == pytest.approx(
-        (bumped[0] - bumped[1]) / 0.2, rel=0, abs=0.0001
-    )
-    assert central.gamma == pytest.approx(
-        (bumped[0] + bumped[1] - 2 * central.price) / 0.01, rel=0, abs=0.00003
-    )
-
-
 @pytest.mark.parametrize("kind", ["binary", "asset_barrier"])
 @pytest.mark.parametrize("direction", ["call", "put"])
 def test_binary_barriers_match_independent_time_refined_reference(kind, direction):

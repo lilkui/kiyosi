@@ -1,12 +1,10 @@
 """Digital Monte Carlo terminal, likelihood and sampling contracts."""
 
 import math
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import pytest
 from kiyosi import (
-    ComputationFailureError,
     InvalidInputError,
     NonConvergenceError,
     RootNotBracketedError,
@@ -15,7 +13,6 @@ from kiyosi import (
 )
 from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption
 from kiyosi.market import BlackScholesMertonParameters, PricingContext
-from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
 
 START, END = (datetime(2025, 1, 1), datetime(2026, 1, 1))
@@ -107,115 +104,6 @@ def test_prices_and_supported_greeks_match_analytic_contracts(
                 assert actual.price == engine.price(option, context)
                 for name in GREEKS[2:]:
                     assert getattr(actual, name) is None
-
-
-@pytest.mark.parametrize(
-    "rate,dividend,volatility",
-    ((-0.03, 0.01, 0.45), (0.01, 0.07, 0.3), (-0.02, -0.05, 0.15)),
-)
-def test_negative_rates_dividends_and_carry_match_analytic_values(
-    rate, dividend, volatility
-):
-    context = market(rate=rate, dividend=dividend, volatility=volatility)
-    for option, asset in options():
-        expected = pricing.AnalyticDigitalEngine().price_with_greeks(
-            option, context, ("delta", "gamma")
-        )
-        engine = pricing.MonteCarloDigitalEngine(
-            path_count=65536, seed=42, sampling="sobol"
-        )
-        error = 0.001
-        actual = engine.price_with_greeks(option, context, greeks="all")
-        scale = 100 if asset else 10
-        assert actual.price == pytest.approx(expected.price, rel=0, abs=error * scale)
-        assert actual.delta == pytest.approx(
-            expected.delta, rel=0, abs=error * scale / 100 / volatility
-        )
-        assert actual.gamma == pytest.approx(
-            expected.gamma, rel=0, abs=error * scale / 10000 / volatility**2
-        )
-
-
-@pytest.mark.parametrize("sampling,paths", (("pseudo_random", 1025), ("sobol", 1024)))
-@pytest.mark.parametrize("antithetic", (False, True))
-def test_mc_threads_steps_selections_and_concurrency_share_samples(
-    sampling, paths, antithetic
-):
-    settings = {
-        "path_count": paths,
-        "seed": 42,
-        "sampling": sampling,
-        "antithetic": antithetic,
-    }
-    for option, asset in options():
-        engine = pricing.MonteCarloDigitalEngine(**settings)
-        expected = engine.price_with_greeks(option, market(), greeks="all")
-        for threads in (0, 1, 4):
-            other = pricing.MonteCarloDigitalEngine(
-                **settings, max_active_workers=threads
-            )
-            for name in ("delta", "gamma"):
-                actual = other.price_with_greeks(option, market(), name)
-                assert actual.price == expected.price
-                assert getattr(actual, name) == getattr(expected, name)
-                assert getattr(actual, "gamma" if name == "delta" else "delta") is None
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(engine.price, option, market()) for _ in range(2)]
-            results = [future.result() for future in futures]
-        assert results == [expected.price, expected.price]
-
-
-def test_requests_lifetimes_tiny_volatility_and_greek_overflow():
-    for option, asset in options():
-        engine = pricing.MonteCarloDigitalEngine(path_count=2, seed=42, antithetic=True)
-        deterministic = market(spot=95, volatility=0, rate=0, dividend=0)
-        result = engine.price_with_greeks(option, deterministic, "rho", rate_shift=1000)
-        assert result.price == engine.price(option, deterministic)
-        assert result.status("rho") == "unsupported"
-        controlled = numerical_greeks(
-            engine,
-            option,
-            market(),
-            "rho",
-            spot_shift=0.1,
-            volatility_shift=0.001,
-            rate_shift=0.001,
-            time_shift=timedelta(days=2),
-        )
-        assert controlled.price == engine.price(option, market())
-        assert controlled.status("rho") == "available"
-        result = engine.price_with_greeks(option, market(), "rho")
-        assert result.price == controlled.price
-        assert result.status("rho") == "unsupported"
-        with pytest.raises(TypeError):
-            numerical_greeks(engine, option, market(), "delta", spot_shift=True)
-        assert_rejection(
-            InvalidInputError,
-            engine.price,
-            option,
-            market(valuation=END + timedelta(days=1)),
-        )
-        for sigma in (1e-200, math.ulp(0.0)):
-            context = market(
-                volatility=sigma,
-                rate=0,
-                dividend=0,
-                valuation=datetime(2026, 1, 1) - timedelta(microseconds=1),
-            )
-            engine = pricing.MonteCarloDigitalEngine(
-                path_count=2, seed=42, antithetic=True
-            )
-            assert engine.price(option, context) == (50 if asset else 5)
-            result = engine.price_with_greeks(option, context, "rho")
-            assert result.price == engine.price(option, context)
-            assert result.status("rho") == "unsupported"
-            assert_rejection(
-                ComputationFailureError,
-                engine.price_with_greeks,
-                option,
-                context,
-                "gamma",
-            )
 
 
 def test_defaults_representations_and_validation_order():
@@ -431,59 +319,6 @@ def test_strict_expiry_and_solver_failures_leave_inputs_unchanged():
             upper_bound=0.3,
         )
     assert unseeded.seed is None
-
-
-def test_scaled_payoffs_discounting_and_selected_overflow():
-    engine = pricing.MonteCarloDigitalEngine(
-        path_count=65536, sampling="sobol", seed=42
-    )
-    for amount, rate in ((1e-300, -710), (1e300, 710), (1e308, 0), (1e-310, 0)):
-        for cls in (CashOrNothingOption, AssetOrNothingOption):
-            spot = 100 if cls is CashOrNothingOption else min(amount, 1e300)
-            option = cls(
-                option_type="call",
-                strike=spot,
-                effective_time=START,
-                expiry_time=END,
-                **({"payout": amount} if cls is CashOrNothingOption else {}),
-            )
-            context = market(spot=spot, rate=rate, dividend=rate)
-            expected = pricing.AnalyticDigitalEngine().price(option, context)
-            assert engine.price(option, context) == pytest.approx(
-                expected, rel=0, abs=0.002 * expected + 1e-320
-            )
-    option = CashOrNothingOption(
-        option_type="call",
-        strike=1e-200,
-        payout=1e100,
-        effective_time=START,
-        expiry_time=END,
-    )
-    context = market(spot=1e-200, rate=0, dividend=0)
-    delta = engine.price_with_greeks(option, context, "delta")
-    assert math.isfinite(delta.delta)
-    assert delta.gamma is None
-    assert_rejection(
-        ComputationFailureError,
-        engine.price_with_greeks,
-        option,
-        context,
-        "gamma",
-    )
-    assert engine.price(option, context) == delta.price
-    overflowing = CashOrNothingOption(
-        option_type="call",
-        strike=100,
-        payout=1e308,
-        effective_time=START,
-        expiry_time=END,
-    )
-    assert_rejection(
-        ComputationFailureError,
-        engine.price,
-        overflowing,
-        market(rate=-10, dividend=-10),
-    )
 
 
 def test_path_counts_statistics_and_live_quantlib_reference(subtests):

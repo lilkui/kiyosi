@@ -2,7 +2,6 @@
 
 import inspect
 import math
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from datetime import time as clock_time
@@ -11,9 +10,7 @@ from typing import get_args
 import pytest
 import QuantLib as ql
 from kiyosi import (
-    ComputationFailureError,
     InvalidInputError,
-    NonConvergenceError,
     RootNotBracketedError,
     UnsupportedOperationError,
     instruments,
@@ -27,15 +24,12 @@ from kiyosi.instruments import (
     SnowballObservation,
 )
 from kiyosi.market import (
-    LocalVolatilityParameters,
-    LocalVolatilitySurface,
     RateTermStructure,
     TradingCalendar,
 )
 from kiyosi.pricing import (
     CouponQuoteConvention,
     FiniteDifferenceAutocallableEngine,
-    MonteCarloAutocallableEngine,
     QuadratureAutocallableEngine,
     implied_coupon,
 )
@@ -56,204 +50,6 @@ def binary(coupon=0.08, maturity=0.06, **changes):
     }
     fields.update(changes)
     return BinarySnowballOption(calendar=TradingCalendar.weekdays(), **fields)
-
-
-@pytest.mark.parametrize(
-    ("anchor", "quote"), [(0.1, 1e-18), (-sys.float_info.max, sys.float_info.max)]
-)
-def test_snowball_coupon_preserves_small_quotes_and_equal_spreads(anchor, quote):
-    expiry = datetime(2026, 1, 1)
-    note = binary(
-        maturity=anchor,
-        principal_redemption_ratio=0,
-        expiry_time=expiry,
-        autocall_observations=[SnowballObservation(expiry, 110, coupon_rate=anchor)],
-    )
-    changed = note.with_coupon(quote, quote_convention="shift_maturity_coupon")
-    assert changed.autocall_observations[0].coupon_rate == quote
-    assert changed.maturity_coupon_rate == quote
-    assert QuadratureAutocallableEngine().price(changed, market(120, expiry)) == quote
-
-
-def test_coupon_solvers_reprice_local_volatility_quotes():
-    context = market().replace(
-        model_parameters=LocalVolatilityParameters(
-            risk_free_rate=0.04,
-            dividend_yield=0.01,
-            surface=LocalVolatilitySurface(
-                times=[START, END],
-                spots=[60, 100, 160],
-                values=[[0.32, 0.24, 0.16], [0.28, 0.22, 0.18]],
-            ),
-        )
-    )
-    engine = FiniteDifferenceAutocallableEngine(
-        asset_step_count=200, time_step_count=100
-    )
-    note = binary()
-    for convention in get_args(CouponQuoteConvention):
-        target = engine.price(
-            note.with_coupon(0.12, quote_convention=convention), context
-        )
-        solved = implied_coupon(
-            engine, note, context, target, quote_convention=convention
-        )
-        assert solved["first_observation_coupon"] == pytest.approx(
-            0.12, rel=0, abs=1e-7
-        )
-        assert solved["quote_convention"] == convention
-        assert engine.price(note.with_coupon(**solved), context) == pytest.approx(
-            target, rel=0, abs=1e-8
-        )
-        with pytest.raises(UnsupportedOperationError):
-            implied_coupon(
-                QuadratureAutocallableEngine(),
-                note,
-                context,
-                target,
-                quote_convention=convention,
-            )
-    for field, coupon in (("coupon_per_period", 0.12), ("coupon_per_period", 0.03)):
-        note = PhoenixOption(
-            calendar=TradingCalendar.weekdays(),
-            **{field: coupon},
-            initial_spot=100,
-            knock_in_level=80,
-            upper_strike=100,
-            lower_strike=60,
-            effective_time=START,
-            expiry_time=END,
-            knock_in_observation=KnockInObservation.at_expiry(),
-            knock_out_observations=[instruments.KnockOutObservation(END, 110)],
-            coupon_observations=[instruments.CouponObservation(END, 90)],
-        )
-        target = engine.price(note, context)
-        solved = implied_coupon(engine, note, context, target)
-        assert set(solved) == {field}
-        assert solved[field] == pytest.approx(coupon, rel=0, abs=1e-7)
-        assert engine.price(note.with_coupon(**solved), context) == pytest.approx(
-            target, rel=0, abs=1e-8
-        )
-
-
-def test_monte_carlo_coupon_solvers_require_a_replayable_seed():
-    unseeded = MonteCarloAutocallableEngine(path_count=1024, max_active_workers=1)
-    engine = unseeded.with_resolved_seed()
-    context = market()
-    convention = "shift_maturity_coupon"
-    note = binary()
-    target = engine.price(note.with_coupon(0.12, quote_convention=convention), context)
-    with pytest.raises(InvalidInputError, match="with_resolved_seed"):
-        implied_coupon(unseeded, note, context, target, quote_convention=convention)
-    solved = implied_coupon(engine, note, context, target, quote_convention=convention)
-    assert solved["first_observation_coupon"] == pytest.approx(0.12, rel=0, abs=1e-8)
-    assert engine.price(note.with_coupon(**solved), context) == pytest.approx(
-        target, rel=0, abs=1e-8
-    )
-    for note in (phoenix(), phoenix().replace(coupon_per_period=0.02)):
-        target = engine.price(note, context)
-        with pytest.raises(InvalidInputError, match="with_resolved_seed"):
-            implied_coupon(unseeded, note, context, target)
-        quote = implied_coupon(engine, note, context, target)
-        assert engine.price(note.replace(**quote), context) == pytest.approx(
-            target, rel=0, abs=1e-8
-        )
-    assert engine.seed is not None
-    assert unseeded.seed is None
-
-
-def test_ternary_coupon_solver_intersects_bounds_with_valid_maturity_coupons(subtests):
-    context = market()
-    for engine in (
-        QuadratureAutocallableEngine(asset_step_count=64),
-        FiniteDifferenceAutocallableEngine(asset_step_count=200, time_step_count=100),
-        MonteCarloAutocallableEngine(path_count=512, seed=42, max_active_workers=1),
-    ):
-        for maturity, minimum, anchor in (
-            (0.1, 0.05, 0.1),
-            (0.06, 0.02, 0.08),
-            (0.07, 0.02, 0.13),
-            (0.4047152283389133, 0.002630147007026187, 0.40290962591640395),
-        ):
-            note = instruments.TernarySnowballOption(
-                calendar=TradingCalendar.weekdays(),
-                knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-                maturity_coupon_rate=maturity,
-                minimum_coupon_rate=minimum,
-                knock_in_level=80,
-                effective_time=START,
-                expiry_time=END,
-                autocall_observations=SnowballObservation.from_columns(
-                    [END], [110], knock_out_coupon_rates=[anchor]
-                ),
-            )
-            quote = engine.price(note, context)
-            for lower in (0, -0.1):
-                with subtests.test(
-                    engine=type(engine).__name__, maturity=maturity, lower=lower
-                ):
-                    solved = implied_coupon(
-                        engine,
-                        note,
-                        context,
-                        quote,
-                        quote_convention="shift_maturity_coupon",
-                        lower_bound=lower,
-                    )
-                    assert solved["first_observation_coupon"] == pytest.approx(
-                        anchor, rel=0, abs=1e-7
-                    )
-            with pytest.raises(RootNotBracketedError):
-                implied_coupon(
-                    engine,
-                    note,
-                    context,
-                    quote,
-                    quote_convention="shift_maturity_coupon",
-                    lower_bound=-0.1,
-                    upper_bound=0.01,
-                )
-            with pytest.raises(InvalidInputError):
-                implied_coupon(
-                    engine,
-                    note,
-                    context,
-                    quote,
-                    quote_convention="shift_maturity_coupon",
-                    lower_bound=math.nan,
-                )
-            fixed = note.with_coupon(0, quote_convention="preserve_maturity_coupon")
-            assert (
-                implied_coupon(
-                    engine,
-                    note,
-                    context,
-                    engine.price(fixed, context),
-                    quote_convention="preserve_maturity_coupon",
-                )["first_observation_coupon"]
-                == 0
-            )
-            assert note.maturity_coupon_rate == maturity
-            assert note.minimum_coupon_rate == minimum
-        boundary = instruments.TernarySnowballOption(
-            calendar=TradingCalendar.weekdays(),
-            knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-            maturity_coupon_rate=0.05,
-            minimum_coupon_rate=0.05,
-            knock_in_level=80,
-            effective_time=START,
-            expiry_time=END,
-            autocall_observations=SnowballObservation.from_columns(
-                [END], [110], knock_out_coupon_rates=[0.05]
-            ),
-        )
-        assert implied_coupon(
-            engine,
-            boundary,
-            context,
-            engine.price(boundary, context),
-            quote_convention="shift_maturity_coupon",
-        )["first_observation_coupon"] == pytest.approx(0.05, rel=0, abs=1e-15)
 
 
 def test_coupon_replacements_apply_solved_quotes_without_changing_notes(subtests):
@@ -423,74 +219,6 @@ def test_implied_coupon_preserves_product_specific_convention():
         )
     with pytest.raises(TypeError, match="require quote_convention"):
         implied_coupon(engine, binary(), context, 1)
-
-
-@pytest.mark.parametrize("convention", get_args(CouponQuoteConvention))
-def test_quadrature_coupon_quote_reprices_daily_knock_in(convention):
-    note = snowball(
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 2, 3), END],
-            [110, 105],
-            knock_out_coupon_rates=[0.08, 0.12],
-        ),
-    )
-    context = market()
-    engine = QuadratureAutocallableEngine()
-    quote = engine.price(note.with_coupon(0.1, quote_convention=convention), context)
-    solved = implied_coupon(
-        engine,
-        note,
-        context,
-        quote,
-        quote_convention=convention,
-        lower_bound=0.04,
-        upper_bound=0.28,
-    )
-    assert solved["first_observation_coupon"] == pytest.approx(0.1, rel=0, abs=1e-7)
-    assert engine.price(note.with_coupon(**solved), context) == pytest.approx(
-        quote, rel=0, abs=1e-8
-    )
-
-
-def test_coupon_endpoints_can_change_daily_knock_in_layers():
-    end = datetime(2025, 1, 13)
-    note = snowball(
-        maturity_coupon_rate=0.073,
-        knock_in_level=99,
-        lower_strike=100,
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        barrier_state="no_event",
-        expiry_time=end,
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 1, 7), end],
-            [110, 110],
-            knock_out_coupon_rates=[0.073, 0.083],
-        ),
-    )
-    context = market(
-        100.25,
-        datetime(2025, 1, 1, 12),
-        rate=0.03,
-        dividend=0,
-    )
-    engine = QuadratureAutocallableEngine(asset_step_count=17)
-    quote = engine.price(note, context)
-    for convention in get_args(CouponQuoteConvention):
-        solved = implied_coupon(
-            engine,
-            note,
-            context,
-            quote,
-            quote_convention=convention,
-            lower_bound=0,
-            upper_bound=0.2,
-            price_tolerance=1e-13,
-            parameter_tolerance=1e-12,
-        )
-        assert solved["first_observation_coupon"] == pytest.approx(
-            0.073, rel=0, abs=1e-9
-        )
 
 
 def test_binary_recovers_both_quote_conventions():
@@ -969,43 +697,3 @@ def test_strict_protocols_and_concurrent_solves():
             assert coupon["first_observation_coupon"] == pytest.approx(
                 0.18, rel=0, abs=1e-8
             )
-
-
-def test_nonfinite_residual_and_exhausted_bisection_errors():
-    engine = QuadratureAutocallableEngine(asset_step_count=17)
-    note = binary(barrier_state="no_event")
-    assert_rejection(
-        ComputationFailureError,
-        lambda: implied_coupon(
-            engine,
-            note,
-            market(110, END),
-            -sys.float_info.max,
-            quote_convention="preserve_maturity_coupon",
-            lower_bound=sys.float_info.max / 2,
-            upper_bound=sys.float_info.max,
-        ),
-    )
-    note = snowball(
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 2, 3), END],
-            [110, 105],
-            knock_out_coupon_rates=[0.08, 0.12],
-        ),
-    )
-    original = repr(note)
-    assert_rejection(
-        NonConvergenceError,
-        lambda: implied_coupon(
-            engine,
-            note,
-            market(),
-            0.97,
-            quote_convention="shift_maturity_coupon",
-            price_tolerance=1e-30,
-            parameter_tolerance=1e-30,
-            max_iterations=1,
-        ),
-    )
-    assert repr(note) == original

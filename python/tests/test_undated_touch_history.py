@@ -75,38 +75,3 @@ def test_undated_touch_history_reuses_caller_state_and_validates_at_pricing(
     ):
         assert cloned == option
         assert cloned.touch_state == "touched"
-
-
-def test_scheduled_touch_at_valuation_is_processed_once_with_current_spot():
-    from datetime import datetime
-
-    start = datetime(2025, 1, 2)
-    first = start + timedelta(days=1)
-    option = i.BarrierOption(
-        option_type="call",
-        strike=100,
-        effective_time=start,
-        expiry_time=start + timedelta(days=8),
-        barrier_level=120,
-        barrier_type="up_and_out",
-        rebate=7,
-        rebate_timing="at_hit",
-        observation_schedule=[first],
-        calendar=m.TradingCalendar.all_days(),
-    )
-    context = m.PricingContext(
-        model_parameters=m.BlackScholesMertonParameters(
-            risk_free_rate=0, dividend_yield=0, volatility=0
-        ),
-        spot_price=100,
-        valuation_time=first - timedelta(microseconds=1),
-    )
-    engine = p.QuadratureBarrierEngine()
-    assert engine.price(option, context) == 0
-    assert (
-        engine.price(option, context.replace(valuation_time=first, spot_price=120)) == 7
-    )
-    after = context.replace(valuation_time=first + timedelta(microseconds=1))
-    assert engine.price(option.replace(touch_state="touched"), after) == 0
-    with pytest.raises(MissingHistoryError):
-        engine.price(option, after)

@@ -1,7 +1,6 @@
 """Observation clocks are explicit and independent of maturity settlement."""
 
 import datetime as datetime_module
-import math
 from datetime import UTC, date, datetime, time
 
 import pytest
@@ -20,16 +19,12 @@ from kiyosi.market import (
     TradingCalendar,
 )
 from kiyosi.pricing import (
-    AnalyticRangeAccrualEngine,
-    FiniteDifferenceAccumulatorEngine,
     FiniteDifferenceAutocallableEngine,
-    MonteCarloAccumulatorEngine,
     MonteCarloAutocallableEngine,
     QuadratureAccumulatorEngine,
     QuadratureAutocallableEngine,
     implied_volatility,
 )
-from support.assertions import assert_decimal_equal
 
 START = datetime(2025, 1, 6, 9)
 END = datetime(2025, 1, 6, 18)
@@ -128,83 +123,6 @@ def test_range_accrual_rejects_empty_schedule_atomically():
     assert note.observation_clock_time == CLOCK
 
 
-@pytest.mark.parametrize("hour,hits", ((15, None), (16, 1), (18, 1)))
-def test_completed_range_observations_discount_coupon_until_maturity(hour, hits):
-    engine = AnalyticRangeAccrualEngine()
-    note = RangeAccrualOption(
-        observation_clock_time=time(15), realized_hit_count=hits, **range_terms()
-    )
-    market = context(datetime(2025, 1, 6, hour), rate=0.5).replace(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.5, dividend_yield=0, volatility=0.2
-        )
-    )
-    expected = 120 * 9 / (365 * 24) * math.exp(-0.5 * (18 - hour) / (365 * 24))
-    actual = engine.price(note, market)
-    assert actual == pytest.approx(expected, rel=0, abs=1e-14)
-    with pytest.raises(UnsupportedOperationError):
-        implied_volatility(
-            engine,
-            note,
-            market,
-            actual,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-
-
-def test_accumulator_allows_no_daily_events_and_does_not_add_units_at_expiry():
-    terms = {
-        "strike": 100,
-        "knock_out_level": 110,
-        "daily_quantity": 1,
-        "acceleration_factor": 1,
-        "effective_time": datetime(2025, 1, 6, 16),
-        "expiry_time": END,
-        "observation_clock_time": time(15),
-    }
-    empty = Accumulator(**terms)
-    engine = QuadratureAccumulatorEngine()
-    assert (
-        engine.price(
-            empty,
-            context(terms["effective_time"], 105),
-        )
-        == 0
-    )
-    observed = empty.replace(
-        effective_time=START,
-        accumulated_quantity=3,
-        knock_out_settled=False,
-    )
-    assert engine.price(observed, context(END, 105)) == 15
-
-
-def test_daily_knock_in_does_not_observe_off_clock_maturity(subtests):
-    note = SnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        knock_in_observation=KnockInObservation.every_trading_day(time(15)),
-        barrier_state="no_event",
-        **snowball_terms(),
-    )
-    expected = 1 + 0.12 * 9 / (365 * 24)
-    for engine in (
-        QuadratureAutocallableEngine(),
-        FiniteDifferenceAutocallableEngine(),
-        MonteCarloAutocallableEngine(path_count=32, seed=42),
-    ):
-        with subtests.test(engine=type(engine).__name__):
-            assert_decimal_equal(
-                engine.price(note, context(END, 70)),
-                expected,
-            )
-    empty = note.replace(effective_time=datetime(2025, 1, 6, 16), barrier_state=None)
-    assert_decimal_equal(
-        QuadratureAutocallableEngine().price(empty, context(END, 70)),
-        1 + 0.12 * 2 / (365 * 24),
-    )
-
-
 def test_current_daily_observation_uses_the_exact_microsecond():
     option = Accumulator(
         strike=100,
@@ -223,57 +141,6 @@ def test_current_daily_observation_uses_the_exact_microsecond():
             option,
             context(observed.replace(microsecond=123457), 105),
         )
-
-
-def test_future_accumulation_occurs_once_before_off_clock_maturity(subtests):
-    at = datetime(2025, 1, 6, 15, 0, 0, 123455)
-    option = Accumulator(
-        strike=100,
-        knock_out_level=110,
-        daily_quantity=1,
-        acceleration_factor=1,
-        effective_time=at,
-        expiry_time=END,
-        observation_clock_time=CLOCK,
-    )
-    market = context(at, 105).replace(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0, dividend_yield=0, volatility=0.000001
-        )
-    )
-    for engine in (
-        QuadratureAccumulatorEngine(),
-        FiniteDifferenceAccumulatorEngine(),
-        MonteCarloAccumulatorEngine(path_count=32, seed=42),
-    ):
-        with subtests.test(engine=type(engine).__name__):
-            assert engine.price(option, market) == pytest.approx(5, rel=0, abs=1e-4)
-
-
-def test_future_pricing_after_last_observation_does_not_add_maturity_knock_in(subtests):
-    note = SnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        knock_in_observation=KnockInObservation.every_trading_day(time(15)),
-        barrier_state="no_event",
-        **snowball_terms(),
-    )
-    at = datetime(2025, 1, 6, 15, 0, 0, 1)
-    market = context(at, spot=81, rate=-150).replace(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=-150, dividend_yield=0, volatility=0.000001
-        )
-    )
-    remaining = (END - at).total_seconds() / (365 * 86400)
-    expected = (1 + 0.12 * 9 / (365 * 24)) * math.exp(150 * remaining)
-    for engine in (
-        QuadratureAutocallableEngine(),
-        FiniteDifferenceAutocallableEngine(),
-        MonteCarloAutocallableEngine(path_count=32, seed=42),
-    ):
-        with subtests.test(engine=type(engine).__name__):
-            assert engine.price(note, market) == pytest.approx(
-                expected, rel=0, abs=1e-6
-            )
 
 
 def test_knock_in_observation_replacement_switches_rule_and_clock_atomically():

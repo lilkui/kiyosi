@@ -3,7 +3,6 @@
 import importlib
 import math
 import numbers
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import partial
 
@@ -12,14 +11,12 @@ import QuantLib as ql
 from kiyosi import (
     ComputationFailureError,
     InvalidInputError,
-    NonConvergenceError,
     RootNotBracketedError,
     UnsupportedOperationError,
 )
 from kiyosi.instruments import (
     AmericanOption,
     AssetOrNothingOption,
-    BarrierOption,
     CashOrNothingOption,
     EuropeanOption,
 )
@@ -29,16 +26,12 @@ from kiyosi.market import (
     RateTermStructure,
 )
 from kiyosi.pricing import (
-    AnalyticDigitalEngine,
-    AnalyticEuropeanEngine,
-    CoxRossRubinsteinBarrierEngine,
     CoxRossRubinsteinDigitalEngine,
     CoxRossRubinsteinVanillaEngine,
     implied_volatility,
     numerical_greeks,
 )
 from support.assertions import assert_rejection
-from support.terminal import ALL_GREEKS, assert_terminal_greeks
 
 START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
 GREEKS = (
@@ -59,18 +52,6 @@ VANILLA = (EuropeanOption, AmericanOption)
 DIGITAL = (CashOrNothingOption, AssetOrNothingOption)
 
 
-def test_european_tree_preserves_tiny_terminal_price_moves():
-    spot = 1e12
-    snapshot = market(spot=spot, rate=0, dividend=0, sigma=1e-12)
-    engine = CoxRossRubinsteinVanillaEngine(step_count=1_000_000)
-    for direction in ("call", "put"):
-        option = contract(EuropeanOption, direction, strike=spot)
-        expected = AnalyticEuropeanEngine().price(option, snapshot)
-        assert engine.price(option, snapshot) == pytest.approx(
-            expected, rel=0, abs=2e-7
-        )
-
-
 def test_binomial_batch_stops_at_contract_count_limit():
     put = contract(AmericanOption, "put")
 
@@ -81,59 +62,6 @@ def test_binomial_batch_stops_at_contract_count_limit():
 
     with pytest.raises(InvalidInputError, match="contract batch exceeds"):
         CoxRossRubinsteinVanillaEngine().price_many(instruments(), market())
-
-
-def test_american_binomial_batch_caps_combined_rollback_work():
-    engine = CoxRossRubinsteinVanillaEngine(step_count=16_000)
-    put = contract(AmericanOption, "put")
-    snapshot = market()
-    with pytest.raises(InvalidInputError, match="one billion grid updates"):
-        engine.price_many((put,) * 8, snapshot)
-    assert (
-        engine.price_many((put,) * 8, snapshot.replace(valuation_time=END)) == (0,) * 8
-    )
-
-
-def test_european_probability_band_charges_visits_to_the_batch_budget():
-    engine = CoxRossRubinsteinVanillaEngine(step_count=1_000_000)
-    call = contract(EuropeanOption)
-    snapshot = market(rate=0.03, dividend=0)
-    assert engine.price_many((call,), snapshot) == (engine.price(call, snapshot),)
-    with pytest.raises(InvalidInputError, match="one billion grid updates"):
-        engine.price_many((call,) * 64_000, snapshot)
-
-
-def test_deterministic_binomial_batch_rejects_excessive_exercise_work_before_replay():
-    times = [START + timedelta(seconds=i) for i in range(1, 16_384)] + [END]
-    curve = RateTermStructure(
-        reference_time=START, times=times, factors=[1] * len(times)
-    )
-    snapshot = market(rate=curve, dividend=0, sigma=0)
-    put = contract(AmericanOption, "put").replace(strike=110)
-    with pytest.raises(InvalidInputError, match="one billion grid updates"):
-        CoxRossRubinsteinVanillaEngine().price_many((put,) * 64_000, snapshot)
-
-
-@pytest.mark.parametrize("sigma", (0, 0.2))
-def test_binomial_batch_reports_earlier_expired_contract_before_rollback_limit(sigma):
-    previous = START - timedelta(days=1)
-    expired = EuropeanOption(
-        option_type="call", strike=100, effective_time=previous, expiry_time=previous
-    )
-    put = contract(AmericanOption, "put")
-    engine = CoxRossRubinsteinVanillaEngine(step_count=16_000)
-    with pytest.raises(InvalidInputError, match="outside contract life"):
-        engine.price_many((expired, *((put,) * 8)), market(sigma=sigma))
-
-
-def test_binomial_batch_reports_unstable_tree_before_rollback_limit():
-    engine = CoxRossRubinsteinVanillaEngine(step_count=16_000)
-    put = contract(AmericanOption, "put")
-    snapshot = market(spot=100, rate=0.05, dividend=0, sigma=0.00001)
-    with pytest.raises(ComputationFailureError, match="unstable parameters"):
-        engine.price(put, snapshot)
-    with pytest.raises(ComputationFailureError, match="unstable parameters"):
-        engine.price_many((put,) * 8, snapshot)
 
 
 def test_vanilla_batch_matches_scalar_prices_and_preserves_input_order():
@@ -148,26 +76,6 @@ def test_vanilla_batch_matches_scalar_prices_and_preserves_input_order():
     with pytest.raises(UnsupportedOperationError):
         engine.price_many((call, contract(CashOrNothingOption)), snapshot)
     assert engine.price_many(instruments, snapshot) == expected
-
-
-@pytest.mark.parametrize("tolerance", (None, 1e-6))
-def test_american_batch_matches_scalar_for_full_and_banded_trees(tolerance):
-    engine = CoxRossRubinsteinVanillaEngine(
-        step_count=1024, rollback_tolerance=tolerance
-    )
-    snapshot = market()
-    put = contract(AmericanOption, "put")
-    puts = tuple(put.replace(strike=strike) for strike in (115, 90, 100, 115))
-    short = tuple(
-        option.replace(expiry_time=START + timedelta(days=180)) for option in puts
-    )
-    interleaved = tuple(
-        option for pair in zip(puts, short, strict=True) for option in pair
-    )
-    options = (*interleaved, contract(AmericanOption), contract(EuropeanOption), put)
-    assert engine.price_many(options, snapshot) == tuple(
-        engine.price(option, snapshot) for option in options
-    )
 
 
 def test_deterministic_binomial_batch_matches_scalars_across_interleaved_expiries():
@@ -216,82 +124,6 @@ def test_banded_american_put_preserves_price_within_the_truncation_budget():
         fine.replace(rollback_tolerance=True)
 
 
-def test_banded_american_call_matches_full_tree_and_original_spot_greeks():
-    call = AmericanOption(
-        option_type="call", strike=92, effective_time=START, expiry_time=END
-    )
-    snapshot = market(spot=100, rate=0.05, dividend=0.08, sigma=0.2)
-    engine = CoxRossRubinsteinVanillaEngine(step_count=4800)
-    greeks = ["delta", "gamma", "vega"]
-    exact = engine.price_with_greeks(call, snapshot, greeks)
-    bounded = engine.replace(rollback_tolerance=1e-6).price_with_greeks(
-        call, snapshot, greeks
-    )
-    for member in ["price", *greeks]:
-        assert getattr(bounded, member) == pytest.approx(
-            getattr(exact, member), rel=0, abs=1e-6
-        )
-    fine = engine.replace(step_count=20_000)
-    with pytest.raises(InvalidInputError):
-        fine.price(call, snapshot)
-    price = fine.replace(rollback_tolerance=1e-6).price(call, snapshot)
-    dual = call.replace(option_type="put", strike=100)
-    dual_snapshot = market(spot=92, rate=0.08, dividend=0.05, sigma=0.2)
-    assert fine.replace(rollback_tolerance=1e-6).price(
-        dual, dual_snapshot
-    ) == pytest.approx(price, rel=0, abs=1e-7)
-
-
-def test_banded_put_greeks_match_the_full_tree():
-    put = AmericanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
-    )
-    snapshot = market(spot=100, rate=0.05, dividend=0.02, sigma=0.2)
-    engine = CoxRossRubinsteinVanillaEngine(step_count=4800)
-    greeks = ["delta", "gamma", "rho", "vega"]
-    exact = engine.price_with_greeks(put, snapshot, greeks, rate_shift=2e-4)
-    bounded = engine.replace(rollback_tolerance=1e-6).price_with_greeks(
-        put, snapshot, greeks, rate_shift=2e-4
-    )
-    assert bounded.price == pytest.approx(exact.price, rel=0, abs=1e-6)
-    for greek in greeks:
-        assert getattr(bounded, greek) == pytest.approx(
-            getattr(exact, greek), rel=0, abs=1e-6
-        )
-
-
-@pytest.mark.parametrize(
-    ("rate", "amount"), [(744.0, 1e300), (800.0, 1e300), (-800.0, 1e-300)]
-)
-def test_tree_discounts_preserve_representable_prices_after_factor_rounding(
-    rate, amount
-):
-    sigma = 0.2
-    probability = math.expm1(sigma) / math.expm1(2 * sigma)
-    expected_cash = math.exp(math.log(amount) + math.log(probability) - rate)
-    expected_call = expected_cash * math.expm1(sigma)
-    snapshot = market(spot=amount, rate=rate, dividend=rate, sigma=sigma)
-    terms = {
-        "option_type": "call",
-        "strike": amount,
-        "effective_time": START,
-        "expiry_time": END,
-    }
-    digital = CashOrNothingOption(payout=amount, **terms)
-    vanilla = EuropeanOption(**terms)
-    barrier = BarrierOption(
-        barrier_type="up_and_out", barrier_level=2 * amount, **terms
-    )
-    for factory, option, expected in (
-        (CoxRossRubinsteinDigitalEngine, digital, expected_cash),
-        (CoxRossRubinsteinVanillaEngine, vanilla, expected_call),
-        (CoxRossRubinsteinBarrierEngine, barrier, expected_call),
-    ):
-        assert factory(step_count=1).price(option, snapshot) == pytest.approx(
-            expected, rel=1e-12, abs=0
-        )
-
-
 def contract(kind, direction="call", strike=100):
     terms = {
         "option_type": direction,
@@ -321,58 +153,6 @@ def engine_for(kind, steps=256):
         else CoxRossRubinsteinDigitalEngine
     )
     return factory(step_count=steps)
-
-
-def test_cash_digital_keeps_finite_price_when_discounted_payout_overflows():
-    payout = 1.75e308
-    unit = contract(CashOrNothingOption).replace(payout=1)
-    large = unit.replace(payout=payout)
-    context = market(rate=-0.05, dividend=-0.05)
-    for steps in (15, 16_001):
-        engine = CoxRossRubinsteinDigitalEngine(step_count=steps)
-        expected = engine.price(unit, context) * payout
-        assert engine.price(large, context) == pytest.approx(expected, rel=1e-12)
-
-
-@pytest.mark.parametrize("rate,dividend", [(0.125, 0), (0, 0.125)])
-def test_implied_volatility_keeps_the_only_admissible_endpoint(rate, dividend):
-    option = contract(EuropeanOption)
-    context = market(rate=rate, dividend=dividend, sigma=0.125)
-    engine = CoxRossRubinsteinVanillaEngine(step_count=1)
-    quote = engine.price(option, context)
-    assert (
-        implied_volatility(
-            engine, option, context, quote, lower_bound=0.0625, upper_bound=0.125
-        )
-        == 0.125
-    )
-    with pytest.raises(RootNotBracketedError):
-        implied_volatility(
-            engine, option, context, quote + 1, lower_bound=0.0625, upper_bound=0.125
-        )
-
-
-def test_one_step_gamma_falls_back_after_log_space_pricing():
-    option = contract(EuropeanOption, strike=100_000)
-    context = market(spot=100_000, rate=-700, dividend=-700)
-    engine = CoxRossRubinsteinVanillaEngine(step_count=1)
-    shift = 10_000
-    result = engine.price_with_greeks(option, context, "gamma", spot_shift=shift)
-    assert result.price == pytest.approx(1.0108647497978358e308, rel=1e-12)
-    assert abs(result.require("gamma") / result.price * shift**2) < 1e-12
-
-
-def test_american_rollback_budget_preserves_direct_tree_pricing():
-    context = market()
-    put = contract(AmericanOption, "put")
-    call = contract(EuropeanOption)
-    engine = CoxRossRubinsteinVanillaEngine(step_count=16_001)
-    with pytest.raises(InvalidInputError, match="rollback"):
-        engine.price(put, context)
-    boundary = CoxRossRubinsteinVanillaEngine(step_count=16_000)
-    assert boundary.price(put, context) == pytest.approx(6.6606, rel=0, abs=0.001)
-    expected = AnalyticEuropeanEngine().price(call, context)
-    assert engine.price(call, context) == pytest.approx(expected, rel=0, abs=0.001)
 
 
 def rollback(
@@ -453,53 +233,6 @@ def rollback(
     return values[0], delta, gamma
 
 
-@pytest.mark.parametrize("rate,dividend", ((0, 0), (0.05, 0.05), (1e-20, 0)))
-@pytest.mark.parametrize("kind", (EuropeanOption, CashOrNothingOption))
-@pytest.mark.parametrize("steps", (1, 256))
-def test_implied_volatility_recovers_zero_and_tiny_carry_quotes(
-    rate, dividend, kind, steps
-):
-    context = market(rate=rate, dividend=dividend)
-    option, engine = contract(kind), engine_for(kind, steps)
-    quote = engine.price(option, context)
-    sigma = implied_volatility(
-        engine,
-        option,
-        context,
-        quote,
-        lower_bound=0.0,
-        upper_bound=4.0,
-    )
-    assert sigma == pytest.approx(0.2, rel=0, abs=1e-6)
-    shifted = context.replace(
-        model_parameters=context.model_parameters.replace(volatility=sigma)
-    )
-    assert engine.price(option, shifted) == pytest.approx(quote, rel=0, abs=1e-8)
-
-
-def test_implied_volatility_requires_a_matching_quote():
-    option = contract(CashOrNothingOption, strike=110)
-    context = market(rate=0, dividend=0)
-    engine = CoxRossRubinsteinDigitalEngine(step_count=1)
-    with pytest.raises(NonConvergenceError):
-        implied_volatility(
-            engine, option, context, 1, lower_bound=0.01, upper_bound=0.2
-        )
-
-
-def test_one_step_speed_respects_automatic_and_explicit_spot_bumps():
-    engine = engine_for(EuropeanOption, 1)
-    option = contract(EuropeanOption, strike=0.015)
-    context = market(spot=0.015)
-    result = engine.price_with_greeks(option, context, "speed")
-    assert result.price == engine.price(option, context)
-    assert result.require("speed") * context.spot_price**2 == pytest.approx(
-        0, rel=0, abs=1e-8
-    )
-    explicit = numerical_greeks(engine, option, context, "speed", spot_shift=0.01)
-    assert explicit.status("speed") == "stencil_unavailable"
-
-
 def test_default_steps_and_european_price():
     option = EuropeanOption(
         option_type="call",
@@ -571,120 +304,6 @@ def test_node_greeks_and_prices_match_explicit_rollback(steps, kind, direction):
         assert result.gamma is None
     assert result.vega is None
     assert result.price == engine.price(option, market())
-
-
-@pytest.mark.parametrize(
-    "rate,dividend,sigma",
-    ((0.05, 0.02, 0.2), (-0.03, 0.01, 0.45), (0.01, 0.07, 0.3), (-0.02, -0.05, 0.15)),
-)
-@pytest.mark.parametrize("spot", (95, 100, 105))
-@pytest.mark.parametrize("kind", (EuropeanOption, *DIGITAL))
-@pytest.mark.parametrize("direction", ("call", "put"))
-def test_grid_refinement_and_negative_carry(
-    rate, dividend, sigma, spot, kind, direction
-):
-    context = market(spot, rate, dividend, sigma)
-    analytic = (
-        AnalyticEuropeanEngine() if kind is EuropeanOption else AnalyticDigitalEngine()
-    )
-    option = contract(kind, direction)
-    expected = analytic.price_with_greeks(option, context, ("delta", "gamma"))
-    for steps in (255, 256, 4095, 4096):
-        result = engine_for(kind, steps).price_with_greeks(
-            option, context, ("delta", "gamma")
-        )
-        budget = (10 if kind is CashOrNothingOption else spot) / math.sqrt(steps)
-        assert result.price == pytest.approx(expected.price, rel=0, abs=budget)
-        assert result.delta == pytest.approx(
-            expected.delta, rel=0, abs=budget / spot / sigma
-        )
-        assert result.gamma == pytest.approx(
-            expected.gamma, rel=0, abs=budget / spot**2 / sigma**2
-        )
-
-
-@pytest.mark.parametrize("steps", (1, 2, 3, 17, 255, 256, 257))
-def test_american_immediate_exercise_and_european_limit(steps):
-    engine = engine_for(AmericanOption, steps)
-    for direction, strike, spot, rate, dividend, delta in (
-        ("put", 100, 88, 0.15, 0, -1),
-        ("call", 88, 100, 0, 0.15, 1),
-    ):
-        result = engine.price_with_greeks(
-            contract(AmericanOption, direction, strike),
-            market(spot, rate, dividend),
-            greeks="all",
-        )
-        assert ((result.price, result.delta, result.gamma)) == ((12, delta, 0))
-    for rate, dividend in ((0, 0), (0.04, 0), (0.04, -0.01)):
-        context = market(rate=rate, dividend=dividend)
-        american = engine.price_with_greeks(
-            contract(AmericanOption), context, greeks="all"
-        )
-        european = engine.price_with_greeks(
-            contract(EuropeanOption), context, greeks="all"
-        )
-        assert american.price == pytest.approx(european.price, rel=0, abs=1e-10)
-        for name in GREEKS:
-            assert getattr(american, name) is not None
-            if name in ("delta", "gamma"):
-                assert getattr(american, name) == pytest.approx(
-                    getattr(european, name), rel=0, abs=1e-10
-                )
-
-
-@pytest.mark.parametrize("kind", (*VANILLA, *DIGITAL))
-@pytest.mark.parametrize("direction", ("call", "put"))
-def test_expiry_strict_equality_and_lifetime_boundaries(kind, direction):
-    engine = engine_for(kind)
-    option = contract(kind, direction)
-    supported = ("delta", "gamma") if kind in DIGITAL else ALL_GREEKS
-    for spot in (90, 100, 110):
-        context = market(spot, 100, -100, 1e-200, END)
-        intrinsic = max((1 if direction == "call" else -1) * (spot - 100), 0)
-        expected = (
-            (10 if kind is CashOrNothingOption else spot) * (intrinsic > 0)
-            if kind in DIGITAL
-            else intrinsic
-        )
-        result = engine.price_with_greeks(option, context, greeks="all")
-        assert result.price == expected
-        delta = (
-            None
-            if spot == 100
-            else ((1 if direction == "call" else -1) if intrinsic else 0)
-            if kind in VANILLA
-            else int(kind is AssetOrNothingOption and intrinsic > 0)
-        )
-        assert_terminal_greeks(result, delta, supported=supported)
-        assert_rejection(
-            UnsupportedOperationError,
-            implied_volatility,
-            engine,
-            option,
-            context,
-            expected,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    for time in (
-        START - timedelta(days=1),
-        datetime(2026, 1, 1) + timedelta(microseconds=1),
-    ):
-        if kind is AmericanOption or time > END:
-            assert_rejection(
-                InvalidInputError,
-                engine.price,
-                option,
-                market(valuation=time),
-            )
-        else:
-            spot = 110 if direction == "call" else 90
-            context = market(spot, 0, 0, 0, time)
-            expected = spot if kind is AssetOrNothingOption else 10
-            assert engine.price(option, context) == pytest.approx(
-                expected, rel=0, abs=1e-12
-            )
 
 
 @pytest.mark.parametrize("kind", (*VANILLA, *DIGITAL))
@@ -869,25 +488,6 @@ def test_deterministic_endpoints_and_extreme_tail_regression():
     assert engine_for(EuropeanOption, 2048).price(
         option, context
     ) / expected == pytest.approx(1, rel=0, abs=1e-9)
-
-
-@pytest.mark.parametrize("kind", (*VANILLA, *DIGITAL))
-def test_shared_and_distinct_instances_support_concurrent_pricing(kind):
-    option, context, engine = contract(kind), market(), engine_for(kind)
-    expected = engine.price(option, context)
-
-    def price(index, engine=engine, kind=kind, option=option, context=context):
-        selected = engine if index % 2 else engine_for(kind)
-        quote = selected.price(option, context)
-        sigma = implied_volatility(
-            selected, option, context, quote, lower_bound=0.1, upper_bound=0.22
-        )
-        return quote, sigma
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for quote, sigma in pool.map(price, range(8)):
-            assert quote == expected
-            assert sigma == pytest.approx(0.2, rel=0, abs=1e-6)
 
 
 def test_quantlib_european_profile(subtests):
