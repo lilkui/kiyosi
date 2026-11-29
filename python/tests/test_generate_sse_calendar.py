@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 with patch.object(
     sys, "path", [str(Path(__file__).resolve().parents[2] / "tools"), *sys.path]
 ):
@@ -37,3 +39,15 @@ def test_live_list_sets_forecast_boundary():
         assert generator.holidays() == [19910101, 20270101, 20280103]
     fetch.assert_called_once_with(generator.SOURCE, timeout=30)
     forecast.assert_called_once_with(2028)
+
+
+def test_calendar_update_preserves_table_when_replacement_fails(tmp_path):
+    path = tmp_path / "sse_holidays.rs"
+    path.write_text("&[19910101]\n", encoding="utf-8")
+    with (
+        patch.object(Path, "replace", side_effect=OSError("replacement failed")),
+        pytest.raises(OSError, match="replacement failed"),
+    ):
+        generator.replace_table(path, "&[19910101, 20270101]\n")
+    assert path.read_text(encoding="utf-8") == "&[19910101]\n"
+    assert list(tmp_path.iterdir()) == [path]

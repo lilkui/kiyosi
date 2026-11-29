@@ -12,6 +12,8 @@ import argparse
 import ast
 import datetime as dt
 import re
+import shutil
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -121,6 +123,22 @@ def render(values):
     return "\n".join((*lines, "]", ""))
 
 
+def replace_table(path, generated):
+    path = path.resolve()
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as output:
+            temporary = Path(output.name)
+            output.write(generated)
+        shutil.copymode(path, temporary)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
@@ -129,15 +147,11 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     values = holidays()
     generated = render(values)
-    if arguments.check or arguments.write:
-        source = TARGET.read_text(encoding="utf-8")
-        if arguments.check:
-            if source != generated:
-                raise SystemExit(
-                    "SSE holiday table differs from XSHG history and forecast"
-                )
-            print("SSE holiday table matches XSHG history and forecast")
-        else:
-            TARGET.write_text(generated, encoding="utf-8")
+    if arguments.check:
+        if TARGET.read_text(encoding="utf-8") != generated:
+            raise SystemExit("SSE holiday table differs from XSHG history and forecast")
+        print("SSE holiday table matches XSHG history and forecast")
+    elif arguments.write:
+        replace_table(TARGET, generated)
     else:
         print(generated)
