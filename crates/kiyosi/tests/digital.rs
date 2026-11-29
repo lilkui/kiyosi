@@ -17,6 +17,31 @@ fn market(spot: f64, rate: f64, dividend: f64, volatility: f64) -> PricingContex
 }
 
 #[test]
+fn deterministic_digital_rate_stencils_must_not_cross_the_strike() -> Result<()> {
+    let (start, end) = dates();
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.005, 1.0, start, end)?;
+    let context = market(100.0, 0.0, 0.0, 0.0);
+    let measures = [Greek::Rho, Greek::DividendRho];
+    let request = GreeksRequest::new(measures);
+    let engine = AnalyticDigitalEngine;
+    let default = engine.price_with_greeks(&option, &context, request)?;
+    let narrow = engine.price_with_greeks_with_settings(
+        &option,
+        &context,
+        request,
+        NumericalShiftSettings {
+            rate_shift: 1e-5,
+            ..Default::default()
+        },
+    )?;
+    for greek in measures {
+        assert_eq!(default.status(greek), GreekStatus::StencilUnavailable);
+        assert_eq!(narrow.get(greek), Some(0.0));
+    }
+    Ok(())
+}
+
+#[test]
 fn finite_difference_digitals_resolve_low_volatility_with_carry() -> Result<()> {
     let (start, end) = dates();
     let sigma = 0.001;

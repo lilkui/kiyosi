@@ -194,6 +194,22 @@ pub trait OptionContract {
     ) -> bool {
         true
     }
+
+    /// Reports whether two rate scenarios stay on the same smooth payoff branch.
+    ///
+    /// The numerical Greek estimator calls this for deterministic BSM pricing.
+    /// The default allows both scenarios.
+    ///
+    /// # Errors
+    ///
+    /// Implementations may propagate errors from evaluating the scenario curves.
+    fn rate_stencil_available(
+        &self,
+        _low: &PricingContext,
+        _high: &PricingContext,
+    ) -> Result<bool> {
+        Ok(true)
+    }
 }
 
 impl OptionContract for EuropeanOption {
@@ -385,6 +401,19 @@ impl OptionContract for DigitalOption {
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         self.terms.at_spot_discontinuity(context, radius)
+    }
+
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        let expiry = self.expiry_time();
+        let side = |context: &PricingContext| -> Result<_> {
+            let carry = context.forward_carry(expiry)?;
+            Ok(context.forward_spot_cmp(expiry, context.spot_price(), self.strike(), carry))
+        };
+        let low = side(low)?;
+        Ok(matches!(
+            low,
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
+        ) && low == side(high)?)
     }
 }
 

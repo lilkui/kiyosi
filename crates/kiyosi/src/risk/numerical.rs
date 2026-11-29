@@ -136,6 +136,7 @@ pub(crate) fn expiry_greeks(
 /// Returns unscaled partial derivatives in the units documented by [`Greek`].
 /// Volatility and rates use decimals; valuation time uses Actual/365 Fixed years.
 /// Dividend rho shifts the dividend curve in parallel using `settings.rate_shift`.
+/// Deterministic digital rate stencils that reach or cross the forward strike are unavailable.
 /// [`crate::EuropeanOption`], [`crate::DigitalOption`] and [`crate::AmericanOption`] expose their inclusive
 /// life through [`OptionContract`]. Rust checks engine and instrument compatibility at compile time.
 ///
@@ -557,16 +558,16 @@ pub(crate) fn complete_greeks_with_pair(
     if want(Greek::Rho) {
         let r = symmetric_shift(model.risk_free_curve().shift_origin(), settings.rate_shift);
         if r > 0.0 && (2.0 * r).is_finite() {
-            let (high, low) = evaluate_pair(
-                &shifted(spot, vol, r, time)?,
-                &shifted(spot, vol, -r, time)?,
-                GreeksRequest::new([]),
-            )?;
-            result.set(
-                request,
-                Greek::Rho,
-                (high.price() - low.price()) / (2.0 * r),
-            )?;
+            let low = shifted(spot, vol, -r, time)?;
+            let high = shifted(spot, vol, r, time)?;
+            if vol != 0.0 || option.rate_stencil_available(&low, &high)? {
+                let (high, low) = evaluate_pair(&high, &low, GreeksRequest::new([]))?;
+                result.set(
+                    request,
+                    Greek::Rho,
+                    (high.price() - low.price()) / (2.0 * r),
+                )?;
+            }
         }
     }
     if want(Greek::DividendRho) {
@@ -583,12 +584,16 @@ pub(crate) fn complete_greeks_with_pair(
                     ..Default::default()
                 })
             };
-            let (high, low) = evaluate_pair(&evaluate(q)?, &evaluate(-q)?, GreeksRequest::new([]))?;
-            result.set(
-                request,
-                Greek::DividendRho,
-                (high.price() - low.price()) / (2.0 * q),
-            )?;
+            let low = evaluate(-q)?;
+            let high = evaluate(q)?;
+            if vol != 0.0 || option.rate_stencil_available(&low, &high)? {
+                let (high, low) = evaluate_pair(&high, &low, GreeksRequest::new([]))?;
+                result.set(
+                    request,
+                    Greek::DividendRho,
+                    (high.price() - low.price()) / (2.0 * q),
+                )?;
+            }
         }
     }
     if want(Greek::Theta) || want(Greek::Charm) || want(Greek::Color) {
