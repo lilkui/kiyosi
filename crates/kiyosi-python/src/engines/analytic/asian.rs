@@ -15,7 +15,7 @@ analytic_engine!(
     AnalyticGeometricAveragePriceEngine,
     PyRef<'_, GeometricAveragePriceOption>,
     with_contract,
-    |_option, context| geometric_short_pricing(context)
+    |_option, context| asian_short_pricing(context)
 );
 analytic_engine!(
     /// Continuous arithmetic average-price Asian approximation.
@@ -30,25 +30,13 @@ analytic_engine!(
     TurnbullWakemanArithmeticAveragePriceEngine,
     PyRef<'_, ArithmeticAveragePriceOption>,
     with_contract,
-    |_option, context| arithmetic_short_pricing(context)
+    |_option, context| asian_short_pricing(context)
 );
 
-fn geometric_short_pricing(context: &kiyosi::PricingContext) -> ShortPricing {
+fn asian_short_pricing(context: &kiyosi::PricingContext) -> ShortPricing {
     let model = context.model_parameters();
     if model.risk_free_curve().exact_flat_rate().is_some()
         && model.dividend_curve().exact_flat_rate().is_some()
-    {
-        ShortPricing::Scalar
-    } else {
-        ShortPricing::WholeCurves
-    }
-}
-
-fn arithmetic_short_pricing(context: &kiyosi::PricingContext) -> ShortPricing {
-    if context
-        .model_parameters()
-        .as_bsm()
-        .is_ok_and(|model| model.volatility() > 0.0)
     {
         ShortPricing::Scalar
     } else {
@@ -62,7 +50,7 @@ mod tests {
     use crate::engines::{NativeGreeksRequest, ScalarRequest};
 
     #[test]
-    fn geometric_asian_scalar_dispatch_skips_dense_flat_curve_work() -> kiyosi::Result<()> {
+    fn asian_scalar_dispatch_skips_dense_flat_curve_work() -> kiyosi::Result<()> {
         let start = kiyosi::Date::new(2025, 1, 1)?.start_of_day();
         let times = (1..=1025)
             .map(|day| start.add_days(day))
@@ -75,41 +63,15 @@ mod tests {
             let mut factors = vec![1.0; times.len()];
             factors[times.len() - 1] = last_factor;
             let curve = kiyosi::RateTermStructure::new(start, times.clone(), factors)?;
-            let model = kiyosi::BlackScholesMertonParameters::new(curve, 0.0, 0.2)?;
-            let context = kiyosi::PricingContext::new(model, 100.0, start)?;
-            let policy = geometric_short_pricing(&context);
-            assert_eq!(policy.allows_inline(ScalarRequest::Price, &context), inline);
-            assert!(!policy.allows_inline(greeks, &context));
+            for volatility in [0.0, 0.2] {
+                let model =
+                    kiyosi::BlackScholesMertonParameters::new(curve.clone(), 0.0, volatility)?;
+                let context = kiyosi::PricingContext::new(model, 100.0, start)?;
+                let policy = asian_short_pricing(&context);
+                assert_eq!(policy.allows_inline(ScalarRequest::Price, &context), inline);
+                assert!(!policy.allows_inline(greeks, &context));
+            }
         }
-        Ok(())
-    }
-
-    #[test]
-    fn arithmetic_approximation_price_is_inline_with_dense_flat_curves() -> kiyosi::Result<()> {
-        let start = kiyosi::Date::new(2025, 1, 1)?.start_of_day();
-        let times = (1..=1025)
-            .map(|day| start.add_days(day))
-            .collect::<kiyosi::Result<Vec<_>>>()?;
-        let factors = vec![1.0; times.len()];
-        let curve = kiyosi::RateTermStructure::new(start, times, factors)?;
-        let context = |volatility| {
-            let model = kiyosi::BlackScholesMertonParameters::new(curve.clone(), 0.0, volatility)?;
-            kiyosi::PricingContext::new(model, 100.0, start)
-        };
-        let stochastic = context(0.2)?;
-        let deterministic = context(0.0)?;
-        let greeks = NativeGreeksRequest {
-            request: kiyosi::GreeksRequest::all(),
-            settings: Default::default(),
-        };
-        assert!(
-            arithmetic_short_pricing(&stochastic).allows_inline(ScalarRequest::Price, &stochastic)
-        );
-        assert!(!arithmetic_short_pricing(&stochastic).allows_inline(greeks, &stochastic));
-        assert!(
-            !arithmetic_short_pricing(&deterministic)
-                .allows_inline(ScalarRequest::Price, &deterministic)
-        );
         Ok(())
     }
 }

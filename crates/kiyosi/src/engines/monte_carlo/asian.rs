@@ -190,8 +190,14 @@ impl MonteCarloAsianEngine {
         context.natural_bsm_parameters()?;
         let option = &template.0;
         let tau = option.validate(context)?;
+        let stochastic = tau > 0.0 && !crate::engines::deterministic::enabled(context);
         if tau > 0.0 {
-            context.validate_curve_horizon(option.terms.expiry_time())?;
+            let expiry = option.terms.expiry_time();
+            if !stochastic && context.model_parameters().has_flat_rate_curves() {
+                context.validate_curve_coverage(expiry)?;
+            } else {
+                context.validate_curve_horizon(expiry)?;
+            }
         }
         crate::cancellation::check()?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
@@ -199,7 +205,6 @@ impl MonteCarloAsianEngine {
             crate::cancellation::check()?;
             crate::error::finite(strike, true, "strike")?;
         }
-        let stochastic = tau > 0.0 && !crate::engines::deterministic::enabled(context);
         super::quote_distinct_strikes(strikes, |unique| {
             self.price_distinct_arithmetic_strikes(template, context, unique, stochastic)
         })

@@ -239,6 +239,11 @@ impl From<crate::HestonParameters> for ModelParameters {
     }
 }
 impl ModelParameters {
+    pub(crate) fn has_flat_rate_curves(&self) -> bool {
+        self.risk_free_curve().exact_flat_rate().is_some()
+            && self.dividend_curve().exact_flat_rate().is_some()
+    }
+
     /// Borrows the model variance clock; see [`VarianceTimeConvention`].
     pub fn variance_time_convention(&self) -> &VarianceTimeConvention {
         match self {

@@ -1018,6 +1018,57 @@ fn arithmetic_approximation_ignores_unused_flat_curve_knots() -> Result<()> {
 }
 
 #[test]
+fn deterministic_arithmetic_prices_ignore_unused_flat_curve_knots() -> Result<()> {
+    let (start, _) = dates();
+    let first = start.add_days(400 * 365)?;
+    let second = first.add_micros(1)?;
+    let expiry = first.add_days(1)?;
+    let tabulated = RateTermStructure::new(start, vec![first, second, expiry], vec![1.0; 3])?;
+    let short = RateTermStructure::new(start, vec![first, second], vec![1.0; 2])?;
+    let analytic = TurnbullWakemanArithmeticAveragePriceEngine;
+    let monte_carlo = MonteCarloAsianEngine::default();
+    let engines: [&dyn PricingEngine<ArithmeticAveragePriceOption>; 2] = [&analytic, &monte_carlo];
+    for (valuation, averaging, realized) in [
+        (start, start.add_days(30)?, None),
+        (start.add_days(30)?, start, Some(100.0)),
+    ] {
+        let option = ArithmeticAveragePriceOption::new(
+            OptionType::Call,
+            95.0,
+            start,
+            averaging,
+            expiry,
+            realized,
+        )?;
+        let market = |curve: RateTermStructure| {
+            PricingContext::new(
+                BlackScholesMertonParameters::new(curve, 0.0, 0.0)?,
+                100.0,
+                valuation,
+            )
+        };
+        let covered = market(tabulated.clone())?;
+        let uncovered = market(short.clone())?;
+        for engine in engines {
+            assert!((engine.price(&option, &covered)? - 5.0).abs() < 1e-12);
+            assert!(matches!(
+                engine.price(&option, &uncovered),
+                Err(Error::InvalidInput(_))
+            ));
+        }
+        let strikes = [95.0, 105.0];
+        let prices = monte_carlo.price_strikes(&option, &covered, &strikes)?;
+        assert!((prices[0] - 5.0).abs() < 1e-12);
+        assert_eq!(prices[1], 0.0);
+        assert!(matches!(
+            monte_carlo.price_strikes(&option, &uncovered, &strikes),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn arithmetic_solver_prices_only_the_requested_volatility_bracket() {
     let (start, end) = dates();
     let option =

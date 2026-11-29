@@ -214,7 +214,7 @@ impl AverageTerms {
         let carry = |from, to| -> Result<f64> {
             Ok(dividend.log_factor(from, to)? - risk.log_factor(from, to)?)
         };
-        let flat = risk.exact_flat_rate().is_some() && dividend.exact_flat_rate().is_some();
+        let flat = context.model_parameters().has_flat_rate_curves();
         if !flat {
             context.validate_curve_horizon(expiry)?;
         }
@@ -287,8 +287,13 @@ impl AverageTerms {
         let mut cumulative = Sum::default();
         cumulative.add(carry(valuation, start)?);
         let mut previous = start;
+        let checkpoint_start = if context.model_parameters().has_flat_rate_curves() {
+            expiry
+        } else {
+            start
+        };
         for to in context
-            .curve_checkpoints(start, expiry)
+            .curve_checkpoints(checkpoint_start, expiry)
             .filter(|&to| to > start)
         {
             crate::cancellation::check()?;
