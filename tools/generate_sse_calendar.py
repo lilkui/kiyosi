@@ -12,10 +12,13 @@ import argparse
 import ast
 import datetime as dt
 import re
-import shutil
-import tempfile
 import urllib.request
 from pathlib import Path
+
+if __package__:
+    from ._atomic_write import write_text_atomically as replace_table
+else:
+    from _atomic_write import write_text_atomically as replace_table
 
 LAST_YEAR = 2099
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,25 +124,6 @@ def render(values):
     for offset in range(0, len(values), 12):
         lines.append("    " + ", ".join(map(str, values[offset : offset + 12])) + ",")
     return "\n".join((*lines, "]", ""))
-
-
-def replace_table(path, generated):
-    path = path.resolve()
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as output:
-            temporary = Path(output.name)
-            output.write(generated)
-        try:
-            shutil.copymode(path, temporary)
-        except FileNotFoundError:
-            pass
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

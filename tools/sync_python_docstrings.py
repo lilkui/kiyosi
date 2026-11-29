@@ -15,11 +15,14 @@ Rebuild the extension in an editable install, then synchronize its docs::
 
 import ast
 import inspect
-import shutil
-import tempfile
 from pathlib import Path
 
 from kiyosi import _native
+
+if __package__:
+    from ._atomic_write import write_text_atomically
+else:
+    from _atomic_write import write_text_atomically
 
 STUB = Path(__file__).resolve().parents[1] / "python/src/kiyosi/_native.pyi"
 _SHARED_OWNERS = {
@@ -70,16 +73,4 @@ if __name__ == "__main__":
     path = STUB.resolve()
     stub = ast.parse(path.read_text(encoding="utf-8"))
     sync_docstrings(stub.body, _native)
-    source = ast.unparse(stub) + "\n"
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as output:
-            temporary = Path(output.name)
-            output.write(source)
-        shutil.copymode(path, temporary)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    write_text_atomically(path, ast.unparse(stub) + "\n")

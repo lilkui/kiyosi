@@ -57,6 +57,7 @@ test-sources = [
     "pyproject.toml",
     "python/tests",
     "benchmarks/quantlib/references/heston.json",
+    "tools/_atomic_write.py",
     "tools/generate_sse_calendar.py",
     "tools/sync_python_docstrings.py",
 ]

@@ -6,6 +6,7 @@ import inspect
 import pickle
 import runpy
 import shutil
+import stat
 import tomllib
 from datetime import datetime, timedelta
 from datetime import time as clock_time
@@ -888,11 +889,18 @@ def test_stub_docstrings_match_native_api(subtests):
 def test_docstring_sync_preserves_stub_when_replacement_fails(tmp_path, monkeypatch):
     tool = tmp_path / "tools" / "sync_python_docstrings.py"
     tool.parent.mkdir()
-    shutil.copyfile(Path(__file__).resolve().parents[2] / "tools" / tool.name, tool)
+    tools = Path(__file__).resolve().parents[2] / "tools"
+    for name in (tool.name, "_atomic_write.py"):
+        shutil.copyfile(tools / name, tool.parent / name)
+    monkeypatch.syspath_prepend(str(tool.parent))
     stub = tmp_path / "python" / "src" / "kiyosi" / "_native.pyi"
     stub.parent.mkdir(parents=True)
+    with pytest.raises(FileNotFoundError):
+        runpy.run_path(str(tool), run_name="__main__")
+    assert list(stub.parent.iterdir()) == []
     source = "class TradingCalendar:\n    def all_days() -> TradingCalendar: ...\n"
     stub.write_text(source, encoding="utf-8")
+    mode = stat.S_IMODE(stub.stat().st_mode)
 
     def fail_replace(temporary, destination):
         assert temporary.parent == stub.parent
@@ -911,6 +919,7 @@ def test_docstring_sync_preserves_stub_when_replacement_fails(tmp_path, monkeypa
     assert "def all_days() -> TradingCalendar:" in text
     calendar = ast.parse(text).body[0]
     assert ast.get_docstring(calendar) == inspect.getdoc(_native.TradingCalendar)
+    assert stat.S_IMODE(stub.stat().st_mode) == mode
     assert list(stub.parent.iterdir()) == [stub]
 
 
