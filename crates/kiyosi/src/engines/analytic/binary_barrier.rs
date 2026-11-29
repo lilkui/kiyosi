@@ -1,8 +1,8 @@
 use crate::engines::analytic::barrier::{analytic_log_shift, barrier_terms, hit_value};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    checked, log_difference, log_normal_cdf, log_normal_tail, log_ratio, scaled_cash, scaled_cdf,
-    standardize,
+    checked, log_difference, log_interval_mass, log_narrow_interval_mass, log_normal_cdf,
+    log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
 };
 use crate::{
     AnalyticDigitalEngine, DigitalOption, OptionType, PricingContext, PricingEngine, Result,
@@ -17,8 +17,10 @@ use crate::instruments::binary_barrier::{Contract, Settlement};
 /// Prices a binary barrier or touch contract with strictly prior history.
 ///
 /// Equality counts as a touch before future monitoring. Unresolved scheduled
-/// monitoring uses the Broadie-Glasserman-Kou (BGK) continuity correction
-/// and must end at expiry. Terminal binary equality at strike pays zero.
+/// schedules must end at expiry. A sole remaining expiry fixing uses the
+/// terminal payoff. Multiple remaining fixings use the Broadie-Glasserman-Kou
+/// (BGK) continuity correction based on their remaining spacing.
+/// Terminal binary equality at strike pays zero.
 /// Settled cash flows do not require curve coverage through expiry.
 ///
 /// # Errors
@@ -68,6 +70,48 @@ impl Contract<'_> {
             crate::engines::deterministic::touch_value_at_expiry(self, context)
         }
     }
+    fn expiry_fixing_price(&self, context: &PricingContext) -> Result<f64> {
+        let model = context.natural_bsm_parameters()?;
+        let valuation = context.valuation_time();
+        let expiry = self.monitoring.expiry_time();
+        let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
+        let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
+        let root = valuation.years_until(expiry).sqrt();
+        let sigma = model.volatility();
+        let asset = self.payout.is_none();
+        let barrier = self.monitoring.barrier_level();
+        let above =
+            self.monitoring.barrier_type().is_up() == self.monitoring.barrier_type().is_knock_in();
+        let (mut lower, mut upper) = if above {
+            (barrier, f64::INFINITY)
+        } else {
+            (0.0, barrier)
+        };
+        if let Some(digital) = self.digital {
+            match digital.option_type() {
+                OptionType::Call => lower = lower.max(digital.strike()),
+                OptionType::Put => upper = upper.min(digital.strike()),
+            }
+        }
+        if lower >= upper {
+            return Ok(0.0);
+        }
+        let bound = |level| {
+            let forward = context.log_forward_moneyness(expiry, level, dividend - risk);
+            let (d1, d2) = super::european::black_scholes_arguments(forward, sigma, root);
+            if asset { -d1 } else { -d2 }
+        };
+        let low = bound(lower);
+        let high = bound(upper);
+        let span = standardize(log_ratio(upper, lower), sigma, root);
+        let mass = log_narrow_interval_mass(low + 0.5 * span, span)
+            .unwrap_or_else(|| log_interval_mass(low, high));
+        let (amount, discount) = self
+            .payout
+            .map_or((context.spot_price(), dividend), |amount| (amount, risk));
+        checked(scaled_cash(amount, discount + mass))
+    }
+
     fn price(&self, context: &PricingContext) -> Result<f64> {
         let option = self.monitoring;
         let model = context.natural_bsm_parameters()?;
@@ -94,10 +138,13 @@ impl Contract<'_> {
             };
         }
         context.validate_curve_horizon(option.expiry_time())?;
+        if option.future_observation_times(valuation) == [option.expiry_time()] {
+            return self.expiry_fixing_price(context);
+        }
         let spot = context.spot_price();
         let sigma = model.volatility();
         let upper = option.barrier_type().is_up();
-        let shift = analytic_log_shift(option, spot, sigma)?;
+        let shift = analytic_log_shift(option, context, sigma)?;
         let ratio = log_ratio(option.barrier_level(), spot) + shift;
         if at_hit {
             return hit_value(

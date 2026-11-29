@@ -20,6 +20,10 @@ fn short(instrument: &BinaryInstrument<'_>, context: &kiyosi::PricingContext) ->
 analytic_engine!(
     /// Flat-rate binary-barrier and single-touch analytics.
     ///
+    /// A sole remaining expiry fixing uses the terminal payoff. Multiple remaining
+    /// fixings use the Broadie-Glasserman-Kou (BGK) continuity correction based on
+    /// their remaining spacing.
+    ///
     /// See Also
     /// --------
     /// BinaryBarrierOption : Supported contract.

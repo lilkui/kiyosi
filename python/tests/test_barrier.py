@@ -90,6 +90,47 @@ def test_later_guaranteed_touch_preserves_expiry_rebate_greeks():
     assert value.status("gamma") == "undefined"
 
 
+def test_remaining_barrier_fixings_determine_the_price():
+    start = datetime(2025, 1, 1)
+    expiry = datetime(2026, 1, 1)
+    valuation = expiry - timedelta(days=31)
+    context = make_context(105, time=valuation).replace(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=0.02, dividend_yield=0, volatility=0.2
+        )
+    )
+    engine = AnalyticBarrierEngine()
+    time = 31 / 365
+    deviation = 0.2 * math.sqrt(time)
+    d2 = math.log(105 / 110) / deviation
+
+    def normal(x):
+        return 0.5 * math.erfc(-x / math.sqrt(2))
+
+    expected = 105 * normal(d2 + deviation) - 100 * math.exp(-0.02 * time) * normal(d2)
+
+    def price(past, remaining):
+        option = BarrierOption(
+            **make_terms(
+                barrier_type="up_and_in",
+                barrier_level=110,
+                observation_schedule=[
+                    *(start + timedelta(days=i) for i in range(1, past + 1)),
+                    *remaining,
+                ],
+                touch_state="untouched",
+                calendar=TradingCalendar.all_days(),
+            )
+        )
+        return engine.price(option, context)
+
+    for remaining in ([expiry], [valuation + timedelta(days=15), expiry]):
+        sparse = price(1, remaining)
+        assert sparse == price(333, remaining)
+        if len(remaining) == 1:
+            assert sparse == pytest.approx(expected, rel=0, abs=1e-12)
+
+
 def test_analytic_knock_out_preserves_narrow_paying_interval():
     adjacent = math.nextafter(100.0, 0.0)
     for scale, strike, dividend, expected in (
@@ -334,11 +375,11 @@ def test_scheduled_bgk_domain_and_event_sensitive_greeks():
             **make_terms(
                 barrier_type=kind,
                 barrier_level=level,
-                observation_schedule=[datetime(2026, 1, 1)],
+                observation_schedule=[datetime(2025, 12, 31), datetime(2026, 1, 1)],
                 touch_state="untouched",
             )
         )
-        shift = (1 if up else -1) * 0.5825971579390107 * 0.2
+        shift = (1 if up else -1) * 0.5825971579390107 * 0.2 * math.sqrt(364.5 / 730)
         shifted = BarrierOption(
             **make_terms(
                 barrier_type=kind,

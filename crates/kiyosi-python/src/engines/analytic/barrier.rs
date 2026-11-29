@@ -5,8 +5,9 @@ use pyo3::prelude::*;
 analytic_engine!(
     /// Analytic single-barrier pricing with flat rates.
     ///
-    /// Scheduled monitoring uses the Broadie-Glasserman-Kou (BGK) continuity
-    /// correction. Continuous knock-outs use survival-weighted quadrature when
+    /// A sole remaining expiry fixing uses the terminal payoff. Multiple remaining
+    /// fixings use the Broadie-Glasserman-Kou (BGK) continuity correction based on
+    /// their remaining spacing. Continuous knock-outs use survival-weighted quadrature when
     /// closed-form payoff terms nearly cancel.
     ///
     /// See Also

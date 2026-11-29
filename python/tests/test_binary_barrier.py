@@ -82,6 +82,41 @@ def make_context(
     )
 
 
+@pytest.mark.parametrize("past", [1, 333])
+def test_expiry_touch_and_binary_use_only_the_terminal_payoff(past):
+    start = datetime(2025, 1, 1)
+    expiry = datetime(2026, 1, 1)
+    valuation = expiry - timedelta(days=31)
+    context = make_context(105, valuation, rate=0.02, dividend=0)
+    engine = AnalyticBinaryBarrierEngine()
+    terms = {
+        "barrier_level": 110,
+        "payout": 100,
+        "touch_state": "untouched",
+        "calendar": TradingCalendar.all_days(),
+        "observation_schedule": [
+            *(start + timedelta(days=i) for i in range(1, past + 1)),
+            expiry,
+        ],
+    }
+    time = 31 / 365
+    discount = math.exp(-0.02 * time)
+
+    def tail(level):
+        d2 = math.log(105 / level) / (0.2 * math.sqrt(time))
+        return 0.5 * math.erfc(-d2 / math.sqrt(2))
+
+    for timing in ["at_expiry", "at_hit"]:
+        quote = engine.price(make_touch(**terms, settlement_timing=timing), context)
+        assert quote == pytest.approx(100 * discount * tail(110), rel=0, abs=1e-12)
+
+    binary = ins.BinaryBarrierOption(**make_terms(**terms), payoff_type="cash")
+    quote = engine.price(binary, context)
+    assert quote == pytest.approx(
+        100 * discount * (tail(100) - tail(110)), rel=0, abs=1e-12
+    )
+
+
 @pytest.mark.parametrize("timing", ["at_expiry", "at_hit"])
 def test_cash_one_touch_preserves_probability_at_the_forward_barrier(timing):
     rate = math.log1p(0.01)

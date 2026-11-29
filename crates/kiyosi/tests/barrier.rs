@@ -60,6 +60,43 @@ fn later_guaranteed_touch_preserves_expiry_rebate_greeks() -> Result<()> {
 }
 
 #[test]
+fn remaining_barrier_fixings_determine_the_price() -> Result<()> {
+    let mut terms = terms(BarrierType::UpAndIn);
+    terms.barrier_level = 110.0;
+    terms.touch_state = Some(BarrierTouchState::Untouched);
+    terms.calendar = Some(TradingCalendar::all_days());
+    let valuation = terms.expiry_time.add_days(-31)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.02, 0.0, 0.2)?,
+        105.0,
+        valuation,
+    )?;
+    let time = valuation.years_until(terms.expiry_time);
+    let deviation = 0.2 * time.sqrt();
+    let d2 = (105.0_f64 / 110.0).ln() / deviation;
+    let normal = |x: f64| 0.5 * libm::erfc(-x / std::f64::consts::SQRT_2);
+    let expected = 105.0 * normal(d2 + deviation) - 100.0 * (-0.02 * time).exp() * normal(d2);
+    for extra in [None, Some(valuation.add_days(15)?)] {
+        let price = |past: i64| -> Result<f64> {
+            let mut terms = terms.clone();
+            let mut times = (1..=past)
+                .map(|offset| terms.effective_time.add_days(offset))
+                .collect::<Result<Vec<_>>>()?;
+            times.extend(extra);
+            times.push(terms.expiry_time);
+            terms.observation_schedule = Some(fixture_schedule(times, terms.calendar.as_ref()));
+            AnalyticBarrierEngine.price(&BarrierOption::new(terms)?, &context)
+        };
+        let sparse = price(1)?;
+        assert_eq!(sparse.to_bits(), price(333)?.to_bits());
+        if extra.is_none() {
+            assert!((sparse - expected).abs() < 1e-12, "{sparse} vs {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_knock_out_preserves_narrow_paying_interval() -> Result<()> {
     let adjacent = libm::nextafter(100.0, 0.0);
     for (scale, strike, dividend, reference) in [
@@ -599,16 +636,20 @@ fn scheduled_bgk_domain_flat_rate_restrictions_and_solver_failures_are_explicit(
     ] {
         let mut t = terms(kind);
         t.barrier_level = level;
-        t.observation_schedule = Some(fixture_schedule(vec![t.expiry_time], t.calendar.as_ref()));
+        t.observation_schedule = Some(fixture_schedule(
+            vec![t.expiry_time.add_days(-1).unwrap(), t.expiry_time],
+            t.calendar.as_ref(),
+        ));
         t.touch_state = Some(BarrierTouchState::Untouched);
         let scheduled = BarrierOption::new(t.clone()).unwrap();
-        t.observation_schedule = None;
-        t.barrier_level *= (sign * 0.582_597_157_939_010_7_f64 * 0.2).exp();
-        let continuous = BarrierOption::new(t.clone()).unwrap();
         let context = market(
             100.0,
             Timestamp::new(t.effective_time.date(), 12, 0, 0, 0).unwrap(),
         );
+        let spacing = context.valuation_time().years_until(t.expiry_time) / 2.0;
+        t.observation_schedule = None;
+        t.barrier_level *= (sign * 0.582_597_157_939_010_7_f64 * 0.2 * spacing.sqrt()).exp();
+        let continuous = BarrierOption::new(t.clone()).unwrap();
         assert!(
             (AnalyticBarrierEngine.price(&scheduled, &context).unwrap()
                 - AnalyticBarrierEngine.price(&continuous, &context).unwrap())

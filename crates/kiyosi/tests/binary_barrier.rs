@@ -27,6 +27,55 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn expiry_touch_and_binary_use_only_the_terminal_payoff() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = day(2026, 1, 1);
+    let valuation = end.add_days(-31)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.02, 0.0, 0.2)?,
+        105.0,
+        valuation,
+    )?;
+    let calendar = TradingCalendar::all_days();
+    let engine = AnalyticBinaryBarrierEngine;
+    let time = valuation.years_until(end);
+    let standardized = |level: f64| (105.0 / level).ln() / (0.2 * time.sqrt());
+    let normal = |x: f64| 0.5 * libm::erfc(-x / std::f64::consts::SQRT_2);
+    let discount = (-0.02 * time).exp();
+    for past in [1, 333] {
+        let mut times = (1..=past)
+            .map(|offset| start.add_days(offset))
+            .collect::<Result<Vec<_>>>()?;
+        times.push(end);
+        let schedule = fixture_schedule(times, Some(&calendar));
+        let mut touch = TouchOptionTerms::new(start, end, 110.0, BarrierType::UpAndIn);
+        touch.observation_schedule = Some(schedule.clone());
+        touch.touch_state = Some(BarrierTouchState::Untouched);
+        for timing in [SettlementTiming::AtExpiry, SettlementTiming::AtHit] {
+            touch.settlement_timing = timing;
+            let quote = engine.price(&TouchOption::cash(touch.clone(), 100.0)?, &context)?;
+            let expected = 100.0 * discount * normal(standardized(110.0));
+            assert!((quote - expected).abs() < 1e-12);
+        }
+        let mut binary = BinaryBarrierTerms::new(
+            OptionType::Call,
+            100.0,
+            start,
+            end,
+            110.0,
+            BarrierType::UpAndOut,
+        );
+        binary.observation_schedule = Some(schedule);
+        binary.touch_state = Some(BarrierTouchState::Untouched);
+        let quote = engine.price(&BinaryBarrierOption::cash(binary, 100.0)?, &context)?;
+        let expected =
+            100.0 * discount * (normal(standardized(100.0)) - normal(standardized(110.0)));
+        assert!((quote - expected).abs() < 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
 fn no_touch_preserves_survival_at_adjacent_barriers() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = day(2026, 1, 1);

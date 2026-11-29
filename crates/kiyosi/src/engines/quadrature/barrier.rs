@@ -315,6 +315,31 @@ pub(in crate::engines) fn continuous_price(
     checked(result.total())
 }
 
+pub(in crate::engines) fn expiry_barrier_price(
+    option: &BarrierOption,
+    context: &PricingContext,
+) -> Result<f64> {
+    let valuation = context.valuation_time();
+    let expiry = option.expiry_time();
+    let time = valuation.years_until(expiry);
+    let model = context.natural_bsm_parameters()?;
+    let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
+    let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
+    let deviation = model.volatility() * time.sqrt();
+    if deviation <= 0.0 || !deviation.is_finite() {
+        return Err(invalid_transition());
+    }
+    let forward = context.log_forward_moneyness(expiry, option.strike(), dividend - risk);
+    checked(integrate_terminal(
+        &terminal_layer(option),
+        forward - (0.5 * deviation) * deviation,
+        option.strike(),
+        0.0,
+        deviation,
+        risk,
+    ))
+}
+
 fn terminal_layer(option: &BarrierOption) -> Vec<super::gaussian::TerminalPiece> {
     let barrier = log_ratio(option.barrier_level(), option.strike());
     let mut edges = vec![
@@ -537,13 +562,12 @@ fn scheduled_price(
             );
         }
     }
-    let dates: Vec<_> = option
-        .observation_times()
-        .unwrap_or(&[])
-        .iter()
-        .copied()
-        .filter(|&date| date > context.valuation_time())
-        .collect();
+    let dates = option
+        .monitoring
+        .future_observation_times(context.valuation_time());
+    if dates == [option.expiry_time()] {
+        return expiry_barrier_price(option, context);
+    }
     let (rate, dividend) = flat_rates(context)?;
     let sigma = context.natural_bsm_parameters()?.volatility();
     let drift_rate = rate - dividend - 0.5 * sigma * sigma;
@@ -551,24 +575,13 @@ fn scheduled_price(
     let horizon = context.valuation_time().years_until(option.expiry_time());
     let extent = settings.integration_standard_deviations * sigma * horizon.sqrt();
     let barrier = log_ratio(option.barrier_level(), option.strike());
-    if dates.len() == 1 && dates[0] == option.expiry_time() {
-        let (drift, deviation, discount) = transition(horizon)?;
-        return checked(integrate_terminal(
-            &terminal_layer(option),
-            mean(dates[0], drift, deviation),
-            option.strike(),
-            0.0,
-            deviation,
-            discount,
-        ));
-    }
     let lower = 0.0_f64.min(barrier).min(current) + (drift_rate * horizon).min(0.0) - extent;
     let upper = 0.0_f64.max(barrier).max(current) + (drift_rate * horizon).max(0.0) + extent;
     let nodes = integration_nodes(lower, upper, settings.asset_step_count, &[0.0, barrier], 1)?;
     let terminal_pieces = usize::from(dates.last() == Some(&option.expiry_time()));
     let mut transitions =
         TransitionCache::new(&nodes, nodes.capacity(), 1, settings.asset_step_count)?;
-    transitions.validate_scheduled_work(&nodes, &dates, 1, terminal_pieces, 0, transition)?;
+    transitions.validate_scheduled_work(&nodes, dates, 1, terminal_pieces, 0, transition)?;
     let interpolation = CubicInterpolation::new(&nodes);
     let mut values = vec![0.0; nodes.len()];
     for event in (0..dates.len()).rev() {

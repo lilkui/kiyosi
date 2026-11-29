@@ -89,8 +89,9 @@ impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
     /// Curve coverage is required only for remaining cash flows and stochastic evolution.
     /// Continuous knock-outs use survival-weighted quadrature when closed-form
     /// payoff terms nearly cancel.
-    /// Unresolved scheduled monitoring uses the Broadie-Glasserman-Kou (BGK)
-    /// continuity correction and must end at expiry.
+    /// A sole remaining expiry fixing uses the terminal payoff. Multiple remaining
+    /// fixings use the Broadie-Glasserman-Kou (BGK) continuity correction based on
+    /// the remaining observation spacing. Unresolved schedules must end at expiry.
     ///
     /// # Errors
     ///
@@ -139,6 +140,13 @@ impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
             return Ok(value);
         }
         context.validate_curve_horizon(option.expiry_time())?;
+        if option
+            .monitoring
+            .future_observation_times(context.valuation_time())
+            == [option.expiry_time()]
+        {
+            return crate::engines::quadrature::expiry_barrier_price(option, context);
+        }
         analytic_price(option, context)
     }
 }
@@ -151,7 +159,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
     let sigma = model.volatility();
     let upper = option.barrier_type().is_up();
     let knock_in = option.barrier_type().is_knock_in();
-    let shift = analytic_log_shift(&option.monitoring, spot, sigma)?;
+    let shift = analytic_log_shift(&option.monitoring, context, sigma)?;
     let strike_above = log_ratio(option.strike(), option.barrier_level()) > shift;
     let requires_touch = option.payoff_requires_touch();
     let needs_vanilla = if requires_touch {
@@ -476,21 +484,32 @@ fn integrated_hit_value(
     ))
 }
 
-pub(crate) fn analytic_log_shift(option: &Monitoring, spot: f64, sigma: f64) -> Result<f64> {
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Observation counts fit exactly in f64."
+)]
+pub(crate) fn analytic_log_shift(
+    option: &Monitoring,
+    context: &PricingContext,
+    sigma: f64,
+) -> Result<f64> {
+    let spot = context.spot_price();
     let upper = option.barrier_type().is_up();
     if option.continuous() {
         Ok(0.0)
     } else {
-        // shortcut: BGK approximates scheduled monitoring; use a numerical engine for exact fixings.
-        let shift = (if upper { 1.0 } else { -1.0 })
-            * 0.582_597_157_939_010_7
-            * sigma
-            * option.mean_observation_year_fraction().sqrt();
-        if option.observation_schedule().times().last() != Some(&option.expiry_time()) {
+        let valuation = context.valuation_time();
+        let remaining = option.future_observation_times(valuation);
+        let expiry = option.expiry_time();
+        if remaining.last() != Some(&expiry) {
             return Err(Error::UnsupportedOperation(
                 "analytic monitoring must end at expiry".into(),
             ));
         }
+        // shortcut: BGK approximates scheduled monitoring; use a numerical engine for exact fixings.
+        let spacing = valuation.years_until(expiry) / remaining.len() as f64;
+        let shift =
+            (if upper { 1.0 } else { -1.0 }) * 0.582_597_157_939_010_7 * sigma * spacing.sqrt();
         let ratio = log_ratio(option.barrier_level(), spot) + shift;
         let barrier = option.barrier_level() * shift.exp();
         let breached = if barrier.is_finite() && barrier > 0.0 {

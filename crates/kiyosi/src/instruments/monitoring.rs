@@ -283,14 +283,9 @@ impl Monitoring {
     pub(crate) fn touch_state(&self) -> Option<BarrierTouchState> {
         self.touch_state
     }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Day and observation counts are bounded by the supported calendar range and fit exactly in f64."
-    )]
-    pub(crate) fn mean_observation_year_fraction(&self) -> f64 {
-        self.observation_times().last().map_or(0.0, |&last| {
-            self.effective_time().years_until(last) / self.schedule.len() as f64
-        })
+    pub(crate) fn future_observation_times(&self, valuation: Timestamp) -> &[Timestamp] {
+        let times = self.observation_times();
+        &times[times.partition_point(|&time| time <= valuation)..]
     }
     pub(crate) fn continuous(&self) -> bool {
         self.schedule.is_empty()
