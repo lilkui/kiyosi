@@ -182,7 +182,7 @@ pub trait OptionContract {
         false
     }
 
-    /// Reports whether a time stencil preserves the supplied history regime.
+    /// Reports whether a time stencil preserves the supplied history and payoff regime.
     ///
     /// Defaults to `true`; Asian contracts prevent crossing their averaging start.
     /// See [`AnalyticGeometricAveragePriceEngine::price`](crate::AnalyticGeometricAveragePriceEngine#method.price).
@@ -401,6 +401,32 @@ impl OptionContract for DigitalOption {
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         self.terms.at_spot_discontinuity(context, radius)
+    }
+
+    fn time_stencil_available(
+        &self,
+        context: &PricingContext,
+        before: Timestamp,
+        after: Timestamp,
+    ) -> bool {
+        let expiry = self.expiry_time();
+        let deterministic = |context: &PricingContext| {
+            crate::engines::deterministic::enabled_until(context, expiry)
+        };
+        let shifted = |valuation_time| {
+            context.replace(crate::PricingContextChanges {
+                valuation_time: Some(valuation_time),
+                ..Default::default()
+            })
+        };
+        let check = || -> Result<bool> {
+            if !deterministic(context)? {
+                return Ok(true);
+            }
+            let low = shifted(before)?;
+            Ok(!deterministic(&low)? || self.rate_stencil_available(&low, &shifted(after)?)?)
+        };
+        check().unwrap_or(false)
     }
 
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {

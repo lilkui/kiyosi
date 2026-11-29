@@ -555,12 +555,18 @@ pub(crate) fn complete_greeks_with_pair(
             result.set(request, Greek::Zomma, (high.1 - low.1) / (2.0 * v))?;
         }
     }
+    let rate_stencil_available = |low: &PricingContext, high: &PricingContext| -> Result<bool> {
+        Ok(
+            !crate::engines::deterministic::enabled_until(context, option.expiry_time())?
+                || option.rate_stencil_available(low, high)?,
+        )
+    };
     if want(Greek::Rho) {
         let r = symmetric_shift(model.risk_free_curve().shift_origin(), settings.rate_shift);
         if r > 0.0 && (2.0 * r).is_finite() {
             let low = shifted(spot, vol, -r, time)?;
             let high = shifted(spot, vol, r, time)?;
-            if vol != 0.0 || option.rate_stencil_available(&low, &high)? {
+            if rate_stencil_available(&low, &high)? {
                 let (high, low) = evaluate_pair(&high, &low, GreeksRequest::new([]))?;
                 result.set(
                     request,
@@ -586,7 +592,7 @@ pub(crate) fn complete_greeks_with_pair(
             };
             let low = evaluate(-q)?;
             let high = evaluate(q)?;
-            if vol != 0.0 || option.rate_stencil_available(&low, &high)? {
+            if rate_stencil_available(&low, &high)? {
                 let (high, low) = evaluate_pair(&high, &low, GreeksRequest::new([]))?;
                 result.set(
                     request,

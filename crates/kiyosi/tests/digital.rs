@@ -42,6 +42,75 @@ fn deterministic_digital_rate_stencils_must_not_cross_the_strike() -> Result<()>
 }
 
 #[test]
+fn digital_rate_stencils_respect_zero_accumulated_weekend_variance() -> Result<()> {
+    let start = Date::new(2025, 1, 4)?.start_of_day();
+    let end = start.add_days(1)?;
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 1.0, start, end)?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.05,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let context = PricingContext::new(model, 100.0 * (-0.050_05_f64 / 365.0).exp(), start)?;
+    let measures = [Greek::Rho, Greek::DividendRho];
+    let request = GreeksRequest::new(measures);
+    let engine = FiniteDifferenceDigitalEngine::default();
+    let default = engine.price_with_greeks(&option, &context, request)?;
+    let narrow = engine.price_with_greeks_with_settings(
+        &option,
+        &context,
+        request,
+        NumericalShiftSettings {
+            rate_shift: 1e-5,
+            ..Default::default()
+        },
+    )?;
+    for greek in measures {
+        assert_eq!(default.status(greek), GreekStatus::StencilUnavailable);
+        assert_eq!(narrow.get(greek), Some(0.0));
+    }
+    Ok(())
+}
+
+#[test]
+fn deterministic_digital_time_stencils_stay_on_one_payoff_branch() -> Result<()> {
+    use std::time::Duration;
+
+    let time = Date::new(2025, 7, 1)?.start_of_day();
+    let end = time.add_days(365)?;
+    let option =
+        DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 1.0, time.add_days(-30)?, end)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.0, 0.0)?,
+        100.0 * (-0.05_f64 * 0.999).exp(),
+        time,
+    )?;
+    let request = GreeksRequest::new([Greek::Theta]);
+    let price = |time_shift| {
+        AnalyticDigitalEngine.price_with_greeks_with_settings(
+            &option,
+            &context,
+            request,
+            NumericalShiftSettings {
+                time_shift,
+                ..Default::default()
+            },
+        )
+    };
+    let wide = price(Some(Duration::from_secs(7 * 86_400)))?;
+    assert_eq!(wide.status(Greek::Theta), GreekStatus::StencilUnavailable);
+    let expected = 0.05 * (-0.05_f64).exp();
+    for theta in [
+        price(None)?.require(Greek::Theta)?,
+        price(Some(Duration::from_secs(3600)))?.require(Greek::Theta)?,
+    ] {
+        assert!((theta - expected).abs() < 1e-9, "{theta} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn finite_difference_digitals_resolve_low_volatility_with_carry() -> Result<()> {
     let (start, end) = dates();
     let sigma = 0.001;
