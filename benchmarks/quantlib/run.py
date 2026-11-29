@@ -262,6 +262,14 @@ def benchmark_inputs(args):
         "references": args.references,
         "quantlib_source": HERE / "quantlib.cpp",
         **{f"quantlib_header_{path.name}": path for path in HERE.glob("*.hpp")},
+        "workspace_manifest": ROOT / "Cargo.toml",
+        "cargo_lock": ROOT / "Cargo.lock",
+        "core_manifest": ROOT / "crates/kiyosi/Cargo.toml",
+        "rust_adapter_manifest": HERE / "rust/Cargo.toml",
+        **{
+            f"rust_source_{path.relative_to(HERE / 'rust/src')}": path
+            for path in (HERE / "rust/src").rglob("*.rs")
+        },
     }
 
 

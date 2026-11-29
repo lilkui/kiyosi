@@ -103,18 +103,32 @@ class CommandTests(unittest.TestCase):
     def test_report_cannot_replace_adapter_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("quantlib.cpp", "european.hpp"):
-                source = root / name
-                contents = b"// Adapter source\n"
+            here = root / "benchmarks/quantlib"
+            for source in (
+                here / "quantlib.cpp",
+                here / "european.hpp",
+                here / "rust/src/bin/quantlib_bench/main.rs",
+                here / "rust/Cargo.toml",
+                root / "Cargo.toml",
+                root / "Cargo.lock",
+                root / "crates/kiyosi/Cargo.toml",
+            ):
+                contents = b"adapter input\n"
+                source.parent.mkdir(parents=True, exist_ok=True)
                 source.write_bytes(contents)
-                for mode in ((), ("--no-build",)):
+                for args in (
+                    ["--report", str(source)],
+                    ["--report", str(source), "--no-build"],
+                    ["--quantlib-executable", str(source)],
+                ):
                     with (
-                        self.subTest(source=name, no_build=bool(mode)),
-                        patch("run.HERE", root),
+                        self.subTest(source=source, args=args),
+                        patch("run.ROOT", root),
+                        patch("run.HERE", here),
                         patch("run.command") as command,
                         self.assertRaises(SystemExit) as error,
                     ):
-                        run.main(["--report", str(source), *mode])
+                        run.main(args)
                     self.assertEqual(error.exception.code, 2)
                     self.assertEqual(source.read_bytes(), contents)
                     command.assert_not_called()
