@@ -70,21 +70,29 @@ pub(crate) mod european;
 pub(crate) mod heston;
 pub(crate) mod range_accrual;
 
+use super::ShortPricing;
+
 fn short_barrier(
     observations: Option<&[kiyosi::Timestamp]>,
     closed_form: bool,
     context: &kiyosi::PricingContext,
-) -> bool {
+) -> ShortPricing {
     // Bound time-stencil scans; integration and deterministic paths need cancellation.
-    closed_form
+    if closed_form
         && observations.is_none_or(|times| times.len() <= 1024)
         && matches!(context.model_parameters(), kiyosi::ModelParameters::BlackScholesMerton(model)
             if model.volatility() > 0.0)
+    {
+        ShortPricing::Scalar
+    } else {
+        ShortPricing::Never
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engines::{NativeGreeksRequest, ScalarRequest};
 
     #[test]
     fn short_barrier_calls_bound_schedules_and_exclude_long_pricing_paths() -> kiyosi::Result<()> {
@@ -94,23 +102,42 @@ mod tests {
             100.0,
             start,
         )?;
-        let times = (0..1025)
+        let times = (1..=1025)
             .map(|offset| start.add_micros(offset))
             .collect::<kiyosi::Result<Vec<_>>>()?;
-        assert!(short_barrier(None, true, &context));
-        assert!(short_barrier(Some(&times[..1]), true, &context));
-        assert!(short_barrier(Some(&times[..1024]), true, &context));
-        assert!(!short_barrier(Some(&times), true, &context));
-        assert!(!short_barrier(None, false, &context));
-        assert!(!short_barrier(Some(&times[..1]), false, &context));
+        let inline = |times, closed_form, context| {
+            short_barrier(times, closed_form, context).allows_inline(ScalarRequest::Price, context)
+        };
+        assert!(inline(None, true, &context));
+        assert!(inline(Some(&times[..1]), true, &context));
+        assert!(inline(Some(&times[..1024]), true, &context));
+        assert!(!inline(Some(&times), true, &context));
+        assert!(!inline(None, false, &context));
+        assert!(!inline(Some(&times[..1]), false, &context));
         let deterministic = context.replace(kiyosi::PricingContextChanges {
             model_parameters: Some(
                 kiyosi::BlackScholesMertonParameters::new(0.05, 0.02, 0.0)?.into(),
             ),
             ..Default::default()
         })?;
-        assert!(!short_barrier(None, true, &deterministic));
-        assert!(!short_barrier(Some(&times[..1]), true, &deterministic));
+        assert!(!inline(None, true, &deterministic));
+        assert!(!inline(Some(&times[..1]), true, &deterministic));
+        let factors = vec![1.0; times.len()];
+        let curve = kiyosi::RateTermStructure::new(start, times.clone(), factors)?;
+        let tabulated = context.replace(kiyosi::PricingContextChanges {
+            model_parameters: Some(
+                kiyosi::BlackScholesMertonParameters::new(curve, 0.0, 0.2)?.into(),
+            ),
+            ..Default::default()
+        })?;
+        assert!(inline(None, true, &tabulated));
+        assert!(!short_barrier(None, true, &tabulated).allows_inline(
+            NativeGreeksRequest {
+                request: kiyosi::GreeksRequest::all(),
+                settings: Default::default(),
+            },
+            &tabulated,
+        ));
         Ok(())
     }
 }

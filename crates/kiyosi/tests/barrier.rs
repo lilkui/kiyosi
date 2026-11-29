@@ -24,6 +24,32 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn analytic_barrier_ignores_unused_knots_on_flat_curves() -> Result<()> {
+    let mut terms = terms(BarrierType::UpAndOut);
+    let start = terms.effective_time;
+    let knot = Date::new(2500, 1, 1)?.start_of_day();
+    let expiry = knot.add_days(1)?;
+    terms.expiry_time = expiry;
+    let option = BarrierOption::new(terms)?;
+    let curve =
+        RateTermStructure::new(start, vec![knot, knot.add_micros(1)?, expiry], vec![1.0; 3])?;
+    let scalar = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.01)?,
+        100.0,
+        start,
+    )?;
+    let tabulated = PricingContext::new(
+        BlackScholesMertonParameters::new(curve, 0.0, 0.01)?,
+        100.0,
+        start,
+    )?;
+    let expected = AnalyticBarrierEngine.price(&option, &scalar)?;
+    let price = AnalyticBarrierEngine.price(&option, &tabulated)?;
+    assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
+    Ok(())
+}
+
+#[test]
 fn later_guaranteed_touch_preserves_expiry_rebate_greeks() -> Result<()> {
     let mut terms = terms(BarrierType::UpAndOut);
     let start = terms.effective_time;

@@ -139,7 +139,7 @@ impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
         if let Some(value) = resolved_price(option, context)? {
             return Ok(value);
         }
-        context.validate_curve_horizon(option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         if option
             .monitoring
             .future_observation_times(context.valuation_time())

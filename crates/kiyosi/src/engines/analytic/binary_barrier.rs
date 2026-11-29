@@ -65,7 +65,6 @@ pub struct AnalyticBinaryBarrierEngine;
 impl Contract<'_> {
     fn vanilla(&self, context: &PricingContext) -> Result<f64> {
         if let Some(digital) = self.digital {
-            context.validate_curve_horizon(self.monitoring.expiry_time())?;
             AnalyticDigitalEngine.price(digital, context)
         } else {
             crate::engines::deterministic::touch_value_at_expiry(self, context)
@@ -138,7 +137,7 @@ impl Contract<'_> {
                 Ok(0.0)
             };
         }
-        context.validate_curve_horizon(option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         if option.future_observation_times(valuation) == [option.expiry_time()] {
             return self.expiry_fixing_price(context);
         }

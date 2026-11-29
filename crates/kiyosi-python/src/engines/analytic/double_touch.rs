@@ -8,15 +8,12 @@ fn short(
 ) -> crate::engines::ShortPricing {
     use crate::engines::ShortPricing;
 
-    let model = context.model_parameters();
     if option.observation_schedule().is_none()
         && super::short_barrier(
             None,
             option.settlement_timing() == kiyosi::SettlementTiming::AtExpiry,
             context,
-        )
-        && model.risk_free_curve().nodes().is_empty()
-        && model.dividend_curve().nodes().is_empty()
+        ) == ShortPricing::Scalar
     {
         ShortPricing::ScalarOnly
     } else {

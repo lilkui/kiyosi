@@ -118,7 +118,7 @@ impl AbsorbingDistribution {
         context: &PricingContext,
     ) -> Result<Self> {
         let model = context.natural_bsm_parameters()?;
-        context.validate_curve_horizon(expiry)?;
+        context.validate_curve_coverage(expiry)?;
         let sigma = model.volatility();
         Ok(Self {
             initial: log_ratio(context.spot_price(), lower),

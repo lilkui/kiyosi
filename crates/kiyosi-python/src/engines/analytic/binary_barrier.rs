@@ -2,7 +2,10 @@ use crate::instruments::binary_barrier::{BinaryInstrument, with_binary};
 use crate::market::PricingContext;
 use pyo3::prelude::*;
 
-fn short(instrument: &BinaryInstrument<'_>, context: &kiyosi::PricingContext) -> bool {
+fn short(
+    instrument: &BinaryInstrument<'_>,
+    context: &kiyosi::PricingContext,
+) -> super::ShortPricing {
     let (schedule, at_expiry) = match instrument {
         BinaryInstrument::Binary(option) => (option.0.observation_schedule(), true),
         BinaryInstrument::Touch(option) => (
