@@ -2,8 +2,11 @@ use std::sync::Arc;
 
 use crate::{Error, Result, TimeOfDay, Timestamp, TradingCalendar};
 
+const MAX_OBSERVATIONS: usize = 1 << 22;
+
 /// Owns strictly ordered observation times and their validation calendar.
 ///
+/// A schedule can contain up to 4,194,304 observations.
 /// Accessors borrow storage for the lifetime of the borrow; shared reads are safe.
 /// See [`Self::fixed_interval`] for construction.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,8 +23,8 @@ impl ObservationSchedule {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] for reversed life, unordered or out-of-life
-    /// times, or nontrading observation times, checked in that order.
+    /// Returns [`Error::InvalidInput`] for reversed life, too many observations,
+    /// unordered or out-of-life times, or nontrading observations.
     /// Cancellation returns [`Error::Io`] with [`std::io::ErrorKind::Interrupted`].
     ///
     /// # Examples
@@ -60,6 +63,7 @@ impl ObservationSchedule {
         calendar: &TradingCalendar,
     ) -> Result<()> {
         validate_schedule_bounds(start_time, end_time)?;
+        validate_schedule_count(times.len())?;
         let mut previous = None;
         for (index, &time) in times.iter().enumerate() {
             if index % 1024 == 0 {
@@ -140,7 +144,7 @@ impl ObservationSchedule {
                 && time <= end_time
                 && calendar.is_trading_day(date)
             {
-                times.push(time);
+                push_observation(&mut times, time)?;
             }
             if date == end_time.date() {
                 break;
@@ -178,8 +182,8 @@ impl ObservationSchedule {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] for reversed life or nonpositive intervals,
-    /// checked in that order. Propagates time-range errors.
+    /// Returns [`Error::InvalidInput`] for reversed life, nonpositive intervals,
+    /// or too many observations. Propagates time-range errors.
     /// Cancellation returns [`Error::Io`] with [`std::io::ErrorKind::Interrupted`].
     ///
     /// # Examples
@@ -225,8 +229,8 @@ impl ObservationSchedule {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] for reversed life or a nonpositive first
-    /// offset. Propagates time-range errors. Cancellation returns [`Error::Io`]
+    /// Returns [`Error::InvalidInput`] for reversed life, a nonpositive first
+    /// offset, or too many observations. Propagates time-range errors. Cancellation returns [`Error::Io`]
     /// with [`std::io::ErrorKind::Interrupted`].
     /// See [`Self::fixed_interval`] for schedule construction.
     #[expect(
@@ -305,7 +309,7 @@ fn push_following(
             return Ok(false);
         }
         if calendar.is_trading_day(target.date()) {
-            times.push(target);
+            push_observation(times, target)?;
             return Ok(true);
         }
         if target.date() == end_time.date() {
@@ -314,6 +318,26 @@ fn push_following(
         target = target.add_days(1)?;
         crate::cancellation::check()?;
     }
+}
+
+fn push_observation(times: &mut Vec<Timestamp>, time: Timestamp) -> Result<()> {
+    validate_schedule_count(times.len() + 1)?;
+    times.push(time);
+    Ok(())
+}
+
+/// Checks the maximum number of observations in a schedule.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidInput`] above 4,194,304 observations.
+pub fn validate_schedule_count(count: usize) -> Result<()> {
+    if count > MAX_OBSERVATIONS {
+        return Err(Error::InvalidInput(
+            "observation schedule exceeds 4,194,304 observations".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Checks the inclusive bounds of an observation schedule.

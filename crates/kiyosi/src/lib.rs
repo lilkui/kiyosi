@@ -175,7 +175,8 @@ pub mod binding_support {
         validate_rate_curve_size,
     };
     pub use crate::time::{
-        validate_schedule_bounds, validate_schedule_time, variance_time_convention_from_inputs,
+        validate_schedule_bounds, validate_schedule_count, validate_schedule_time,
+        variance_time_convention_from_inputs,
     };
 
     /// Revalidates the bounds and optional calendar of a native observation schedule.

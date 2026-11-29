@@ -12,6 +12,36 @@ fn day(year: i32, month: u32, day: u32) -> Date {
     Date::new(year, month, day).unwrap()
 }
 
+#[test]
+fn explicit_observation_schedules_enforce_the_count_limit() -> kiyosi::Result<()> {
+    const LIMIT: i64 = 1 << 22;
+    let start = day(2025, 1, 1).start_of_day();
+    let end = start.add_days(1)?;
+    let calendar = TradingCalendar::all_days();
+    let mut times = (0..LIMIT)
+        .map(|offset| start.add_micros(offset))
+        .collect::<kiyosi::Result<Vec<_>>>()?;
+    let schedule = ObservationSchedule::new(times.clone(), start, end, &calendar)?;
+    assert_eq!(schedule.times().last(), times.last());
+    assert_eq!(schedule.len(), times.len());
+    times.push(start.add_micros(LIMIT)?);
+    assert!(matches!(
+        ObservationSchedule::new(times, start, end, &calendar),
+        Err(Error::InvalidInput(message)) if message.contains("4,194,304")
+    ));
+    assert!(matches!(
+        ObservationSchedule::fixed_interval(
+            start,
+            start.add_days(LIMIT + 1)?,
+            1,
+            &calendar,
+            start.time_of_day(),
+        ),
+        Err(Error::InvalidInput(message)) if message.contains("4,194,304")
+    ));
+    Ok(())
+}
+
 fn assert_calendar_interrupts_after_closed_candidate<T: std::fmt::Debug>(
     first: Date,
     operation: impl FnOnce(&TradingCalendar) -> kiyosi::Result<T>,

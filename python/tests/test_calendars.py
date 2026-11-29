@@ -14,6 +14,31 @@ from kiyosi.market import (
 from support.assertions import assert_rejection
 
 
+def test_explicit_observation_schedules_enforce_the_count_limit():
+    limit = 1 << 22
+    start = datetime(2025, 1, 1)
+    end = start + timedelta(days=1)
+    calendar = TradingCalendar.all_days()
+
+    def times(count):
+        return (start + timedelta(microseconds=offset) for offset in range(count))
+
+    schedule = ObservationSchedule(
+        times=times(limit), start_time=start, end_time=end, calendar=calendar
+    )
+    assert len(schedule) == limit
+    assert schedule[-1] == start + timedelta(microseconds=limit - 1)
+
+    def too_many():
+        yield from times(limit + 1)
+        pytest.fail("iterator consumed beyond the first excess observation")
+
+    with pytest.raises(InvalidInputError, match="4,194,304"):
+        ObservationSchedule(
+            times=too_many(), start_time=start, end_time=end, calendar=calendar
+        )
+
+
 def test_schedules_retain_calendars_for_contract_composition(subtests):
     from kiyosi import instruments as i
     from test_contract_replacements import contract_inputs

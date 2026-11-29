@@ -1384,8 +1384,8 @@ class ObservationSchedule:
     Raises
     ------
     InvalidInputError
-        If life bounds are reversed, times are unordered or outside life, or an
-        observation date is closed in the calendar.
+        If life bounds are reversed, the count exceeds 4,194,304, times are
+        unordered or outside life, or an observation date is closed.
 
     Notes
     -----
@@ -1455,7 +1455,8 @@ class ObservationSchedule:
         Raises
         ------
         InvalidInputError
-            If end_time precedes start_time or interval_days is nonpositive.
+            If end_time precedes start_time, interval_days is nonpositive, or
+            the schedule exceeds 4,194,304 observations.
         TypeError
             If interval_days is not an integer or is bool.
         OverflowError
@@ -1501,8 +1502,8 @@ class ObservationSchedule:
         Raises
         ------
         InvalidInputError
-            If end_time precedes start_time or first_observation_month is
-            nonpositive.
+            If end_time precedes start_time, first_observation_month is
+            nonpositive, or the schedule exceeds 4,194,304 observations.
 
         Notes
         -----

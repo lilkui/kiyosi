@@ -315,7 +315,7 @@ pub(crate) fn schedule_timestamps(
     ))?;
     ordered_timestamps(
         value,
-        |_| Ok(()),
+        |count| domain(kiyosi::binding_support::validate_schedule_count(count)),
         |previous, time| {
             kiyosi::binding_support::validate_schedule_time(previous, time, start, end)
         },
