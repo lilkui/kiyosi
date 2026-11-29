@@ -245,6 +245,52 @@ fn expiry_knock_out_without_a_purchase_preserves_accumulator_greeks() -> Result<
 }
 
 #[test]
+fn early_knock_out_preserves_spot_greeks_for_fixed_units_at_zero_rates() -> Result<()> {
+    let start = day(1, 6);
+    let valuation = Timestamp::new(day(1, 7).date(), 10, 0, 0, 0)?;
+    let expiry = Timestamp::new(valuation.date(), 12, 0, 0, 0)?;
+    let option = Accumulator::new(AccumulatorTerms {
+        accumulated_quantity: Some(3.0),
+        knock_out_settled: Some(false),
+        knock_out_observation_schedule: Some(fixture_schedule(vec![valuation], None)),
+        ..AccumulatorTerms::new(
+            90.0,
+            100.0,
+            3.0,
+            1.0,
+            start,
+            expiry,
+            TimeOfDay::new(15, 0, 0, 0)?,
+        )
+    })?;
+    let engines: [&dyn PricingEngine<Accumulator>; 3] = [
+        &FiniteDifferenceAccumulatorEngine::default(),
+        &QuadratureAccumulatorEngine::default(),
+        &MonteCarloAccumulatorEngine::default(),
+    ];
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    for engine in engines {
+        for sigma in [0.0, 0.2] {
+            let result = engine.price_with_greeks(
+                &option,
+                &market(100.0, valuation, sigma, 0.0, 0.0),
+                request,
+            )?;
+            assert!((result.price() - 30.0).abs() < 1e-12);
+            assert!((result.require(Greek::Delta)? - 3.0).abs() < 1e-10);
+            assert!(result.require(Greek::Gamma)?.abs() < 1e-9);
+        }
+        let discounted = engine.price_with_greeks(
+            &option,
+            &market(100.0, valuation, 0.0, 0.05, 0.0),
+            request,
+        )?;
+        assert_eq!(discounted.status(Greek::Delta), GreekStatus::Undefined);
+    }
+    Ok(())
+}
+
+#[test]
 fn outstanding_units_require_zero_curve_coverage() -> Result<()> {
     let start = day(1, 3);
     let valuation = start.add_micros(43_200_000_000)?;

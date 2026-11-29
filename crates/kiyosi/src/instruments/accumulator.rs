@@ -526,6 +526,14 @@ impl Accumulator {
     pub(crate) fn current_observation(&self, context: &PricingContext) -> bool {
         self.accumulates_at(context.valuation_time(), self.calendar())
     }
+
+    fn has_zero_rates_through_expiry(&self, context: &PricingContext) -> bool {
+        let model = context.model_parameters();
+        model.risk_free_curve().exact_flat_rate() == Some(0.0)
+            && model.dividend_curve().exact_flat_rate() == Some(0.0)
+            && context.validate_curve_coverage(self.expiry_time()).is_ok()
+    }
+
     pub(crate) fn accumulates_at(&self, time: Timestamp, calendar: &TradingCalendar) -> bool {
         self.effective_time() <= time
             && time <= self.expiry_time()
@@ -559,12 +567,8 @@ impl Accumulator {
         if quantity == 0.0 && !accrues {
             return (quantity, Some(0.0));
         }
-        let model = context.model_parameters();
         if context.valuation_time() == self.expiry_time()
-            || (!accrues
-                && context.validate_curve_coverage(self.expiry_time()).is_ok()
-                && model.risk_free_curve().exact_flat_rate() == Some(0.0)
-                && model.dividend_curve().exact_flat_rate() == Some(0.0))
+            || (!accrues && self.has_zero_rates_through_expiry(context))
         {
             return (quantity, Some(quantity * self.unit_payoff(spot)));
         }
@@ -634,6 +638,12 @@ impl OptionContract for Accumulator {
         let spot = context.spot_price();
         let crosses = |level| spot - radius <= level && level <= spot + radius;
         let accumulates = self.current_observation(context);
+        if (!accumulates || self.daily_quantity() == 0.0)
+            && self.has_zero_rates_through_expiry(context)
+            && !self.accrues(context)
+        {
+            return false;
+        }
         let strike_changes_purchase =
             self.daily_quantity() != 0.0 && self.acceleration_factor() != 1.0;
         if self.knock_out_changes_payoff(context.valuation_time(), accumulates) {
