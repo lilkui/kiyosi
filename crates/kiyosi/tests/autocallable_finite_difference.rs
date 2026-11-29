@@ -723,3 +723,329 @@ fn flat_bsm_market_tangents_match_autocallable_price_bumps() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn nearby_autocall_levels_preserve_price_delta_and_gamma() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    let context = market(100.0, start);
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let value = |barrier| {
+        let note = BinarySnowballOption::new(BinarySnowballTerms::new(
+            0.02,
+            start,
+            end,
+            SnowballObservation::from_columns(&[date(7, 1), end], &[100.0, barrier], &[0.08; 2])?,
+            TradingCalendar::weekdays(),
+        ))?;
+        engine.price_with_greeks(&note, &context, request)
+    };
+
+    let reference = value(100.0)?;
+    for barrier in [next_up(100.0), 100.0 + 1e-12, 100.0 + 1e-8, 100.0 + 1e-4] {
+        let actual = value(barrier)?;
+        assert!(actual.price() <= 1.08 * (-0.04_f64).exp());
+        assert!(
+            (actual.price() - reference.price()).abs() < 1e-7,
+            "{barrier}"
+        );
+        for greek in [Greek::Delta, Greek::Gamma] {
+            assert!(
+                (actual.require(greek)? - reference.require(greek)?).abs() < 1e-7,
+                "{barrier} {greek:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+// Price levels in these tests are positive and finite.
+fn next_up(value: f64) -> f64 {
+    f64::from_bits(value.to_bits() + 1)
+}
+
+fn terminal_binary(start: Timestamp, end: Timestamp, barrier: f64) -> Result<BinarySnowballOption> {
+    BinarySnowballOption::new(BinarySnowballTerms::new(
+        0.0,
+        start,
+        end,
+        vec![SnowballObservation::new(end, barrier, 0.1)?],
+        TradingCalendar::weekdays(),
+    ))
+}
+
+#[test]
+fn near_expiry_binary_greeks_match_the_digital_coupon() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let note = terminal_binary(start, end, 100.0)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 0.1, start, end)?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+
+    for volatility in [0.01, 0.2] {
+        let model = BlackScholesMertonParameters::new(0.04, 0.01, volatility)?;
+        for seconds in [1, 60, 600, 3600] {
+            let valuation = end.add_micros(-seconds * 1_000_000)?;
+            let time = valuation.years_until(end);
+            for spot in [100.0, 100.0 + 50.0 * volatility * time.sqrt()] {
+                let context = PricingContext::new(model.clone(), spot, valuation)?;
+                let actual = engine.price_with_greeks(&note, &context, request)?;
+                let expected =
+                    AnalyticDigitalEngine.price_with_greeks(&digital, &context, request)?;
+                let price = (-0.04 * time).exp() + expected.price();
+                assert!(
+                    (actual.price() - price).abs() < 1e-5,
+                    "{seconds} {volatility} {spot}"
+                );
+                for (greek, absolute) in [(Greek::Delta, 1e-6), (Greek::Gamma, 1e-7)] {
+                    let reference = expected.require(greek)?;
+                    assert!(
+                        (actual.require(greek)? - reference).abs()
+                            < absolute + 0.005 * reference.abs(),
+                        "{seconds} {volatility} {spot} {greek:?}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn coarse_binary_grids_preserve_flat_payoff_bounds_and_greeks() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let note = terminal_binary(start, end, 100.0)?;
+    let model = BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+
+    for seconds in [1, 3600] {
+        let context =
+            PricingContext::new(model.clone(), 350.0, end.add_micros(-seconds * 1_000_000)?)?;
+        for asset_step_count in [3, 4, 5, 10, 20, 40] {
+            let engine = FiniteDifferenceAutocallableEngine::new(FiniteDifferenceSettings {
+                asset_step_count,
+                time_step_count: 2000,
+                ..Default::default()
+            })?;
+            let result = engine.price_with_greeks(&note, &context, request)?;
+            assert!((1.0 - 1e-10..=1.1 + 1e-10).contains(&result.price()));
+            assert!((result.price() - 1.1).abs() < 1e-6);
+            assert_eq!(engine.price(&note, &context)?, result.price());
+            for greek in [Greek::Delta, Greek::Gamma] {
+                assert!(
+                    result.require(greek)?.abs() < 1e-8,
+                    "{seconds} {asset_step_count} {greek:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn binary_coupon_resolves_space_time_domain_and_barrier_placement() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.01, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let error = |asset_step_count, time_step_count, upper, barrier| -> Result<f64> {
+        let engine = FiniteDifferenceAutocallableEngine::new(FiniteDifferenceSettings {
+            asset_step_count,
+            time_step_count,
+            asset_upper_boundary: Some(upper),
+            ..Default::default()
+        })?;
+        let note = terminal_binary(start, end, barrier)?;
+        let digital = DigitalOption::cash_or_nothing(OptionType::Call, barrier, 0.1, start, end)?;
+        let expected = (-0.05_f64).exp() + AnalyticDigitalEngine.price(&digital, &context)?;
+        Ok((engine.price(&note, &context)? - expected).abs())
+    };
+
+    let coarse = error(200, 2000, 400.0, 100.0)?;
+    for assets in [400, 800, 1600] {
+        assert!(
+            error(assets, 2000, 400.0, 100.0)? < coarse + 1e-7,
+            "{assets}"
+        );
+    }
+    for times in [100, 400, 1600, 2000] {
+        assert!(error(1600, times, 400.0, 100.0)? < 1e-5, "{times}");
+    }
+    for upper in [500.0, 700.0, 900.0] {
+        assert!(error(1600, 2000, upper, 100.0)? < 1e-5, "{upper}");
+    }
+    for barrier in [99.75, 99.875, 100.0, 100.125, 100.25] {
+        assert!(error(800, 2000, 400.0, barrier)? < 1e-5, "{barrier}");
+    }
+    Ok(())
+}
+
+#[test]
+fn current_phoenix_projection_preserves_exact_event_thresholds() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let mut terms = PhoenixTerms::new(
+        0.08,
+        100.0,
+        80.0,
+        100.0,
+        60.0,
+        start,
+        end,
+        vec![KnockOutObservation::new(end, 100.0)?],
+        vec![CouponObservation::new(end, 100.0)?],
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: end.time_of_day(),
+        },
+        TradingCalendar::weekdays(),
+    );
+    terms.barrier_state = Some(AutocallableBarrierState::NoEvent);
+    let note = PhoenixOption::new(terms)?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+
+    let below_knock_in = f64::from_bits(80.0_f64.to_bits() - 1);
+    for (spot, expected) in [
+        (100.0, 1.08),
+        (f64::from_bits(100.0_f64.to_bits() - 1), 1.0),
+        (80.0, 1.0),
+        (below_knock_in, below_knock_in / 100.0),
+        (next_up(100.0), 1.08),
+    ] {
+        let result = engine.price_with_greeks(&note, &market(spot, end), request)?;
+        assert_eq!(result.price(), expected, "{spot}");
+        assert_eq!(result.get(Greek::Delta), None);
+        assert_eq!(result.get(Greek::Gamma), None);
+    }
+    Ok(())
+}
+
+#[test]
+fn autocallable_restarts_preserve_cash_carry_in_every_scheme() -> Result<()> {
+    let start = Date::new(2024, 1, 1)?.start_of_day();
+    let end = date(1, 1);
+    let carry = |payment| {
+        let time = start.years_until(payment);
+        (0.04 * time).exp_m1() / time
+    };
+    let observations = [(4, 1), (7, 1), (10, 1)]
+        .into_iter()
+        .map(|(month, day)| Date::new(2024, month, day).map(Date::start_of_day))
+        .chain([Ok(end)])
+        .map(|time| time.and_then(|time| SnowballObservation::new(time, 110.0, carry(time))))
+        .collect::<Result<_>>()?;
+    let mut terms = TernarySnowballTerms::new(
+        carry(end),
+        carry(end),
+        75.0,
+        start,
+        end,
+        observations,
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: end.time_of_day(),
+        },
+        TradingCalendar::weekdays(),
+    );
+    terms.barrier_state = Some(AutocallableBarrierState::NoEvent);
+    let note = TernarySnowballOption::new(terms)?;
+    let context = market(100.25, start);
+    for scheme in [
+        FiniteDifferenceScheme::CrankNicolson,
+        FiniteDifferenceScheme::Rannacher,
+        FiniteDifferenceScheme::ImplicitEuler,
+        FiniteDifferenceScheme::ExplicitEuler,
+    ] {
+        let engine = FiniteDifferenceAutocallableEngine::new(FiniteDifferenceSettings {
+            asset_step_count: 80,
+            time_step_count: 2000,
+            asset_upper_boundary: Some(400.0),
+            scheme,
+        })?;
+        let result = engine.price_with_greeks(
+            &note,
+            &context,
+            GreeksRequest::new([Greek::Delta, Greek::Gamma]),
+        )?;
+        assert!((result.price() - 1.0).abs() < 1e-5, "{scheme:?}");
+        assert!(result.require(Greek::Delta)?.abs() < 1e-6, "{scheme:?}");
+        assert!(result.require(Greek::Gamma)?.abs() < 1e-7, "{scheme:?}");
+        assert_eq!(engine.price(&note, &context)?, result.price());
+    }
+    Ok(())
+}
+
+#[test]
+fn snowball_spot_greeks_resolve_off_grid_price_maximum() -> Result<()> {
+    let start = date(10, 23);
+    let end = start.add_days(365)?;
+    let calendar = TradingCalendar::sse();
+    let clock = start.time_of_day();
+    let mut times = ObservationSchedule::monthly(start, end, 1, &calendar, clock)?
+        .times()
+        .to_vec();
+    if times.last() != Some(&end) {
+        times.push(end);
+    }
+    let observations = times
+        .into_iter()
+        .map(|time| SnowballObservation::new(time, 103.0, 0.2))
+        .collect::<Result<_>>()?;
+    let mut terms = SnowballTerms::new(
+        0.2,
+        100.0,
+        80.0,
+        100.0,
+        0.0,
+        start,
+        end,
+        observations,
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: clock,
+        },
+        calendar,
+    );
+    terms.barrier_state = Some(AutocallableBarrierState::NoEvent);
+    let note = SnowballOption::new(terms)?;
+    let model = BlackScholesMertonParameters::new(0.02, 0.0, 0.2)?;
+    let context = |spot| PricingContext::new(model.clone(), spot, start);
+    let engine = FiniteDifferenceAutocallableEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 1600,
+        time_step_count: 1600,
+        asset_upper_boundary: Some(300.0),
+        ..Default::default()
+    })?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let bump: f64 = 0.005;
+    // Dealer-normalized gamma references from an independent quadrature solve.
+    for (spot, expected, tolerance) in [
+        (82.0, 2.616_333_62, 0.03),
+        (107.49, 0.938_132_53, 0.01),
+        (107.50, 0.938_132_53, 0.01),
+        (107.51, 0.938_132_53, 0.01),
+    ] {
+        let actual = engine.price_with_greeks(&note, &context(spot)?, request)?;
+        let high = engine.price(&note, &context(spot + bump)?)?;
+        let low = engine.price(&note, &context(spot - bump)?)?;
+        let delta = (high - low) / (2.0 * bump);
+        let gamma = (high - 2.0 * actual.price() + low) / bump.powi(2);
+        assert!(
+            (actual.require(Greek::Delta)? - delta).abs() < 1e-7,
+            "{spot}"
+        );
+        assert!(
+            (actual.require(Greek::Gamma)? - gamma).abs() < 2e-7,
+            "{spot}"
+        );
+        assert!(
+            (-10_000.0 * actual.require(Greek::Gamma)? - expected).abs() < tolerance,
+            "{spot}"
+        );
+    }
+    Ok(())
+}

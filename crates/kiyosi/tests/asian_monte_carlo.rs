@@ -347,42 +347,58 @@ fn geometric_flat_node_curves_match_scalar_prices_and_greeks() {
 }
 
 #[test]
-fn arithmetic_retains_conditioned_integration_and_converges() {
+fn arithmetic_retains_conditioned_integration_and_converges() -> Result<()> {
     let start = date(1, 1);
-    let end = Date::new(2026, 1, 1).unwrap().start_of_day();
-    let option =
-        ArithmeticAveragePriceOption::new(OptionType::Call, 2.0, start, start, end, None).unwrap();
-    let settings = MonteCarloSettings {
-        path_count: 65536,
-        seed: Some(42),
-        sampling: MonteCarloSampling::Sobol,
-        antithetic: true,
-        ..Default::default()
-    };
-    for (spot, expected) in [(1.9, 0.193_174), (2.0, 0.246_416), (2.1, 0.306_220)] {
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(0.05, 0.0, 0.5).unwrap(),
-            spot,
-            start,
-        )
-        .unwrap();
+    let end = start.add_days(365)?;
+    let call = ArithmeticAveragePriceOption::new(OptionType::Call, 2.0, start, start, end, None)?;
+    let put = ArithmeticAveragePriceOption::new(OptionType::Put, 2.0, start, start, end, None)?;
+    let geometric =
+        GeometricAveragePriceOption::new(OptionType::Call, 100.0, start, start, end, None)?;
+    let geometric_market = PricingContext::new(
+        BlackScholesMertonParameters::new(0.04, 0.01, 0.2)?,
+        100.0,
+        start,
+    )?;
+    for seed in [7, 42, 103] {
+        let sampling = MonteCarloSettings {
+            path_count: 65_536,
+            seed: Some(seed),
+            sampling: MonteCarloSampling::Sobol,
+            antithetic: true,
+            ..Default::default()
+        };
         let fine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
-            sampling: settings,
+            sampling,
             step_count: 64,
-        })
-        .unwrap()
-        .price(&option, &context)
-        .unwrap();
+        })?;
         let coarse = MonteCarloAsianEngine::new(MonteCarloGridSettings {
-            sampling: settings,
+            sampling,
             step_count: 2,
-        })
-        .unwrap()
-        .price(&option, &context)
-        .unwrap();
-        assert!((fine - expected).abs() < 0.001, "{fine} vs {expected}");
-        assert!((fine - expected).abs() < (coarse - expected).abs());
+        })?;
+        // Independent continuous geometric price and Vecer's continuous arithmetic call prices.
+        let geometric_price = fine.price(&geometric, &geometric_market)?;
+        assert!(
+            (geometric_price - 5.035_867_546_515_384).abs() < 0.002,
+            "{seed}"
+        );
+        for (spot, expected) in [(1.9, 0.193_174), (2.0, 0.246_416), (2.1, 0.306_220)] {
+            let context = PricingContext::new(
+                BlackScholesMertonParameters::new(0.05, 0.0, 0.5)?,
+                spot,
+                start,
+            )?;
+            let actual = fine.price(&call, &context)?;
+            let error = (actual - expected).abs();
+            assert!(error < 0.001, "{seed} {spot}: {actual} != {expected}");
+            assert!(error < (coarse.price(&call, &context)? - expected).abs());
+            let parity = (-0.05_f64).exp() * (spot * 0.05_f64.exp_m1() / 0.05 - 2.0);
+            assert!(
+                (actual - fine.price(&put, &context)? - parity).abs() < 0.001,
+                "{seed} {spot}"
+            );
+        }
     }
+    Ok(())
 }
 
 #[test]

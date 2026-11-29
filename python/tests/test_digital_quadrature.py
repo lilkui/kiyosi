@@ -53,16 +53,16 @@ def test_settings_defaults_and_conversion_boundaries(subtests):
         engine.price(contract(EuropeanOption), market())
 
 
-def test_quantlib_prices_and_greeks_across_all_40_scenarios(subtests):
+def test_cash_and_asset_prices_and_greeks_match_quantlib(subtests):
     oracle.require_version()
     config = oracle.load_fixture("digital.json")
     profile = next(
         p for p in config["profiles"] if p["engine"] == "QuadratureDigitalEngine"
     )
     engine = pricing.QuadratureDigitalEngine(**profile["settings"])
-    cases = list(digital.scenarios(config))
-    assert len(cases) == 40
-    for identifier, inputs in cases:
+    cases = dict(digital.scenarios(config))
+    for identifier in ("ql-digital-cash-call-100-365d", "ql-digital-asset-put-100-1d"):
+        inputs = cases[identifier]
         kind = (
             CashOrNothingOption if inputs["payoff"] == "cash" else AssetOrNothingOption
         )

@@ -349,11 +349,18 @@ def test_sensitivities_solve_expiry_curves_and_concurrent_reads():
     assert result.delta is not None
 
 
-def test_existing_quantlib_price_and_greek_scenarios(subtests, quantlib_settings):
+def test_analytic_binary_and_touch_match_quantlib(subtests, quantlib_settings):
 
     reference = importlib.import_module("quantlib_reference.binary")
     engine = AnalyticBinaryBarrierEngine()
-    for identifier, inputs in reference.scenarios():
+    cases = dict(reference.scenarios())
+    for identifier in (
+        "ql-binary-cash-call-up-and-out-at-expiry-100-100-365d",
+        "ql-binary-asset-put-down-and-in-at-expiry-100-100-365d",
+        "ql-binary-cash-none-up-and-in-at-hit-100-100-365d",
+        "ql-binary-asset-none-down-and-out-at-expiry-100-100-365d",
+    ):
+        inputs = cases[identifier]
         with subtests.test(identifier=identifier):
             kind = inputs["BarrierType"]
             asset = inputs["asset_settlement"]

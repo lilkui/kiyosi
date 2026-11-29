@@ -1,12 +1,10 @@
 """Single-barrier CRR contracts, event handling and independent references."""
 
-import importlib
 import math
 import numbers
 from datetime import datetime, timedelta
 
 import pytest
-import QuantLib as ql
 from kiyosi import (
     InvalidInputError,
     RootNotBracketedError,
@@ -172,66 +170,3 @@ def test_solver_tree_domain_and_failures_preserve_inputs():
     assert engine.price(contract, context) == quote
     assert context.model_parameters.volatility == 0.2
     assert engine.step_count == 256
-
-
-def test_continuous_prices_and_greeks_against_live_quantlib(subtests):
-
-    oracle = importlib.import_module("quantlib_reference.barrier")
-    oracle.g.require_version()
-    engine = pricing.CoxRossRubinsteinBarrierEngine(step_count=2048)
-    for kind in KINDS:
-        for direction in ("call", "put"):
-            for timing in (
-                ("at_hit", "at_expiry") if kind.endswith("out") else ("at_expiry",)
-            ):
-                for rate, dividend in ((0.03, 0.01), (-0.02, 0.01)):
-                    contract = option(kind, direction, rebate=7, rebate_timing=timing)
-                    inputs = {
-                        "BarrierType": kind,
-                        "settlement": timing,
-                        "monitoring": "continuous",
-                        "valuation": START.date().isoformat(),
-                        "effective_time": START.date().isoformat(),
-                        "expiry_time": END.date().isoformat(),
-                        "option": direction,
-                        "strike": 100,
-                        "spot": 100,
-                        "barrier": contract.barrier_level,
-                        "rebate": 7,
-                        "rate": rate,
-                        "dividend": dividend,
-                        "volatility": 0.2,
-                    }
-
-                    def value(spot, inputs=inputs):
-                        return oracle.price(
-                            tuple(sorted((inputs | {"spot": spot}).items()))
-                        )
-
-                    with ql.SavedSettings():
-                        center, high, low = value(100), value(100.01), value(99.99)
-                    expected = {
-                        "price": center,
-                        "delta": (high - low) / 0.02,
-                        "gamma": (high - 2 * center + low) / 0.01**2,
-                    }
-                    result = engine.price_with_greeks(
-                        contract,
-                        market(rate=rate, dividend=dividend),
-                        ("delta", "gamma"),
-                    )
-                    for name, budget in (
-                        ("price", 0.25),
-                        ("delta", 0.07),
-                        ("gamma", 0.01),
-                    ):
-                        with subtests.test(
-                            kind=kind,
-                            direction=direction,
-                            timing=timing,
-                            rate=rate,
-                            measure=name,
-                        ):
-                            assert getattr(result, name) == pytest.approx(
-                                expected[name], rel=0, abs=budget
-                            )

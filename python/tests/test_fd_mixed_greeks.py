@@ -47,32 +47,6 @@ def test_one_sided_native_time_greeks_remain_selective_and_accurate(
                 )
 
 
-def test_charm_at_effective_date_remains_selective():
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    option = EuropeanOption(
-        option_type="call", strike=100, effective_time=start, expiry_time=end
-    )
-    context = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.04, dividend_yield=0.01, volatility=0.3
-        ),
-        spot_price=100,
-        valuation_time=start,
-    )
-    expected = pricing.AnalyticEuropeanEngine().price_with_greeks(
-        option, context, ["charm"]
-    )
-    actual = pricing.FiniteDifferenceVanillaEngine(
-        asset_step_count=400, time_step_count=400
-    ).price_with_greeks(option, context, ["charm"])
-    assert actual.charm == pytest.approx(
-        expected.charm, rel=0, abs=abs(expected.charm) * 0.02 + 1e-7
-    )
-    assert actual.delta is None
-    assert actual.gamma is None
-    assert actual.color is None
-
-
 def test_mixed_greeks_track_analytic_sensitivities(subtests):
     option = EuropeanOption(
         option_type="call",

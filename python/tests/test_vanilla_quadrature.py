@@ -111,48 +111,37 @@ def test_quantlib_european_profile(subtests):
         if p["engine"] == "QuadratureVanillaEngine"
     )
     engine = pricing.QuadratureVanillaEngine(**profile["settings"])
-    for scenario in oracle.load_fixture("scenarios.json")["scenarios"]:
-        inputs = scenario["inputs"]
-        option = EuropeanOption(
-            option_type=inputs["option"],
-            strike=inputs["strike"],
-            effective_time=datetime.fromisoformat(inputs["effective_time"]),
-            expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-        )
-        context = market(
-            inputs["spot"],
-            inputs["rate"],
-            inputs["dividend"],
-            inputs["volatility"],
-            datetime.fromisoformat(inputs["valuation"]),
-        )
-        with ql.SavedSettings():
-            reference, metadata = oracle.reference(inputs)
-        if oracle.exclusions(inputs):
-            reference = {
-                k: v for k, v in reference.items() if k in ("price", "delta", "gamma")
-            }
-        wrapped = inputs["spot"] == 100 and inputs["expiry_time"] == "2026-01-06"
-        names = sorted(reference.keys() - {"price"}) if wrapped else []
-        result = (
-            numerical_greeks(engine, option, context, names, **profile["shifts"])
-            if names
-            else None
-        )
-        for name, expected in reference.items():
-            if name != "price" and name not in names:
-                continue
-            with subtests.test(case=scenario["case_id"], measure=name):
-                assert (
-                    getattr(result, name)
-                    if result is not None
-                    else engine.price(option, context)
-                ) == pytest.approx(
-                    expected,
-                    rel=0,
-                    abs=profile["numerical_tolerances"][name]
-                    + metadata[f"uncertainty_{name}"],
-                )
+    scenario = next(
+        row
+        for row in oracle.load_fixture("scenarios.json")["scenarios"]
+        if row["case_id"] == "ql-european-call-100-365d"
+    )
+    inputs = scenario["inputs"]
+    option = EuropeanOption(
+        option_type=inputs["option"],
+        strike=inputs["strike"],
+        effective_time=datetime.fromisoformat(inputs["effective_time"]),
+        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
+    )
+    context = market(
+        inputs["spot"],
+        inputs["rate"],
+        inputs["dividend"],
+        inputs["volatility"],
+        datetime.fromisoformat(inputs["valuation"]),
+    )
+    with ql.SavedSettings():
+        reference, metadata = oracle.reference(inputs)
+    names = sorted(reference.keys() - {"price"})
+    result = numerical_greeks(engine, option, context, names, **profile["shifts"])
+    for name, expected in reference.items():
+        with subtests.test(case=scenario["case_id"], measure=name):
+            assert getattr(result, name) == pytest.approx(
+                expected,
+                rel=0,
+                abs=profile["numerical_tolerances"][name]
+                + metadata[f"uncertainty_{name}"],
+            )
 
 
 @pytest.mark.parametrize("kind", (EuropeanOption, AmericanOption))

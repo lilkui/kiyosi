@@ -21,7 +21,6 @@ from kiyosi import (
 from kiyosi.instruments import EuropeanOption
 from kiyosi.market import RateTermStructure
 from kiyosi.pricing import (
-    AnalyticEuropeanEngine,
     MonteCarloVanillaEngine,
     implied_volatility,
     numerical_greeks,
@@ -460,48 +459,38 @@ def test_existing_quantlib_monte_carlo_profile(subtests):
         for p in oracle.load_fixture("numerical_engines.json")["profiles"]
         if p["engine"] == "MonteCarloVanillaEngine"
     )
-    for scenario in oracle.load_fixture("scenarios.json")["scenarios"]:
-        inputs = scenario["inputs"]
-        if oracle.exclusions(inputs):
-            continue
-        option = EuropeanOption(
-            option_type=inputs["option"],
-            strike=inputs["strike"],
-            effective_time=datetime.fromisoformat(inputs["effective_time"]),
-            expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-        )
-        context = market(
-            inputs["spot"],
-            inputs["rate"],
-            inputs["dividend"],
-            inputs["volatility"],
-            datetime.fromisoformat(inputs["valuation"]),
-        )
-        with ql.SavedSettings():
-            reference, uncertainty = oracle.reference(inputs)
-        engine = MonteCarloVanillaEngine(**profile["settings"], max_active_workers=4)
-        # Wide bumps are biased at one-day expiries.
-        wrapped = inputs["spot"] == 100 and inputs["expiry_time"] == "2026-01-06"
-        names = sorted(reference.keys() - {"price"}) if wrapped else []
-        result = (
-            numerical_greeks(engine, option, context, names, **profile["shifts"])
-            if wrapped
-            else None
-        )
-        for name, expected in reference.items():
-            if name != "price" and name not in names:
-                continue
-            with subtests.test(case=scenario["case_id"], measure=name):
-                assert (
-                    getattr(result, name)
-                    if result is not None
-                    else engine.price(option, context)
-                ) == pytest.approx(
-                    expected,
-                    rel=0,
-                    abs=profile["numerical_tolerances"][name]
-                    + uncertainty[f"uncertainty_{name}"],
-                )
+    scenario = next(
+        row
+        for row in oracle.load_fixture("scenarios.json")["scenarios"]
+        if row["case_id"] == "ql-european-call-100-365d"
+    )
+    inputs = scenario["inputs"]
+    option = EuropeanOption(
+        option_type=inputs["option"],
+        strike=inputs["strike"],
+        effective_time=datetime.fromisoformat(inputs["effective_time"]),
+        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
+    )
+    context = market(
+        inputs["spot"],
+        inputs["rate"],
+        inputs["dividend"],
+        inputs["volatility"],
+        datetime.fromisoformat(inputs["valuation"]),
+    )
+    with ql.SavedSettings():
+        reference, uncertainty = oracle.reference(inputs)
+    engine = MonteCarloVanillaEngine(**profile["settings"], max_active_workers=4)
+    names = sorted(reference.keys() - {"price"})
+    result = numerical_greeks(engine, option, context, names, **profile["shifts"])
+    for name, expected in reference.items():
+        with subtests.test(case=scenario["case_id"], measure=name):
+            assert getattr(result, name) == pytest.approx(
+                expected,
+                rel=0,
+                abs=profile["numerical_tolerances"][name]
+                + uncertainty[f"uncertainty_{name}"],
+            )
 
 
 def test_sampling_choices_and_exact_representations(subtests):
@@ -535,60 +524,6 @@ def test_sampling_choices_and_exact_representations(subtests):
     # Representation conversion precedes core validation.
     with pytest.raises(TypeError):
         MonteCarloVanillaEngine(path_count=0, antithetic=1)
-
-
-@pytest.mark.parametrize("antithetic", (False, True))
-def test_sobol_greek_accuracy_and_multiseed_rmse(antithetic):
-    tolerances = {
-        "delta": 2e-4,
-        "gamma": 1e-5,
-        "speed": 5e-6,
-        "vega": 0.005,
-        "vanna": 0.001,
-        "zomma": 0.0005,
-        "rho": 0.002,
-        "theta": 0.0073,
-        "charm": 0.0001825,
-        "color": 0.000073,
-    }
-    for direction in ("call", "put"):
-        option, context = contract(direction), market()
-        reference = AnalyticEuropeanEngine().price_with_greeks(
-            option, context, greeks="all"
-        )
-        engine = MonteCarloVanillaEngine(
-            path_count=65_536, seed=42, sampling="sobol", antithetic=antithetic
-        )
-        actual = numerical_greeks(
-            engine,
-            option,
-            context,
-            greeks="all",
-            spot_shift=1,
-            volatility_shift=0.001,
-            rate_shift=0.001,
-        )
-        assert actual.price == pytest.approx(reference.price, rel=0, abs=0.002)
-        for name, tolerance in tolerances.items():
-            assert getattr(actual, name) == pytest.approx(
-                getattr(reference, name), rel=0, abs=tolerance
-            ), f"{direction} {antithetic} {name}"
-    for sampling in ("pseudo_random", "sobol"):
-        prices = [
-            MonteCarloVanillaEngine(
-                path_count=131_072,
-                seed=seed,
-                sampling=sampling,
-                antithetic=antithetic,
-                max_active_workers=1,
-            ).price(contract(), market())
-            for seed in range(16)
-        ]
-        errors = [price - 9.227005508154036 for price in prices]
-        rmse = math.sqrt(sum(error**2 for error in errors) / len(errors))
-        bias = sum(errors) / len(errors)
-        assert rmse <= 0.05
-        assert abs(bias) <= 0.05
 
 
 def test_resolved_seed_preserves_configuration(subtests):

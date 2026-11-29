@@ -645,3 +645,94 @@ fn short_maturity_near_barrier_and_continuous_refinement_retain_accuracy() {
     assert!((refined - reference).abs() < (price(8, 10.0) - reference).abs());
     assert!((refined - reference).abs() < (price(1024, 1.0) - reference).abs());
 }
+
+#[test]
+fn early_ending_barrier_schedules_match_independent_joint_normal_prices() -> Result<()> {
+    use BarrierType::{DownAndIn, DownAndOut, UpAndIn, UpAndOut};
+    use OptionType::{Call, Put};
+    use RebateTiming::{AtExpiry, AtHit};
+    use kiyosi::engines::FiniteDifferenceSettings;
+
+    let quadrature = QuadratureBarrierEngine::new(QuadratureSettings {
+        asset_step_count: 1024,
+        integration_standard_deviations: 10.0,
+    })?;
+    let finite_difference = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 1600,
+        time_step_count: 800,
+        ..Default::default()
+    })?;
+    let start = day(1, 1);
+    let end = start.add_days(360)?;
+    let context = market(0.03);
+    let calendar = TradingCalendar::all_days();
+    let schedule = fixture_schedule(vec![start.add_days(91)?], Some(&calendar));
+    // QuantLib bivariate normal probabilities for the joint fixing and terminal payoff.
+    for (kind, direction, timing, reference) in [
+        (UpAndIn, Call, AtExpiry, 3.721_444_139_466_480_6),
+        (UpAndIn, Put, AtExpiry, 2.839_839_426_386_975),
+        (UpAndOut, Call, AtHit, 7.955_300_619_864_428),
+        (UpAndOut, Call, AtExpiry, 7.953_090_302_684_912),
+        (UpAndOut, Put, AtHit, 6.902_801_576_631_004),
+        (UpAndOut, Put, AtExpiry, 6.900_591_259_451_488),
+        (DownAndIn, Call, AtExpiry, 2.882_549_670_241_798_5),
+        (DownAndIn, Put, AtExpiry, 3.148_729_899_521_381_7),
+        (DownAndOut, Call, AtHit, 8.792_813_332_229_187),
+        (DownAndOut, Call, AtExpiry, 8.791_984_771_909_593),
+        (DownAndOut, Put, AtHit, 6.592_529_346_636_675),
+        (DownAndOut, Put, AtExpiry, 6.591_700_786_317_082),
+    ] {
+        let option = BarrierOption::new(BarrierOptionTerms {
+            expiry_time: end,
+            rebate: 3.0,
+            rebate_timing: timing,
+            calendar: Some(calendar.clone()),
+            observation_schedule: Some(schedule.clone()),
+            ..terms(kind, direction)
+        })?;
+        for (actual, tolerance) in [
+            (quadrature.price(&option, &context)?, 2e-6),
+            (finite_difference.price(&option, &context)?, 0.003),
+        ] {
+            assert!(
+                (actual - reference).abs() < tolerance,
+                "{kind:?} {direction:?} {timing:?}: {actual} != {reference}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn two_fixing_rebates_match_independent_joint_survival_probabilities() -> Result<()> {
+    let engine = QuadratureBarrierEngine::new(QuadratureSettings {
+        asset_step_count: 2048,
+        integration_standard_deviations: 10.0,
+    })?;
+    let start = day(1, 1);
+    let calendar = TradingCalendar::all_days();
+    let schedule = fixture_schedule(
+        vec![start.add_days(91)?, start.add_days(273)?],
+        Some(&calendar),
+    );
+    // Discounted rebates from QuantLib bivariate normal survival probabilities.
+    for (kind, expected) in [
+        (BarrierType::UpAndOut, 1.082_712_977_693_061_5),
+        (BarrierType::DownAndOut, 0.704_580_720_535_427_8),
+    ] {
+        let option = BarrierOption::new(BarrierOptionTerms {
+            expiry_time: start.add_days(360)?,
+            strike: 1e9,
+            rebate: 7.0,
+            calendar: Some(calendar.clone()),
+            observation_schedule: Some(schedule.clone()),
+            ..terms(kind, OptionType::Call)
+        })?;
+        let actual = engine.price(&option, &market(0.03))?;
+        assert!(
+            (actual - expected).abs() < 2e-6,
+            "{kind:?}: {actual} != {expected}"
+        );
+    }
+    Ok(())
+}

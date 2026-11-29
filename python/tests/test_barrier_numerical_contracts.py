@@ -178,3 +178,39 @@ def test_implied_volatility_reprices_and_rejects_fixed_cashflows(subtests):
                 lower_bound=0.0,
                 upper_bound=4.0,
             )
+
+
+@pytest.mark.parametrize(
+    "engine,tolerances",
+    (
+        pytest.param(
+            pricing.CoxRossRubinsteinBarrierEngine(step_count=2048),
+            (0.25, 0.07, 0.01),
+            id="crr",
+        ),
+        pytest.param(
+            pricing.FiniteDifferenceBarrierEngine(
+                asset_step_count=1600, time_step_count=800
+            ),
+            (0.003, 0.0003, 0.0001),
+            id="finite-difference",
+        ),
+        pytest.param(
+            pricing.QuadratureBarrierEngine(asset_step_count=2048),
+            (3e-8, 2e-7, 2e-7),
+            id="quadrature",
+        ),
+    ),
+)
+def test_continuous_barrier_price_and_selected_greeks(engine, tolerances):
+    contract = option("up_and_out", rebate=7, rebate_timing="at_hit")
+    request = ("delta", "gamma")
+    result = engine.price_with_greeks(contract, market(rate=-0.02), iter(request))
+    # QuantLib analytic price and centered spot differences for this contract.
+    expected = (3.0266217778871325, 0.17152220375333815, 0.003536926027614129)
+    for name, value, tolerance in zip(
+        ("price", *request), expected, tolerances, strict=True
+    ):
+        assert getattr(result, name) == pytest.approx(value, rel=0, abs=tolerance), name
+    assert result.requested == request
+    assert result.status("vega") == "not_requested"

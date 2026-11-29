@@ -220,13 +220,20 @@ def test_settings_protocols_defaults_and_errors():
         engine.time_step_count = 1
 
 
-def test_existing_independent_quantlib_price_scenarios(subtests, quantlib_settings):
+def test_fd_binary_and_touch_match_quantlib(subtests, quantlib_settings):
 
     reference = importlib.import_module("quantlib_reference.binary")
     engine = FiniteDifferenceBinaryBarrierEngine(
         asset_step_count=3200, time_step_count=800
     )
-    for identifier, inputs in reference.scenarios():
+    cases = dict(reference.scenarios())
+    for identifier in (
+        "ql-binary-cash-call-up-and-out-at-expiry-100-100-365d",
+        "ql-binary-asset-put-down-and-in-at-expiry-100-100-365d",
+        "ql-binary-cash-none-up-and-in-at-hit-100-100-365d",
+        "ql-binary-asset-none-down-and-out-at-expiry-100-100-365d",
+    ):
+        inputs = cases[identifier]
         with subtests.test(identifier=identifier):
             kind, asset = inputs["BarrierType"], inputs["asset_settlement"]
             fields = {

@@ -1047,3 +1047,51 @@ fn american_monte_carlo_strike_batch_replays_scalar_paths() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn american_monte_carlo_spot_greeks_scale_with_currency_units() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(360)?;
+    let put = |strike| AmericanOption::new(OptionType::Put, strike, start, end);
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let reference = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 3200,
+        ..Default::default()
+    })?
+    .price_with_greeks(&put(100.0)?, &market(0.05, 0.02, 0.2, 100.0), request)?;
+
+    for (scale, seed) in [(0.01, 1), (1.0, 7), (100.0, 42)] {
+        let option = put(100.0 * scale)?;
+        let context = market(0.05, 0.02, 0.2, 100.0 * scale);
+        let engine = MonteCarloVanillaEngine::new(
+            MonteCarloSettings {
+                seed: Some(seed),
+                max_active_workers: 1,
+                ..Default::default()
+            }
+            .into(),
+        )?;
+        let automatic = engine.price_with_greeks(&option, &context, request)?;
+        let explicit = kiyosi::numerical_greeks(
+            &engine,
+            &option,
+            &context,
+            request,
+            NumericalShiftSettings {
+                spot_shift: Some(8.0 * scale),
+                ..Default::default()
+            },
+        )?;
+        for (greek, normalize, tolerance) in
+            [(Greek::Delta, 1.0, 0.02), (Greek::Gamma, scale, 0.004)]
+        {
+            assert_eq!(automatic.require(greek)?, explicit.require(greek)?);
+            assert!(
+                (automatic.require(greek)? * normalize - reference.require(greek)?).abs()
+                    < tolerance,
+                "{scale} {seed} {greek:?}"
+            );
+        }
+    }
+    Ok(())
+}

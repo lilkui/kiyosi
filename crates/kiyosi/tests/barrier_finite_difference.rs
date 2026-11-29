@@ -310,18 +310,22 @@ fn continuous_exact_edges_match_analytic_for_all_payoffs_and_rebates() {
             for rebate in [0.0, 2.0] {
                 let mut t = terms(kind, direction);
                 t.rebate = rebate;
-                let option = BarrierOption::new(t).unwrap();
-                for spot in [
-                    100.0,
-                    option.barrier_level() + if up { -0.01 } else { 0.01 },
-                ] {
-                    let context = market(spot);
-                    let expected = AnalyticBarrierEngine.price(&option, &context).unwrap();
-                    let actual = engine.price(&option, &context).unwrap();
-                    assert!(
-                        (actual - expected).abs() < 1e-9 + 0.005 * expected.abs(),
-                        "{kind:?} {direction:?} {rebate} {spot}: {actual} != {expected}"
-                    );
+                for level in [t.barrier_level, if up { 120.0 } else { 80.0 }] {
+                    let option = BarrierOption::new(BarrierOptionTerms {
+                        barrier_level: level,
+                        ..t.clone()
+                    })
+                    .unwrap();
+                    let sign = if up { -1.0 } else { 1.0 };
+                    for spot in [100.0, level + sign * 0.01, level + sign * 1e-6, level] {
+                        let context = market(spot);
+                        let expected = AnalyticBarrierEngine.price(&option, &context).unwrap();
+                        let actual = engine.price(&option, &context).unwrap();
+                        assert!(
+                            (actual - expected).abs() < 1e-9 + 0.005 * expected.abs(),
+                            "{kind:?} {direction:?} {rebate} {spot}: {actual} != {expected}"
+                        );
+                    }
                 }
             }
         }
@@ -857,6 +861,62 @@ fn scheduled_barrier_market_tangents_match_scalar_bumps() -> Result<()> {
     let actual = engine.price_with_greeks(&option, &context, request)?;
     for greek in greeks {
         assert!((actual.require(greek)? - reference.require(greek)?).abs() < 0.003);
+    }
+    Ok(())
+}
+
+#[test]
+fn scheduled_barrier_spline_resolves_the_payoff_peak() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(360)?;
+    let calendar = TradingCalendar::all_days();
+    let option = BarrierOption::new(BarrierOptionTerms {
+        calendar: Some(calendar.clone()),
+        observation_schedule: Some(fixture_schedule(vec![end], Some(&calendar))),
+        ..BarrierOptionTerms::new(
+            OptionType::Call,
+            100.0,
+            start,
+            end,
+            120.0,
+            BarrierType::UpAndOut,
+        )
+    })?;
+    let lower = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let upper = EuropeanOption::new(OptionType::Call, 120.0, start, end)?;
+    let cash = DigitalOption::cash_or_nothing(OptionType::Call, 120.0, 20.0, start, end)?;
+    let engine = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
+        asset_upper_boundary: Some(400.0),
+        ..Default::default()
+    })?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    for spot in [111.94, 111.97, 112.01] {
+        let context = market(spot);
+        let actual = engine.price_with_greeks(&option, &context, request)?;
+        let first = AnalyticEuropeanEngine.price_with_greeks(&lower, &context, request)?;
+        let second = AnalyticEuropeanEngine.price_with_greeks(&upper, &context, request)?;
+        let digital = AnalyticDigitalEngine.price_with_greeks(&cash, &context, request)?;
+        let expected = first.price() - second.price() - digital.price();
+        assert!((actual.price() - expected).abs() < 0.001, "{spot}");
+        for (greek, tolerance) in [(Greek::Delta, 5e-5), (Greek::Gamma, 1e-5)] {
+            let expected =
+                first.require(greek)? - second.require(greek)? - digital.require(greek)?;
+            assert!(
+                (actual.require(greek)? - expected).abs() < tolerance,
+                "{spot} {greek:?}"
+            );
+        }
+        let high = engine.price(&option, &market(spot + 0.01))?;
+        let low = engine.price(&option, &market(spot - 0.01))?;
+        assert!(
+            (actual.require(Greek::Delta)? - (high - low) / 0.02).abs() < 1e-7,
+            "{spot}"
+        );
+        assert!(
+            (actual.require(Greek::Gamma)? - (high - 2.0 * actual.price() + low) / 0.0001).abs()
+                < 1e-6,
+            "{spot}"
+        );
     }
     Ok(())
 }

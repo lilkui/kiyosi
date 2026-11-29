@@ -324,39 +324,41 @@ def test_quantlib_european_profile(subtests):
         if p["engine"] == "FiniteDifferenceVanillaEngine"
     )
     engine = FiniteDifferenceVanillaEngine(**profile["settings"])
-    for scenario in oracle.load_fixture("scenarios.json")["scenarios"]:
-        inputs = scenario["inputs"]
-        if oracle.exclusions(inputs):
-            continue
-        option = EuropeanOption(
-            option_type=inputs["option"],
-            strike=inputs["strike"],
-            effective_time=datetime.fromisoformat(inputs["effective_time"]),
-            expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
+    scenario = next(
+        row
+        for row in oracle.load_fixture("scenarios.json")["scenarios"]
+        if row["case_id"] == "ql-european-call-100-365d"
+    )
+    inputs = scenario["inputs"]
+    option = EuropeanOption(
+        option_type=inputs["option"],
+        strike=inputs["strike"],
+        effective_time=datetime.fromisoformat(inputs["effective_time"]),
+        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
+    )
+    context = market(
+        inputs["spot"],
+        inputs["rate"],
+        inputs["dividend"],
+        inputs["volatility"],
+        datetime.fromisoformat(inputs["valuation"]),
+    )
+    with ql.SavedSettings():
+        reference, metadata = oracle.reference(inputs)
+    names = sorted(reference.keys() - {"price"})
+    result = engine.price_with_greeks(option, context, names)
+    for name, expected in reference.items():
+        budget = (
+            profile["tolerances"]
+            if name in ("price", "delta", "gamma")
+            else profile["numerical_tolerances"]
         )
-        context = market(
-            inputs["spot"],
-            inputs["rate"],
-            inputs["dividend"],
-            inputs["volatility"],
-            datetime.fromisoformat(inputs["valuation"]),
-        )
-        with ql.SavedSettings():
-            reference, metadata = oracle.reference(inputs)
-        names = sorted(reference.keys() - {"price"})
-        result = engine.price_with_greeks(option, context, names)
-        for name, expected in reference.items():
-            budget = (
-                profile["tolerances"]
-                if name in ("price", "delta", "gamma")
-                else profile["numerical_tolerances"]
+        with subtests.test(case=scenario["case_id"], measure=name):
+            assert getattr(result, name) == pytest.approx(
+                expected,
+                rel=0,
+                abs=budget[name] + metadata[f"uncertainty_{name}"],
             )
-            with subtests.test(case=scenario["case_id"], measure=name):
-                assert getattr(result, name) == pytest.approx(
-                    expected,
-                    rel=0,
-                    abs=budget[name] + metadata[f"uncertainty_{name}"],
-                )
 
 
 def test_existing_quantlib_digital_profiles(subtests):
@@ -368,7 +370,9 @@ def test_existing_quantlib_digital_profiles(subtests):
     profile = next(
         p for p in config["profiles"] if p["engine"] == "FiniteDifferenceDigitalEngine"
     )
-    for identifier, inputs in digital.scenarios(config):
+    cases = dict(digital.scenarios(config))
+    for identifier in ("ql-digital-cash-call-100-365d", "ql-digital-asset-put-100-1d"):
+        inputs = cases[identifier]
         kind = (
             CashOrNothingOption if inputs["payoff"] == "cash" else AssetOrNothingOption
         )

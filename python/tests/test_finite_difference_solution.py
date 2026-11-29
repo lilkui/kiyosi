@@ -328,33 +328,22 @@ def test_local_knockin_uses_saved_continuation_across_current_touch(
         assert solution.price(spot) == pytest.approx(expected, rel=0, abs=1e-8)
 
 
-@pytest.mark.parametrize("kind", ("bsm", "local"))
-def test_current_autocall_events_use_each_scenario_spot_with_fixed_history(kind):
+def test_saved_local_phoenix_queries_apply_current_events_at_each_spot():
     instrument = phoenix(
         knock_in_observation=ins.KnockInObservation.every_trading_day(time())
     )
-    snapshot = context(kind, spot=115, valuation=MIDDLE)
+    snapshot = context("local", spot=115, valuation=MIDDLE)
     engine = pricing.FiniteDifferenceAutocallableEngine(asset_upper_boundary=400)
     solution = engine.solve(instrument, snapshot, spot_range=(70, 115))
-    spots = [70, 80, 90, 100, 110, 115]
-    for level in (80, 90, 110):
-        spots.extend([math.nextafter(level, 0), math.nextafter(level, math.inf)])
-    for spot in spots:
-        expected = engine.price(instrument, snapshot.replace(spot_price=spot))
-        assert solution.price(spot) == pytest.approx(expected, rel=0, abs=1e-4)
-    for threshold in (80, 90, 110):
-        assert (
-            solution.price_with_greeks(threshold, "all").status("delta") == "undefined"
-        )
-    assert solution.price(110) == solution.price(115) == 1.01
-    if kind == "bsm":
-        reference = pricing.QuadratureAutocallableEngine(asset_step_count=1024)
-        for spot in (70, 85, 95, 105):
-            assert solution.price(spot) == pytest.approx(
-                reference.price(instrument, snapshot.replace(spot_price=spot)),
-                rel=0,
-                abs=1e-4,
-            )
+    spots = (115, 85, 90, 115)
+    prices = solution.price_many(iter(spots))
+    assert prices[0] == prices[-1] == 1.01
+    expected = tuple(
+        engine.price(instrument, snapshot.replace(spot_price=spot)) for spot in spots
+    )
+    assert prices == pytest.approx(expected, rel=0, abs=1e-4)
+    result = solution.price_with_greeks(90, "delta")
+    assert result.status("delta") == "undefined"
 
 
 def test_expiry_deterministic_and_settlement_paths_ignore_unused_grid_bounds():

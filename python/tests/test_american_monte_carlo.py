@@ -108,23 +108,6 @@ def test_validation_representations_and_failure_state():
         engine.step_count = 2
 
 
-@pytest.mark.parametrize("scale,seed", ((0.01, 1), (1, 7), (100, 42)))
-def test_default_spot_greeks_converge_across_seeds_and_price_scales(scale, seed):
-    reference = CoxRossRubinsteinVanillaEngine(step_count=3200).price_with_greeks(
-        contract(), market(), ["delta", "gamma"]
-    )
-    option = contract(strike=100 * scale)
-    context = market(spot=100 * scale)
-    engine = MonteCarloVanillaEngine(seed=seed, max_active_workers=1)
-    result = engine.price_with_greeks(option, context, ["delta", "gamma"])
-    explicit = numerical_greeks(
-        engine, option, context, ["delta", "gamma"], spot_shift=8 * scale
-    )
-    assert ((result.delta, result.gamma)) == ((explicit.delta, explicit.gamma))
-    assert result.delta == pytest.approx(reference.delta, rel=0, abs=0.02)
-    assert result.gamma * scale == pytest.approx(reference.gamma, rel=0, abs=0.004)
-
-
 def test_out_of_sample_american_price_and_training_count_conversion():
     put = contract()
     snapshot = market(rate=0.05, dividend=0.02, sigma=0.2)

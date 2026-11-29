@@ -1,18 +1,16 @@
 import inspect
-import math
 from datetime import UTC, datetime, timedelta
 from datetime import time as clock_time
 
 import pytest
-import QuantLib as ql
-from kiyosi import InvalidInputError, pricing
+from kiyosi import InvalidInputError
 from kiyosi.instruments import Accumulator
 from kiyosi.market import (
     ObservationSchedule,
     TradingCalendar,
 )
 from support.assertions import assert_rejection
-from test_accumulator import START, market
+from test_accumulator import START
 
 END = datetime(2025, 1, 6)
 
@@ -156,45 +154,3 @@ def test_representation_and_explicit_schedule_validation(subtests):
     ):
         with subtests.test(dates=value), pytest.raises(InvalidInputError):
             contract(knock_out_observation_schedule=value)
-
-
-@pytest.mark.parametrize(
-    "direction,barrier,side,sign",
-    (("call", 110, ql.Option.Put, 1), ("put", 90, ql.Option.Call, -1)),
-)
-def test_terminal_digital_portfolios_match_quantlib(
-    subtests, direction, barrier, side, sign
-):
-    context = market(100.25, datetime(2025, 1, 3, 12))
-    time = 2.5 / 365
-    model = context.model_parameters
-    discount = math.exp(-model.flat_risk_free_rate * time)
-    forward = context.spot_price * math.exp(
-        (model.flat_risk_free_rate - model.flat_dividend_yield) * time
-    )
-    deviation = model.volatility * math.sqrt(time)
-    unit = discount * (forward - 100)
-
-    def digital(level, side=side):
-        asset = ql.AssetOrNothingPayoff(side, level)
-        cash = ql.CashOrNothingPayoff(side, level, 1)
-        return (
-            ql.BlackCalculator(asset, forward, deviation, discount).value()
-            - 100 * ql.BlackCalculator(cash, forward, deviation, discount).value()
-        )
-
-    for observations in (None, []):
-        option = contract(
-            option_type=direction,
-            knock_out_level=barrier,
-            knock_out_observation_schedule=observations,
-        )
-        expected = sign * (
-            3 * unit
-            + (digital(barrier) if observations is None else unit)
-            + digital(100)
-        )
-        with subtests.test(direction=direction, observations=observations):
-            assert pricing.QuadratureAccumulatorEngine().price(
-                option, context
-            ) == pytest.approx(expected, rel=0, abs=1e-9)

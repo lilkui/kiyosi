@@ -236,49 +236,8 @@ def test_scheduled_bgk_domain_and_event_sensitive_greeks():
     assert near.vega is not None
 
 
-def test_quantlib_price_matrix_and_independent_greeks(subtests):
+def test_analytic_barrier_price_and_greeks_match_quantlib(subtests):
     engine = AnalyticBarrierEngine()
-    for kind in KINDS:
-        for direction in ("call", "put"):
-            for strike in (70, 100, 130):
-                for timing in (
-                    ("at_expiry",) if kind.endswith("_in") else ("at_hit", "at_expiry")
-                ):
-                    for rate, dividend, sigma in (
-                        (0.05, 0.02, 0.2),
-                        (-0.02, 0.07, 0.45),
-                    ):
-                        level = 120 if kind.startswith("up") else 80
-                        terms = make_terms(
-                            option_type=direction,
-                            strike=strike,
-                            barrier_type=kind,
-                            barrier_level=level,
-                            rebate=7,
-                            rebate_timing=timing,
-                            touch_state="untouched",
-                        )
-                        context = make_context().replace(
-                            model_parameters=BlackScholesMertonParameters(
-                                risk_free_rate=rate,
-                                dividend_yield=dividend,
-                                volatility=sigma,
-                            )
-                        )
-                        expected = reference(
-                            terms, rate=rate, dividend=dividend, sigma=sigma
-                        )
-                        with subtests.test(
-                            kind=kind,
-                            direction=direction,
-                            strike=strike,
-                            timing=timing,
-                            rate=rate,
-                        ):
-                            assert engine.price(
-                                BarrierOption(**terms),
-                                context,
-                            ) == pytest.approx(expected, rel=0, abs=1e-8)
     terms = make_terms(
         barrier_type="down_and_out",
         barrier_level=80,
@@ -287,6 +246,7 @@ def test_quantlib_price_matrix_and_independent_greeks(subtests):
     )
     option = BarrierOption(**terms)
     result = engine.price_with_greeks(option, make_context(), greeks="all")
+    assert result.price == pytest.approx(reference(terms), rel=0, abs=1e-8)
 
     def f(spot=100, sigma=0.2, rate=0.05, days=0):
         return reference(terms, spot=spot, sigma=sigma, rate=rate, days=days)

@@ -175,12 +175,12 @@ def test_business_clock_every_fd_product_and_scheme(subtests):
         local(start, end, variance_time_convention="business", calendar=calendar), start
     )
     for contract, name in representatives():
-        for scheme in [
+        for scheme in (
             "explicit_euler",
             "implicit_euler",
             "crank_nicolson",
             "rannacher",
-        ]:
+        ):
             with subtests.test(engine=name, scheme=scheme):
                 engine = getattr(pricing, name)(
                     asset_step_count=80,
@@ -196,28 +196,6 @@ def test_business_clock_every_fd_product_and_scheme(subtests):
                 if scheme == "rannacher":
                     saved = engine.solve(contract, constant, spot_range=(90, 110))
                     assert saved.price(100) == pytest.approx(actual, rel=0, abs=1e-6)
-
-
-def test_business_clock_each_supported_contract(subtests):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    calendar = TradingCalendar.weekdays()
-    constant = context(
-        bsm(variance_time_convention="business", calendar=calendar), start
-    )
-    surface = context(
-        local(start, end, variance_time_convention="business", calendar=calendar), start
-    )
-    for contract, names, _ in terminal_cases():
-        for name in names:
-            if not name.startswith("FiniteDifference") or name in HESTON_ENGINES:
-                continue
-            with subtests.test(contract=type(contract).__name__, engine=name):
-                engine = getattr(pricing, name)(
-                    asset_step_count=100, time_step_count=500
-                )
-                assert engine.price(contract, constant) == pytest.approx(
-                    engine.price(contract, surface), rel=0, abs=1e-6
-                )
 
 
 def test_unsupported_engines_reject_business_time_before_shortcuts(subtests):

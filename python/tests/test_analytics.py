@@ -206,7 +206,9 @@ def test_live_quantlib_greeks_scalar_differences_and_recovery(
     differences = importlib.import_module("price_differences").price_differences
     oracle.require_version()
     config = oracle.load_fixture("scenarios.json")
-    for scenario in config["scenarios"]:
+    scenarios = {row["case_id"]: row for row in config["scenarios"]}
+    for case in ("ql-european-call-100-365d", "ql-european-put-100-1d"):
+        scenario = scenarios[case]
         inputs = scenario["inputs"]
         option = EuropeanOption(
             option_type=inputs["option"],

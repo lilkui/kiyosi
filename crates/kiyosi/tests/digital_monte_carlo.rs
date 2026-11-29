@@ -504,3 +504,60 @@ fn settings_reuse_vanilla_validation_and_cash_sampling_variance() {
         }
     }
 }
+
+#[test]
+fn sobol_digital_greeks_match_analytic_across_moneyness_and_tenor() -> Result<()> {
+    let effective = Date::new(2024, 12, 30)?.start_of_day();
+    let valuation = Date::new(2025, 1, 6)?.start_of_day();
+    let model = BlackScholesMertonParameters::new(0.04, 0.01, 0.3)?;
+    let engine = MonteCarloDigitalEngine::new(MonteCarloSettings {
+        path_count: 65_536,
+        seed: Some(42),
+        sampling: MonteCarloSampling::Sobol,
+        ..Default::default()
+    })?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+
+    for (days, spots) in [
+        (1, &[100.0][..]),
+        (30, &[80.0, 100.0, 120.0]),
+        (365, &[80.0, 100.0, 120.0]),
+        (730, &[80.0, 100.0, 120.0]),
+    ] {
+        let expiry = valuation.add_days(days)?;
+        let width = 0.3 * valuation.years_until(expiry).sqrt();
+        for &spot in spots {
+            let context = PricingContext::new(model.clone(), spot, valuation)?;
+            for direction in [OptionType::Call, OptionType::Put] {
+                let cash = DigitalOption::cash_or_nothing(
+                    direction,
+                    100.0,
+                    CASH_PAYOUT,
+                    effective,
+                    expiry,
+                )?;
+                let asset = DigitalOption::asset_or_nothing(direction, 100.0, effective, expiry)?;
+                for (option, scale) in [(cash, CASH_PAYOUT), (asset, spot)] {
+                    let actual = engine.price_with_greeks(&option, &context, request)?;
+                    let expected =
+                        AnalyticDigitalEngine.price_with_greeks(&option, &context, request)?;
+                    let tolerance = 0.002 * scale;
+                    assert!(
+                        (actual.price() - expected.price()).abs() < tolerance,
+                        "{days} {spot} {option:?}"
+                    );
+                    for (greek, budget) in [
+                        (Greek::Delta, tolerance / spot / width),
+                        (Greek::Gamma, tolerance / (spot * width).powi(2)),
+                    ] {
+                        assert!(
+                            (actual.require(greek)? - expected.require(greek)?).abs() < budget,
+                            "{days} {spot} {option:?} {greek:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

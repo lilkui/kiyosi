@@ -1461,3 +1461,36 @@ fn grid_settings_roundtrip_and_changes_preserve_unmodified_controls() -> Result<
     ));
     Ok(())
 }
+
+#[test]
+fn vanilla_sampling_stays_within_price_error_across_fixed_seeds() -> Result<()> {
+    let option = contract(OptionType::Call);
+    let context = market();
+    // QuantLib analytic European reference for this market and contract.
+    let expected = 9.227_005_508_154_036;
+    for antithetic in [false, true] {
+        for sampling in [MonteCarloSampling::PseudoRandom, MonteCarloSampling::Sobol] {
+            let mut bias = 0.0;
+            let mut squared_error = 0.0;
+            for seed in 0..16 {
+                let engine = MonteCarloVanillaEngine::new(
+                    MonteCarloSettings {
+                        path_count: 131_072,
+                        seed: Some(seed),
+                        sampling,
+                        antithetic,
+                        max_active_workers: 1,
+                    }
+                    .into(),
+                )?;
+                let error = engine.price(&option, &context)? - expected;
+                bias += error / 16.0;
+                squared_error += error.powi(2) / 16.0;
+            }
+            assert!(bias.abs() <= 0.05, "{sampling:?} {antithetic}: {bias}");
+            let rmse = squared_error.sqrt();
+            assert!(rmse <= 0.05, "{sampling:?} {antithetic}: {rmse}");
+        }
+    }
+    Ok(())
+}

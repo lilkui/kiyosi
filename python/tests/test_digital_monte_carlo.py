@@ -52,8 +52,7 @@ def options():
         yield (AssetOrNothingOption(**terms), True)
 
 
-@pytest.mark.parametrize("remaining", (1, 365))
-@pytest.mark.parametrize("spot", (95, 100, 105))
+@pytest.mark.parametrize(("remaining", "spot"), ((1, 100), (365, 105)))
 def test_prices_and_supported_greeks_match_analytic_contracts(
     subtests, remaining, spot
 ):
@@ -319,82 +318,3 @@ def test_strict_expiry_and_solver_failures_leave_inputs_unchanged():
             upper_bound=0.3,
         )
     assert unseeded.seed is None
-
-
-def test_path_counts_statistics_and_live_quantlib_reference(subtests):
-    # Reuse all 40 independent digital scenarios, selecting native delta/gamma only.
-    import importlib
-
-    import QuantLib as ql
-    from test_binomial import contract
-
-    digital = importlib.import_module("quantlib_reference.digital")
-    oracle = importlib.import_module("quantlib_reference.oracle")
-    oracle.require_version()
-    config = oracle.load_fixture("digital.json")
-    for identifier, inputs in digital.scenarios(config):
-        cls = (
-            CashOrNothingOption if inputs["payoff"] == "cash" else AssetOrNothingOption
-        )
-        option = cls(
-            option_type=inputs["option"],
-            strike=inputs["strike"],
-            effective_time=datetime.fromisoformat(inputs["effective_time"]),
-            expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-            **({"payout": inputs["payout"]} if inputs["payoff"] == "cash" else {}),
-        )
-        context = market(
-            spot=inputs["spot"],
-            volatility=inputs["volatility"],
-            valuation=datetime.fromisoformat(inputs["valuation"]),
-            rate=inputs["rate"],
-            dividend=inputs["dividend"],
-        )
-        with ql.SavedSettings():
-            reference, _ = oracle.reference(inputs, digital.STABILITY)
-        actual = pricing.MonteCarloDigitalEngine(
-            path_count=65536, seed=42, sampling="sobol"
-        ).price_with_greeks(option, context, ["delta", "gamma"])
-        time = (option.expiry_time - context.valuation_time).days / 365
-        scale = inputs.get("payout", inputs["spot"])
-        width = inputs["volatility"] * math.sqrt(time)
-        for name, error in (
-            ("price", 0.002 * scale),
-            ("delta", 0.002 * scale / inputs["spot"] / width),
-            ("gamma", 0.002 * scale / inputs["spot"] ** 2 / width**2),
-        ):
-            with subtests.test(case=identifier, measure=name):
-                assert getattr(actual, name) == pytest.approx(
-                    reference[name], rel=0, abs=error
-                )
-    for direction in ("call", "put"):
-        option = contract(CashOrNothingOption, direction)
-        expected = pricing.AnalyticDigitalEngine().price(option, market())
-        discount = math.exp(-0.05)
-        probability = expected / (10 * discount)
-        variance = (10 * discount) ** 2 * probability * (1 - probability)
-        for paths in (2048, 32768):
-            errors = [
-                pricing.MonteCarloDigitalEngine(
-                    path_count=paths, seed=seed, max_active_workers=1
-                ).price(option, market())
-                - expected
-                for seed in range(32)
-            ]
-            rmse = math.sqrt(sum(e * e for e in errors) / len(errors))
-            assert (
-                0.5 * math.sqrt(variance / paths)
-                < rmse
-                < 1.5 * math.sqrt(variance / paths)
-            )
-            assert abs(sum(errors) / len(errors)) < 4 * math.sqrt(
-                variance / paths / len(errors)
-            )
-    for paths in (1, 2, 3, 511, 512, 513, 1025):
-        option = next(options())[0]
-        value = pricing.MonteCarloDigitalEngine(
-            path_count=paths, antithetic=True, seed=42
-        ).price(option, market(rate=0.02, dividend=0))
-        paired = (paths // 2) * 10 * math.exp(-0.02) / paths
-        unpaired = 10 * math.exp(-0.02) / paths if paths % 2 else 0
-        assert abs(value - paired) < 1e-12 or abs(value - paired - unpaired) < 1e-12
