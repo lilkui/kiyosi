@@ -4,6 +4,8 @@ import ast
 import importlib.metadata
 import inspect
 import pickle
+import runpy
+import shutil
 import tomllib
 from datetime import datetime, timedelta
 from datetime import time as clock_time
@@ -881,6 +883,35 @@ def test_stub_docstrings_match_native_api(subtests):
                 assert ast.get_docstring(declaration) == inspect.getdoc(value), (
                     "Rebuild the extension and run tools/sync_python_docstrings.py"
                 )
+
+
+def test_docstring_sync_preserves_stub_when_replacement_fails(tmp_path, monkeypatch):
+    tool = tmp_path / "tools" / "sync_python_docstrings.py"
+    tool.parent.mkdir()
+    shutil.copyfile(Path(__file__).resolve().parents[2] / "tools" / tool.name, tool)
+    stub = tmp_path / "python" / "src" / "kiyosi" / "_native.pyi"
+    stub.parent.mkdir(parents=True)
+    source = "class TradingCalendar:\n    def all_days() -> TradingCalendar: ...\n"
+    stub.write_text(source, encoding="utf-8")
+
+    def fail_replace(temporary, destination):
+        assert temporary.parent == stub.parent
+        assert destination == stub
+        raise OSError("simulated replacement failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_replace)
+        with pytest.raises(OSError, match="simulated replacement failure"):
+            runpy.run_path(str(tool), run_name="__main__")
+    assert stub.read_text(encoding="utf-8") == source
+    assert list(stub.parent.iterdir()) == [stub]
+
+    runpy.run_path(str(tool), run_name="__main__")
+    text = stub.read_text(encoding="utf-8")
+    assert "def all_days() -> TradingCalendar:" in text
+    calendar = ast.parse(text).body[0]
+    assert ast.get_docstring(calendar) == inspect.getdoc(_native.TradingCalendar)
+    assert list(stub.parent.iterdir()) == [stub]
 
 
 def test_installed_version_and_typed_exports():

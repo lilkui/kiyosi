@@ -58,6 +58,7 @@ test-sources = [
     "python/tests",
     "benchmarks/quantlib/references/heston.json",
     "tools/generate_sse_calendar.py",
+    "tools/sync_python_docstrings.py",
 ]
 test-extras = ["test"]
 test-command = "python -m pytest python/tests"

@@ -15,6 +15,8 @@ Rebuild the extension in an editable install, then synchronize its docs::
 
 import ast
 import inspect
+import shutil
+import tempfile
 from pathlib import Path
 
 from kiyosi import _native
@@ -65,7 +67,19 @@ def sync_docstrings(declarations, owner):
 
 
 if __name__ == "__main__":
-    stub = ast.parse(STUB.read_text(encoding="utf-8"))
+    path = STUB.resolve()
+    stub = ast.parse(path.read_text(encoding="utf-8"))
     sync_docstrings(stub.body, _native)
     source = ast.unparse(stub) + "\n"
-    STUB.write_text(source, encoding="utf-8")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as output:
+            temporary = Path(output.name)
+            output.write(source)
+        shutil.copymode(path, temporary)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
