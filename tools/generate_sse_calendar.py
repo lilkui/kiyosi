@@ -132,7 +132,10 @@ def replace_table(path, generated):
         ) as output:
             temporary = Path(output.name)
             output.write(generated)
-        shutil.copymode(path, temporary)
+        try:
+            shutil.copymode(path, temporary)
+        except FileNotFoundError:
+            pass
         temporary.replace(path)
     finally:
         if temporary is not None:

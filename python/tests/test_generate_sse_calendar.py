@@ -51,3 +51,13 @@ def test_calendar_update_preserves_table_when_replacement_fails(tmp_path):
         generator.replace_table(path, "&[19910101, 20270101]\n")
     assert path.read_text(encoding="utf-8") == "&[19910101]\n"
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_calendar_update_creates_missing_table(tmp_path):
+    path = tmp_path / "sse_holidays.rs"
+    generated = generator.render([19910101])
+
+    generator.replace_table(path, generated)
+
+    assert path.read_text(encoding="utf-8") == generated
+    assert list(tmp_path.iterdir()) == [path]
