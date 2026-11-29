@@ -24,6 +24,46 @@ fn market() -> PricingContext {
 }
 
 #[test]
+fn vanilla_sampling_preserves_time_value_below_normal_widths() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let spot = 1e300;
+    let engine = MonteCarloVanillaEngine::new(
+        MonteCarloSettings {
+            path_count: 65_536,
+            seed: Some(42),
+            antithetic: true,
+            ..Default::default()
+        }
+        .into(),
+    )?;
+    for (expiry, sigma) in [
+        (start.add_days(1)?, f64::from_bits(2)),
+        (start.add_micros(1)?, 1e-316),
+    ] {
+        let root = start.years_until(expiry).sqrt();
+        // At these widths the leading ATM time value is accurate to f64 precision.
+        let expected = (spot * sigma) * root / std::f64::consts::TAU.sqrt();
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, sigma)?,
+            spot,
+            start,
+        )?;
+        for direction in [OptionType::Call, OptionType::Put] {
+            let option = EuropeanOption::new(direction, spot, start, expiry)?;
+            let estimate = engine.price_with_statistics(&option, &context)?;
+            let price = engine.price(&option, &context)?;
+            assert!(
+                (price / expected - 1.0).abs() < 0.02,
+                "{price} vs {expected}"
+            );
+            assert_eq!(estimate.price().to_bits(), price.to_bits());
+            assert!(estimate.standard_error().is_some_and(|error| error > 0.0));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn vanilla_sampling_discounts_before_the_terminal_growth_overflows() -> Result<()> {
     let option = contract(OptionType::Call).replace(VanillaOptionChanges {
         strike: Some(0.5),

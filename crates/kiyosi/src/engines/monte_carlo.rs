@@ -1233,7 +1233,8 @@ impl EuropeanPayoff {
             )
             .map(Self::Known);
         }
-        let diffusion = sigma * time.sqrt();
+        let root_time = time.sqrt();
+        let diffusion = sigma * root_time;
         let carry = (rate - dividend) * time;
         let half_variance = (0.5 * diffusion) * diffusion;
         let drift = carry - half_variance;
@@ -1249,6 +1250,19 @@ impl EuropeanPayoff {
         } else {
             option.strike().ln() - rate * time
         };
+        let (diffusion, moneyness, log_scale) =
+            if !diffusion.is_normal() && moneyness.abs() < f64::MIN_POSITIVE {
+                // The payoff is linear at these widths. Move a power of two into
+                // its monetary scale before multiplying the volatility by root time.
+                let unit = f64::MIN_POSITIVE.sqrt();
+                (
+                    (sigma / unit) * root_time,
+                    moneyness / unit,
+                    log_scale + unit.ln(),
+                )
+            } else {
+                (diffusion, moneyness, log_scale)
+            };
         Ok(Self::Sampled(TerminalPayoff {
             sign,
             diffusion,
