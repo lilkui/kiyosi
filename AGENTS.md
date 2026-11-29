@@ -32,11 +32,21 @@ Use Rust 1.85+ and Python 3.12+. Run commands from the repository root. Use a vi
 
 ## Testing
 
-- Run the core suite with `cargo test --release --locked`.
-- Run binding unit tests with `cargo test -p kiyosi-python --lib --release --locked`.
-- Run the Python suite with `python -m pytest`.
+Check existing coverage before adding a regression. Place it in the suite that owns the behavior. Use multiple suites only when each catches a different failure.
 
-Name Rust `#[test]` functions for the behavior they verify. Use `test_*.py` files and `test_*` functions in Python. Use independent reference values and explicit tolerances for pricing regressions, and fixed seeds for Monte Carlo tests. CI checks benchmark case coverage with `unittest`.
+- The Rust core (`crates/kiyosi`) covers pricing and risk calculations, convergence, numerical edge cases, and domain rules such as validation, calendars, and settlement. Use it by default for broad parameter sweeps and numerical reference comparisons.
+- In the PyO3 bindings (`crates/kiyosi-python`), use Rust unit tests for internals you can exercise directly, such as dispatch helpers.
+- In `python/tests/`, test the installed API's imports, signatures, defaults, input conversion, exception mapping, engine dispatch, and return types and fields. Use small, representative end-to-end cases. For example, one Python pricing case checks that a grid setting reaches the engine, while Rust tests grid convergence. Numerical tests that need Python reference tools, such as live QuantLib comparisons, also belong here.
+
+Name Rust `#[test]` functions for the behavior they verify. In Python, use `test_*.py` files and `test_*` functions. Use independent reference values and explicit tolerances for pricing regressions. Fix the seed in Monte Carlo tests.
+
+| Suite | Command |
+| --- | --- |
+| Rust core | `cargo test --release --locked` |
+| PyO3 binding unit tests | `cargo test -p kiyosi-python --lib --release --locked` |
+| Python | `python -m pytest` |
+
+CI checks benchmark case coverage with `unittest`.
 
 ## Commits
 
