@@ -1,7 +1,7 @@
 """Regenerate native QuantLib 1.44 Heston evidence outside timed benchmarks.
 
-Run after run.py has built both native adapters. This compiles the independent
-reference probe and performs separate integration, grid and domain refinements.
+Compiles the independent reference probe and performs separate integration,
+grid and domain refinements.
 The largest FD reference takes several minutes. Partial raw evidence is flushed
 into build/heston-refinements.jsonl after every completed calculation.
 """
@@ -44,6 +44,7 @@ def main():
                 "scenario differs from fixed independent reference probe"
             )
     executable = HERE / "build/heston_reference"
+    executable.parent.mkdir(parents=True, exist_ok=True)
     run.command(
         [
             "c++",
