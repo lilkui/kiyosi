@@ -25,7 +25,7 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
     ///
     /// Checks valuation outside contract life, missing or excessive
     /// prior hits, and required curve coverage, in that order. Invalid life, excessive
-    /// hits or missing curve coverage return [`Error::InvalidInput`]. Unresolvable curve knots or non-finite
+    /// hits or missing curve coverage return [`Error::InvalidInput`]. Non-finite
     /// transitions or prices return [`Error::ComputationFailure`].
     ///
     /// # Examples
@@ -85,16 +85,13 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
         let mut scale = option.notional().ln() + option.annual_coupon_rate().ln() + term.ln()
             - (dates.len() as f64).ln();
         if valuation < expiry {
-            model
-                .risk_free_curve()
-                .validate_horizon(valuation, expiry)?;
             let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
             scale += risk;
         }
         if future < dates.len() {
             model
                 .dividend_curve()
-                .validate_horizon(valuation, dates[dates.len() - 1])?;
+                .validate_time(dates[dates.len() - 1])?;
         }
         let lower = if option.lower_bound() == 0.0 {
             f64::NEG_INFINITY

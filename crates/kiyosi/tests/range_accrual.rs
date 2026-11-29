@@ -1280,7 +1280,7 @@ fn long_and_zero_lower_bound_contracts_support_shared_concurrent_reads() {
 }
 
 #[test]
-fn unresolvable_curve_knots_fail_before_pricing_future_observations() {
+fn range_accrual_prices_knots_that_share_a_grid_coordinate() {
     let expiry = Date::new(2500, 1, 2).unwrap().start_of_day();
     let knot = Date::new(2500, 1, 1).unwrap().start_of_day();
     let curve = RateTermStructure::new(
@@ -1293,50 +1293,32 @@ fn unresolvable_curve_knots_fail_before_pricing_future_observations() {
         vec![1.0; 3],
     )
     .unwrap();
+    let option = RangeAccrualOption::new(RangeAccrualTerms {
+        effective_time: day(1),
+        expiry_time: expiry,
+        calendar: TradingCalendar::all_days(),
+        ..terms()
+    })
+    .unwrap();
+    let market = |risk, dividend| {
+        PricingContext::new(
+            BlackScholesMertonParameters::new(risk, dividend, 0.2).unwrap(),
+            100.0,
+            day(1),
+        )
+        .unwrap()
+    };
+    let engine = AnalyticRangeAccrualEngine;
+    let expected = engine
+        .price(&option, &market(Rate::Flat(0.0), Rate::Flat(0.0)))
+        .unwrap();
+    assert!(expected > 0.0);
     for (risk, dividend) in [
         (Rate::Curve(curve.clone()), Rate::Flat(0.0)),
         (Rate::Flat(0.0), Rate::Curve(curve)),
     ] {
-        let context = market(day(1), 100.0)
-            .replace(PricingContextChanges {
-                model_parameters: Some(
-                    BlackScholesMertonParameters::new(risk, dividend, 0.2)
-                        .unwrap()
-                        .into(),
-                ),
-                ..Default::default()
-            })
-            .unwrap();
-        let mut input = RangeAccrualTerms {
-            effective_time: day(1),
-            expiry_time: expiry,
-            ..terms()
-        };
-        let option = RangeAccrualOption::new(RangeAccrualTerms {
-            calendar: TradingCalendar::all_days(),
-            ..input.clone()
-        })
-        .unwrap();
-        assert!(matches!(
-            AnalyticRangeAccrualEngine
-                .price(&option, &context)
-                .unwrap_err(),
-            Error::ComputationFailure(_)
-        ));
-        input.annual_coupon_rate = 0.0;
-        assert_eq!(
-            AnalyticRangeAccrualEngine
-                .price(
-                    &RangeAccrualOption::new(RangeAccrualTerms {
-                        calendar: TradingCalendar::all_days(),
-                        ..input
-                    })
-                    .unwrap(),
-                    &context
-                )
-                .unwrap(),
-            0.0
-        );
+        let price = engine.price(&option, &market(risk, dividend)).unwrap();
+        assert!((price / expected - 1.0).abs() < 1e-12);
     }
 }
 
