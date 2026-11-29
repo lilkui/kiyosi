@@ -1,4 +1,4 @@
-use crate::conversions::integer;
+use crate::conversions::{integer, python_tuple, surface_inputs};
 use crate::engines::{binomial, expiry_short_pricing};
 use crate::error::domain;
 use crate::instruments::accumulator;
@@ -10,10 +10,37 @@ use crate::instruments::double_barrier;
 use crate::instruments::double_touch;
 use kiyosi::engines::VanillaBatchEngine;
 use pyo3::exceptions::PyValueError;
-use pyo3::prelude::*;
+use pyo3::{prelude::*, types::PyTuple};
 
 pub(crate) mod heston;
 pub(crate) mod solution;
+
+fn price_strikes<'py, I: Sync>(
+    py: Python<'py>,
+    engine: &(impl VanillaBatchEngine<I> + Sync),
+    instrument: &I,
+    context: &crate::market::PricingContext,
+    strikes: &[f64],
+) -> PyResult<Bound<'py, PyTuple>> {
+    let values =
+        crate::cancellation::run(py, || engine.price_strikes(instrument, &context.0, strikes))?;
+    python_tuple(py, domain(values)?, Ok)
+}
+
+fn price_surface<'py, I: Sync>(
+    py: Python<'py>,
+    engine: &(impl VanillaBatchEngine<I> + Sync),
+    instrument: &I,
+    context: &crate::market::PricingContext,
+    expiries: &Bound<'_, PyAny>,
+    strikes: &Bound<'_, PyAny>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let (expiries, strikes) = surface_inputs(expiries, strikes)?;
+    let rows = crate::cancellation::run(py, || {
+        engine.price_surface(instrument, &context.0, &expiries, &strikes)
+    })?;
+    python_tuple(py, domain(rows)?, |row| python_tuple(py, row, Ok))
+}
 
 fn scheme(value: &Bound<'_, PyAny>) -> PyResult<kiyosi::engines::FiniteDifferenceScheme> {
     match value.extract::<&str>()? {
@@ -260,12 +287,10 @@ fd_engine!(
             #[pyo3(from_py_with = crate::conversions::instrument)] instrument: binomial::VanillaInstrument<'_>,
             context: &crate::market::PricingContext,
             #[pyo3(from_py_with = crate::conversions::finite_difference_strikes)] strikes: Vec<f64>,
-        ) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
-            let context = &context.0;
-            let values = binomial::with_vanilla!(&instrument, option,
-                crate::cancellation::run(py, || self.0.price_strikes(option, context, &strikes))
-            )?;
-            crate::conversions::python_tuple(py, domain(values)?, Ok)
+        ) -> PyResult<Bound<'py, PyTuple>> {
+            binomial::with_vanilla!(&instrument, option,
+                price_strikes(py, &self.0, option, context, &strikes)
+            )
         }
         /// Price a vanilla strike and expiry surface.
         ///
@@ -310,15 +335,10 @@ fd_engine!(
             context: &crate::market::PricingContext,
             expiries: &Bound<'_, PyAny>,
             strikes: &Bound<'_, PyAny>,
-        ) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
-            let (expiries, strikes) = crate::conversions::surface_inputs(expiries, strikes)?;
-            let context = &context.0;
-            let rows = binomial::with_vanilla!(instrument, option, crate::cancellation::run(py, || {
-                self.0.price_surface(option, context, &expiries, &strikes)
-            }))?;
-            crate::conversions::python_tuple(py, domain(rows)?, |row| {
-                crate::conversions::python_tuple(py, row, Ok)
-            })
+        ) -> PyResult<Bound<'py, PyTuple>> {
+            binomial::with_vanilla!(instrument, option,
+                price_surface(py, &self.0, option, context, expiries, strikes)
+            )
         }
     }
 );

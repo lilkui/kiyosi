@@ -1,7 +1,6 @@
 use crate::conversions::integer;
 use crate::engines::binomial;
 use crate::error::domain;
-use kiyosi::engines::VanillaBatchEngine;
 use pyo3::{prelude::*, types::PyTuple};
 
 /// Finite-difference prices for European and American options under Heston.
@@ -174,11 +173,9 @@ engine_methods!(
             context: &crate::market::PricingContext,
             #[pyo3(from_py_with = crate::conversions::finite_difference_strikes)] strikes: Vec<f64>,
         ) -> PyResult<Bound<'py, PyTuple>> {
-            let context = &context.0;
-            let values = binomial::with_vanilla!(&instrument, option,
-                crate::cancellation::run(py, || self.0.price_strikes(option, context, &strikes))
-            )?;
-            crate::conversions::python_tuple(py, domain(values)?, Ok)
+            binomial::with_vanilla!(&instrument, option,
+                super::price_strikes(py, &self.0, option, context, &strikes)
+            )
         }
 
         /// Price a vanilla strike and expiry surface.
@@ -223,14 +220,9 @@ engine_methods!(
             expiries: &Bound<'_, PyAny>,
             strikes: &Bound<'_, PyAny>,
         ) -> PyResult<Bound<'py, PyTuple>> {
-            let (expiries, strikes) = crate::conversions::surface_inputs(expiries, strikes)?;
-            let context = &context.0;
-            let rows = binomial::with_vanilla!(instrument, option, crate::cancellation::run(py, || {
-                self.0.price_surface(option, context, &expiries, &strikes)
-            }))?;
-            crate::conversions::python_tuple(py, domain(rows)?, |row| {
-                crate::conversions::python_tuple(py, row, Ok)
-            })
+            binomial::with_vanilla!(instrument, option,
+                super::price_surface(py, &self.0, option, context, expiries, strikes)
+            )
         }
 
         #[classattr]
