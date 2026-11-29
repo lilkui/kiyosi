@@ -1876,9 +1876,7 @@ pub(crate) fn accumulator_stencil_available(
     let mut high_forward = forward_factors(high);
     for fixing in accumulator_fixings(option, low, end)? {
         let AccumulatorFixing {
-            forward,
-            knock_out,
-            purchase,
+            forward, purchase, ..
         } = fixing?;
         let (carry, discount) = high_forward(forward.time)?;
         let high_fixing = ForwardFixing {
@@ -1886,7 +1884,7 @@ pub(crate) fn accumulator_stencil_available(
             carry,
             discount,
         };
-        if knock_out {
+        if option.knock_out_changes_payoff(forward.time, purchase) {
             let low_hit = accumulator_knocks_out(option, low, forward);
             let high_hit = accumulator_knocks_out(option, high, high_fixing);
             if low_hit || high_hit {

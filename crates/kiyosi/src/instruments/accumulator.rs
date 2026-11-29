@@ -631,7 +631,7 @@ impl OptionContract for Accumulator {
         let spot = context.spot_price();
         let crosses = |level| spot - radius <= level && level <= spot + radius;
         let accumulates = self.current_observation(context);
-        if self.observes_knock_out(context.valuation_time(), accumulates) {
+        if self.knock_out_changes_payoff(context.valuation_time(), accumulates) {
             if crosses(self.knock_out_level()) {
                 return true;
             }
@@ -651,7 +651,7 @@ impl OptionContract for Accumulator {
                                 .take_while(|_| crate::cancellation::check().is_ok())
                                 .any(|time| {
                                     let accumulates = self.accumulates_at(time, self.calendar());
-                                    self.observes_knock_out(time, accumulates)
+                                    self.knock_out_changes_payoff(time, accumulates)
                                         && context.forward_crosses(
                                             time,
                                             self.knock_out_level(),

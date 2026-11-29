@@ -142,6 +142,52 @@ fn closed_day_expiry_keeps_accumulator_spot_greeks() -> Result<()> {
 }
 
 #[test]
+fn expiry_knock_out_without_a_purchase_preserves_accumulator_greeks() -> Result<()> {
+    let start = day(1, 6);
+    let close = TimeOfDay::new(15, 0, 0, 0)?;
+    let expiry = day(1, 7).add_micros(57_600_000_000)?;
+    let option = Accumulator::new(AccumulatorTerms {
+        accumulated_quantity: Some(3.0),
+        knock_out_observation_schedule: Some(fixture_schedule(vec![expiry], None)),
+        ..AccumulatorTerms::new(100.0, 110.0, 1.0, 2.0, start, expiry, close)
+    })?;
+    let valuation = expiry.add_micros(-1_800_000_000)?;
+    let years = valuation.years_until(expiry);
+    let rate = 0.125;
+    let discount = (-rate * years).exp();
+    let spot = 110.0 * discount - 1e-6;
+    let engines: [&dyn PricingEngine<Accumulator>; 3] = [
+        &FiniteDifferenceAccumulatorEngine::default(),
+        &QuadratureAccumulatorEngine::default(),
+        &MonteCarloAccumulatorEngine::default(),
+    ];
+    for engine in engines {
+        let at_expiry = engine.price_with_greeks(
+            &option,
+            &market(110.0, expiry, 0.2, rate, 0.0),
+            GreeksRequest::new([Greek::Delta, Greek::Gamma]),
+        )?;
+        assert!((at_expiry.price() - 30.0).abs() < 1e-12);
+        assert!((at_expiry.require(Greek::Delta)? - 3.0).abs() < 1e-10);
+        assert!(at_expiry.require(Greek::Gamma)?.abs() < 1e-9);
+
+        let before_expiry = engine.price_with_greeks_with_settings(
+            &option,
+            &market(spot, valuation, 0.0, rate, 0.0),
+            GreeksRequest::new([Greek::Delta, Greek::Rho, Greek::DividendRho]),
+            NumericalShiftSettings {
+                rate_shift: 0.015_625,
+                ..Default::default()
+            },
+        )?;
+        assert!((before_expiry.require(Greek::Delta)? - 3.0).abs() < 1e-10);
+        assert!((before_expiry.require(Greek::Rho)? - 300.0 * years * discount).abs() < 1e-10);
+        assert!((before_expiry.require(Greek::DividendRho)? + 3.0 * spot * years).abs() < 1e-10);
+    }
+    Ok(())
+}
+
+#[test]
 fn outstanding_units_require_zero_curve_coverage() -> Result<()> {
     let start = day(1, 3);
     let valuation = start.add_micros(43_200_000_000)?;
