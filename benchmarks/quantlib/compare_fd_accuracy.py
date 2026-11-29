@@ -18,9 +18,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-executable", type=Path, required=True)
     parser.add_argument("--updated-executable", type=Path)
-    parser.add_argument(
-        "--report", type=Path, default=HERE / "calibration/fd_accuracy.json"
-    )
+    default_report = HERE / "calibration/fd_accuracy.json"
+    parser.add_argument("--report", type=Path, default=default_report)
     args = parser.parse_args(argv)
     baseline, updated = (
         args.baseline_executable.resolve(),
@@ -30,6 +29,7 @@ def main(argv=None):
         parser,
         "report",
         args.report,
+        tracked_output=default_report,
         cases=HERE / "cases",
         references=HERE / "references",
         baseline_executable=baseline,

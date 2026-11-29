@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+import io
 import json
 import subprocess
 import sys
@@ -133,6 +134,39 @@ class CommandTests(unittest.TestCase):
                         run.main(args)
                     self.assertEqual(error.exception.code, 2)
                     self.assertEqual(source.read_bytes(), contents)
+                    command.assert_not_called()
+
+    def test_outputs_cannot_replace_other_tracked_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "python/src/kiyosi/pricing.py"
+            source.parent.mkdir(parents=True)
+            original = b"# Python pricing API\n"
+            source.write_bytes(original)
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+            subprocess.run(["git", "add", "--", str(source)], cwd=root, check=True)
+            alias = root / "alias"
+            alias.hardlink_to(source)
+
+            for option, output in (
+                ("--report", source),
+                ("--report", alias),
+                ("--quantlib-executable", source),
+            ):
+                with (
+                    self.subTest(option=option, output=output),
+                    patch("run.ROOT", root),
+                    patch("run.HERE", root / "benchmarks/quantlib"),
+                    patch(
+                        "run.command", side_effect=RuntimeError("benchmark unavailable")
+                    ) as command,
+                    patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                ):
+                    with self.assertRaises(SystemExit) as error:
+                        run.main([option, str(output)])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn("tracked repository file", stderr.getvalue())
+                    self.assertEqual(source.read_bytes(), original)
                     command.assert_not_called()
 
     def test_native_launch_errors_are_reported_as_case_failures(self):

@@ -27,8 +27,8 @@ BACKENDS = ("kiyosi", "quantlib")
 NATIVE_TIMEOUT_SECONDS = 120
 
 
-def protect_output_path(parser, option, output, **inputs):
-    """Keep an output separate from inputs and other artifacts."""
+def protect_output_path(parser, option, output, *, tracked_output=None, **inputs):
+    """Keep an output separate from inputs, tracked files and other artifacts."""
     destination = output.resolve()
 
     def same_path(path):
@@ -46,6 +46,27 @@ def protect_output_path(parser, option, output, **inputs):
             ) or any(same_path(item) for item in path.glob("*.json"))
         if overlaps:
             parser.error(f"--{option} overlaps --{name.replace('_', '-')}: {output}")
+
+    if not (ROOT / ".git").exists():
+        return
+    try:
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+            timeout=NATIVE_TIMEOUT_SECONDS,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        parser.error(f"cannot check tracked files for --{option}: {error}")
+    if tracked_output is not None and destination != tracked_output.resolve():
+        tracked_output = None
+    for name in os.fsdecode(tracked).split("\0")[:-1]:
+        path = ROOT / name
+        if path != tracked_output and same_path(path):
+            parser.error(
+                f"--{option} overlaps tracked repository file {name}: {output}"
+            )
 
 
 def write_report(path, report):
@@ -698,7 +719,7 @@ def main(argv=None):
         "--report",
         type=Path,
         default=HERE / "report.json",
-        help="report destination, separate from manifests, adapter sources and native artifacts",
+        help="report destination, separate from tracked files, manifests and native artifacts",
     )
     args = parser.parse_args(argv)
     report_path = args.report.resolve()
