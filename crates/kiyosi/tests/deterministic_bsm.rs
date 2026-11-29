@@ -199,6 +199,51 @@ fn deterministic_barrier_time_bumps_preserve_touch_and_terminal_payoff() -> Resu
 }
 
 #[test]
+fn deterministic_autocallable_time_bumps_preserve_the_redemption_branch() -> Result<()> {
+    use std::time::Duration;
+
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let valuation = start.add_days(2)?;
+    let expiry = valuation.add_days(365)?;
+    let rate: f64 = 0.1;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+        109.98 * (-rate).exp(),
+        valuation,
+    )?;
+    let maturity_coupon = 0.01;
+    let note = BinarySnowballOption::new(BinarySnowballTerms::new(
+        maturity_coupon,
+        start,
+        expiry,
+        vec![SnowballObservation::new(expiry, 110.0, 0.15)?],
+        TradingCalendar::all_days(),
+    ))?;
+    let finite_difference = FiniteDifferenceAutocallableEngine::default();
+    let quadrature = QuadratureAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Theta]);
+    let expected = rate * (1.0 + maturity_coupon * start.years_until(expiry)) * (-rate).exp();
+    for engine in [
+        &quadrature as &dyn PricingEngine<BinarySnowballOption>,
+        &finite_difference,
+    ] {
+        let wide = engine.price_with_greeks_with_settings(
+            &note,
+            &context,
+            request,
+            NumericalShiftSettings {
+                time_shift: Some(Duration::from_secs(86_400)),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(wide.status(Greek::Theta), GreekStatus::StencilUnavailable);
+        let automatic = engine.price_with_greeks(&note, &context, request)?;
+        assert!((automatic.require(Greek::Theta)? - expected).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_american_and_asian_rate_bumps_preserve_the_payoff_branch() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let expiry = start.add_days(365)?;

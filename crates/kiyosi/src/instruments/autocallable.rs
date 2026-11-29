@@ -1463,7 +1463,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
 }
 impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        crate::engines::deterministic::autocallable_rate_stencil_available(self, low, high)
+        crate::engines::deterministic::autocallable_stencil_preserves_payoff(self, low, high)
     }
 
     fn volatility_affects_price(&self, context: &PricingContext) -> bool {
@@ -1614,7 +1614,7 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
     }
     fn time_stencil_available(
         &self,
-        _context: &PricingContext,
+        context: &PricingContext,
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
@@ -1638,7 +1638,23 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
         {
             return false;
         }
-        true
+        let check = || -> Result<bool> {
+            if context.deterministic_until(self.expiry_time())? <= context.valuation_time() {
+                return Ok(true);
+            }
+            let shifted = |valuation_time| {
+                context.replace(crate::PricingContextChanges {
+                    valuation_time: Some(valuation_time),
+                    ..Default::default()
+                })
+            };
+            crate::engines::deterministic::autocallable_stencil_preserves_payoff(
+                self,
+                &shifted(before)?,
+                &shifted(after)?,
+            )
+        };
+        check().unwrap_or(false)
     }
 }
 

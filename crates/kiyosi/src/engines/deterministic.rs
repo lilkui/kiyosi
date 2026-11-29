@@ -1390,7 +1390,7 @@ fn autocallable_fixings<'a, T: AutocallableTerms>(
         }))
 }
 
-pub(crate) fn autocallable_rate_stencil_available<T: AutocallableTerms>(
+pub(crate) fn autocallable_stencil_preserves_payoff<T: AutocallableTerms>(
     note: &AutocallableNote<T>,
     low: &PricingContext,
     high: &PricingContext,
@@ -1403,6 +1403,12 @@ pub(crate) fn autocallable_rate_stencil_available<T: AutocallableTerms>(
     }
     let expiry = note.expiry_time();
     let end = low.deterministic_until(expiry)?;
+    if end <= low.valuation_time() {
+        return Ok(true);
+    }
+    if end < high.valuation_time() {
+        return Ok(false);
+    }
     if end == expiry
         && [low, high]
             .into_iter()
@@ -1415,24 +1421,20 @@ pub(crate) fn autocallable_rate_stencil_available<T: AutocallableTerms>(
         .knock_in
         .filter(|_| note.knock_in_affects_payoff());
     let mut knocked_in = [state.knocked_in; 2];
-    let mut high_forward = forward_factors(high);
-    for fixing in autocallable_fixings(note, low, end)? {
+    let mut low_forward = forward_factors(low);
+    // Time stencils contain no active observation between their endpoints.
+    for fixing in autocallable_fixings(note, high, end)? {
         let AutocallableFixing {
             forward,
             daily,
             record,
         } = fixing?;
         let time = forward.time;
-        let (carry, discount) = high_forward(time)?;
-        let high_fixing = ForwardFixing {
-            time,
-            carry,
-            discount,
-        };
+        let (carry, _) = low_forward(time)?;
         let compare = |level| {
             [
-                forward.compare(low, level),
-                high_fixing.compare(high, level),
+                low.forward_spot_cmp(time, low.spot_price(), level, carry),
+                forward.compare(high, level),
             ]
         };
         let at_or_above = |side: Option<Ordering>| side.is_some_and(Ordering::is_ge);
