@@ -3,6 +3,29 @@ use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 #[test]
+fn flat_curve_knots_do_not_limit_binomial_batch_time_resolution() -> Result<()> {
+    let (start, _) = dates();
+    let knot = Date::new(2500, 1, 1)?.start_of_day();
+    let end = knot.add_days(1)?;
+    let curve = RateTermStructure::new(start, vec![knot, knot.add_micros(1)?, end], vec![1.0; 3])?;
+    let market = |model| PricingContext::new(model, 100.0, start);
+    let quoted = market(BlackScholesMertonParameters::new(0.0, curve, 0.2)?)?;
+    let flat = market(BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?)?;
+    let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let put = AmericanOption::new(OptionType::Put, 110.0, start, end)?;
+    let contracts = [
+        BinomialVanilla::European(&call),
+        BinomialVanilla::American(&put),
+    ];
+    let engine = CoxRossRubinsteinVanillaEngine::default();
+    assert_eq!(
+        engine.price_many(&contracts, &quoted)?,
+        engine.price_many(&contracts, &flat)?
+    );
+    Ok(())
+}
+
+#[test]
 fn european_tree_preserves_tiny_terminal_price_moves() -> Result<()> {
     let (start, end) = dates();
     let spot = 1e12;

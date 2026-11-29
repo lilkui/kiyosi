@@ -458,9 +458,9 @@ fn time_step(
     context: &PricingContext,
     settings: BinomialSettings,
 ) -> Result<f64> {
-    context.validate_curve_horizon(option.expiry_time())?;
-    let valuation = context.valuation_time();
     let expiry = option.expiry_time();
+    context.validate_curve_coverage(expiry)?;
+    let valuation = context.valuation_time();
     crate::instruments::monitoring::validate_life(option, context)?;
     Ok(valuation.years_until(expiry) / f64::from(settings.step_count))
 }
