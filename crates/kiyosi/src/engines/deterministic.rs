@@ -97,6 +97,44 @@ pub(crate) fn american_exercise_discontinuity(
         .at_spot_discontinuity(context, radius)
 }
 
+pub(crate) fn american_rate_stencil_available(
+    option: &crate::AmericanOption,
+    low: &PricingContext,
+    high: &PricingContext,
+) -> Result<bool> {
+    let expiry = option.expiry_time();
+    if !enabled_until(low, expiry)? {
+        return Ok(true);
+    }
+    let payoff = Payoff::vanilla(option.option_type(), option.strike(), true);
+    let low_market = AmericanExerciseMarket::new(low, expiry)?;
+    let high_market = AmericanExerciseMarket::new(high, expiry)?;
+    let first = low_market.exercise_at(payoff, low)?;
+    let last = high_market.exercise_at(payoff, high)?;
+    if first.tied || last.tied || (first.price == 0.0) != (last.price == 0.0) {
+        return Ok(false);
+    }
+    if first.price == 0.0 || first.time.to_bits() == last.time.to_bits() {
+        return Ok(true);
+    }
+    let from = first.time.min(last.time);
+    let to = first.time.max(last.time);
+    let end = low.valuation_time().years_until(expiry);
+    // An interior optimum can move smoothly within one shared rate interval.
+    Ok(from > 0.0
+        && to < end
+        && [&low_market, &high_market].into_iter().all(|market| {
+            let middle = from.midpoint(to);
+            market.risk.ends_between(from, to).next().is_none()
+                && market.dividend.ends_between(from, to).next().is_none()
+                && stationary_exercise_maximum(
+                    payoff,
+                    market.risk.rate(middle),
+                    market.dividend.rate(middle),
+                )
+        }))
+}
+
 fn exercise_boundary(payoff: Payoff, risk: &Curve, dividend: &Curve) -> Result<f64> {
     // The most favorable carry occurs at a knot and sets the first paying spot.
     let best = if payoff.sign > 0.0 {
@@ -125,6 +163,13 @@ pub(super) struct AmericanExerciseMarket {
     dividend: Curve,
     expiry: Timestamp,
     times: Vec<Timestamp>,
+}
+
+struct ExercisePoint {
+    price: f64,
+    time: f64,
+    log_delta: f64,
+    tied: bool,
 }
 
 impl AmericanExerciseMarket {
@@ -177,6 +222,31 @@ impl AmericanExerciseMarket {
             observe,
         )
     }
+
+    fn exercise_at(&self, payoff: Payoff, context: &PricingContext) -> Result<ExercisePoint> {
+        let (mut best, mut best_time, mut best_log_delta) = (0.0, 0.0, 0.0);
+        let mut alternative = 0.0;
+        let mut observe = |value, log_delta, time| {
+            let distinct = distinct_exercise_slopes(log_delta, best_log_delta);
+            if value > best {
+                if distinct {
+                    alternative = best;
+                }
+                best = value;
+                best_time = time;
+                best_log_delta = log_delta;
+            } else if distinct {
+                alternative = f64::max(alternative, value);
+            }
+        };
+        let price = self.evaluate(payoff, context, Some(&mut observe))?;
+        Ok(ExercisePoint {
+            price,
+            time: best_time,
+            log_delta: best_log_delta,
+            tied: alternative > 0.0 && price - alternative <= 4.0 * f64::EPSILON * price,
+        })
+    }
 }
 
 impl AmericanExercise {
@@ -208,7 +278,10 @@ impl AmericanExercise {
             return Ok(true);
         }
         if radius == 0.0 {
-            return self.exercise_at(context).map(|(_, _, tied)| tied);
+            return self
+                .market
+                .exercise_at(self.payoff, context)
+                .map(|point| point.tied);
         }
         let at_spot = |spot| {
             context.replace(PricingContextChanges {
@@ -216,15 +289,19 @@ impl AmericanExercise {
                 ..Default::default()
             })
         };
-        let (low_time, low_delta, low_tied) = self.exercise_at(&at_spot(spot - radius)?)?;
-        let (high_time, high_delta, high_tied) = self.exercise_at(&at_spot(spot + radius)?)?;
-        if low_tied || high_tied {
+        let low = self
+            .market
+            .exercise_at(self.payoff, &at_spot(spot - radius)?)?;
+        let high = self
+            .market
+            .exercise_at(self.payoff, &at_spot(spot + radius)?)?;
+        if low.tied || high.tied {
             return Ok(true);
         }
-        if !distinct_exercise_slopes(low_delta, high_delta) {
+        if !distinct_exercise_slopes(low.log_delta, high.log_delta) {
             return Ok(false);
         }
-        let (from, to) = (low_time.min(high_time), low_time.max(high_time));
+        let (from, to) = (low.time.min(high.time), low.time.max(high.time));
         let middle = from.midpoint(to);
         let r = self.market.risk.rate(middle);
         let q = self.market.dividend.rate(middle);
@@ -247,29 +324,6 @@ impl AmericanExercise {
             start = end;
         }
         Ok(false)
-    }
-
-    fn exercise_at(&self, context: &PricingContext) -> Result<(f64, f64, bool)> {
-        let (mut best, mut best_time, mut best_log_delta) = (0.0, 0.0, 0.0);
-        let mut alternative = 0.0;
-        let mut observe = |value, log_delta, time| {
-            let distinct = distinct_exercise_slopes(log_delta, best_log_delta);
-            if value > best {
-                if distinct {
-                    alternative = best;
-                }
-                best = value;
-                best_time = time;
-                best_log_delta = log_delta;
-            } else if distinct {
-                alternative = f64::max(alternative, value);
-            }
-        };
-        let price = self
-            .market
-            .evaluate(self.payoff, context, Some(&mut observe))?;
-        let tied = alternative > 0.0 && price - alternative <= 4.0 * f64::EPSILON * price;
-        Ok((best_time, best_log_delta, tied))
     }
 }
 

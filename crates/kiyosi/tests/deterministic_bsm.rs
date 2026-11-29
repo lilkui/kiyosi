@@ -75,6 +75,99 @@ fn deterministic_vanilla_rate_bumps_preserve_the_strike_branch() -> Result<()> {
 }
 
 #[test]
+fn deterministic_american_and_asian_rate_bumps_preserve_the_payoff_branch() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    let averaging = start.add_days(100)?;
+    let rate = 0.1;
+    let spot = 100.0;
+    let lead = start.years_until(averaging);
+    let tail = averaging.years_until(expiry);
+    let model = BlackScholesMertonParameters::new(rate, 0.0, 0.0)?;
+    let context = PricingContext::new(model, spot, start)?;
+    let strike = |mean: f64| mean * (1.0 - 1e-6);
+    let american = AmericanOption::new(OptionType::Call, strike(spot * rate.exp()), start, expiry)?;
+    let geometric = GeometricAveragePriceOption::new(
+        OptionType::Call,
+        strike(spot * (rate * (lead + tail / 2.0)).exp()),
+        start,
+        averaging,
+        expiry,
+        None,
+    )?;
+    let arithmetic = ArithmeticAveragePriceOption::new(
+        OptionType::Call,
+        strike(spot * (rate * lead).exp() * (rate * tail).exp_m1() / (rate * tail)),
+        start,
+        averaging,
+        expiry,
+        None,
+    )?;
+    let greeks = [Greek::Rho, Greek::DividendRho];
+    let request = GreeksRequest::new(greeks);
+    for (rate_shift, status) in [
+        (1e-4, GreekStatus::StencilUnavailable),
+        (1e-7, GreekStatus::Available),
+    ] {
+        let settings = NumericalShiftSettings {
+            rate_shift,
+            ..Default::default()
+        };
+        for result in [
+            BjerksundStenslandVanillaEngine
+                .price_with_greeks_with_settings(&american, &context, request, settings)?,
+            AnalyticGeometricAveragePriceEngine
+                .price_with_greeks_with_settings(&geometric, &context, request, settings)?,
+            TurnbullWakemanArithmeticAveragePriceEngine.price_with_greeks_with_settings(
+                &arithmetic,
+                &context,
+                request,
+                settings,
+            )?,
+        ] {
+            assert!(result.price() > 0.0 && result.price() < 1e-4);
+            for greek in greeks {
+                assert_eq!(
+                    result.status(greek),
+                    status,
+                    "{greek:?} at bump {rate_shift}"
+                );
+            }
+            if status == GreekStatus::Available {
+                assert!(result.require(Greek::Rho)? > 50.0);
+                assert!(result.require(Greek::DividendRho)? < -50.0);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn deterministic_american_rate_bumps_preserve_the_exercise_branch() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    let call = AmericanOption::new(OptionType::Call, 100.0, start, expiry)?;
+    let request = GreeksRequest::new([Greek::Rho]);
+    let engine = BjerksundStenslandVanillaEngine;
+    let switching = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        110.0,
+        start,
+    )?;
+    let result = engine.price_with_greeks(&call, &switching, request)?;
+    assert_eq!(result.status(Greek::Rho), GreekStatus::StencilUnavailable);
+
+    let interior = PricingContext::new(
+        BlackScholesMertonParameters::new(0.1, 0.05, 0.0)?,
+        200.0 * (-0.025_f64).exp(),
+        start,
+    )?;
+    let result = engine.price_with_greeks(&call, &interior, request)?;
+    assert!((result.require(Greek::Rho)? - 50.0 * (-0.05_f64).exp()).abs() < 0.01);
+    Ok(())
+}
+
+#[test]
 fn deterministic_barrier_rate_greeks_preserve_the_touch_branch() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let expiry = start.add_days(1)?;

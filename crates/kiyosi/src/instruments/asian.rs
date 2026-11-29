@@ -526,6 +526,31 @@ macro_rules! average_option {
                     before > start
                 }
             }
+            fn rate_stencil_available(
+                &self,
+                low: &PricingContext,
+                high: &PricingContext,
+            ) -> Result<bool> {
+                if self.0.period() == 0.0 {
+                    return self.0.terms.rate_stencil_available(low, high);
+                }
+                if !crate::engines::deterministic::enabled_until(low, self.expiry_time())? {
+                    return Ok(true);
+                }
+                let side = |context: &PricingContext| -> Result<_> {
+                    let distance = self.0.deterministic_average(context, $geometric)?.distance(
+                        &self.0,
+                        context.valuation_time(),
+                        self.strike(),
+                    );
+                    Ok(distance.partial_cmp(&0.0))
+                };
+                let low = side(low)?;
+                Ok(matches!(
+                    low,
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
+                ) && low == side(high)?)
+            }
         }
     };
 }

@@ -562,4 +562,8 @@ impl OptionContract for AmericanOption {
             && crate::engines::deterministic::american_exercise_discontinuity(self, context, radius)
                 .unwrap_or(false)
     }
+
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        crate::engines::deterministic::american_rate_stencil_available(self, low, high)
+    }
 }
