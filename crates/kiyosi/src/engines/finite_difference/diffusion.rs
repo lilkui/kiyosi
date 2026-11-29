@@ -314,15 +314,12 @@ fn time_grid_with(
             .map(|t| start.years_until(t)),
     );
     if let Some(model) = local_volatility::local_model(context) {
-        model.surface().validate_time(horizon)?;
-        knots.extend(
-            model
-                .surface()
-                .times()
-                .iter()
-                .filter(|&&t| t > start && t < horizon)
-                .map(|&t| start.years_until(t)),
-        );
+        let surface = model.surface();
+        surface.validate_time(horizon)?;
+        let times = surface.times();
+        let after_start = &times[times.partition_point(|&time| time <= start)..];
+        let interior = &after_start[..after_start.partition_point(|&time| time < horizon)];
+        knots.extend(interior.iter().map(|&time| start.years_until(time)));
     }
     let curve_bytes = risk.workspace_bytes() + dividend.workspace_bytes();
     let steps = settings.time_step_count;
