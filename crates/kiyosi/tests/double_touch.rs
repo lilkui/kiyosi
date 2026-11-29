@@ -25,6 +25,76 @@ fn market(spot: f64) -> PricingContext {
 }
 
 #[test]
+fn double_no_touch_retains_the_gap_to_the_upper_wall() -> Result<()> {
+    let spot = 100.0_f64;
+    let upper = f64::from_bits(spot.to_bits() + 1);
+    let distance = ((upper - spot) / spot).ln_1p();
+    for (lower, sigma, dividend, payout, expected) in [
+        (
+            1.0,
+            1e-16,
+            0.0,
+            1.0,
+            libm::erf(distance / (1e-16 * 2.0_f64.sqrt())),
+        ),
+        (1.0, 0.2, 0.0, 1e16, 6.408_176_477_701_688),
+        (80.0, 0.02, -0.0202, 1e16, 11.839_840_480_503_04),
+        (80.0, 0.02, 0.0398, 1e16, 285.423_695_717_213_5),
+        (
+            80.0,
+            0.02,
+            -0.5 * 0.02 * 0.02,
+            1.0,
+            driftless_survival(80.0, upper, distance, 0.02),
+        ),
+        (
+            80.0,
+            0.07,
+            -0.5 * 0.07 * 0.07,
+            1e16,
+            driftless_survival(80.0, upper, distance, 0.07) * 1e16,
+        ),
+        (
+            80.0,
+            0.2,
+            -0.5 * 0.2 * 0.2,
+            1e16,
+            driftless_survival(80.0, upper, distance, 0.2) * 1e16,
+        ),
+    ] {
+        let mut terms = terms(DoubleBarrierType::KnockOut);
+        terms.lower_barrier = lower;
+        terms.upper_barrier = upper;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, dividend, sigma)?,
+            spot,
+            terms.effective_time,
+        )?;
+        let option = DoubleTouchOption::cash(terms, payout)?;
+        let price = AnalyticDoubleTouchEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-11,
+            "{lower}, {sigma}: {price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+fn driftless_survival(lower: f64, upper: f64, distance: f64, sigma: f64) -> f64 {
+    // Integrate the driftless absorbing heat kernel. Even modes have zero integral.
+    let band = (upper / lower).ln();
+    let sum: f64 = (1..64)
+        .step_by(2)
+        .map(|n| {
+            let frequency = f64::from(n) * std::f64::consts::PI;
+            (frequency * distance / band).sin() * (-0.5 * (frequency * sigma / band).powi(2)).exp()
+                / frequency
+        })
+        .sum();
+    4.0 * sum
+}
+
+#[test]
 fn at_hit_double_touch_resolves_sub_ulp_payment_windows() -> Result<()> {
     for (rate, lower, hit_level, sigma) in [
         (0.3, 80.0, 120.0, 1e-18),

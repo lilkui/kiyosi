@@ -58,6 +58,46 @@ def market(spot=100, *, time=START, volatility=0.2, rate=0.03, dividend=0.01):
 
 
 @pytest.mark.parametrize(
+    ("lower", "sigma", "dividend", "payout", "expected"),
+    [
+        (1, 1e-16, 0, 1, 0.8447080868998386),
+        (1, 0.2, 0, 1e16, 6.408176477701688),
+        (80, 0.02, -0.0202, 1e16, 11.83984048050304),
+        (80, 0.02, 0.0398, 1e16, 285.4236957172135),
+        (80, 0.02, -0.5 * 0.02**2, 1, None),
+        (80, 0.07, -0.5 * 0.07**2, 1e16, None),
+        (80, 0.2, -0.5 * 0.2**2, 1e16, None),
+    ],
+)
+def test_double_no_touch_retains_the_gap_to_the_upper_wall(
+    lower, sigma, dividend, payout, expected
+):
+    spot = 100.0
+    upper = math.nextafter(spot, math.inf)
+    if expected is None:
+        distance = math.log1p((upper - spot) / spot)
+        band = math.log(upper / lower)
+        # The integral of each even mode of the absorbing heat kernel is zero.
+        expected = (
+            4
+            * payout
+            * math.fsum(
+                math.sin(n * math.pi * distance / band)
+                * math.exp(-0.5 * (n * math.pi * sigma / band) ** 2)
+                / (n * math.pi)
+                for n in range(1, 64, 2)
+            )
+        )
+    option = contract(
+        "knock_out", lower_barrier=lower, upper_barrier=upper, payout=payout
+    )
+    actual = pricing.AnalyticDoubleTouchEngine().price(
+        option, market(spot, rate=0, dividend=dividend, volatility=sigma)
+    )
+    assert actual == pytest.approx(expected, rel=1e-11, abs=0)
+
+
+@pytest.mark.parametrize(
     "rate,lower,hit_level,volatility",
     [
         (0.3, 80, 120, 1e-18),

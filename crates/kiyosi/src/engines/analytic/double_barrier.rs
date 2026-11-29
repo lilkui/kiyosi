@@ -3,8 +3,8 @@ use crate::Timestamp;
 use crate::engines::analytic::barrier::resolved_price_with_state;
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    Sum, adaptive_simpson, checked, log_difference, log_interval_mass, log_normal_tail, log_ratio,
-    scaled_cash, scaled_signed_cash,
+    Sum, adaptive_simpson, checked, log_difference, log_interval_mass, log_mean_exponential,
+    log_normal_tail, log_ratio, scaled_cash, scaled_signed_cash,
 };
 use crate::{
     AnalyticEuropeanEngine, Error, ObservationMode, OptionType, PricingContext, PricingEngine,
@@ -103,7 +103,9 @@ pub(super) struct AbsorbingDistribution {
     initial: f64,
     upper_distance: f64,
     band: f64,
-    log_lower: f64,
+    lower: f64,
+    upper: f64,
+    spot: f64,
     volatility: f64,
     drift: f64,
     time: f64,
@@ -122,7 +124,9 @@ impl AbsorbingDistribution {
             initial: log_ratio(context.spot_price(), lower),
             upper_distance: log_ratio(upper, context.spot_price()),
             band: log_ratio(upper, lower),
-            log_lower: lower.ln(),
+            lower,
+            upper,
+            spot: context.spot_price(),
             volatility: sigma,
             drift: model.flat_risk_free_rate()?
                 - model.flat_dividend_yield()?
@@ -145,16 +149,35 @@ impl AbsorbingDistribution {
         if payoff_lower >= payoff_upper {
             return Ok(0.0);
         }
-        let order = f64::from(order);
         let Self {
             initial,
+            upper_distance,
             band,
-            log_lower,
+            spot,
             volatility,
             drift,
             time,
             ..
         } = *self;
+        // Measure terminal spots inward from the closer wall. Subtracting the
+        // lower-wall distance from the band can erase the entire upper-wall gap.
+        let (initial, order, drift, payoff_lower, payoff_upper) = if initial <= upper_distance {
+            (
+                initial,
+                f64::from(order),
+                drift,
+                log_ratio(payoff_lower, self.lower),
+                log_ratio(payoff_upper, self.lower),
+            )
+        } else {
+            (
+                upper_distance,
+                -f64::from(order),
+                -drift,
+                log_ratio(self.upper, payoff_upper),
+                log_ratio(self.upper, payoff_lower),
+            )
+        };
         let deviation = volatility * time.sqrt();
         let variance = deviation * deviation;
         let ratio = deviation / band;
@@ -165,9 +188,9 @@ impl AbsorbingDistribution {
         }
         let lower = payoff_lower.max(0.0);
         let upper = payoff_upper.min(band);
-        let base = order * (log_lower + initial + drift * time)
-            + 0.5 * order * order * variance
-            + discount;
+        let log_spot_weight = order.abs() * spot.ln();
+        let base =
+            log_spot_weight + order * (drift * time) + 0.5 * order * order * variance + discount;
         let mean = initial + drift * time + order * variance;
         let unrestricted =
             |a, b| (base + log_interval_mass((a - mean) / deviation, (b - mean) / deviation)).exp();
@@ -181,7 +204,12 @@ impl AbsorbingDistribution {
         let mut sum = Sum::default();
         let mut scale: f64 = 0.0;
         let mut converged = false;
-        if ratio < 0.5 {
+        let near_wall = initial <= 1e-6 * deviation;
+        // The spectral terms retain the near-wall sine directly when the image
+        // terms are almost equal. Limit the tilt so the endpoint weights cannot
+        // make the spectral sum ill-conditioned.
+        let mild_tilt = ((drift / volatility) * (band / volatility) + order * band).abs() <= 4.0;
+        if ratio < 0.5 && !(near_wall && ratio >= 0.0625 && mild_tilt) {
             let image = |k: f64, reflected: bool| {
                 let shift = k * band;
                 let distance = if reflected { initial + shift } else { shift };
@@ -257,7 +285,7 @@ impl AbsorbingDistribution {
             let drift_ratio = (drift / volatility) / volatility;
             let slope = (drift_ratio + order) * band;
             let exponent = |y: f64| {
-                discount + order * (log_lower + y) + drift_ratio * (y - initial)
+                discount + log_spot_weight + (order + drift_ratio) * (y - initial)
                     - 0.5 * (drift / volatility).powi(2) * time
             };
             let first_exponent = exponent(lower);
@@ -290,9 +318,12 @@ impl AbsorbingDistribution {
                 sum.add(term);
                 scale = 1.0_f64.max(scale).max(term.abs());
                 let next_frequency = f64::from(index + 1) * PI;
-                let tail_exponent =
-                    first_exponent.max(last_exponent) - 0.5 * (next_frequency * ratio).powi(2);
-                if index >= 4 && tail_exponent < scale.ln() - 40.0 {
+                let next_decay = 0.5 * (next_frequency * ratio).powi(2);
+                let tail_exponent = first_exponent.max(last_exponent) - next_decay;
+                if index >= 4
+                    && tail_exponent < scale.ln() - 40.0
+                    && (!near_wall || next_decay > 40.0)
+                {
                     converged = true;
                     break;
                 }
@@ -318,12 +349,39 @@ impl AbsorbingDistribution {
         Ok(value.max(0.0))
     }
     pub(super) fn cash_value(&self, amount: f64, rate: f64, complement: bool) -> Result<f64> {
-        self.moment(
-            0,
-            [f64::NEG_INFINITY, f64::INFINITY],
-            amount.ln() - rate * self.time,
-            complement,
-        )
+        let discount = amount.ln() - rate * self.time;
+        if !complement {
+            let (near, far, drift) = if self.initial <= self.upper_distance {
+                (self.initial, self.upper_distance, self.drift)
+            } else {
+                (self.upper_distance, self.initial, -self.drift)
+            };
+            let root = self.time.sqrt();
+            let distance = crate::numerics::standardize(near, self.volatility, root);
+            let signed_drift =
+                crate::numerics::standardize(drift * self.time, self.volatility, root);
+            if distance <= 1e-6 && signed_drift.is_finite() {
+                let log_distance = near.ln() - self.volatility.ln() - root.ln();
+                let survival =
+                    super::binary_barrier::log_survival(distance, log_distance, signed_drift);
+                let mut omitted = self.log_hit_bound(far, drift);
+                let step = 0.25 * (self.volatility * root);
+                if step < far {
+                    // A surviving path must reach an intermediate level before
+                    // it can touch the far wall. Bound the two legs separately.
+                    let intermediate = distance + 0.25;
+                    let crossing = log_distance - intermediate.ln()
+                        + log_mean_exponential(-2.0 * (signed_drift * distance))
+                        - log_mean_exponential(-2.0 * (signed_drift * intermediate));
+                    omitted = omitted.min(crossing + self.log_hit_bound(far - step, drift));
+                }
+                // The omitted probability cannot change the one-wall survival at this accuracy.
+                if omitted <= survival + (0.5 * f64::EPSILON).ln() {
+                    return checked((discount + survival).exp());
+                }
+            }
+        }
+        self.moment(0, [0.0, f64::INFINITY], discount, complement)
     }
     fn log_exit_density(&self, origin: f64, offset: f64, rate: f64) -> Result<f64> {
         let time = origin + offset;
@@ -597,7 +655,7 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
     let (rate, dividend) = crate::engines::flat_rates(context)?;
     let discount = -rate * density.time;
     let call = option.option_type() == OptionType::Call;
-    let strike = log_ratio(option.strike(), option.lower_barrier());
+    let strike = option.strike();
     let knock_in = option.knock_in();
     let unrestricted = if knock_in {
         if option.payoff_requires_touch() {
@@ -614,7 +672,7 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
         let bounds = if call {
             [strike, f64::INFINITY]
         } else {
-            [f64::NEG_INFINITY, strike]
+            [0.0, strike]
         };
         let cash = density.moment(0, bounds, discount + option.strike().ln(), knock_in)?;
         let asset = density.moment(1, bounds, discount, knock_in)?;
@@ -665,7 +723,9 @@ mod tests {
             initial: 0.5,
             upper_distance: 0.5,
             band: 1.0,
-            log_lower: 0.0,
+            lower: 1.0,
+            upper: std::f64::consts::E,
+            spot: 1.5,
             volatility: f64::MAX,
             drift: 0.0,
             time: 4.0,

@@ -207,7 +207,7 @@ impl Contract<'_> {
     }
 }
 
-fn log_survival(distance: f64, log_distance: f64, drift: f64) -> f64 {
+pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64) -> f64 {
     let density = -0.5 * drift * drift - 0.5 * (2.0 * std::f64::consts::PI).ln();
     if distance * (1.0 + drift.max(0.0)) <= 1e-6 {
         // The reflected-density difference is proportional to sinh(distance * y).
