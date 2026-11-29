@@ -1115,6 +1115,51 @@ fn current_greek_discontinuities_follow_the_knock_out_schedule() {
 }
 
 #[test]
+fn expiry_only_knock_out_without_a_purchase_leaves_volatility_unidentified() -> Result<()> {
+    let start = day(6);
+    let expiry = start.add_days(7)?.add_micros(1)?;
+    let calendar = TradingCalendar::all_days();
+    let option = Accumulator::new(AccumulatorTerms {
+        knock_out_observation_schedule: Some(fixture_schedule(vec![expiry], Some(&calendar))),
+        calendar: Some(calendar.clone()),
+        ..AccumulatorTerms::new(100.0, 110.0, 1.0, 1.0, start, expiry, start.time_of_day())
+    })?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?,
+        105.0,
+        start,
+    )?;
+    let quote = 8.0 * (105.0 - 100.0);
+    let controls = ImpliedVolatilitySettings::new(0.1, 0.4);
+    let quadrature = QuadratureAccumulatorEngine::default();
+    let fd = FiniteDifferenceAccumulatorEngine::default();
+    let mc = monte_carlo_engine();
+    for engine in [&quadrature as &dyn PricingEngine<Accumulator>, &fd, &mc] {
+        assert!(matches!(
+            implied_volatility(engine, &option, &context, quote, controls),
+            Err(Error::UnsupportedOperation(_))
+        ));
+    }
+    for engine in [&quadrature as &dyn PricingEngine<Accumulator>, &fd] {
+        assert!((engine.price(&option, &context)? - quote).abs() < 1e-10);
+    }
+
+    let expiry = start.add_days(7)?;
+    let with_purchase = option.replace(AccumulatorChanges {
+        expiry_time: Some(expiry),
+        knock_out_observation_schedule: Some(Some(fixture_schedule(vec![expiry], Some(&calendar)))),
+        ..Default::default()
+    })?;
+    let price = quadrature.price(&with_purchase, &context)?;
+    assert!(price < quote);
+    assert!(
+        (implied_volatility(&quadrature, &with_purchase, &context, price, controls)? - 0.2).abs()
+            < 1e-7
+    );
+    Ok(())
+}
+
+#[test]
 fn unmonitored_daily_accumulator_matches_the_conditional_digital_portfolio() -> Result<()> {
     let start = day(1);
     let end = start.add_days(365)?;

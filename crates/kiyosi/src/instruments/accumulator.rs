@@ -514,6 +514,12 @@ impl Accumulator {
         self.knock_out_observation_times()
             .map_or(accumulates, |times| times.binary_search(&time).is_ok())
     }
+    pub(crate) fn knock_out_changes_payoff(&self, time: Timestamp, accumulates: bool) -> bool {
+        // At expiry an outstanding quantity settles either way. Only a coincident
+        // purchase can change the payout.
+        self.observes_knock_out(time, accumulates)
+            && (time < self.expiry_time() || accumulates && self.daily_quantity() != 0.0)
+    }
     pub(crate) fn current_observation(&self, context: &PricingContext) -> bool {
         self.accumulates_at(context.valuation_time(), self.calendar())
     }
@@ -588,10 +594,10 @@ impl OptionContract for Accumulator {
             return true;
         };
         for time in times {
-            let observes =
-                self.observes_knock_out(time, self.accumulates_at(time, self.calendar()));
-            future_knock_out |= observes;
-            early_knock_out |= observes && time < self.expiry_time();
+            let accumulates = self.accumulates_at(time, self.calendar());
+            let changes_payoff = self.knock_out_changes_payoff(time, accumulates);
+            future_knock_out |= changes_payoff;
+            early_knock_out |= changes_payoff && time < self.expiry_time();
         }
         if future_accumulation {
             return future_knock_out || self.acceleration_factor() != 1.0;

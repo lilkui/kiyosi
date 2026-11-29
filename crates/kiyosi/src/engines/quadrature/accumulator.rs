@@ -493,8 +493,11 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
 ) -> Result<Option<f64>> {
     if !option.knock_out_observation_times().is_some_and(|dates| {
         dates
-            .last()
-            .is_none_or(|&last| last <= context.valuation_time())
+            .get(dates.partition_point(|&time| time <= context.valuation_time()))
+            .is_none_or(|&time| {
+                !option
+                    .knock_out_changes_payoff(time, option.accumulates_at(time, option.calendar()))
+            })
     }) {
         return Ok(None);
     }
