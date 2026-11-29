@@ -378,7 +378,6 @@ def test_signals_cancel_numerical_requests_without_poisoning_engines(case):
         "curve_new",
         "curve_flat_calendar",
         "curve_factors",
-        "curve_shift",
         "heston_saved",
         "accumulator_saved",
         "calendar_new",
@@ -397,7 +396,6 @@ def test_large_market_operations_release_gil_and_propagate_signals(case):
                 import sys
                 import threading
                 from datetime import datetime, time, timedelta
-                from math import exp
                 from time import process_time
                 from kiyosi.instruments import (
                     Accumulator, AmericanOption, BarrierOption, KnockInObservation,
@@ -511,15 +509,6 @@ def test_large_market_operations_release_gil_and_propagate_signals(case):
                         calendar=TradingCalendar.weekdays(),
                     )
                     operation = lambda: curve.factors
-                elif case == "curve_shift":
-                    count = 250_000
-                    curve = RateTermStructure(
-                        reference_time=start_time,
-                        times=(start_time + timedelta(seconds=offset)
-                               for offset in range(1, count + 1)),
-                        factors=[1.0] * count,
-                    )
-                    operation = lambda: curve.shifted(0.01)
                 elif case == "heston_saved":
                     count = 86_400
                     end = start_time + timedelta(days=1)
@@ -656,12 +645,6 @@ def test_large_market_operations_release_gil_and_propagate_signals(case):
                     factors = curve.factors
                     assert len(factors) > 1_000_000
                     assert 1.0 > factors[0] > factors[-1] > 0.0
-                elif case == "curve_shift":
-                    shifted = operation()
-                    assert shifted.parallel_shift == 0.01
-                    expected = exp(-0.01 * count / (365 * 86400))
-                    assert abs(shifted.factor(start_time, shifted.max_time) - expected) < 1e-15
-                    assert curve.parallel_shift == 0.0
                 elif case == "heston_saved":
                     values = operation()
                     assert len(values) == 32

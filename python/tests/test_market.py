@@ -92,6 +92,25 @@ def test_deterministic_vanilla_uses_exact_width_between_curve_knots():
         )
 
 
+def test_node_curve_shift_accepts_finite_spread_limits():
+    first = REFERENCE + timedelta(microseconds=1)
+    second = REFERENCE + timedelta(microseconds=2)
+    maximum = math.nextafter(math.inf, 0.0)
+    curve = RateTermStructure(
+        reference_time=REFERENCE,
+        times=[first, second],
+        factors=[math.ulp(0.0), maximum],
+    )
+    for spread in (maximum, -maximum):
+        shifted = curve.shifted(spread)
+        assert shifted.forward_rate(REFERENCE) == spread
+        assert shifted.forward_rate(first) == spread
+        with pytest.raises(InvalidInputError, match="parallel_shift must be finite"):
+            shifted.shifted(spread)
+    assert curve.forward_rate(REFERENCE) > 1e16
+    assert curve.forward_rate(first) < -1e16
+
+
 def test_public_curve_parts_reconstruct_extreme_shifts_without_loss(subtests):
     base = example_curve()
     for shift in (0.0, 1000.0, -1000.0):

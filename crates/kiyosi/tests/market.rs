@@ -454,6 +454,30 @@ fn flat_and_parallel_shifted_curves_preserve_coverage_and_ownership() {
 }
 
 #[test]
+fn node_curve_shift_accepts_finite_spread_limits() -> kiyosi::Result<()> {
+    let reference = at(2025, 1, 1);
+    let first = reference.add_micros(1)?;
+    let second = reference.add_micros(2)?;
+    let curve = RateTermStructure::new(
+        reference,
+        vec![first, second],
+        vec![f64::from_bits(1), f64::MAX],
+    )?;
+    for spread in [f64::MAX, -f64::MAX] {
+        let shifted = curve.shifted(spread)?;
+        assert_eq!(shifted.forward_rate(reference)?.to_bits(), spread.to_bits());
+        assert_eq!(shifted.forward_rate(first)?.to_bits(), spread.to_bits());
+        assert!(matches!(
+            shifted.shifted(spread),
+            Err(kiyosi::Error::InvalidInput(_))
+        ));
+    }
+    assert!(curve.forward_rate(reference)? > 1e16);
+    assert!(curve.forward_rate(first)? < -1e16);
+    Ok(())
+}
+
+#[test]
 fn analytic_pricing_integrates_distant_microsecond_curve_nodes() {
     use kiyosi::{
         AnalyticEuropeanEngine, BlackScholesMertonParameters, EuropeanOption, OptionType,

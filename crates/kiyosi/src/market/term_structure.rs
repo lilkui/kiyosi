@@ -566,8 +566,8 @@ impl RateTermStructure {
     /// # Errors
     ///
     /// Returns [`Error::InvalidInput`] for non-finite shifts or resulting rates.
-    /// Cancellation during node validation returns [`Error::Io`] with
-    /// [`std::io::ErrorKind::Interrupted`].
+    /// An active cancellation token interrupts shifts of factor-node curves with
+    /// [`Error::Io`] and [`std::io::ErrorKind::Interrupted`].
     ///
     /// # Examples
     ///
@@ -593,12 +593,9 @@ impl RateTermStructure {
         } else {
             copy.spread += shift;
             finite(copy.spread, false, "parallel_shift")?;
-            for rates in self.forwards.chunks(1024) {
-                crate::cancellation::check()?;
-                for rate in rates {
-                    finite(rate + copy.spread, false, "forward_rate")?;
-                }
-            }
+            // Positive finite factors at least one microsecond apart bound the
+            // base forwards below 5e16, far below the rounding margin at f64::MAX.
+            crate::cancellation::check()?;
         }
         Ok(copy)
     }
