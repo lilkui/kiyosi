@@ -16,6 +16,26 @@ fn terms(end: Timestamp) -> AccumulatorTerms {
 }
 
 #[test]
+fn quadrature_resolves_drift_shifted_daily_knock_out() -> Result<()> {
+    let start = day(1, 1);
+    let end = start.add_days(7)?;
+    let option = Accumulator::new(AccumulatorTerms {
+        calendar: Some(TradingCalendar::all_days()),
+        ..terms(end)
+    })?;
+    let spot = 109.85;
+    let rate = 0.1;
+    let context = market(spot, start, 1e-6, rate, 0.0);
+    let knock_out = start.add_days(5)?;
+    // The day-five barrier is over 45 standard deviations below the mean and
+    // all earlier knock-outs are negligible. The five accrued units settle then.
+    let expected = 5.0 * (spot - 100.0 * (-rate * start.years_until(knock_out)).exp());
+    let actual = QuadratureAccumulatorEngine::default().price(&option, &context)?;
+    assert!((actual - expected).abs() < 1e-7, "{actual} vs {expected}");
+    Ok(())
+}
+
+#[test]
 fn closed_day_expiry_keeps_accumulator_spot_greeks() -> Result<()> {
     let start = day(1, 3);
     let valuation = day(1, 4);

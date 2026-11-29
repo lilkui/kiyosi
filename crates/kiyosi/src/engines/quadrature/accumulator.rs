@@ -1,6 +1,6 @@
 use super::gaussian::{
     CubicInterpolation, Layer, Polynomial, TerminalPiece, TransitionCache, integrate_terminal,
-    integration_nodes,
+    integration_nodes, refine_event_nodes,
 };
 use super::{QuadratureSettings, flat_rates};
 use crate::numerics::{Sum, finite_price, log_ratio, scaled_signed_cash};
@@ -86,6 +86,7 @@ impl PricingEngine<Accumulator> for QuadratureAccumulatorEngine {
     /// and impossible history ([`Error::InvalidInput`]), then required
     /// curve coverage ([`Error::InvalidInput`]). Non-finite results or unrepresentable grids
     /// and transitions return [`Error::ComputationFailure`].
+    /// Unresolved event thresholds return [`Error::NonConvergence`].
     fn price(&self, option: &Accumulator, context: &PricingContext) -> Result<f64> {
         price(option, context, self.settings, None)
     }
@@ -260,7 +261,6 @@ fn price(
         }
     }
     let mut nodes = integration_nodes(lower, upper, asset_steps, &breaks, count)?;
-    let mut ranges = Vec::new();
     if !patches.is_empty() {
         nodes.retain(|node| patches.iter().all(|(_, bounds)| !bounds.contains(node)));
         for (boundary, bounds) in &patches {
@@ -273,11 +273,39 @@ fn price(
             )?);
         }
         nodes.sort_unstable_by(f64::total_cmp);
-        ranges.extend(patches.iter().map(|(_, bounds)| {
+    }
+    let thresholds = dates.iter().copied().flat_map(|date| {
+        let accumulates = option.accumulates_at(date, option.calendar());
+        [
+            (accumulates && count == 2 && fixed.is_none()).then_some((date, 0.0)),
+            option
+                .observes_knock_out(date, accumulates)
+                .then_some((date, knock_out)),
+        ]
+        .into_iter()
+        .flatten()
+    });
+    let width = if patches.is_empty() {
+        upper - lower
+    } else {
+        2.0 * patch_radius
+    };
+    refine_event_nodes(
+        &mut nodes,
+        &dates,
+        thresholds,
+        drift_rate,
+        sigma,
+        width / f64::from(asset_steps),
+        count,
+    )?;
+    let ranges: Vec<_> = patches
+        .iter()
+        .map(|(_, bounds)| {
             nodes.partition_point(|node| node < bounds.start())
                 ..nodes.partition_point(|node| node <= bounds.end())
-        }));
-    }
+        })
+        .collect();
     let terminal_pieces = layers[0].exact.len().max(layers[1].exact.len());
     let mut transitions = if ranges.is_empty() {
         TransitionCache::new(&nodes, nodes.capacity(), count, asset_steps)?
@@ -445,7 +473,9 @@ fn price(
                     "quadrature continuation is non-finite".into(),
                 ));
             }
-            continuation[layer] = interpolation.interpolate(&values);
+            continuation[layer] = interpolation.interpolate_linear_where(&values, |cell| {
+                drift.abs() > deviation && nodes[cell + 1] - nodes[cell] > 4.0 * deviation
+            });
         }
     }
     Err(Error::ComputationFailure(
