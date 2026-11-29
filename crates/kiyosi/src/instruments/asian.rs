@@ -222,16 +222,6 @@ impl AverageTerms {
                 - model.risk_free_curve().log_factor(from, to)?)
         };
         let start = self.averaging_start.max(valuation);
-        let mut times = vec![start, expiry];
-        for curve in [model.risk_free_curve(), model.dividend_curve()] {
-            let nodes = curve.nodes_after(start);
-            for chunk in nodes[..nodes.partition_point(|&time| time < expiry)].chunks(1024) {
-                crate::cancellation::check()?;
-                times.extend_from_slice(chunk);
-            }
-        }
-        times.sort_unstable();
-        times.dedup();
         let period = self.period();
         let spot = context.spot_price();
         let scaled_average = |growth| {
@@ -246,12 +236,17 @@ impl AverageTerms {
         let mut log_total = f64::NEG_INFINITY;
         let mut cumulative = Sum::default();
         cumulative.add(carry(valuation, start)?);
-        for pair in times.windows(2) {
+        let mut previous = start;
+        for to in context
+            .curve_checkpoints(start, expiry)
+            .filter(|&to| to > start)
+        {
             crate::cancellation::check()?;
+            let from = std::mem::replace(&mut previous, to);
             let a = cumulative.total();
-            let delta = carry(pair[0], pair[1])?;
+            let delta = carry(from, to)?;
             cumulative.add(delta);
-            let weight = pair[0].years_until(pair[1]) / period;
+            let weight = from.years_until(to) / period;
             if geometric {
                 log_growth.add(a.midpoint(cumulative.total()) * weight);
             } else {
@@ -263,7 +258,7 @@ impl AverageTerms {
                     }
                     // For large moves, sum positive averages in log space so a small
                     // remaining average survives cancellation against the constant spot.
-                    log_total = (start.years_until(pair[0]) / period + change.total()).ln();
+                    log_total = (start.years_until(from) / period + change.total()).ln();
                     arithmetic_change = None;
                 }
                 log_total = log_add(log_total, weight.ln() + growth);

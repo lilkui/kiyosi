@@ -7,7 +7,7 @@ use crate::instruments::autocallable::pricing::{
 use crate::instruments::{
     autocallable::ObservationEvent,
     binary_barrier::{Contract, Settlement},
-    monitoring::{Monitoring, continuous_checkpoints, validate_life},
+    monitoring::{Monitoring, validate_life},
 };
 use crate::numerics::{
     Sum, checked, checked_with_scale, discounted_product, finite_price as finite, log_ratio,
@@ -141,7 +141,10 @@ impl AmericanExerciseMarket {
         let start = context.valuation_time();
         let risk = Curve::new(model.risk_free_curve(), start, expiry)?;
         let dividend = Curve::new(model.dividend_curve(), start, expiry)?;
-        let times = market_exercise_times(context, expiry)?;
+        let times = context
+            .curve_checkpoints(start, expiry)
+            .map(|time| crate::cancellation::check().map(|()| time))
+            .collect::<Result<_>>()?;
         Ok(Self {
             risk,
             dividend,
@@ -279,24 +282,6 @@ fn stationary_exercise_maximum(payoff: Payoff, r: f64, q: f64) -> bool {
         && q != 0.0
         && r.signum() * q.signum() > 0.0
         && payoff.sign * r.signum() * (q - r) < 0.0
-}
-
-fn market_exercise_times(context: &PricingContext, expiry: Timestamp) -> Result<Vec<Timestamp>> {
-    let start = context.valuation_time();
-    let model = context.model_parameters();
-    let mut times = Vec::new();
-    for curve in [model.risk_free_curve(), model.dividend_curve()] {
-        let nodes = curve.nodes_after(start);
-        let end = nodes.partition_point(|&node| node < expiry);
-        for chunk in nodes[..end].chunks(1024) {
-            crate::cancellation::check()?;
-            times.extend_from_slice(chunk);
-        }
-    }
-    times.sort_unstable();
-    times.dedup();
-    times.push(expiry);
-    Ok(times)
 }
 
 fn market_exercise_value(
@@ -926,7 +911,7 @@ pub(super) fn barrier_probe_levels(
     let first = times.partition_point(|&time| time <= start);
     let checkpoints = monitoring
         .continuous()
-        .then(|| continuous_checkpoints(context, end))
+        .then(|| context.curve_checkpoints(start, end))
         .into_iter()
         .flatten()
         .chain(
@@ -1041,7 +1026,7 @@ fn first_touch(
     if let Some((level, distance)) = hit(start, x) {
         return fixing_touch(start, level, distance, a).map(Some);
     }
-    for time in continuous_checkpoints(context, end) {
+    for time in context.curve_checkpoints(start, end) {
         let (y, b) = advance(time)?;
         if let Some((level, distance)) = hit(time, y) {
             let log_discount = if distance == 0.0 || (y - x).abs() == 0.0 {

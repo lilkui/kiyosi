@@ -492,6 +492,34 @@ impl PricingContext {
     pub(crate) fn bsm_parameters(&self) -> Result<&BlackScholesMertonParameters> {
         self.model_parameters.as_bsm()
     }
+
+    pub(crate) fn curve_checkpoints(
+        &self,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> impl Iterator<Item = Timestamp> + '_ {
+        let model = self.model_parameters();
+        let [mut risk, mut dividend] =
+            [model.risk_free_curve(), model.dividend_curve()].map(|curve| {
+                let nodes = curve.nodes_after(start);
+                let last = nodes.partition_point(|&time| time < end);
+                let coverage_end = curve
+                    .max_time()
+                    .filter(|&time| time > start && time < end && nodes.last() != Some(&time));
+                nodes[..last].iter().copied().chain(coverage_end).peekable()
+            });
+        std::iter::from_fn(move || match (risk.peek(), dividend.peek()) {
+            (Some(r), Some(q)) if r == q => {
+                dividend.next();
+                risk.next()
+            }
+            (Some(r), Some(q)) if r < q => risk.next(),
+            (_, Some(_)) => dividend.next(),
+            _ => risk.next(),
+        })
+        .chain([end])
+    }
+
     pub(crate) fn validate_curve_coverage(&self, expiry: Timestamp) -> Result<()> {
         self.model_parameters
             .risk_free_curve()

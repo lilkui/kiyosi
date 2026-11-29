@@ -119,23 +119,15 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         let weight = future / period;
         let model = context.natural_bsm_parameters()?;
         let sigma = model.volatility();
-        let mut times = vec![valuation, start.max(valuation), expiry];
-        for curve in [model.risk_free_curve(), model.dividend_curve()] {
-            let remaining = curve.nodes_after(valuation);
-            let active = remaining.partition_point(|&time| time < expiry);
-            for chunk in remaining[..active].chunks(1024) {
-                crate::cancellation::check()?;
-                times.extend_from_slice(chunk);
-            }
-        }
-        times.sort_unstable();
-        crate::cancellation::check()?;
-        times.dedup();
+        let before_averaging = (valuation < start)
+            .then(|| context.curve_checkpoints(valuation, start))
+            .into_iter()
+            .flatten();
+        let during_averaging = context.curve_checkpoints(start.max(valuation), expiry);
         let mut carry = 0.0;
-        for pair in times.windows(2) {
+        let mut from = valuation;
+        for to in before_averaging.chain(during_averaging) {
             crate::cancellation::check()?;
-            let from = pair[0];
-            let to = pair[1];
             let interval = -model.risk_free_curve().log_factor(from, to)?
                 + model.dividend_curve().log_factor(from, to)?;
             let remaining = if to <= start {
@@ -144,6 +136,7 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
                 from.years_until(expiry).midpoint(to.years_until(expiry))
             };
             carry += interval * (remaining / period);
+            from = to;
         }
         // Keep the averaging weight with the time scale so volatility retains its precision.
         let root_time = weight * (lead + future / 3.0).sqrt();

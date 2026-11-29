@@ -15,32 +15,6 @@ pub(crate) fn validate_upper(lower: f64, upper: f64) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn continuous_checkpoints(
-    context: &PricingContext,
-    end: Timestamp,
-) -> impl Iterator<Item = Timestamp> + '_ {
-    let start = context.valuation_time();
-    let model = context.model_parameters();
-    let [mut risk, mut dividend] = [model.risk_free_curve(), model.dividend_curve()].map(|curve| {
-        let nodes = curve.nodes_after(start);
-        let last = nodes.partition_point(|&time| time < end);
-        let coverage_end = curve
-            .max_time()
-            .filter(|&time| time > start && time < end && nodes.last() != Some(&time));
-        nodes[..last].iter().copied().chain(coverage_end).peekable()
-    });
-    std::iter::from_fn(move || match (risk.peek(), dividend.peek()) {
-        (Some(r), Some(q)) if r == q => {
-            dividend.next();
-            risk.next()
-        }
-        (Some(r), Some(q)) if r < q => risk.next(),
-        (_, Some(_)) => dividend.next(),
-        _ => risk.next(),
-    })
-    .chain([end])
-}
-
 pub(crate) enum MonitoringInput {
     Schedule(Option<ObservationSchedule>),
     Times(Vec<Timestamp>),
@@ -402,7 +376,7 @@ impl Monitoring {
         let running = |_: &Timestamp| crate::cancellation::check().is_ok();
         let touch = if self.continuous() {
             std::iter::once(start)
-                .chain(continuous_checkpoints(context, end))
+                .chain(context.curve_checkpoints(start, end))
                 .take_while(running)
                 .find_map(&mut relevant_touch)
         } else {
