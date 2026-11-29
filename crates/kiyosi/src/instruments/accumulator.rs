@@ -1,7 +1,7 @@
 use super::monitoring::replace_schedule;
 use crate::{
-    Error, ObservationSchedule, OptionType, PricingContext, Result, TimeOfDay, Timestamp,
-    TradingCalendar, instruments::OptionContract,
+    Error, ObservationSchedule, OptionType, PricingContext, PricingContextChanges, Result,
+    TimeOfDay, Timestamp, TradingCalendar, instruments::OptionContract,
 };
 
 /// Supplies accumulator terms; see [`Accumulator::new`] for validation and usage.
@@ -570,7 +570,7 @@ impl Accumulator {
 }
 impl OptionContract for Accumulator {
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        crate::engines::deterministic::accumulator_rate_stencil_available(self, low, high)
+        crate::engines::deterministic::accumulator_stencil_available(self, low, high)
     }
 
     #[expect(
@@ -670,7 +670,7 @@ impl OptionContract for Accumulator {
     }
     fn time_stencil_available(
         &self,
-        _context: &PricingContext,
+        context: &PricingContext,
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
@@ -678,12 +678,23 @@ impl OptionContract for Accumulator {
             return true;
         }
         let times = self.knock_out_observation_times().unwrap_or(&[]);
-        !self
+        if self
             .any_accumulation(before, after, |_| true)
             .unwrap_or(true)
-            && times
+            || times
                 .get(times.partition_point(|&time| time < before))
-                .is_none_or(|&time| time > after)
+                .is_some_and(|&time| time <= after)
+        {
+            return false;
+        }
+        let shifted = |valuation_time| {
+            context.replace(PricingContextChanges {
+                valuation_time: Some(valuation_time),
+                ..Default::default()
+            })
+        };
+        let available = || self.rate_stencil_available(&shifted(before)?, &shifted(after)?);
+        available().unwrap_or(false)
     }
 }
 

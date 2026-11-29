@@ -1859,18 +1859,19 @@ fn accumulator_purchase(
     clippy::float_cmp,
     reason = "Both scenarios choose one of the same two contractual quantities."
 )]
-pub(crate) fn accumulator_rate_stencil_available(
+pub(crate) fn accumulator_stencil_available(
     option: &Accumulator,
     low: &PricingContext,
     high: &PricingContext,
 ) -> Result<bool> {
-    if [low, high]
-        .into_iter()
-        .all(|context| option.initial(context).1.is_some())
+    let end = low.deterministic_until(option.expiry_time())?;
+    if end <= high.valuation_time()
+        || [low, high]
+            .into_iter()
+            .all(|context| option.initial(context).1.is_some())
     {
         return Ok(true);
     }
-    let end = low.deterministic_until(option.expiry_time())?;
     let strike_distance = log_ratio(low.spot_price(), option.strike());
     let mut high_forward = forward_factors(high);
     for fixing in accumulator_fixings(option, low, end)? {

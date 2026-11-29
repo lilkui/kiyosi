@@ -141,7 +141,7 @@ pub(crate) fn expiry_greeks(
 /// range accruals, autocallable notes and accumulators, including fixings before
 /// variance starts.
 /// Time stencils preserve deterministic exercise and fixing outcomes for vanilla,
-/// digital, Asian, barrier, autocallable and range-accrual contracts.
+/// digital, Asian, barrier, autocallable, accumulator and range-accrual contracts.
 /// Charm and color check the spot stencil at each
 /// shifted pre-expiry valuation. A time stencil reaching expiry uses the
 /// paired scalar fallback when terminal spot derivatives are unavailable.

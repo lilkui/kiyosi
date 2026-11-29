@@ -52,6 +52,49 @@ fn deterministic_accumulator_rate_bumps_preserve_the_last_purchase() -> Result<(
 }
 
 #[test]
+fn deterministic_accumulator_time_bumps_preserve_the_last_purchase() -> Result<()> {
+    let expiry = day(1, 7);
+    let valuation = expiry.add_micros(-43_200_000_000)?;
+    let start = valuation.add_micros(-10_800_000_000)?;
+    let option = Accumulator::new(AccumulatorTerms::new(
+        100.0,
+        110.0,
+        1.0,
+        1.0,
+        start,
+        expiry,
+        expiry.time_of_day(),
+    ))?;
+    let rate = 0.1;
+    let discount = (-rate * valuation.years_until(expiry)).exp();
+    let context = market(110.0 * discount - 0.0001, valuation, 0.0, rate, 0.0);
+    let request = GreeksRequest::new([Greek::Theta]);
+    let engines: [&dyn PricingEngine<Accumulator>; 3] = [
+        &FiniteDifferenceAccumulatorEngine::default(),
+        &QuadratureAccumulatorEngine::default(),
+        &MonteCarloAccumulatorEngine::default(),
+    ];
+    for engine in engines {
+        let crossed = engine.price_with_greeks_with_settings(
+            &option,
+            &context,
+            request,
+            NumericalShiftSettings {
+                time_shift: Some(std::time::Duration::from_secs(3600)),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(
+            crossed.status(Greek::Theta),
+            GreekStatus::StencilUnavailable
+        );
+        let smooth = engine.price_with_greeks(&option, &context, request)?;
+        assert!((smooth.require(Greek::Theta)? + 100.0 * rate * discount).abs() < 1e-7);
+    }
+    Ok(())
+}
+
+#[test]
 fn quadrature_resolves_drift_shifted_daily_knock_out() -> Result<()> {
     let start = day(1, 1);
     let end = start.add_days(7)?;
