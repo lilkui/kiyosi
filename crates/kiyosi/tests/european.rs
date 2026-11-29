@@ -40,6 +40,25 @@ fn tiny_volatility_preserves_quoted_intrinsic_value() -> Result<()> {
 }
 
 #[test]
+fn european_prices_round_once_at_the_subnormal_boundary() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(365)?;
+    // Discounting the undiscounted BSM prices in high precision gives about
+    // 0.785 and 0.061 times the smallest positive float, respectively.
+    for (direction, strike, volatility, rate, expected_bits) in [
+        (OptionType::Call, 126.0, 0.2, 745.0, 1),
+        (OptionType::Put, 96.0, 0.01, 735.0, 0),
+    ] {
+        let option = EuropeanOption::new(direction, strike, start, end)?;
+        let model = BlackScholesMertonParameters::new(rate, rate, volatility)?;
+        let context = PricingContext::new(model, 100.0, start)?;
+        let price = AnalyticEuropeanEngine.price(&option, &context)?;
+        assert_eq!(price.to_bits(), expected_bits, "{direction:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn european_call_and_put_match_independent_bsm_prices() {
     let start = Date::new(2025, 1, 1).unwrap().start_of_day();
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();

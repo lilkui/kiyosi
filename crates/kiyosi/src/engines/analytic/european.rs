@@ -391,9 +391,10 @@ pub(crate) fn lognormal_price(
         let asset = weighted_cdf(spot, asset_log, sign * d1);
         let cash = weighted_cdf(strike, risk_log, sign * d2);
         let direct = sign * (asset - cash);
-        if direct.is_finite() {
+        if direct.is_normal() || (asset == 0.0 && cash == 0.0) {
             direct
         } else {
+            // Subtract before rounding when separate discounted legs lose precision.
             let asset = log_moneyness + log_normal_cdf(sign * d1);
             let cash = log_normal_cdf(sign * d2);
             let difference = if sign > 0.0 {
