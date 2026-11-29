@@ -514,16 +514,8 @@ impl AbsorbingDistribution {
         } else {
             (self.initial, self.upper_distance)
         };
-        let speed = self.drift.abs();
-        let hit = distance / speed;
-        let peak_width = self.volatility * hit.sqrt() / speed;
-        if hit.is_finite()
-            && hit > 0.0
-            && peak_width <= 16.0 * f64::EPSILON * hit
-            && log_payout_bound + self.log_hit_bound(opposite, -speed) < log_underflow
-        {
-            // Absolute times cannot resolve the peak and the opposite boundary cannot affect
-            // a representable payment. The one-barrier formula keeps the finite volatility.
+        if log_payout_bound + self.log_hit_bound(opposite, -self.drift.abs()) < log_underflow {
+            // The payment can differ only on paths that reach the opposite wall.
             return super::barrier::hit_value(
                 amount,
                 distance,

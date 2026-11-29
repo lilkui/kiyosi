@@ -117,6 +117,29 @@ fn at_hit_double_touch_resolves_sub_ulp_payment_windows() -> Result<()> {
 }
 
 #[test]
+fn at_hit_double_touch_preserves_rare_payments_with_a_remote_opposite_wall() -> Result<()> {
+    let mut terms = terms(DoubleBarrierType::KnockIn);
+    terms.expiry_time = terms.effective_time.add_days(3_650)?;
+    terms.lower_barrier = 60.0;
+    terms.upper_barrier = 650.0;
+    terms.settlement_timing = SettlementTiming::AtHit;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.22, 0.04, 0.001)?,
+        100.0,
+        terms.effective_time,
+    )?;
+    let option = DoubleTouchOption::cash(terms, 1.0)?;
+    // Discounted upper-wall first passage from the inverse Gaussian distribution.
+    let expected = 2.137_770_385_699_887e-115;
+    let price = AnalyticDoubleTouchEngine.price(&option, &context)?;
+    assert!(
+        (price / expected - 1.0).abs() < 1e-10,
+        "{price} vs {expected}"
+    );
+    Ok(())
+}
+
+#[test]
 fn short_double_barriers_resolve_a_near_boundary() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let end = start.add_micros(15 * 60 * 1_000_000)?;
