@@ -17,6 +17,68 @@ fn market(at: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn arithmetic_asian_prices_when_raw_moments_overflow() -> Result<()> {
+    let (start, expiry) = dates();
+    // References combine independently evaluated 100-digit moments
+    // with the normal CDF of the fitted lognormal distribution.
+    for (spot, strike, rate, volatility, expected) in [
+        (1e-155, 0.06162, 360.0, 0.2, 2.207_743_379_674_291e-159),
+        (1e-155, 0.06162, 360.0, 0.001, 1.071_963_094_225_523e-161),
+        (100.0, 100.0, 400.0, 1e-6, 0.25),
+        (100.0, 100.0, 400.0, 0.001, 0.25),
+        (100.0, 100.0, 720.0, 0.2, 100.0 / 720.0),
+        (100.0, 100.0, 1e250, 0.2, 1e-248),
+        (100.0, 100.0, 0.0, 30.0, 100.0),
+    ] {
+        let option = ArithmeticAveragePriceOption::new(
+            OptionType::Call,
+            strike,
+            start,
+            start,
+            expiry,
+            None,
+        )?;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, volatility)?,
+            spot,
+            start,
+        )?;
+        let price = TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-9,
+            "spot {spot}, rate {rate}, volatility {volatility}: {price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn arithmetic_asian_discounts_forward_start_carry_before_rounding() -> Result<()> {
+    let (start, expiry) = dates();
+    let averaging_start = expiry.add_micros(-1)?;
+    let option = ArithmeticAveragePriceOption::new(
+        OptionType::Call,
+        100.0,
+        start,
+        averaging_start,
+        expiry,
+        None,
+    )?;
+    let rate = 1e15;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    // Discounted expected average, with the discounted strike below rounding precision.
+    let carry_over_window = rate / 31_536_000_000_000.0;
+    let expected = -100.0 * (-carry_over_window).exp_m1() / carry_over_window;
+    let price = TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?;
+    assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
+    Ok(())
+}
+
+#[test]
 fn accrued_arithmetic_call_preserves_surplus_for_equivalent_curves() -> Result<()> {
     let (start, _) = dates();
     let valuation = start.add_days(270)?;
@@ -1149,28 +1211,6 @@ fn single_fixing_preserves_independent_asset_discount_at_extreme_rates() {
             .unwrap(),
     ] {
         assert!((price - expected).abs() < 1e-12);
-    }
-}
-
-#[test]
-fn non_finite_small_volatility_moments_report_computation_failure() {
-    let (start, end) = dates();
-    let option =
-        ArithmeticAveragePriceOption::new(OptionType::Call, 100.0, start, start, end, None)
-            .unwrap();
-    for sigma in [1e-6, 0.001] {
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(400.0, 0.0, sigma).unwrap(),
-            100.0,
-            start,
-        )
-        .unwrap();
-        assert!(matches!(
-            TurnbullWakemanArithmeticAveragePriceEngine
-                .price(&option, &context)
-                .unwrap_err(),
-            Error::ComputationFailure(_)
-        ));
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::numerics::{checked, log_ratio, scaled_cash};
+use crate::numerics::{checked, log_difference, log_mean_exponential, log_ratio, scaled_cash};
 use crate::{ArithmeticAveragePriceOption, GeometricAveragePriceOption};
 use crate::{Error, PricingContext, PricingEngine, Result};
 
@@ -20,15 +20,6 @@ pub struct TurnbullWakemanArithmeticAveragePriceEngine;
 
 fn exprel(x: f64) -> f64 {
     if x == 0.0 { 1.0 } else { x.exp_m1() / x }
-}
-fn log_exprel(x: f64) -> f64 {
-    if x.abs() < 1e-3 {
-        // Expand log((exp(x) - 1) / x) before the ratio rounds to one.
-        let square = x * x;
-        0.5 * x + square * (1.0 / 24.0 - square / 2880.0)
-    } else {
-        exprel(x).ln()
-    }
 }
 fn divided_exprel(x: f64, y: f64) -> f64 {
     if x.abs().max(y.abs()) < 0.5 {
@@ -264,7 +255,10 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         let delta = valuation
             .max(o.averaging_start)
             .years_until(o.terms.expiry_time());
-        let log_mean = carry * lead + log_exprel(carry * delta);
+        let carry_time = carry * delta;
+        let large_carry = carry_time >= 256.0;
+        let log_average_growth = log_mean_exponential(carry_time);
+        let log_mean = carry * lead + log_average_growth;
         if !log_mean.is_finite() {
             return Err(Error::ComputationFailure(
                 "invalid arithmetic moment".into(),
@@ -273,13 +267,20 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
         let scale = if elapsed > 0.0 { tau / period } else { 1.0 };
         let log_asset = log_mean + scale.ln();
+        let log_discount = -rate * tau;
+        let log_asset_discount = if carry > 0.0 {
+            // Cancel the carry against the cash discount before adding the average growth factor.
+            -dividend * tau + log_mean_exponential(-carry_time) + scale.ln()
+        } else {
+            log_asset + log_discount
+        };
         if strike <= 0.0 {
             if o.sign() < 0.0 {
                 return Ok(0.0);
             }
             return checked(
-                scaled_cash(-strike, -rate * tau)
-                    + scaled_cash(context.spot_price(), log_asset - rate * tau),
+                scaled_cash(-strike, log_discount)
+                    + scaled_cash(context.spot_price(), log_asset_discount),
             );
         }
         let spot = context.spot_price();
@@ -290,11 +291,21 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             log_ratio(spot, strike) + log_asset
         };
         let vol2 = sigma * sigma;
-        let adjusted_vol = if vol2 * tau < 1e-4 {
-            let mean = exprel(carry * delta);
+        let variance_increment = vol2 * delta;
+        let adjusted_vol = if large_carry {
+            // After normalizing by the squared mean, the log moment ratio is
+            // h - log1p(h/y) - log1p(h/(2y)), with h = variance_increment and
+            // y = carry_time. Terms proportional to exp(-y) are below roundoff.
+            let log1p_ratio = |x: f64| if x == 0.0 { 1.0 } else { x.ln_1p() / x };
+            let relative = variance_increment / carry_time;
+            let normalized_time =
+                1.0 - (log1p_ratio(relative) + 0.5 * log1p_ratio(0.5 * relative)) / carry_time;
+            sigma * ((lead + delta * normalized_time) / tau).sqrt()
+        } else if vol2 * tau < 1e-4 {
+            let mean = exprel(carry_time);
             let coefficient = 2.0
                 * delta
-                * divided_exprel_increment_ratio(2.0 * carry * delta, carry * delta, vol2 * delta)
+                * divided_exprel_increment_ratio(2.0 * carry_time, carry_time, variance_increment)
                 / (mean * mean);
             let excess = vol2 * coefficient;
             let variance_time = lead
@@ -312,10 +323,15 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             }
             sigma * (variance_time / tau).max(0.0).sqrt()
         } else {
-            let m2 = 2.0
-                * ((2.0 * carry + vol2) * lead).exp()
-                * divided_exprel((2.0 * carry + vol2) * delta, carry * delta);
-            let variance = m2.ln() - 2.0 * log_mean;
+            let second_argument = 2.0 * carry_time + variance_increment;
+            let log_divided = if second_argument > 512.0 {
+                log_difference(log_mean_exponential(second_argument), log_average_growth)
+                    - (second_argument - carry_time).ln()
+            } else {
+                divided_exprel(second_argument, carry_time).ln()
+            };
+            let variance =
+                vol2 * lead + std::f64::consts::LN_2 + log_divided - 2.0 * log_average_growth;
             if !variance.is_finite() || variance < -1e-12 {
                 return Err(Error::ComputationFailure(
                     "invalid arithmetic variance".into(),
@@ -334,9 +350,9 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
                 return Ok(0.0);
             }
             let (amount, log_discount) = if o.sign() > 0.0 {
-                (spot, log_asset - rate * tau)
+                (spot, log_asset_discount)
             } else {
-                (strike, -rate * tau)
+                (strike, log_discount)
             };
             return checked(crate::numerics::discounted_product(
                 amount,
@@ -348,7 +364,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             spot,
             strike,
             moneyness,
-            (log_asset - rate * tau, -rate * tau),
+            (log_asset_discount, log_discount),
             adjusted_vol,
             tau.sqrt(),
             o.sign(),

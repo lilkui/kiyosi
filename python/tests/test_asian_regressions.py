@@ -72,8 +72,9 @@ def test_concurrent_asian_delta_requests_preserve_results_and_errors(subtests):
         (
             ArithmeticAveragePriceOption,
             pricing.TurnbullWakemanArithmeticAveragePriceEngine(),
-            5.246501860362777,
-            0.5602339572242674,
+            # High-precision moment matching and a central spot bump of 0.01.
+            5.246501860362811,
+            0.5602339572248357,
         ),
     ):
         option = kind(
