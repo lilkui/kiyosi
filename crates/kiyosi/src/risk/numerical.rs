@@ -142,9 +142,9 @@ pub(crate) fn expiry_greeks(
 /// variance starts.
 /// Time stencils preserve deterministic exercise and fixing outcomes for vanilla,
 /// digital, Asian, barrier, autocallable, accumulator and range-accrual contracts.
-/// Charm and color check the spot stencil at each
-/// shifted pre-expiry valuation. A time stencil reaching expiry uses the
-/// paired scalar fallback when terminal spot derivatives are unavailable.
+/// Charm and color check the spot stencil at each shifted valuation,
+/// including expiry. Smooth terminal spot stencils can use the paired scalar
+/// fallback when native derivatives are unavailable.
 /// [`crate::EuropeanOption`], [`crate::DigitalOption`] and [`crate::AmericanOption`] expose their inclusive
 /// life through [`OptionContract`]. Rust checks engine and instrument compatibility at compile time.
 ///
@@ -619,9 +619,7 @@ pub(crate) fn complete_greeks_with_pair(
             let mut mixed_spot_ok = spot_ok && (want(Greek::Charm) || want(Greek::Color));
             if mixed_spot_ok {
                 for at in [before, after] {
-                    if at != time
-                        && at < option.expiry_time()
-                        && option.at_spot_discontinuity(&shifted(spot, vol, 0.0, at)?, h)
+                    if at != time && option.at_spot_discontinuity(&shifted(spot, vol, 0.0, at)?, h)
                     {
                         mixed_spot_ok = false;
                         break;

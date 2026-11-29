@@ -907,40 +907,55 @@ fn digital_analysis_preserves_settings_solver_and_curve_horizon_failures() {
 }
 
 #[test]
-fn expiry_reaching_time_stencils_use_paired_scalar_fallback() {
+fn expiry_reaching_time_stencils_require_smooth_terminal_spot_samples() -> Result<()> {
     let (start, end) = dates();
-    let option = DigitalOption::cash_or_nothing(OptionType::Call, 1.0, 10.0, start, end).unwrap();
-    let context = market(1.0, 0.05, 0.02, 0.2)
-        .replace(PricingContextChanges {
-            valuation_time: Some(Date::new(2025, 12, 31).unwrap().start_of_day()),
-            ..Default::default()
-        })
-        .unwrap();
-    let request = GreeksRequest::new([Greek::Charm, Greek::Color]);
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, 1.0, 10.0, start, end)?;
+    let valuation = end.add_days(-1)?;
+    let before = end.add_days(-2)?;
+    let context = market(1.0, 0.05, 0.02, 0.2).replace(PricingContextChanges {
+        valuation_time: Some(valuation),
+        ..Default::default()
+    })?;
+    let request = GreeksRequest::new([Greek::Theta, Greek::Charm, Greek::Color]);
+    let h = 0.015_625;
     let shifts = NumericalShiftSettings {
+        spot_shift: Some(h),
         time_shift: Some(std::time::Duration::from_secs(86_400)),
         ..Default::default()
     };
-    let actual = AnalyticDigitalEngine
-        .price_with_greeks_with_settings(&option, &context, request, shifts)
-        .unwrap();
-    // Both stencil legs use price differences when one reaches expiry.
-    assert!(
-        (actual.require(Greek::Charm).unwrap() - (124.876_159_391_942_8 * 365.0)).abs() < 3.65e-7
-    );
-    assert!(
-        (actual.require(Greek::Color).unwrap() - (50_137.338_210_869_29 * 365.0)).abs() < 3.65e-5
-    );
-    let numeric =
-        numerical_greeks(&AnalyticDigitalEngine, &option, &context, request, shifts).unwrap();
-    assert_eq!(
-        actual.require(Greek::Charm).unwrap(),
-        numeric.require(Greek::Charm).unwrap()
-    );
-    assert_eq!(
-        actual.require(Greek::Color).unwrap(),
-        numeric.require(Greek::Color).unwrap()
-    );
+    let years = before.years_until(end);
+    let width = 0.2 * years.sqrt();
+    let early_price = |spot: f64| {
+        let d2 = (spot.ln() + (0.05 - 0.02) * years) / width - width / 2.0;
+        5.0 * (-0.05 * years).exp() * libm::erfc(-d2 / std::f64::consts::SQRT_2)
+    };
+    let engine = AnalyticDigitalEngine;
+    let evaluate = |context: &PricingContext| {
+        Ok::<_, Error>([
+            engine.price_with_greeks_with_settings(&option, context, request, shifts)?,
+            numerical_greeks(&engine, &option, context, request, shifts)?,
+        ])
+    };
+    for result in evaluate(&context)? {
+        for greek in [Greek::Charm, Greek::Color] {
+            assert_eq!(result.status(greek), GreekStatus::StencilUnavailable);
+        }
+        assert!((result.require(Greek::Theta)? + early_price(1.0) / years).abs() < 1e-10);
+    }
+    let spot = 0.968_75;
+    let smooth = context.replace(PricingContextChanges {
+        spot_price: Some(spot),
+        ..Default::default()
+    })?;
+    // All three terminal prices are zero. Both time legs use scalar spot differences.
+    let [up, center, down] = [spot + h, spot, spot - h].map(early_price);
+    let charm = -(up - down) / (2.0 * h * years);
+    let color = -(up - 2.0 * center + down) / (h * h * years);
+    for result in evaluate(&smooth)? {
+        assert!((result.require(Greek::Charm)? - charm).abs() < 1e-8);
+        assert!((result.require(Greek::Color)? - color).abs() < 1e-7);
+    }
+    Ok(())
 }
 
 #[test]
