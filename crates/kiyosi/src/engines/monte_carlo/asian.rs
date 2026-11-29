@@ -306,6 +306,7 @@ impl MonteCarloAsianEngine {
         )?;
         let engine = self.with_resolved_seed()?;
         let settings = engine.settings.sampling;
+        let distribution = grid.payoff.geometric_distribution(&grid.interval_drifts)?;
         for chunk in strikes.chunks(STRIKE_TILE) {
             crate::cancellation::check()?;
             let mut payoffs = [None; STRIKE_TILE];
@@ -322,7 +323,7 @@ impl MonteCarloAsianEngine {
             }
             let mut values = [None; STRIKE_TILE];
             if payoffs.iter().any(Option::is_some) {
-                grid.sample_strikes(settings, &payoffs, &mut values)?;
+                grid.sample_strikes(settings, &payoffs, distribution, &mut values)?;
             }
             for (value, &strike) in values.into_iter().zip(chunk) {
                 prices.push(match value {
@@ -557,13 +558,14 @@ impl ArithmeticGrid {
         &self,
         settings: MonteCarloSettings,
         payoffs: &[Option<ArithmeticParameters>; STRIKE_TILE],
+        distribution: Option<GeometricControlDistribution>,
         prices: &mut [Option<f64>; STRIKE_TILE],
     ) -> Result<()> {
         let request = GreeksRequest::new([]);
         let mut controls = [None; STRIKE_TILE];
         for (control, payoff) in controls.iter_mut().zip(payoffs) {
             if let Some(payoff) = payoff {
-                *control = payoff.geometric_control(&self.interval_drifts, request)?;
+                *control = payoff.geometric_control(distribution, request);
             }
         }
         let geometric = controls.iter().any(Option::is_some);
@@ -592,9 +594,8 @@ impl ArithmeticGrid {
         request: GreeksRequest,
         statistics: bool,
     ) -> Result<([f64; 3], Option<f64>, u64)> {
-        let control = self
-            .payoff
-            .geometric_control(&self.interval_drifts, request)?;
+        let distribution = self.payoff.geometric_distribution(&self.interval_drifts)?;
+        let control = self.payoff.geometric_control(distribution, request);
         let sample = |settings, control: Option<&GeometricControl>| {
             super::path_means(settings, self.dimensions, statistics, |normals| {
                 let path = self.path(normals, control.is_some())?;
@@ -977,22 +978,27 @@ struct GeometricControl {
     expected: [f64; 3],
 }
 
+#[derive(Clone, Copy)]
+struct GeometricControlDistribution {
+    log_asset_scale: f64,
+    first_weight: f64,
+    log_forward: f64,
+    width: f64,
+}
+
 impl ArithmeticParameters {
-    fn geometric_control(
+    fn geometric_distribution(
         &self,
         interval_drifts: &[f64],
-        request: GreeksRequest,
-    ) -> Result<Option<GeometricControl>> {
+    ) -> Result<Option<GeometricControlDistribution>> {
         let n = f64::from(self.step_count);
         let first_weight = 1.0 - 0.5 / n;
         let log_asset_scale = self.spot.ln() + self.weight.ln();
-        let log_strike = self.strike.ln();
         if self.width < 1e-5
             || self.width > 0.8
             || self.log_discount.abs() > 50.0
             || self.spot.ln().abs() > 200.0
             || log_asset_scale.abs() > 200.0
-            || !log_strike.is_finite()
         {
             return Ok(None);
         }
@@ -1010,18 +1016,41 @@ impl ArithmeticParameters {
         let variance = self.lead_width.powi(2) + self.width.powi(2) * (n / 3.0 - 1.0 / (12.0 * n));
         let width = variance.sqrt();
         let log_forward = log_asset_scale + mean + 0.5 * variance;
-        // Restrict the control to ordinary prices where the two average payoffs
-        // are closely related and the signed residual stays well scaled.
-        if !(0.02..=0.8).contains(&width) || (log_forward - log_strike).abs() > 2.0 * width {
+        if !(0.02..=0.8).contains(&width) {
             return Ok(None);
         }
+        Ok(Some(GeometricControlDistribution {
+            log_asset_scale,
+            first_weight,
+            log_forward,
+            width,
+        }))
+    }
+
+    fn geometric_control(
+        &self,
+        distribution: Option<GeometricControlDistribution>,
+        request: GreeksRequest,
+    ) -> Option<GeometricControl> {
+        let GeometricControlDistribution {
+            log_asset_scale,
+            first_weight,
+            log_forward,
+            width,
+        } = distribution?;
+        let log_strike = self.strike.ln();
+        // Restrict the control to ordinary prices where the two average payoffs
+        // are closely related and the signed residual stays well scaled.
+        if !log_strike.is_finite() || (log_forward - log_strike).abs() > 2.0 * width {
+            return None;
+        }
         let expected = self.geometric_values(log_forward, log_strike, width, request);
-        Ok(Some(GeometricControl {
+        Some(GeometricControl {
             log_strike,
             log_asset_scale,
             first_weight,
             expected,
-        }))
+        })
     }
 
     fn geometric_values(
