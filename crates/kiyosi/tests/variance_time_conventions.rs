@@ -11,6 +11,57 @@ fn instant(year: i32, month: u32, day: u32, hour: u32) -> Timestamp {
 }
 
 #[test]
+fn barrier_rate_bumps_preserve_the_weekend_fixing_branch() -> Result<()> {
+    let start = instant(2025, 1, 4, 0);
+    let fixing = start.add_days(1)?;
+    let expiry = start.add_days(3)?;
+    let option = BarrierOption::new(BarrierOptionTerms {
+        rebate: 5.0,
+        rebate_timing: RebateTiming::AtHit,
+        observation_schedule: Some(ObservationSchedule::new(
+            vec![fixing],
+            start,
+            expiry,
+            &TradingCalendar::all_days(),
+        )?),
+        ..BarrierOptionTerms::new(
+            OptionType::Call,
+            90.0,
+            start,
+            expiry,
+            100.0,
+            BarrierType::UpAndOut,
+        )
+    })?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.0,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let market = PricingContext::new(model, 100.000_02, start)?;
+    let engine = FiniteDifferenceBarrierEngine::default();
+    let request = GreeksRequest::new([Greek::Rho, Greek::DividendRho]);
+    let crossed = engine.price_with_greeks(&option, &market, request)?;
+    assert_eq!(crossed.price(), 5.0);
+    for greek in [Greek::Rho, Greek::DividendRho] {
+        assert_eq!(crossed.status(greek), GreekStatus::StencilUnavailable);
+    }
+    let smooth = engine.price_with_greeks_with_settings(
+        &option,
+        &market,
+        request,
+        NumericalShiftSettings {
+            rate_shift: 1e-5,
+            ..Default::default()
+        },
+    )?;
+    assert!((smooth.require(Greek::Rho)? + 5.0 / 365.0).abs() < 1e-9);
+    assert_eq!(smooth.require(Greek::DividendRho)?, 0.0);
+    Ok(())
+}
+
+#[test]
 fn all_days_clock_keeps_long_expiry_strike_batch_within_budget() -> Result<()> {
     let start = instant(2025, 1, 1, 0);
     let expiry = instant(2065, 1, 1, 0);

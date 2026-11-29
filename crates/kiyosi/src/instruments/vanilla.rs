@@ -197,7 +197,8 @@ pub trait OptionContract {
 
     /// Reports whether two rate scenarios stay on the same smooth payoff branch.
     ///
-    /// The numerical Greek estimator calls this for deterministic BSM pricing.
+    /// The numerical Greek estimator calls this when a deterministic BSM
+    /// interval follows valuation. Check only events within that interval.
     /// The default allows both scenarios.
     ///
     /// # Errors
@@ -431,6 +432,9 @@ impl OptionContract for DigitalOption {
 
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
         let expiry = self.expiry_time();
+        if !crate::engines::deterministic::enabled_until(low, expiry)? {
+            return Ok(true);
+        }
         let side = |context: &PricingContext| -> Result<_> {
             let carry = context.forward_carry(expiry)?;
             Ok(context.forward_spot_cmp(expiry, context.spot_price(), self.strike(), carry))

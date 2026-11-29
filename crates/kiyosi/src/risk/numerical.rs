@@ -136,8 +136,9 @@ pub(crate) fn expiry_greeks(
 /// Returns unscaled partial derivatives in the units documented by [`Greek`].
 /// Volatility and rates use decimals; valuation time uses Actual/365 Fixed years.
 /// Dividend rho shifts the dividend curve in parallel using `settings.rate_shift`.
-/// Deterministic digital, barrier and range-accrual rate stencils must stay on the
-/// same payoff branch. Deterministic range-accrual time stencils also preserve the
+/// Rate stencils preserve deterministic digital, barrier and range-accrual
+/// payoff branches, including barrier fixings before variance starts.
+/// Deterministic range-accrual time stencils also preserve the
 /// forward's side of each fixing boundary.
 /// [`crate::EuropeanOption`], [`crate::DigitalOption`] and [`crate::AmericanOption`] expose their inclusive
 /// life through [`OptionContract`]. Rust checks engine and instrument compatibility at compile time.
@@ -557,11 +558,14 @@ pub(crate) fn complete_greeks_with_pair(
             result.set(request, Greek::Zomma, (high.1 - low.1) / (2.0 * v))?;
         }
     }
-    let rate_stencil_available = |low: &PricingContext, high: &PricingContext| -> Result<bool> {
-        Ok(
-            !crate::engines::deterministic::enabled_until(context, option.expiry_time())?
-                || option.rate_stencil_available(low, high)?,
-        )
+    let has_deterministic_prefix = (want(Greek::Rho) || want(Greek::DividendRho))
+        && context.deterministic_until(option.expiry_time())? > time;
+    let rate_stencil_available = |low: &PricingContext, high: &PricingContext| {
+        if has_deterministic_prefix {
+            option.rate_stencil_available(low, high)
+        } else {
+            Ok(true)
+        }
     };
     if want(Greek::Rho) {
         let r = symmetric_shift(model.risk_free_curve().shift_origin(), settings.rate_shift);

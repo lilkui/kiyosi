@@ -293,11 +293,12 @@ impl OptionContract for RangeAccrualOption {
         }
         let times = self.schedule.times();
         let first = times.partition_point(|&time| time <= high.valuation_time());
+        let end = high.deterministic_until(self.expiry_time())?;
         let bounds = [self.lower_bound(), self.upper_bound()];
         let offsets = bounds.map(|bound| crate::numerics::log_ratio(bound, low.spot_price()));
         let mut low_forward = crate::engines::deterministic::forward_factors(low);
         let mut high_forward = crate::engines::deterministic::forward_factors(high);
-        for &time in &times[first..] {
+        for &time in times[first..].iter().take_while(|&&time| time <= end) {
             let (low_carry, _) = low_forward(time)?;
             let (high_carry, _) = high_forward(time)?;
             for (bound, offset) in bounds.into_iter().zip(offsets) {

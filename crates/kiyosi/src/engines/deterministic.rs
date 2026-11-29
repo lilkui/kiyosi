@@ -1066,7 +1066,7 @@ pub(crate) fn common_rate_touch(
     if touched || finished {
         return Ok(Some(touched));
     }
-    let end = monitoring_end(monitoring);
+    let end = low.deterministic_until(monitoring_end(monitoring))?;
     let low = first_touch(monitoring, upper, low, end)?;
     let high = first_touch(monitoring, upper, high, end)?;
     Ok(match (low, high) {
