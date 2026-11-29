@@ -271,17 +271,11 @@ pub(in crate::engines) fn continuous_price(
     {
         // Keep the paying interval and both distances even when its normal endpoints round together.
         let log_measure = band_normal.abs().ln();
-        return checked(super::simpson(
-            &[0.0, 1.0],
+        return checked(integrate_barrier_band(
+            strike_normal,
+            band_normal,
             settings.asset_step_count,
-            |u| {
-                integrand(
-                    band_normal.mul_add(u, strike_normal),
-                    u * band,
-                    (1.0 - u) * band,
-                    log_measure,
-                )
-            },
+            |z, fraction| integrand(z, fraction * band, (1.0 - fraction) * band, log_measure),
         )?);
     }
     let mut breaks = vec![-extent, upper];
@@ -313,6 +307,17 @@ pub(in crate::engines) fn continuous_price(
         )?);
     }
     checked(result.total())
+}
+
+pub(in crate::engines) fn integrate_barrier_band(
+    strike_normal: f64,
+    band_normal: f64,
+    steps: i32,
+    integrand: impl Fn(f64, f64) -> f64,
+) -> Result<f64> {
+    super::simpson(&[0.0, 1.0], steps, |fraction| {
+        integrand(band_normal.mul_add(fraction, strike_normal), fraction)
+    })
 }
 
 pub(in crate::engines) fn expiry_barrier_price(

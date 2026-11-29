@@ -1,8 +1,8 @@
 use crate::engines::analytic::barrier::{analytic_log_shift, barrier_terms, hit_value};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    checked, log_difference, log_interval_mass, log_narrow_interval_mass, log_normal_cdf,
-    log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
+    LOG_DENSITY, checked, log_difference, log_interval_mass, log_narrow_interval_mass,
+    log_normal_cdf, log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
 };
 use crate::{
     AnalyticDigitalEngine, DigitalOption, OptionType, PricingContext, PricingEngine, Result,
@@ -20,7 +20,8 @@ use crate::instruments::binary_barrier::{Contract, Settlement};
 /// schedules must end at expiry. A sole remaining expiry fixing uses the
 /// terminal payoff. Multiple remaining fixings use the Broadie-Glasserman-Kou
 /// (BGK) continuity correction based on their remaining spacing.
-/// Terminal binary equality at strike pays zero.
+/// Continuous binary knock-outs integrate the surviving payoff directly
+/// over narrow paying intervals. Terminal binary equality at strike pays zero.
 /// Settled cash flows do not require curve coverage through expiry.
 ///
 /// # Errors
@@ -222,6 +223,25 @@ impl Contract<'_> {
             }
         }
         let payoff_shift = if asset { 0.0 } else { width };
+        let band_normal = barrier_strike / width;
+        let strike_normal = payoff_shift - x1;
+        if option.continuous()
+            && !knock_in
+            && direction.is_some()
+            && upper == call
+            && band_normal != 0.0
+            && band_normal.abs() <= 0.01
+            && strike_normal.is_finite()
+        {
+            let log_crossing_exponent =
+                std::f64::consts::LN_2 + ratio.abs().ln() + barrier_strike.abs().ln()
+                    - 2.0 * width.ln();
+            return narrow_knock_out_price(
+                [strike_normal, band_normal],
+                log_crossing_exponent,
+                (amount, discount),
+            );
+        }
         let f1 = || scaled_cdf(amount, discount, phi * x1 - phi * payoff_shift);
         let f2 = || scaled_cdf(amount, discount, phi * x2 - phi * payoff_shift);
         let f3 = || {
@@ -252,6 +272,41 @@ impl Contract<'_> {
         };
         crate::numerics::checked_with_scale(value, scaled_cash(amount, discount))
     }
+}
+
+fn narrow_knock_out_price(
+    [strike_normal, band_normal]: [f64; 2],
+    log_crossing_exponent: f64,
+    (amount, discount): (f64, f64),
+) -> Result<f64> {
+    let wall = strike_normal + band_normal;
+    let peak = 0.0_f64.clamp(strike_normal.min(wall), strike_normal.max(wall));
+    // Factor out the largest density and survival weights before integrating.
+    let log_survival = |log_exponent: f64| {
+        if log_exponent < -36.0 {
+            log_exponent
+        } else {
+            (-(-log_exponent.exp()).exp_m1()).ln()
+        }
+    };
+    let survival_scale = log_survival(log_crossing_exponent);
+    let mass = crate::engines::quadrature::integrate_barrier_band(
+        strike_normal,
+        band_normal,
+        128,
+        |z, fraction| {
+            let log_exponent = log_crossing_exponent + (-fraction).ln_1p();
+            (-0.5 * (z - peak) * (z + peak) + log_survival(log_exponent) - survival_scale).exp()
+        },
+    )?;
+    checked(scaled_cash(
+        amount,
+        discount - 0.5 * peak * peak
+            + LOG_DENSITY
+            + band_normal.abs().ln()
+            + survival_scale
+            + mass.ln(),
+    ))
 }
 
 pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64) -> f64 {

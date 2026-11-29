@@ -4,7 +4,9 @@ pub(super) use accumulator::unmonitored_accumulator_value;
 mod autocallable;
 pub use autocallable::QuadratureAutocallableEngine;
 mod barrier;
-pub(super) use barrier::{continuous_price as continuous_barrier_price, expiry_barrier_price};
+pub(super) use barrier::{
+    continuous_price as continuous_barrier_price, expiry_barrier_price, integrate_barrier_band,
+};
 pub(crate) mod gaussian;
 pub use barrier::{QuadratureBarrierEngine, QuadratureSettings};
 mod digital;

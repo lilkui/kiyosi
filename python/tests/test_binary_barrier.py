@@ -127,6 +127,50 @@ def test_cash_one_touch_preserves_probability_at_the_forward_barrier(timing):
         assert price == pytest.approx(0.5 * math.exp(-rate), abs=1e-6, rel=0)
 
 
+@pytest.mark.parametrize(
+    "spot,strike,kind,direction,cash,asset",
+    [
+        (
+            90,
+            99.9999999,
+            "up_and_out",
+            "call",
+            4.48279744304323e-6,
+            4.48279744005469e-16,
+        ),
+        (
+            110,
+            100.0000001,
+            "down_and_out",
+            "put",
+            4.15871465417819e-6,
+            4.15871465695066e-16,
+        ),
+        (
+            90,
+            math.nextafter(100, 0),
+            "up_and_out",
+            "call",
+            9.0529384068942e-20,
+            9.0529384068942e-30,
+        ),
+    ],
+)
+def test_binary_knock_out_preserves_the_narrow_paying_band(
+    spot, strike, kind, direction, cash, asset
+):
+    # Direct integration of the absorbed lognormal density over the paying band.
+    context = make_context(spot, rate=0.02, dividend=0)
+    engine = AnalyticBinaryBarrierEngine()
+    terms = make_terms(
+        option_type=direction, strike=strike, barrier_level=100, barrier_type=kind
+    )
+    cash_note = ins.BinaryBarrierOption(**terms, payoff_type="cash", payout=1e12)
+    asset_note = ins.BinaryBarrierOption(**terms, payoff_type="asset")
+    assert engine.price(cash_note, context) == pytest.approx(cash, rel=1e-11, abs=0)
+    assert engine.price(asset_note, context) == pytest.approx(asset, rel=1e-11, abs=0)
+
+
 @pytest.mark.parametrize("signed_drift", [0, -1, 1, -12])
 def test_no_touch_preserves_survival_at_adjacent_barriers(signed_drift):
     rate = 0.03125 - signed_drift * 0.25

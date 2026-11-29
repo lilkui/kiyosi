@@ -3,7 +3,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use crate::{Error, Result};
 
 const INF: f64 = f64::INFINITY;
-const LOG_DENSITY: f64 = -0.918_938_533_204_672_7;
+pub(crate) const LOG_DENSITY: f64 = -0.918_938_533_204_672_7;
 
 #[expect(
     clippy::float_cmp,

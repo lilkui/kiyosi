@@ -76,6 +76,59 @@ fn expiry_touch_and_binary_use_only_the_terminal_payoff() -> Result<()> {
 }
 
 #[test]
+fn binary_knock_out_preserves_the_narrow_paying_band() -> Result<()> {
+    // Integrate the absorbed lognormal density against cash and asset payoffs.
+    let barrier = 100.0;
+    for (spot, strike, option_type, kind, cash, asset) in [
+        (
+            90.0,
+            99.999_999_9,
+            OptionType::Call,
+            BarrierType::UpAndOut,
+            4.482_797_443_043_23e-6,
+            4.482_797_440_054_69e-16,
+        ),
+        (
+            110.0,
+            100.000_000_1,
+            OptionType::Put,
+            BarrierType::DownAndOut,
+            4.158_714_654_178_19e-6,
+            4.158_714_656_950_66e-16,
+        ),
+        (
+            90.0,
+            libm::nextafter(barrier, 0.0),
+            OptionType::Call,
+            BarrierType::UpAndOut,
+            9.052_938_406_894_2e-20,
+            9.052_938_406_894_2e-30,
+        ),
+    ] {
+        let mut terms = terms(kind);
+        terms.barrier_level = barrier;
+        terms.strike = strike;
+        terms.option_type = option_type;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.02, 0.0, 0.2)?,
+            spot,
+            terms.effective_time,
+        )?;
+        for (contract, expected) in [
+            (BinaryBarrierOption::cash(terms.clone(), 1e12)?, cash),
+            (BinaryBarrierOption::asset(terms)?, asset),
+        ] {
+            let quote = AnalyticBinaryBarrierEngine.price(&contract, &context)?;
+            assert!(
+                (quote / expected - 1.0).abs() < 1e-11,
+                "{quote} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn no_touch_preserves_survival_at_adjacent_barriers() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = day(2026, 1, 1);

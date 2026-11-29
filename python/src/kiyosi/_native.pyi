@@ -6658,7 +6658,8 @@ class AnalyticBinaryBarrierEngine(_PricingMethods[BinaryBarrierOption | TouchOpt
 
     A sole remaining expiry fixing uses the terminal payoff. Multiple remaining
     fixings use the Broadie-Glasserman-Kou (BGK) continuity correction based on
-    their remaining spacing.
+    their remaining spacing. Continuous binary knock-outs integrate the
+    surviving payoff directly over narrow paying intervals.
 
     See Also
     --------
