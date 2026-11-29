@@ -6,7 +6,7 @@ use crate::conversions::{
 use crate::error::domain;
 use kiyosi::binding_support::{
     DEFAULT_AUTOCALLABLE_REBATE_RATE, DEFAULT_PHOENIX_LOCKOUT_PERIODS,
-    DEFAULT_PRINCIPAL_REDEMPTION_RATIO,
+    DEFAULT_PRINCIPAL_REDEMPTION_RATIO, validate_schedule_count,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -306,7 +306,7 @@ fn observation_records<T>(
             previous = Some(time);
             Ok(record)
         },
-        |_| Ok(()),
+        |count| domain(validate_schedule_count(count)),
     )
 }
 
@@ -411,7 +411,8 @@ value_methods!(@documented SnowballObservation, SnowballObservationChanges,
     /// Raises
     /// ------
     /// InvalidInputError
-    ///     If sequence lengths differ or numeric levels or coupons are invalid.
+    ///     If sequence lengths differ, the record count exceeds 4,194,304,
+    ///     or numeric levels or coupons are invalid.
     /// TypeError
     ///     If an argument is missing or a value has an invalid representation.
     ///
@@ -470,8 +471,10 @@ value_methods!(@documented SnowballObservation, SnowballObservationChanges,
             if records.len() % 1024 == 0 {
                 py.check_signals()?;
             }
-            let time = times.next().transpose()?;
+            let time = times.next();
             let count = usize::from(time.is_some());
+            domain(validate_schedule_count(records.len() + count))?;
+            let time = time.transpose()?;
             let level = levels.next().transpose()?;
             domain(validate(usize::from(level.is_some()), count))?;
             let coupon = coupons.next().transpose()?;
@@ -624,7 +627,8 @@ phoenix_observation!(
 /// expiry_time : datetime.datetime
 ///     Inclusive expiry time.
 /// autocall_observations : iterable of SnowballObservation
-///     Nonempty, strictly ordered knock-out and coupon observations within life.
+///     Nonempty, strictly ordered knock-out and coupon observations within life,
+///     with at most 4,194,304 records.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
 ///     Events strictly before valuation. None is unknown; no_event means no prior
 ///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
@@ -1082,7 +1086,8 @@ times, stages may have no autocall_observations, and rates need not decrease."
 /// expiry_time : datetime.datetime
 ///     Inclusive expiry time.
 /// autocall_observations : iterable of SnowballObservation
-///     Nonempty, strictly ordered knock-out and coupon observations within life.
+///     Nonempty, strictly ordered knock-out and coupon observations within life,
+///     with at most 4,194,304 records.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
 ///     Events strictly before valuation. None is unknown; no_event means no prior
 ///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
@@ -1223,7 +1228,8 @@ snowball_properties! {
 /// expiry_time : datetime.datetime
 ///     Inclusive expiry time.
 /// autocall_observations : iterable of SnowballObservation
-///     Nonempty, strictly ordered knock-out and coupon observations within life.
+///     Nonempty, strictly ordered knock-out and coupon observations within life,
+///     with at most 4,194,304 records.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
 ///     Events strictly before valuation. None is unknown; no_event means no prior
 ///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
@@ -1400,6 +1406,7 @@ snowball_properties! {
 ///     Nonempty, strictly ordered knock-out observations within life.
 /// coupon_observations : iterable of CouponObservation
 ///     Independent nonempty, strictly ordered coupon observations within life.
+///     The coupon and knock-out lists can contain up to 4,194,304 records combined.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
 ///     Events strictly before valuation. None is unknown; no_event means no prior
 ///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;

@@ -128,8 +128,8 @@ impl SnowballObservation {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] for unequal sequence lengths or numeric terms rejected by
-    /// [`SnowballObservation::new`].
+    /// Returns [`Error::InvalidInput`] for unequal sequence lengths, more than
+    /// 4,194,304 records, or numeric terms rejected by [`SnowballObservation::new`].
     ///
     /// # Examples
     ///
@@ -148,6 +148,7 @@ impl SnowballObservation {
     ) -> Result<Vec<Self>> {
         Self::validate_column_length(levels.len(), times.len())?;
         Self::validate_column_length(coupon_rates.len(), times.len())?;
+        crate::time::validate_schedule_count(times.len())?;
         times
             .iter()
             .zip(levels)
@@ -947,7 +948,8 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
     ///
     /// Returns [`Error::InvalidInput`] for invalid numeric terms or
     /// product-incompatible observation fields, reversed life, or empty, unordered
-    /// or out-of-life observations.
+    /// or out-of-life observations. Explicit observation lists may contain up
+    /// to 4,194,304 records combined.
     /// Cancellation returns [`Error::Io`] with [`std::io::ErrorKind::Interrupted`].
     /// Inputs are consumed on failure.
     ///
@@ -989,6 +991,10 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
     /// ```
     pub fn new(terms: T) -> Result<Self> {
         let view = terms.view();
+        let count = view.autocall_observations.len()
+            + view.knock_out_observations.len()
+            + view.coupon_observations.len();
+        crate::time::validate_schedule_count(count)?;
         view.validate()?;
         view.validate_calendar()?;
         let events = view
@@ -1023,11 +1029,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                         coupon_rate: 0.0,
                     }),
             );
-        let mut sorted = Vec::with_capacity(
-            view.autocall_observations.len()
-                + view.knock_out_observations.len()
-                + view.coupon_observations.len(),
-        );
+        let mut sorted = Vec::with_capacity(count);
         for (index, event) in events.enumerate() {
             if index % 1024 == 0 {
                 crate::cancellation::check()?;

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from datetime import time as clock_time
 from functools import partial
+from itertools import repeat
 
 import pytest
 from kiyosi import (
@@ -137,6 +138,19 @@ def test_core_defaults_ownership_and_native_protocol_errors(subtests):
             QuadratureAutocallableEngine(**fields)
     with pytest.raises(AttributeError):
         note.initial_spot = 5
+
+
+def test_snowball_columns_stop_at_the_first_excess_observation():
+    limit = 1 << 22
+
+    def levels():
+        yield from repeat(110.0, limit)
+        pytest.fail("read a level for an observation beyond the count limit")
+
+    with pytest.raises(InvalidInputError, match="4,194,304"):
+        SnowballObservation.from_columns(
+            repeat(END, limit + 1), levels(), knock_out_coupon_rates=repeat(0.0)
+        )
 
 
 def test_domain_validation_timing_and_failure_state():

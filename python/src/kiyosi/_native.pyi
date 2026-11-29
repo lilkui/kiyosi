@@ -7049,7 +7049,8 @@ class SnowballObservation:
         Raises
         ------
         InvalidInputError
-            If sequence lengths differ or numeric levels or coupons are invalid.
+            If sequence lengths differ, the record count exceeds 4,194,304,
+            or numeric levels or coupons are invalid.
         TypeError
             If an argument is missing or a value has an invalid representation.
 
@@ -7114,7 +7115,8 @@ class SnowballOption:
     expiry_time : datetime.datetime
         Inclusive expiry time.
     autocall_observations : iterable of SnowballObservation
-        Nonempty, strictly ordered knock-out and coupon observations within life.
+        Nonempty, strictly ordered knock-out and coupon observations within life,
+        with at most 4,194,304 records.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
         Events strictly before valuation. None is unknown; no_event means no prior
         knock-in or knock-out; knocked_in means an outstanding knocked-in note;
@@ -8384,6 +8386,7 @@ class PhoenixOption:
         Nonempty, strictly ordered knock-out observations within life.
     coupon_observations : iterable of CouponObservation
         Independent nonempty, strictly ordered coupon observations within life.
+        The coupon and knock-out lists can contain up to 4,194,304 records combined.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
         Events strictly before valuation. None is unknown; no_event means no prior
         knock-in or knock-out; knocked_in means an outstanding knocked-in note;
@@ -8980,7 +8983,8 @@ class BinarySnowballOption:
     expiry_time : datetime.datetime
         Inclusive expiry time.
     autocall_observations : iterable of SnowballObservation
-        Nonempty, strictly ordered knock-out and coupon observations within life.
+        Nonempty, strictly ordered knock-out and coupon observations within life,
+        with at most 4,194,304 records.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
         Events strictly before valuation. None is unknown; no_event means no prior
         knock-in or knock-out; knocked_in means an outstanding knocked-in note;
@@ -9187,7 +9191,8 @@ class TernarySnowballOption:
     expiry_time : datetime.datetime
         Inclusive expiry time.
     autocall_observations : iterable of SnowballObservation
-        Nonempty, strictly ordered knock-out and coupon observations within life.
+        Nonempty, strictly ordered knock-out and coupon observations within life,
+        with at most 4,194,304 records.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
         Events strictly before valuation. None is unknown; no_event means no prior
         knock-in or knock-out; knocked_in means an outstanding knocked-in note;

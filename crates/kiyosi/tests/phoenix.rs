@@ -47,6 +47,25 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn phoenix_rejects_excess_combined_observation_count() -> Result<()> {
+    const HALF_LIMIT: usize = 1 << 21;
+    let mut input = terms();
+    input.knock_out_observations.resize(
+        HALF_LIMIT,
+        KnockOutObservation::new(input.expiry_time, 110.0)?,
+    );
+    input.coupon_observations.resize(
+        HALF_LIMIT + 1,
+        CouponObservation::new(input.expiry_time, 90.0)?,
+    );
+    assert!(matches!(
+        PhoenixOption::new(input),
+        Err(Error::InvalidInput(message)) if message.contains("4,194,304")
+    ));
+    Ok(())
+}
+
+#[test]
 fn closed_horizon_coupon_jump_has_no_spot_greeks() -> Result<()> {
     let start = Date::new(2026, 11, 14)?.start_of_day();
     let end = start.add_days(1)?;
