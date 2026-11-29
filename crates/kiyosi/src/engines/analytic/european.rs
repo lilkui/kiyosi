@@ -310,6 +310,10 @@ impl PricingEngine for AnalyticEuropeanEngine {
                         )
                     }
                 }
+                Greek::Vanna if moneyness == 0.0 => {
+                    // At the money, -d2/sigma is sqrt(time)/2 even if d2 rounds to zero.
+                    density(dividend_log + root.ln() - std::f64::consts::LN_2, 1.0)
+                }
                 Greek::Vanna => -density(dividend_log - sigma.ln(), d2),
                 Greek::Zomma => density(log_gamma - sigma.ln(), d1 * d2 - 1.0),
             };

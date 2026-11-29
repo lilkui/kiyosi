@@ -1,8 +1,25 @@
 use kiyosi::{
     AnalyticEuropeanEngine, BlackScholesMertonParameters, Date, Error, EuropeanOption,
-    FiniteDifferenceVanillaEngine, OptionType, PricingContext, PricingEngine, RateTermStructure,
-    Result, Timestamp,
+    FiniteDifferenceVanillaEngine, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine,
+    RateTermStructure, Result, Timestamp,
 };
+
+#[test]
+fn at_the_money_vanna_survives_rounding_of_the_half_width() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(365)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let expected = 0.5 / (2.0 * std::f64::consts::PI).sqrt();
+    for volatility in [f64::from_bits(1), f64::from_bits(3)] {
+        let model = BlackScholesMertonParameters::new(0.0, 0.0, volatility)?;
+        let context = PricingContext::new(model, 100.0, start)?;
+        let actual = AnalyticEuropeanEngine
+            .price_with_greeks(&option, &context, GreeksRequest::new([Greek::Vanna]))?
+            .require(Greek::Vanna)?;
+        assert!((actual - expected).abs() < 1e-14, "{actual} vs {expected}");
+    }
+    Ok(())
+}
 
 #[test]
 fn tiny_volatility_preserves_quoted_intrinsic_value() -> Result<()> {
