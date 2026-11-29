@@ -244,6 +244,79 @@ fn deterministic_autocallable_time_bumps_preserve_the_redemption_branch() -> Res
 }
 
 #[test]
+fn deterministic_american_and_asian_time_bumps_preserve_the_payoff_branch() -> Result<()> {
+    use std::time::Duration;
+
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let valuation = start.add_days(2)?;
+    let expiry = valuation.add_days(365)?;
+    let averaging = valuation.add_days(2)?;
+    let rate: f64 = 0.1;
+    let spot = 100.0;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+        spot,
+        valuation,
+    )?;
+    let lead = rate * valuation.years_until(averaging);
+    let tail = rate * averaging.years_until(expiry);
+    let american = AmericanOption::new(OptionType::Call, spot * rate.exp() + 0.02, start, expiry)?;
+    let geometric = GeometricAveragePriceOption::new(
+        OptionType::Call,
+        spot * (lead + tail / 2.0).exp() + 0.02,
+        start,
+        averaging,
+        expiry,
+        None,
+    )?;
+    let arithmetic = ArithmeticAveragePriceOption::new(
+        OptionType::Call,
+        spot * lead.exp() * tail.exp_m1() / tail + 0.02,
+        start,
+        averaging,
+        expiry,
+        None,
+    )?;
+    let request = GreeksRequest::new([Greek::Theta]);
+    for (time_shift, status) in [
+        (
+            Some(Duration::from_secs(86_400)),
+            GreekStatus::StencilUnavailable,
+        ),
+        (None, GreekStatus::Available),
+    ] {
+        let settings = NumericalShiftSettings {
+            time_shift,
+            ..Default::default()
+        };
+        for result in [
+            BjerksundStenslandVanillaEngine
+                .price_with_greeks_with_settings(&american, &context, request, settings)?,
+            AnalyticGeometricAveragePriceEngine
+                .price_with_greeks_with_settings(&geometric, &context, request, settings)?,
+            TurnbullWakemanArithmeticAveragePriceEngine.price_with_greeks_with_settings(
+                &arithmetic,
+                &context,
+                request,
+                settings,
+            )?,
+        ] {
+            assert_eq!(result.price(), 0.0);
+            assert_eq!(result.status(Greek::Theta), status);
+            if status == GreekStatus::Available {
+                assert_eq!(result.require(Greek::Theta)?, 0.0);
+            }
+        }
+    }
+    let paying_call = AmericanOption::new(OptionType::Call, 100.0, start, expiry)?;
+    let theta = BjerksundStenslandVanillaEngine
+        .price_with_greeks(&paying_call, &context, request)?
+        .require(Greek::Theta)?;
+    assert!((theta + rate * paying_call.strike() * (-rate).exp()).abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
 fn deterministic_american_and_asian_rate_bumps_preserve_the_payoff_branch() -> Result<()> {
     let start = Date::new(2025, 1, 2)?.start_of_day();
     let expiry = start.add_days(365)?;

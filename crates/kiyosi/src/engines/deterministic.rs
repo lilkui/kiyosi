@@ -38,6 +38,27 @@ pub(crate) fn enabled_until(context: &PricingContext, end: Timestamp) -> Result<
     )
 }
 
+pub(crate) fn time_stencil_preserves_payoff(
+    option: &impl OptionContract,
+    context: &PricingContext,
+    before: Timestamp,
+    after: Timestamp,
+) -> bool {
+    let check = || -> Result<bool> {
+        if !enabled_until(context, option.expiry_time())? {
+            return Ok(true);
+        }
+        let shifted = |valuation_time| {
+            context.replace(PricingContextChanges {
+                valuation_time: Some(valuation_time),
+                ..Default::default()
+            })
+        };
+        option.rate_stencil_available(&shifted(before)?, &shifted(after)?)
+    };
+    check().unwrap_or(false)
+}
+
 fn invalid() -> Error {
     Error::ComputationFailure("deterministic valuation is not representable".into())
 }
@@ -97,11 +118,18 @@ pub(crate) fn american_exercise_discontinuity(
         .at_spot_discontinuity(context, radius)
 }
 
-pub(crate) fn american_rate_stencil_available(
+pub(crate) fn american_stencil_preserves_exercise(
     option: &crate::AmericanOption,
     low: &PricingContext,
     high: &PricingContext,
 ) -> Result<bool> {
+    #[derive(PartialEq, Eq)]
+    enum ExerciseBranch {
+        Immediate,
+        AtKnot(Timestamp),
+        InsideIntervalEndingAt(Timestamp),
+    }
+
     let expiry = option.expiry_time();
     if !enabled_until(low, expiry)? {
         return Ok(true);
@@ -114,25 +142,26 @@ pub(crate) fn american_rate_stencil_available(
     if first.tied || last.tied || (first.price == 0.0) != (last.price == 0.0) {
         return Ok(false);
     }
-    if first.price == 0.0 || first.time.to_bits() == last.time.to_bits() {
+    if first.price == 0.0 {
         return Ok(true);
     }
-    let from = first.time.min(last.time);
-    let to = first.time.max(last.time);
-    let end = low.valuation_time().years_until(expiry);
-    // An interior optimum can move smoothly within one shared rate interval.
-    Ok(from > 0.0
-        && to < end
-        && [&low_market, &high_market].into_iter().all(|market| {
-            let middle = from.midpoint(to);
-            market.risk.ends_between(from, to).next().is_none()
-                && market.dividend.ends_between(from, to).next().is_none()
-                && stationary_exercise_maximum(
-                    payoff,
-                    market.risk.rate(middle),
-                    market.dividend.rate(middle),
-                )
-        }))
+    let branch = |market: &AmericanExerciseMarket, valuation: Timestamp, point: ExercisePoint| {
+        if point.time == 0.0 && valuation < expiry {
+            return ExerciseBranch::Immediate;
+        }
+        let index = market
+            .times
+            .partition_point(|&time| valuation.years_until(time) < point.time);
+        let knot = market.times.get(index).copied().unwrap_or(expiry);
+        // An interior optimum can move smoothly within one shared rate interval.
+        if valuation.years_until(knot).to_bits() == point.time.to_bits() {
+            ExerciseBranch::AtKnot(knot)
+        } else {
+            ExerciseBranch::InsideIntervalEndingAt(knot)
+        }
+    };
+    Ok(branch(&low_market, low.valuation_time(), first)
+        == branch(&high_market, high.valuation_time(), last))
 }
 
 fn exercise_boundary(payoff: Payoff, risk: &Curve, dividend: &Curve) -> Result<f64> {

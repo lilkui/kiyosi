@@ -236,24 +236,7 @@ impl OptionContract for EuropeanOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        let expiry = self.expiry_time();
-        let deterministic = |context: &PricingContext| {
-            crate::engines::deterministic::enabled_until(context, expiry)
-        };
-        let shifted = |valuation_time| {
-            context.replace(crate::PricingContextChanges {
-                valuation_time: Some(valuation_time),
-                ..Default::default()
-            })
-        };
-        let check = || -> Result<bool> {
-            if !deterministic(context)? {
-                return Ok(true);
-            }
-            let low = shifted(before)?;
-            Ok(!deterministic(&low)? || self.rate_stencil_available(&low, &shifted(after)?)?)
-        };
-        check().unwrap_or(false)
+        crate::engines::deterministic::time_stencil_preserves_payoff(self, context, before, after)
     }
 
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
@@ -572,7 +555,16 @@ impl OptionContract for AmericanOption {
                 .unwrap_or(false)
     }
 
+    fn time_stencil_available(
+        &self,
+        context: &PricingContext,
+        before: Timestamp,
+        after: Timestamp,
+    ) -> bool {
+        crate::engines::deterministic::time_stencil_preserves_payoff(self, context, before, after)
+    }
+
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        crate::engines::deterministic::american_rate_stencil_available(self, low, high)
+        crate::engines::deterministic::american_stencil_preserves_exercise(self, low, high)
     }
 }

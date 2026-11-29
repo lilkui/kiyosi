@@ -515,16 +515,20 @@ macro_rules! average_option {
             }
             fn time_stencil_available(
                 &self,
-                _context: &PricingContext,
+                context: &PricingContext,
                 before: Timestamp,
                 after: Timestamp,
             ) -> bool {
                 let start = self.averaging_start_time();
-                if self.realized_average().is_none() {
+                let history_available = if self.realized_average().is_none() {
                     after <= start
                 } else {
                     before > start
-                }
+                };
+                history_available
+                    && crate::engines::deterministic::time_stencil_preserves_payoff(
+                        self, context, before, after,
+                    )
             }
             fn rate_stencil_available(
                 &self,

@@ -130,17 +130,19 @@ pub(crate) fn expiry_greeks(
 /// retains [`crate::GreekStatus::Undefined`].
 /// Time rolls stay within permitted valuation dates, curve coverage and neighboring knots, with
 /// right-hand differences at knots. Automatic time bumps start at one day, are capped at one
-/// eighth of the remaining life, and are halved until their stencil avoids observations,
-/// down to one microsecond. Explicit time bumps
-/// are not shortened for observations. Feasible bumped pricing errors fail the request.
+/// eighth of the remaining life, and are halved down to one microsecond when needed
+/// to avoid observations or changes in the deterministic payoff branch. An explicit
+/// bump that crosses one of these boundaries leaves the time Greek unavailable.
+/// Feasible bumped pricing errors fail the request.
 /// Returns unscaled partial derivatives in the units documented by [`Greek`].
 /// Volatility and rates use decimals; valuation time uses Actual/365 Fixed years.
 /// Dividend rho shifts the dividend curve in parallel using `settings.rate_shift`.
 /// Rate stencils preserve deterministic payoff branches for digitals, barriers,
 /// range accruals, autocallable notes and accumulators, including fixings before
 /// variance starts.
-/// Deterministic range-accrual time stencils also preserve the forward's side
-/// of each fixing boundary. Charm and color check the spot stencil at each
+/// Time stencils preserve deterministic exercise and fixing outcomes for vanilla,
+/// digital, Asian, barrier, autocallable and range-accrual contracts.
+/// Charm and color check the spot stencil at each
 /// shifted pre-expiry valuation. A time stencil reaching expiry uses the
 /// paired scalar fallback when terminal spot derivatives are unavailable.
 /// [`crate::EuropeanOption`], [`crate::DigitalOption`] and [`crate::AmericanOption`] expose their inclusive
