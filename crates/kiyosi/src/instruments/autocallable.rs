@@ -1462,6 +1462,10 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
     }
 }
 impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        crate::engines::deterministic::autocallable_rate_stencil_available(self, low, high)
+    }
+
     fn volatility_affects_price(&self, context: &PricingContext) -> bool {
         let state = pricing::initial(self, context);
         state.settlement.is_none()

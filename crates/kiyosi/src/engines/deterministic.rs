@@ -1210,6 +1210,12 @@ struct ForwardFixing {
     discount: f64,
 }
 
+impl ForwardFixing {
+    fn compare(self, context: &PricingContext, level: f64) -> Option<std::cmp::Ordering> {
+        context.forward_spot_cmp(self.time, context.spot_price(), level, self.carry)
+    }
+}
+
 fn prepare_fixings<F>(fixings: Result<impl Iterator<Item = Result<F>>>) -> Result<Option<Vec<F>>> {
     let load = || {
         let fixings = fixings?;
@@ -1286,6 +1292,93 @@ fn autocallable_fixings<'a, T: AutocallableTerms>(
         }))
 }
 
+pub(crate) fn autocallable_rate_stencil_available<T: AutocallableTerms>(
+    note: &AutocallableNote<T>,
+    low: &PricingContext,
+    high: &PricingContext,
+) -> Result<bool> {
+    use std::cmp::Ordering;
+
+    let state = initial(note, low);
+    if state.settlement.is_some() {
+        return Ok(true);
+    }
+    let expiry = note.expiry_time();
+    let end = low.deterministic_until(expiry)?;
+    if end == expiry
+        && [low, high]
+            .into_iter()
+            .all(|context| fixed_value(note, context, state.knocked_in).is_some())
+    {
+        return Ok(true);
+    }
+    let knock_in = note
+        .view()
+        .knock_in
+        .filter(|_| note.knock_in_affects_payoff());
+    let mut knocked_in = [state.knocked_in; 2];
+    let mut high_forward = forward_factors(high);
+    for fixing in autocallable_fixings(note, low, end)? {
+        let AutocallableFixing {
+            forward,
+            daily,
+            record,
+        } = fixing?;
+        let time = forward.time;
+        let (carry, discount) = high_forward(time)?;
+        let high_fixing = ForwardFixing {
+            time,
+            carry,
+            discount,
+        };
+        let compare = |level| {
+            [
+                forward.compare(low, level),
+                high_fixing.compare(high, level),
+            ]
+        };
+        let at_or_above = |side: Option<Ordering>| side.is_some_and(Ordering::is_ge);
+        if let Some(record) = record.map(|index| &note.events()[index]) {
+            if note.period_coupon() != 0.0
+                && record.coupon_barrier_level().is_some_and(|level| {
+                    let [low, high] = compare(level).map(at_or_above);
+                    low != high
+                })
+            {
+                return Ok(false);
+            }
+            if record.has_knock_out() {
+                let [low, high] = compare(record.knock_out_level()).map(at_or_above);
+                if low || high {
+                    return Ok(low && high);
+                }
+            }
+        }
+        if let Some(ki) =
+            knock_in.filter(|_| daily || time == expiry && note.observes_knock_in(time))
+        {
+            for (state, side) in knocked_in.iter_mut().zip(compare(ki.level)) {
+                *state |= side.is_some_and(Ordering::is_lt);
+            }
+        }
+        if time == expiry && knocked_in == [true; 2] {
+            if let Some(downside) = note
+                .view()
+                .downside()
+                .filter(|d| d.lower_strike < d.upper_strike)
+            {
+                for strike in [downside.lower_strike, downside.upper_strike] {
+                    let [low, high] = compare(strike);
+                    if low != high {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+    Ok(knocked_in[0] == knocked_in[1])
+}
+
 pub(super) fn prepare_autocallable_prefix<T: AutocallableTerms>(
     note: &AutocallableNote<T>,
     context: &PricingContext,
@@ -1346,18 +1439,18 @@ fn replay_autocallable<T: AutocallableTerms>(
     for fixing in fixings {
         crate::cancellation::check()?;
         let AutocallableFixing {
-            forward:
-                ForwardFixing {
-                    time,
-                    carry,
-                    discount: log_discount,
-                },
+            forward,
             daily,
             record,
         } = fixing?;
+        let ForwardFixing {
+            time,
+            carry,
+            discount: log_discount,
+        } = forward;
         let initial = context.spot_price();
         let spot = spot_after_carry(initial, carry)?;
-        let compare = |level| context.forward_spot_cmp(time, initial, level, carry);
+        let compare = |level| forward.compare(context, level);
         let below_knock_in = || {
             note.view()
                 .knock_in
@@ -1614,17 +1707,70 @@ fn accumulator_knocks_out(
     context: &PricingContext,
     fixing: ForwardFixing,
 ) -> bool {
-    context
-        .forward_spot_cmp(
-            fixing.time,
-            context.spot_price(),
-            option.knock_out_level(),
-            fixing.carry,
-        )
+    fixing
+        .compare(context, option.knock_out_level())
         .is_some_and(|ordering| match option.option_type() {
             crate::OptionType::Call => ordering.is_ge(),
             crate::OptionType::Put => ordering.is_le(),
         })
+}
+
+fn accumulator_purchase(
+    option: &Accumulator,
+    context: &PricingContext,
+    fixing: ForwardFixing,
+    strike_distance: f64,
+) -> f64 {
+    let distance = exact_spot_distance(context, fixing.time, option.strike())
+        .unwrap_or(strike_distance + fixing.carry);
+    option.purchase_from_strike_distance(distance)
+}
+
+#[expect(
+    clippy::float_cmp,
+    reason = "Both scenarios choose one of the same two contractual quantities."
+)]
+pub(crate) fn accumulator_rate_stencil_available(
+    option: &Accumulator,
+    low: &PricingContext,
+    high: &PricingContext,
+) -> Result<bool> {
+    if [low, high]
+        .into_iter()
+        .all(|context| option.initial(context).1.is_some())
+    {
+        return Ok(true);
+    }
+    let end = low.deterministic_until(option.expiry_time())?;
+    let strike_distance = log_ratio(low.spot_price(), option.strike());
+    let mut high_forward = forward_factors(high);
+    for fixing in accumulator_fixings(option, low, end)? {
+        let AccumulatorFixing {
+            forward,
+            knock_out,
+            purchase,
+        } = fixing?;
+        let (carry, discount) = high_forward(forward.time)?;
+        let high_fixing = ForwardFixing {
+            time: forward.time,
+            carry,
+            discount,
+        };
+        if knock_out {
+            let low_hit = accumulator_knocks_out(option, low, forward);
+            let high_hit = accumulator_knocks_out(option, high, high_fixing);
+            if low_hit || high_hit {
+                return Ok(low_hit && high_hit);
+            }
+        }
+        if purchase
+            && accumulator_purchase(option, low, forward, strike_distance)
+                != accumulator_purchase(option, high, high_fixing, strike_distance)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn replay_accumulator(
@@ -1645,9 +1791,7 @@ fn replay_accumulator(
         let spot = spot_after_carry(initial, forward.carry)?;
         let knocked_out = knock_out && accumulator_knocks_out(option, context, forward);
         if !knocked_out && purchase {
-            let distance = exact_spot_distance(context, forward.time, option.strike())
-                .unwrap_or(strike_distance + forward.carry);
-            quantity += option.purchase_from_strike_distance(distance);
+            quantity += accumulator_purchase(option, context, forward, strike_distance);
         }
         if knocked_out || forward.time == option.expiry_time() {
             return Ok((

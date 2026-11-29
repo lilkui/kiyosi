@@ -16,6 +16,42 @@ fn terms(end: Timestamp) -> AccumulatorTerms {
 }
 
 #[test]
+fn deterministic_accumulator_rate_bumps_preserve_the_last_purchase() -> Result<()> {
+    let start = day(1, 1);
+    let expiry = start.add_days(2)?;
+    let option = Accumulator::new(AccumulatorTerms {
+        knock_out_observation_schedule: Some(ObservationSchedule::new(
+            vec![expiry],
+            start,
+            expiry,
+            &TradingCalendar::weekdays(),
+        )?),
+        ..AccumulatorTerms::new(90.0, 100.0, 1.0, 2.0, start, expiry, start.time_of_day())
+    })?;
+    let spot = 100.000_04;
+    let context = market(spot, start, 0.0, 0.0, 0.0);
+    let request = GreeksRequest::new([Greek::Rho, Greek::DividendRho]);
+    let engine = QuadratureAccumulatorEngine::default();
+    let crossed = engine.price_with_greeks(&option, &context, request)?;
+    for greek in [Greek::Rho, Greek::DividendRho] {
+        assert_eq!(crossed.status(greek), GreekStatus::StencilUnavailable);
+    }
+    let smooth = engine.price_with_greeks_with_settings(
+        &option,
+        &context,
+        request,
+        NumericalShiftSettings {
+            rate_shift: 1e-5,
+            ..Default::default()
+        },
+    )?;
+    let years = start.years_until(expiry);
+    assert!((smooth.require(Greek::Rho)? - 2.0 * 90.0 * years).abs() < 1e-8);
+    assert!((smooth.require(Greek::DividendRho)? + 2.0 * spot * years).abs() < 1e-8);
+    Ok(())
+}
+
+#[test]
 fn quadrature_resolves_drift_shifted_daily_knock_out() -> Result<()> {
     let start = day(1, 1);
     let end = start.add_days(7)?;

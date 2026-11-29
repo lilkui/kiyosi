@@ -563,6 +563,10 @@ impl Accumulator {
     }
 }
 impl OptionContract for Accumulator {
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        crate::engines::deterministic::accumulator_rate_stencil_available(self, low, high)
+    }
+
     #[expect(
         clippy::float_cmp,
         reason = "An acceleration factor of exactly one removes payoff dependence on the strike."

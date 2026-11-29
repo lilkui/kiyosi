@@ -110,6 +110,42 @@ fn deterministic_snowball_greeks_ignore_events_after_redemption() -> Result<()> 
 }
 
 #[test]
+fn deterministic_snowball_rate_bumps_preserve_redemption() -> Result<()> {
+    let start = date(1, 1);
+    let expiry = start.add_days(365)?;
+    let note = BinarySnowballOption::new(BinarySnowballTerms::new(
+        0.06,
+        start,
+        expiry,
+        vec![SnowballObservation::new(expiry, 100.0, 0.12)?],
+        TradingCalendar::weekdays(),
+    ))?;
+    let market = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        100.005,
+        start,
+    )?;
+    let engine = QuadratureAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Rho, Greek::DividendRho]);
+    let crossed = engine.price_with_greeks(&note, &market, request)?;
+    for greek in [Greek::Rho, Greek::DividendRho] {
+        assert_eq!(crossed.status(greek), GreekStatus::StencilUnavailable);
+    }
+    let smooth = engine.price_with_greeks_with_settings(
+        &note,
+        &market,
+        request,
+        NumericalShiftSettings {
+            rate_shift: 1e-5,
+            ..Default::default()
+        },
+    )?;
+    assert!((smooth.require(Greek::Rho)? + 1.12).abs() < 1e-9);
+    assert_eq!(smooth.require(Greek::DividendRho)?, 0.0);
+    Ok(())
+}
+
+#[test]
 fn deterministic_snowball_stops_scanning_resolved_knock_in_observations() -> Result<()> {
     let calendar_calls = Arc::new(AtomicUsize::new(0));
     let calls = Arc::clone(&calendar_calls);
