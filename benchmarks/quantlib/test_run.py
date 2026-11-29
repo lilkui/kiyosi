@@ -100,7 +100,7 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(header.read_bytes(), b"// QuantLib adapter source\n")
                 self.assertFalse((root / "report.json").exists())
 
-    def test_report_cannot_replace_adapter_sources(self):
+    def test_outputs_cannot_replace_benchmark_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             here = root / "benchmarks/quantlib"
@@ -112,6 +112,8 @@ class CommandTests(unittest.TestCase):
                 root / "Cargo.toml",
                 root / "Cargo.lock",
                 root / "crates/kiyosi/Cargo.toml",
+                root / "crates/kiyosi/src/lib.rs",
+                root / "crates/kiyosi/src/time/sse_holidays.rs",
             ):
                 contents = b"adapter input\n"
                 source.parent.mkdir(parents=True, exist_ok=True)

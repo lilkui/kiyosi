@@ -265,6 +265,10 @@ def benchmark_inputs(args):
         "workspace_manifest": ROOT / "Cargo.toml",
         "cargo_lock": ROOT / "Cargo.lock",
         "core_manifest": ROOT / "crates/kiyosi/Cargo.toml",
+        **{
+            f"core_source_{path.relative_to(ROOT / 'crates/kiyosi/src')}": path
+            for path in (ROOT / "crates/kiyosi/src").rglob("*.rs")
+        },
         "rust_adapter_manifest": HERE / "rust/Cargo.toml",
         **{
             f"rust_source_{path.relative_to(HERE / 'rust/src')}": path
