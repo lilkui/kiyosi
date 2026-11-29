@@ -1,5 +1,6 @@
 use crate::numerics::{
-    Sum, discounted_product, log_interval_mass, log_narrow_interval_mass, scaled_signed_cash,
+    Sum, discounted_product, log_interval_mass, log_narrow_interval_mass, scaled_cash,
+    scaled_signed_cash,
 };
 use crate::{Error, Result, Timestamp};
 use rustfft::{Fft, FftPlanner, num_complex::Complex64};
@@ -50,14 +51,23 @@ pub(super) fn integrate_terminal(
     let mean = log_spot + drift;
     let forward = (0.5 * deviation).mul_add(deviation, mean);
     for piece in pieces {
+        let anchored = piece.asset != 0.0 && piece.cash == -piece.asset * anchor;
+        if anchored {
+            if let Some(value) = narrow_strike_payoff(
+                [piece.lower, piece.upper],
+                mean,
+                deviation,
+                discount,
+                -piece.cash,
+            ) {
+                sum.add(value);
+                continue;
+            }
+        }
         let lower = (piece.lower - mean) / deviation;
         let upper = (piece.upper - mean) / deviation;
         let log_mass = || log_interval_mass(lower, upper);
-        if deviation < 1e-5
-            && forward.abs() < 0.5
-            && piece.asset != 0.0
-            && piece.cash == -piece.asset * anchor
-        {
+        if deviation < 1e-5 && forward.abs() < 0.5 && anchored {
             // Factor the small forward payoff and integrate the two CDF shifts as narrow strips.
             let strip = |edge: f64| {
                 log_narrow_interval_mass(edge - 0.5 * deviation, deviation)
@@ -91,6 +101,47 @@ pub(super) fn integrate_terminal(
         }
     }
     sum.total()
+}
+
+fn narrow_strike_payoff(
+    [lower, upper]: [f64; 2],
+    mean: f64,
+    deviation: f64,
+    discount: f64,
+    asset: f64,
+) -> Option<f64> {
+    let span = if lower == 0.0 {
+        upper
+    } else if upper == 0.0 {
+        lower
+    } else {
+        return None;
+    };
+    if span == 0.0 || span.abs() > 1e-4 {
+        return None;
+    }
+    let z = -mean / deviation;
+    let width = span / deviation;
+    let density_variation = z.abs() * width.abs() + 0.5 * width * width;
+    if !density_variation.is_finite() || density_variation > 0.125 {
+        return None;
+    }
+    // Five-point Gauss-Legendre on the unit interval. The density varies slowly
+    // here, and expm1 evaluates the payoff directly even at adjacent prices.
+    let mut integral = 0.0;
+    for (fraction, weight) in [
+        (0.046_910_077_030_668, 0.118_463_442_528_095),
+        (0.230_765_344_947_158, 0.239_314_335_249_683),
+        (0.5, 0.284_444_444_444_444),
+        (0.769_234_655_052_842, 0.239_314_335_249_683),
+        (0.953_089_922_969_332, 0.118_463_442_528_095),
+    ] {
+        let offset = width * fraction;
+        integral +=
+            weight * (span * fraction).exp_m1().abs() * (-(z + 0.5 * offset) * offset).exp();
+    }
+    let log_weight = ((discount - 0.5 * z * z) + LOG_DENSITY) + (span.abs().ln() - deviation.ln());
+    Some(scaled_cash(asset.abs(), log_weight + integral.ln()).copysign(asset * span.signum()))
 }
 
 pub(super) type Polynomial = [f64; 4];

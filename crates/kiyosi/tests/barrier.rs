@@ -122,6 +122,46 @@ fn analytic_knock_out_preserves_narrow_paying_interval() -> Result<()> {
 }
 
 #[test]
+fn expiry_only_knock_out_integrates_narrow_paying_intervals() -> Result<()> {
+    for (direction, barrier_type, level, expected) in [
+        (
+            OptionType::Call,
+            BarrierType::UpAndOut,
+            100.000_000_1,
+            9.475_288_247_705_45e-17,
+        ),
+        (
+            OptionType::Put,
+            BarrierType::DownAndOut,
+            99.999_999_9,
+            9.475_288_257_180_737e-17,
+        ),
+    ] {
+        let mut terms = terms(barrier_type);
+        terms.option_type = direction;
+        terms.barrier_level = level;
+        terms.observation_schedule = Some(fixture_schedule(vec![terms.expiry_time], None));
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?,
+            100.0,
+            terms.effective_time,
+        )?;
+        let option = BarrierOption::new(terms)?;
+        // Direct integration of the lognormal density times the payoff over the paying interval.
+        for price in [
+            AnalyticBarrierEngine.price(&option, &context)?,
+            QuadratureBarrierEngine::default().price(&option, &context)?,
+        ] {
+            assert!(
+                (price / expected - 1.0).abs() < 1e-10,
+                "{price} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn history_is_strictly_prior_and_boundary_hit_rebates_are_not_paid_twice() {
     let mut t = terms(BarrierType::UpAndOut);
     t.rebate = 7.0;
