@@ -269,6 +269,70 @@ fn terminal_prices_converge_to_independent_references() {
 }
 
 #[test]
+fn coarse_rannacher_grids_match_analytic_prices_and_spot_greeks() -> Result<()> {
+    fn check<I: OptionContract>(
+        option: &I,
+        context: &PricingContext,
+        engine: &impl PricingEngine<I>,
+        analytic: &impl PricingEngine<I>,
+        tolerances: [f64; 3],
+    ) -> Result<()> {
+        let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+        let actual = engine.price_with_greeks(option, context, request)?;
+        let expected = analytic.price_with_greeks(option, context, request)?;
+        let differences = [
+            actual.price() - expected.price(),
+            actual.require(Greek::Delta)? - expected.require(Greek::Delta)?,
+            actual.require(Greek::Gamma)? - expected.require(Greek::Gamma)?,
+        ];
+        for (difference, tolerance) in differences.into_iter().zip(tolerances) {
+            assert!(
+                difference.abs() < tolerance,
+                "{difference} exceeds {tolerance}"
+            );
+        }
+        Ok(())
+    }
+
+    let (start, end) = dates();
+    let context = market(100.25, 0.04, 0.01, 0.2);
+    for time_step_count in [8, 32] {
+        let settings = FiniteDifferenceSettings {
+            asset_step_count: 1600,
+            time_step_count,
+            asset_upper_boundary: Some(400.0),
+            scheme: FiniteDifferenceScheme::Rannacher,
+        };
+        let vanilla = FiniteDifferenceVanillaEngine::new(settings)?;
+        let digital = FiniteDifferenceDigitalEngine::new(settings)?;
+        for direction in [OptionType::Call, OptionType::Put] {
+            check(
+                &EuropeanOption::new(direction, 100.0, start, end)?,
+                &context,
+                &vanilla,
+                &AnalyticEuropeanEngine,
+                [0.02, 0.001, 0.0005],
+            )?;
+            check(
+                &DigitalOption::cash_or_nothing(direction, 100.0, 10.0, start, end)?,
+                &context,
+                &digital,
+                &AnalyticDigitalEngine,
+                [0.02, 0.002, 0.0002],
+            )?;
+            check(
+                &DigitalOption::asset_or_nothing(direction, 100.0, start, end)?,
+                &context,
+                &digital,
+                &AnalyticDigitalEngine,
+                [0.1, 0.02, 0.002],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn coarse_automatic_grids_resolve_short_and_annual_payoffs_and_spot_greeks() {
     let (start, annual) = dates();
     let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {

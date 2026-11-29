@@ -550,6 +550,7 @@ fn local_volatility_and_heston_keep_model_capabilities() {
     .unwrap();
     let context = PricingContext::new(heston, 100.0, dates().0).unwrap();
     let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let analytic = AnalyticHestonEuropeanEngine::default();
     let solution = engine.solve(&option(), &context, 80.0..=120.0).unwrap();
     assert_eq!(solution.supported(), GreeksRequest::new([]));
     for spot in [80.0, 100.0, 105.0, 120.0] {
@@ -559,9 +560,7 @@ fn local_volatility_and_heston_keep_model_capabilities() {
                 ..Default::default()
             })
             .unwrap();
-        let expected = AnalyticHestonEuropeanEngine::default()
-            .price(&option(), &shifted)
-            .unwrap();
+        let expected = analytic.price(&option(), &shifted).unwrap();
         close(solution.price(spot).unwrap(), expected, 0.003);
         assert_eq!(
             solution
@@ -569,6 +568,31 @@ fn local_volatility_and_heston_keep_model_capabilities() {
                 .unwrap()
                 .status(Greek::Delta),
             GreekStatus::Unsupported
+        );
+    }
+    let near_strike = context
+        .replace(PricingContextChanges {
+            spot_price: Some(99.797_979_797_979_79),
+            ..Default::default()
+        })
+        .unwrap();
+    close(
+        engine.price(&option(), &near_strike).unwrap(),
+        analytic.price(&option(), &near_strike).unwrap(),
+        0.005,
+    );
+    for index in 0..100 {
+        let spot = 80.0 + 40.0 * f64::from(index) / 99.0;
+        let shifted = context
+            .replace(PricingContextChanges {
+                spot_price: Some(spot),
+                ..Default::default()
+            })
+            .unwrap();
+        close(
+            solution.price(spot).unwrap(),
+            analytic.price(&option(), &shifted).unwrap(),
+            0.005,
         );
     }
     assert!(matches!(

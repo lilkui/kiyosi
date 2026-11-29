@@ -909,7 +909,7 @@ fn every_fd_engine_keeps_schemes_coverage_and_explicit_stability_contracts() {
 
 #[test]
 fn american_and_digital_skew_match_frozen_independent_references() {
-    // QuantLib 1.43, 3200 time/space nodes. Python measures reference refinement.
+    // QuantLib 1.43 and 1.44, 3200 time and space nodes.
     let local = context(surface(vec![vec![0.3, 0.15], vec![0.35, 0.2]]));
     let settings = FiniteDifferenceSettings {
         asset_step_count: 1600,
@@ -924,6 +924,21 @@ fn american_and_digital_skew_match_frozen_independent_references() {
     let asset =
         DigitalOption::asset_or_nothing(OptionType::Put, 100.0, dates().0, dates().1).unwrap();
     for (actual, expected) in [
+        (
+            FiniteDifferenceVanillaEngine::new(settings)
+                .unwrap()
+                .price_with_greeks(
+                    &AmericanOption::new(OptionType::Call, 100.0, dates().0, dates().1).unwrap(),
+                    &local,
+                    request,
+                )
+                .unwrap(),
+            [
+                11.001_747_464_802_117,
+                0.515_163_541_974_294,
+                0.015_233_318_347_306_712,
+            ],
+        ),
         (
             FiniteDifferenceVanillaEngine::new(settings)
                 .unwrap()
@@ -957,11 +972,98 @@ fn american_and_digital_skew_match_frozen_independent_references() {
                 -0.009_360_268_511_100_315,
             ],
         ),
+        (
+            FiniteDifferenceDigitalEngine::new(settings)
+                .unwrap()
+                .price_with_greeks(
+                    &DigitalOption::cash_or_nothing(
+                        OptionType::Put,
+                        100.0,
+                        10.0,
+                        dates().0,
+                        dates().1,
+                    )
+                    .unwrap(),
+                    &local,
+                    request,
+                )
+                .unwrap(),
+            [
+                4.121_320_096_137_295,
+                -0.159_479_130_689_748_53,
+                0.000_587_304_385_826_198,
+            ],
+        ),
+        (
+            FiniteDifferenceDigitalEngine::new(settings)
+                .unwrap()
+                .price_with_greeks(
+                    &DigitalOption::asset_or_nothing(OptionType::Call, 100.0, dates().0, dates().1)
+                        .unwrap(),
+                    &local,
+                    request,
+                )
+                .unwrap(),
+            [
+                64.911_488_973_523_5,
+                2.109_954_848_231_179_6,
+                0.009_360_274_366_009_265,
+            ],
+        ),
     ] {
         close(actual.price(), expected[0], 0.002);
         close(actual.require(Greek::Delta).unwrap(), expected[1], 0.0002);
         close(actual.require(Greek::Gamma).unwrap(), expected[2], 0.00003);
     }
+}
+
+#[test]
+fn digital_skew_prices_and_greeks_with_dated_curves_match_quantlib() -> Result<()> {
+    let (start, end) = dates();
+    let mid = start.add_days(180)?;
+    let risk = RateTermStructure::new(start, vec![mid, end], vec![0.99, 0.95])?;
+    let dividend = RateTermStructure::new(start, vec![mid, end], vec![0.999, 0.97])?;
+    let local = PricingContext::new(
+        LocalVolatilityParameters::new(
+            risk,
+            dividend,
+            surface(vec![vec![0.3, 0.15], vec![0.35, 0.2]]),
+        )?,
+        100.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceDigitalEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 1600,
+        time_step_count: 1600,
+        asset_upper_boundary: Some(400.0),
+        ..Default::default()
+    })?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    // QuantLib 1.44, 6400 time and space nodes, with dated discount factors.
+    for (option, [price, delta, gamma]) in [
+        (
+            DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end)?,
+            [
+                5.242_790_154_558_496,
+                0.158_947_579_947_350_43,
+                -0.000_344_563_441_857_787_27,
+            ],
+        ),
+        (
+            DigitalOption::asset_or_nothing(OptionType::Put, 100.0, start, end)?,
+            [
+                34.099_369_731_608_796,
+                -1.114_945_884_799_316_1,
+                -0.011_520_590_967_970_949,
+            ],
+        ),
+    ] {
+        let actual = engine.price_with_greeks(&option, &local, request)?;
+        close(actual.price(), price, 0.002);
+        close(actual.require(Greek::Delta)?, delta, 0.0002);
+        close(actual.require(Greek::Gamma)?, gamma, 0.00003);
+    }
+    Ok(())
 }
 
 #[test]
@@ -1067,7 +1169,7 @@ fn short_maturity_prices_and_greeks_match_bsm() {
 
 #[test]
 fn skewed_prices_match_frozen_independent_quantlib_reference() {
-    // QuantLib 1.43, 3200 time/space nodes; Python checks reference refinement.
+    // QuantLib 1.43 and 1.44, 3200 time and space nodes.
     let fixtures = [
         (
             70.0,
@@ -1091,11 +1193,25 @@ fn skewed_prices_match_frozen_independent_quantlib_reference() {
             0.002_700_002_133_963_205,
         ),
         (
+            70.0,
+            OptionType::Put,
+            28.078_915_493_467_25,
+            -0.834_088_343_455_517_4,
+            0.009_280_642_966_074_499,
+        ),
+        (
             100.0,
             OptionType::Put,
             8.104_816_263_669_061,
             -0.465_035_695_805_179_34,
             0.015_233_312_370_430_73,
+        ),
+        (
+            140.0,
+            OptionType::Put,
+            0.264_228_101_038_976_5,
+            -0.027_458_962_392_857_583,
+            0.002_699_996_021_569_556_6,
         ),
     ];
     for (spot, direction, price, delta, gamma) in fixtures {

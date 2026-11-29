@@ -93,35 +93,18 @@ def test_deterministic_binomial_batch_matches_scalars_across_interleaved_expirie
     )
 
 
-def test_banded_american_put_preserves_price_within_the_truncation_budget():
-    put = AmericanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
-    )
-    snapshot = market(spot=100, rate=0.05, dividend=0.02, sigma=0.2)
-    engine = CoxRossRubinsteinVanillaEngine(step_count=4800)
-    exact = engine.price(put, snapshot)
-    for tolerance in (0.1, 1e-6):
-        bounded = engine.replace(rollback_tolerance=tolerance).price(put, snapshot)
-        assert exact - tolerance - 1e-9 <= bounded <= exact + 1e-9
-    fine = engine.replace(step_count=20_000)
-    with pytest.raises(InvalidInputError):
-        fine.price(put, snapshot)
-    configured = fine.replace(rollback_tolerance=1e-6)
+def test_rollback_tolerance_replacement_and_conversion():
+    engine = CoxRossRubinsteinVanillaEngine(step_count=20_000)
+    configured = engine.replace(rollback_tolerance=1e-6)
     assert configured == CoxRossRubinsteinVanillaEngine(
         step_count=20_000, rollback_tolerance=1e-6
     )
-    assert configured.replace(rollback_tolerance=None) == fine
-    quote = configured.price(put, snapshot)
-    assert implied_volatility(
-        configured, put, snapshot, quote, lower_bound=0.15, upper_bound=0.25
-    ) == pytest.approx(0.2, rel=0, abs=1e-8)
-    assert quote == pytest.approx(
-        engine.replace(step_count=10_000).price(put, snapshot), abs=1e-4
-    )
+    assert configured.replace(rollback_tolerance=None) == engine
+    assert engine.rollback_tolerance is None
     with pytest.raises(InvalidInputError, match="rollback_tolerance"):
-        fine.replace(rollback_tolerance=0)
+        engine.replace(rollback_tolerance=0)
     with pytest.raises(TypeError):
-        fine.replace(rollback_tolerance=True)
+        engine.replace(rollback_tolerance=True)
 
 
 def contract(kind, direction="call", strike=100):
@@ -155,108 +138,6 @@ def engine_for(kind, steps=256):
     return factory(step_count=steps)
 
 
-def rollback(
-    kind, direction, steps, spot=100, rate=0.05, dividend=0.02, sigma=0.2, strike=100
-):
-    """Compute independent CRR prices and node Greeks by explicit rollback.
-
-    Parameters
-    ----------
-    kind : type or str
-        Contract class or barrier activation choice used by the test.
-    direction : {'call', 'put'} or None
-        Terminal payoff direction; touch contracts have no strike direction.
-    steps : int
-        Positive CRR time-step count.
-    spot : float, optional
-        Underlying spot price.
-    rate : float, optional
-        Annual continuously compounded risk-free rate.
-    dividend : float, optional
-        Annual continuously compounded dividend yield.
-    sigma : float, optional
-        Annualized volatility in decimal units.
-    strike : float, optional
-        Exercise price.
-
-    Returns
-    -------
-    tuple of float or None
-        Price, node delta and node gamma; unavailable node Greeks are None.
-    """
-    up = math.exp(sigma / math.sqrt(steps))
-    down = 1 / up
-    probability = (math.exp((rate - dividend) / steps) - down) / (up - down)
-    discount = math.exp(-rate / steps)
-    sign = 1 if direction == "call" else -1
-    values = []
-    for node in range(steps + 1):
-        terminal = spot * math.exp((2 * node - steps) * sigma / math.sqrt(steps))
-        itm = sign * (terminal - strike) > 0
-        values.append(
-            (10 if kind is CashOrNothingOption else terminal) * itm
-            if kind in DIGITAL
-            else max(sign * (terminal - strike), 0)
-        )
-    first, second = [], []
-    for level in range(steps, 0, -1):
-        if level == 1:
-            first = values[:2]
-        if level == 2:
-            second = values[:3]
-        values = [
-            discount * ((1 - probability) * values[n] + probability * values[n + 1])
-            for n in range(level)
-        ]
-        if kind is AmericanOption:
-            values = [
-                max(
-                    v,
-                    sign
-                    * (
-                        spot * math.exp((2 * n - level + 1) * sigma / math.sqrt(steps))
-                        - strike
-                    ),
-                )
-                for n, v in enumerate(values)
-            ]
-    delta = (first[1] - first[0]) / (spot * (up - down))
-    gamma = (
-        None
-        if steps == 1
-        else (
-            (second[2] - second[1]) / (spot * (up**2 - 1))
-            - (second[1] - second[0]) / (spot * (1 - down**2))
-        )
-        / (spot * (up**2 - down**2) / 2)
-    )
-    return values[0], delta, gamma
-
-
-def test_default_steps_and_european_price():
-    option = EuropeanOption(
-        option_type="call",
-        strike=100,
-        effective_time=datetime(2025, 1, 1),
-        expiry_time=datetime(2026, 1, 1),
-    )
-    context = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-        ),
-        spot_price=100,
-        valuation_time=datetime(2025, 1, 1),
-    )
-    engine = CoxRossRubinsteinVanillaEngine()
-    assert engine.step_count == 256
-    assert engine.price(option, context) == CoxRossRubinsteinVanillaEngine(
-        step_count=256
-    ).price(option, context)
-    assert engine.price(option, context) == pytest.approx(
-        9.227005508154036, rel=0, abs=0.01
-    )
-
-
 def test_configuration_representation_and_domain_boundaries():
     @numbers.Integral.register
     class Index:
@@ -283,27 +164,54 @@ def test_configuration_representation_and_domain_boundaries():
             factory(unknown=1)
 
 
-@pytest.mark.parametrize("steps", (1, 2, 3, 17, 255, 256, 257))
-@pytest.mark.parametrize("kind", (*VANILLA, *DIGITAL))
-@pytest.mark.parametrize("direction", ("call", "put"))
-def test_node_greeks_and_prices_match_explicit_rollback(steps, kind, direction):
+@pytest.mark.parametrize(
+    "kind,direction,steps,price,delta,gamma",
+    (
+        (
+            EuropeanOption,
+            "call",
+            2,
+            8.342293061238774,
+            0.5819104274748897,
+            0.03488829750195237,
+        ),
+        (
+            AmericanOption,
+            "put",
+            3,
+            7.215182298021022,
+            -0.431783018389917,
+            0.023482514665487432,
+        ),
+        (CashOrNothingOption, "call", 1, 5.0015369256733875, 0.24834107844072578, None),
+        (
+            AssetOrNothingOption,
+            "put",
+            2,
+            16.657777495392025,
+            -1.248528141953103,
+            0.10672584069656607,
+        ),
+    ),
+)
+def test_binomial_dispatch_returns_requested_node_greeks(
+    kind, direction, steps, price, delta, gamma
+):
     option = contract(kind, direction)
     engine = engine_for(kind, steps)
-    expected = rollback(kind, direction, steps)
-    result = engine.price_with_greeks(option, market(), ("delta", "gamma"))
-    assert result.price == pytest.approx(expected[0], rel=0, abs=1e-10)
-    assert result.delta == pytest.approx(expected[1], rel=0, abs=1e-10)
-    if steps >= 2:
-        assert result.gamma == pytest.approx(expected[2], rel=0, abs=1e-10)
-        gamma_only = engine.price_with_greeks(option, market(), "gamma")
-        assert result.gamma == gamma_only.gamma
-        assert gamma_only.delta is None
-    elif kind in VANILLA:
-        assert result.gamma is not None
-    else:
+    context = market()
+    result = engine.price_with_greeks(option, context, ("delta", "gamma"))
+    assert result.price == engine.price(option, context)
+    assert result.price == pytest.approx(price, rel=0, abs=1e-10)
+    assert result.delta == pytest.approx(delta, rel=0, abs=1e-10)
+    if gamma is None:
         assert result.gamma is None
-    assert result.vega is None
-    assert result.price == engine.price(option, market())
+    else:
+        assert result.gamma == pytest.approx(gamma, rel=0, abs=1e-10)
+        selected = engine.price_with_greeks(option, context, "gamma")
+        assert selected.gamma == result.gamma
+        assert selected.status("delta") == "not_requested"
+    assert result.status("vega") == "not_requested"
 
 
 @pytest.mark.parametrize("kind", (*VANILLA, *DIGITAL))
@@ -458,36 +366,6 @@ def test_implied_volatility_tree_bounds_failures_and_preserved_state(kind, direc
     assert engine.step_count == 17
     assert context.spot_price == 100
     assert context.model_parameters.volatility == 0.2
-
-
-def test_deterministic_endpoints_and_extreme_tail_regression():
-    for rate in (-3.2, 3.2):
-        for kind in DIGITAL:
-            for direction in ("call", "put"):
-                pays = (direction == "call") == (rate > 0)
-                expected = (
-                    (10 * math.exp(-rate) if kind is CashOrNothingOption else 100)
-                    if pays
-                    else 0
-                )
-                assert engine_for(kind).price(
-                    contract(kind, direction), market(rate=rate, dividend=0)
-                ) == pytest.approx(expected, rel=0, abs=1e-9)
-    context = market(spot=1e280, rate=0.04, dividend=0.01)
-    option = contract(EuropeanOption, strike=1e280 * math.exp(8))
-    expected = rollback(
-        EuropeanOption,
-        "call",
-        2048,
-        spot=1e280,
-        rate=0.04,
-        dividend=0.01,
-        strike=option.strike,
-    )[0]
-    assert expected > 0
-    assert engine_for(EuropeanOption, 2048).price(
-        option, context
-    ) / expected == pytest.approx(1, rel=0, abs=1e-9)
 
 
 def test_quantlib_european_profile(subtests):

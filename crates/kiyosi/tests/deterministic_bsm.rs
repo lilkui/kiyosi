@@ -908,9 +908,27 @@ fn deterministic_paths_respect_hit_times_exercise_and_averaging_history() -> Res
             &MonteCarloBarrierEngine::default(),
         ],
     )?;
+    let knock_in = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Call,
+        90.0,
+        start,
+        end,
+        105.0,
+        BarrierType::UpAndIn,
+    ))?;
+    verify(
+        &knock_in,
+        &context,
+        100.0 * (-0.02_f64).exp() - 90.0 * (-0.1_f64).exp(),
+        &[
+            &AnalyticBarrierEngine,
+            &FiniteDifferenceBarrierEngine::default(),
+            &MonteCarloBarrierEngine::default(),
+        ],
+    )?;
     let mut terms = TouchOptionTerms::new(start, end, 105.0, BarrierType::UpAndIn);
     terms.settlement_timing = SettlementTiming::AtHit;
-    let continuous = TouchOption::cash(terms, 7.0)?;
+    let continuous = TouchOption::cash(terms.clone(), 7.0)?;
     verify(
         &continuous,
         &context,
@@ -918,6 +936,27 @@ fn deterministic_paths_respect_hit_times_exercise_and_averaging_history() -> Res
         &[
             &AnalyticBinaryBarrierEngine,
             &FiniteDifferenceBinaryBarrierEngine::default(),
+        ],
+    )?;
+    verify(
+        &TouchOption::asset(terms)?,
+        &context,
+        105.0 * (-0.1 * hit).exp(),
+        &[
+            &AnalyticBinaryBarrierEngine,
+            &FiniteDifferenceBinaryBarrierEngine::default(),
+        ],
+    )?;
+    let mut terms =
+        DoubleTouchOptionTerms::new(start, end, 80.0, 105.0, DoubleBarrierType::KnockIn);
+    terms.settlement_timing = SettlementTiming::AtHit;
+    verify(
+        &DoubleTouchOption::cash(terms, 7.0)?,
+        &context,
+        expected,
+        &[
+            &AnalyticDoubleTouchEngine,
+            &FiniteDifferenceDoubleTouchEngine::default(),
         ],
     )?;
     let scheduled = continuous.replace(TouchOptionChanges {

@@ -19,7 +19,6 @@ from kiyosi.market import (
     PricingContext,
 )
 from kiyosi.pricing import (
-    AnalyticBinaryBarrierEngine,
     FiniteDifferenceBinaryBarrierEngine,
     implied_volatility,
     numerical_greeks,
@@ -48,26 +47,6 @@ def touch(payoff_type="cash", **changes):
     if payoff_type == "cash":
         terms["payout"] = 10
     return ins.TouchOption(**(terms | changes))
-
-
-def test_continuous_touch_settlements_match_analytics():
-    engine = FiniteDifferenceBinaryBarrierEngine()
-    for payoff_type in ("cash", "asset"):
-        for kind in ("up_and_in", "up_and_out", "down_and_in", "down_and_out"):
-            for timing in ("at_expiry", "at_hit"):
-                if kind.endswith("_out") and timing == "at_hit":
-                    continue
-                option = touch(
-                    payoff_type,
-                    barrier_type=kind,
-                    barrier_level=79.87 if kind.startswith("down") else 120.13,
-                    settlement_timing=timing,
-                )
-                assert engine.price(option, market()) == pytest.approx(
-                    AnalyticBinaryBarrierEngine().price(option, market()),
-                    rel=0,
-                    abs=(0.02 if option.payoff_type == "asset" else 0.002),
-                )
 
 
 def test_history_expiry_greeks_and_solvers_preserve_inputs():

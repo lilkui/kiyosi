@@ -230,6 +230,18 @@ fn single_observation_matches_terminal_digital_portfolio_without_grid_error() {
             }
         }
     }
+    let option = Accumulator::new(AccumulatorTerms {
+        accumulated_quantity: Some(3.0),
+        ..terms(day(1, 6))
+    })
+    .unwrap();
+    let valuation = day(1, 6).add_micros(-1_000_000).unwrap();
+    let context = market(100.0, valuation, 0.2, 0.04, 0.01);
+    let value = QuadratureAccumulatorEngine::default()
+        .price(&option, &context)
+        .unwrap();
+    let expected = TerminalReference.price(&option, &context).unwrap();
+    assert!((value - expected).abs() < 1e-9);
 }
 
 #[test]

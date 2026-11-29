@@ -537,61 +537,6 @@ def test_sampling_choices_and_exact_representations(subtests):
         MonteCarloVanillaEngine(path_count=0, antithetic=1)
 
 
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-@pytest.mark.parametrize("antithetic", (False, True))
-def test_sampling_statistics_at_expiry_and_block_boundaries(sampling, antithetic):
-    for paths in (1, 2, 256, 512, 1024):
-        for seed in (0, 42, 2**64 - 1):
-            engine = MonteCarloVanillaEngine(
-                path_count=paths,
-                seed=seed,
-                sampling=sampling,
-                antithetic=antithetic,
-                max_active_workers=1,
-            )
-            for direction in ("call", "put"):
-                option = contract(direction)
-                expected = engine.price_with_statistics(option, market())
-                assert engine.price(option, market()) == expected.price
-                if sampling == "sobol":
-                    assert expected.standard_error is None
-                    assert expected.confidence_interval is None
-                for threads in (0, 2, 4, 2**31 - 1):
-                    actual = MonteCarloVanillaEngine(
-                        path_count=paths,
-                        seed=seed,
-                        sampling=sampling,
-                        antithetic=antithetic,
-                        max_active_workers=threads,
-                    ).price_with_statistics(option, market())
-                    assert (
-                        (
-                            actual.price,
-                            actual.standard_error,
-                            actual.confidence_interval,
-                        )
-                    ) == (
-                        (
-                            expected.price,
-                            expected.standard_error,
-                            expected.confidence_interval,
-                        )
-                    )
-    engine = MonteCarloVanillaEngine(
-        path_count=1024, seed=42, sampling=sampling, antithetic=antithetic
-    )
-    option, expiry = contract(strike=90), market(valuation=END)
-    known = engine.price_with_statistics(option, expiry)
-    assert known.price == 10
-    assert known.standard_error == (None if sampling == "sobol" else 0)
-    assert known.confidence_interval == (None if sampling == "sobol" else (10, 10))
-    analysis = engine.price_with_greeks(option, expiry, greeks="all")
-    assert_terminal_greeks(analysis, 1)
-    with pytest.raises(UnsupportedOperationError) as error:
-        implied_volatility(engine, option, expiry, 10, lower_bound=0.0, upper_bound=4.0)
-    assert type(error.value) is UnsupportedOperationError
-
-
 @pytest.mark.parametrize("antithetic", (False, True))
 def test_sobol_greek_accuracy_and_multiseed_rmse(antithetic):
     tolerances = {

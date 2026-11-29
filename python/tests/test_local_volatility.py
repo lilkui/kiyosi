@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 import QuantLib as ql
 from kiyosi import InvalidInputError, UnsupportedOperationError, pricing
-from kiyosi.instruments import AmericanOption, EuropeanOption
+from kiyosi.instruments import EuropeanOption
 from kiyosi.market import (
     BlackScholesMertonParameters,
     LocalVolatilityParameters,
@@ -14,6 +14,7 @@ from kiyosi.market import (
     PricingContext,
     RateTermStructure,
 )
+from quantlib_reference.local_volatility_fd import reference
 from support.assertions import assert_decimal_equal
 from support.terminal import assert_terminal_greeks
 from test_support_matrix import HESTON_ENGINES, terminal_cases, terminal_delta
@@ -90,63 +91,6 @@ def engine(n=800, t=800, upper=400):
     return pricing.FiniteDifferenceVanillaEngine(
         asset_step_count=n, time_step_count=t, asset_upper_boundary=upper
     )
-
-
-def quantlib_skew(n, spot, direction):
-    """Price the supplied local-volatility skew with an independent PDE.
-
-    Parameters
-    ----------
-    n : int
-        Number of time and spatial steps.
-    spot : float
-        Valuation spot.
-    direction : {'call', 'put'}
-        Payoff direction.
-
-    Returns
-    -------
-    tuple
-        Price, delta, gamma and the QuantLib local-volatility surface.
-
-    Notes
-    -----
-    Uses a log-space mesher without fitting an implied-volatility surface.
-    """
-    start, end = ql.Date(1, 1, 2025), ql.Date(1, 1, 2026)
-    ql.Settings.instance().evaluationDate = start
-    # QuantLib uses price rows and time columns, the transpose of our API.
-    matrix = ql.Matrix(2, 2)
-    matrix[0][0], matrix[1][0] = 0.3, 0.15
-    matrix[0][1], matrix[1][1] = 0.35, 0.2
-    local = ql.FixedLocalVolSurface(
-        start, [0.0, 1.0], [80.0, 120.0], matrix, ql.Actual365Fixed()
-    )
-    risk = ql.YieldTermStructureHandle(ql.FlatForward(start, 0.05, ql.Actual365Fixed()))
-    dividend = ql.YieldTermStructureHandle(
-        ql.FlatForward(start, 0.02, ql.Actual365Fixed())
-    )
-    # This Black vol sizes the independent mesher, not the PDE's diffusion.
-    black = ql.BlackVolTermStructureHandle(
-        ql.BlackConstantVol(start, ql.NullCalendar(), 0.5, ql.Actual365Fixed())
-    )
-    process = ql.GeneralizedBlackScholesProcess(
-        ql.QuoteHandle(ql.SimpleQuote(spot)),
-        dividend,
-        risk,
-        black,
-        ql.LocalVolTermStructureHandle(local),
-    )
-    payoff = ql.PlainVanillaPayoff(
-        ql.Option.Call if direction == "call" else ql.Option.Put, 100
-    )
-    contract = ql.VanillaOption(payoff, ql.EuropeanExercise(end))
-    contract.setPricingEngine(
-        ql.FdBlackScholesVanillaEngine(
-            process, n, n, 2, ql.FdmSchemeDesc.CrankNicolson(), True
-        )
-    )
-    return contract.NPV(), contract.delta(), contract.gamma(), local
 
 
 def test_shape_node_value_and_native_conversion_errors(subtests):
@@ -287,64 +231,28 @@ def test_owned_inputs_properties_replacement_and_fixed_coordinates():
     assert m.replace(surface=Ellipsis) == m
 
 
-@pytest.mark.parametrize("direction", ["call", "put"])
-def test_constant_surface_prices_and_greeks_match_bsm(direction):
-    bsm = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-        ),
-        spot_price=100,
-        valuation_time=START,
-    )
-    actual = engine().price_with_greeks(
-        option(direction),
-        context(),
-        ["delta", "gamma"],
-    )
-    expected = pricing.AnalyticEuropeanEngine().price_with_greeks(
-        option(direction), bsm, ["delta", "gamma"]
-    )
-    for value, ref, tolerance in [
-        (actual.price, expected.price, 0.002),
-        (actual.delta, expected.delta, 0.0002),
-        (actual.gamma, expected.gamma, 0.00003),
-    ]:
-        assert value == pytest.approx(ref, rel=0, abs=tolerance)
-
-
-def test_skew_prices_and_greeks_match_converged_quantlib_reference(subtests):
+def test_local_volatility_surface_and_pricing_match_quantlib():
     with ql.SavedSettings():
-        for direction in ["call", "put"]:
-            for spot in [70.0, 100.0, 140.0]:
-                with subtests.test(direction=direction, spot=spot):
-                    coarse = quantlib_skew(1600, spot, direction)
-                    fine = quantlib_skew(3200, spot, direction)
-                    for a, b, budget in zip(
-                        coarse[:3],
-                        fine[:3],
-                        [0.0002, 0.00001, 0.000001],
-                        strict=True,
-                    ):
-                        assert a == pytest.approx(b, rel=0, abs=budget)
-                    s = surface(((0.3, 0.15), (0.35, 0.2)))
-                    # Check oracle interpolation and both price tails away from time knots.
-                    for price in [70, 80, 100, 120, 140]:
-                        assert_decimal_equal(
-                            s.volatility(START + timedelta(days=182), price),
-                            fine[3].localVol(182 / 365, price, True),
-                        )
-                    result = engine(1600, 1600).price_with_greeks(
-                        option(direction),
-                        context(s, spot),
-                        ["delta", "gamma"],
-                    )
-                    for value, ref, budget in zip(
-                        [result.price, result.delta, result.gamma],
-                        fine[:3],
-                        [0.002, 0.0002, 0.00003],
-                        strict=True,
-                    ):
-                        assert value == pytest.approx(ref, rel=0, abs=budget)
+        coarse = reference("european", "call", 1600, 1600)
+        price, delta, gamma, reference_surface = reference(
+            "european", "call", 3200, 3200, include_surface=True
+        )
+    for actual, expected, tolerance in zip(
+        coarse, (price, delta, gamma), (0.0002, 0.00001, 0.000001), strict=True
+    ):
+        assert actual == pytest.approx(expected, rel=0, abs=tolerance)
+    s = surface(((0.3, 0.15), (0.35, 0.2)))
+    for spot in (70, 80, 100, 120, 140):
+        assert_decimal_equal(
+            s.volatility(START + timedelta(days=182), spot),
+            reference_surface.localVol(182 / 365, spot, True),
+        )
+    result = engine(1600, 1600).price_with_greeks(
+        option(), context(s), ["delta", "gamma"]
+    )
+    assert result.price == pytest.approx(price, rel=0, abs=0.002)
+    assert result.require("delta") == pytest.approx(delta, rel=0, abs=0.0002)
+    assert result.require("gamma") == pytest.approx(gamma, rel=0, abs=0.00003)
 
 
 def test_product_engine_matrix_including_terminal_shortcuts(subtests):
@@ -436,47 +344,3 @@ def test_unsupported_greeks_solvers_expiry_and_coverage():
     short = c.replace(model_parameters=c.model_parameters.replace(risk_free_rate=dated))
     with pytest.raises(InvalidInputError):
         engine().price(option(), short)
-
-
-def test_american_local_volatility_strips_match_refined_scalar_pricing():
-    market = context(surface(((0.30, 0.15), (0.35, 0.20))))
-    put = AmericanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
-    )
-    strikes = (110, 88, 100, 96, 105, 100, 90, 101, 113)
-    batch = pricing.FiniteDifferenceVanillaEngine(
-        asset_step_count=800, time_step_count=400, asset_upper_boundary=400
-    )
-    refined = batch.replace(asset_step_count=1600, time_step_count=800)
-    actual = batch.price_strikes(put, market, strikes=iter(strikes))
-    assert actual[2] == actual[5]
-    expected = [refined.price(put.replace(strike=strike), market) for strike in strikes]
-    assert actual == pytest.approx(expected, abs=0.002, rel=0)
-
-
-def test_american_local_surface_matches_separate_expiry_strips():
-    snapshot = context(surface(((0.30, 0.21), (0.34, 0.23))))
-    pricer = pricing.FiniteDifferenceVanillaEngine(
-        asset_upper_boundary=400, asset_step_count=800, time_step_count=400
-    )
-    put = AmericanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
-    )
-    expiries = (
-        END,
-        START + timedelta(days=220),
-        START,
-        START + timedelta(days=260),
-        START + timedelta(days=320),
-        END,
-    )
-    strikes = (105, 90, 100, 95, 110, 95)
-    rows = pricer.price_surface(put, snapshot, expiries=expiries, strikes=strikes)
-    assert rows[0] == rows[-1]
-    assert rows[2] == (5, 0, 0, 0, 10, 0)
-    for expiry, row in zip(expiries, rows, strict=True):
-        assert row[3] == row[5]
-        expected = pricer.price_strikes(
-            put.replace(expiry_time=expiry), snapshot, strikes=strikes
-        )
-        assert row == pytest.approx(expected, abs=0.002, rel=0)

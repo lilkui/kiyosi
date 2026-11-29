@@ -496,8 +496,7 @@ fn skew_binary_barriers_match_independent_quantlib_fd() {
     })
     .unwrap();
     let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
-    // QuantLib 1.43, 3200 spatial nodes; extrapolated 6400/12800 time grids.
-    // Python independently verifies the previous refinement before these budgets.
+    // QuantLib 1.43 and 1.44, 3200 spatial nodes and extrapolated 6400/12800 time grids.
     for (option, expected) in [
         (
             BinaryBarrierOption::cash(
@@ -532,6 +531,41 @@ fn skew_binary_barriers_match_independent_quantlib_fd() {
                 9.998_057_673_962_732,
                 0.172_085_024_991_698_23,
                 -0.038_324_533_172_155_74,
+            ],
+        ),
+        (
+            BinaryBarrierOption::cash(
+                BinaryBarrierTerms::new(
+                    OptionType::Put,
+                    100.0,
+                    start(),
+                    end(),
+                    80.0,
+                    BarrierType::DownAndOut,
+                ),
+                10.0,
+            )
+            .unwrap(),
+            [
+                1.073_065_106_182_281_6,
+                0.018_364_971_179_119_224,
+                -0.004_122_765_835_132_698,
+            ],
+        ),
+        (
+            BinaryBarrierOption::asset(BinaryBarrierTerms::new(
+                OptionType::Call,
+                100.0,
+                start(),
+                end(),
+                120.0,
+                BarrierType::UpAndOut,
+            ))
+            .unwrap(),
+            [
+                14.770_947_349_672_71,
+                -0.337_461_933_571_469_7,
+                -0.051_017_439_489_676_734,
             ],
         ),
     ] {

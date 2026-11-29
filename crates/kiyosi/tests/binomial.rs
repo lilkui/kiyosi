@@ -538,6 +538,92 @@ fn european_tree_refines_to_analytic_price_and_node_greeks() {
 }
 
 #[test]
+fn prices_and_node_greeks_match_explicit_rollback() -> Result<()> {
+    fn check<I: OptionContract>(
+        engine: &impl PricingEngine<I>,
+        option: &I,
+        context: &PricingContext,
+        steps: i32,
+        early_exercise: bool,
+        payoff: impl Fn(f64) -> f64,
+    ) -> Result<()> {
+        let up = (0.2 / f64::from(steps).sqrt()).exp();
+        let down = up.recip();
+        let probability = ((0.03 / f64::from(steps)).exp() - down) / (up - down);
+        let discount = (-0.05 / f64::from(steps)).exp();
+        let spot = |level, node| 100.0 * up.powi(2 * node - level);
+        let mut values: Vec<_> = (0..=steps).map(|node| payoff(spot(steps, node))).collect();
+        let mut delta = 0.0;
+        let mut gamma = None;
+        for level in (1..=steps).rev() {
+            if level == 2 {
+                let high = (values[2] - values[1]) / (spot(2, 2) - spot(2, 1));
+                let low = (values[1] - values[0]) / (spot(2, 1) - spot(2, 0));
+                gamma = Some(2.0 * (high - low) / (spot(2, 2) - spot(2, 0)));
+            }
+            if level == 1 {
+                delta = (values[1] - values[0]) / (spot(1, 1) - spot(1, 0));
+            }
+            for node in 0..level {
+                let index = usize::try_from(node).unwrap();
+                let continuation = discount
+                    * ((1.0 - probability) * values[index] + probability * values[index + 1]);
+                values[index] = if early_exercise {
+                    continuation.max(payoff(spot(level - 1, node)))
+                } else {
+                    continuation
+                };
+            }
+        }
+        let actual = engine.price_with_greeks(
+            option,
+            context,
+            GreeksRequest::new([Greek::Delta, Greek::Gamma]),
+        )?;
+        assert!((actual.price() - values[0]).abs() < 1e-10);
+        assert!((actual.require(Greek::Delta)? - delta).abs() < 1e-10);
+        if let Some(gamma) = gamma {
+            assert!((actual.require(Greek::Gamma)? - gamma).abs() < 1e-10);
+        }
+        Ok(())
+    }
+
+    let (start, end) = dates();
+    let context = market(100.0, 0.05, 0.02, 0.2);
+    for step_count in [1, 2, 3, 17, 255, 256, 257] {
+        let vanilla = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+            step_count,
+            ..Default::default()
+        })?;
+        let digital = CoxRossRubinsteinDigitalEngine::new(BinomialSettings { step_count })?;
+        for (direction, sign) in [(OptionType::Call, 1.0), (OptionType::Put, -1.0)] {
+            let european = EuropeanOption::new(direction, 100.0, start, end)?;
+            let american = AmericanOption::new(direction, 100.0, start, end)?;
+            let cash = DigitalOption::cash_or_nothing(direction, 100.0, 10.0, start, end)?;
+            let asset = DigitalOption::asset_or_nothing(direction, 100.0, start, end)?;
+            let intrinsic = |spot: f64| (sign * (spot - 100.0)).max(0.0);
+            check(&vanilla, &european, &context, step_count, false, intrinsic)?;
+            check(&vanilla, &american, &context, step_count, true, intrinsic)?;
+            check(&digital, &cash, &context, step_count, false, |spot| {
+                if sign * (spot - 100.0) > 0.0 {
+                    10.0
+                } else {
+                    0.0
+                }
+            })?;
+            check(&digital, &asset, &context, step_count, false, |spot| {
+                if sign * (spot - 100.0) > 0.0 {
+                    spot
+                } else {
+                    0.0
+                }
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn digital_tree_matches_one_step_cash_and_asset_payments() {
     let (start, end) = dates();
     let engine = CoxRossRubinsteinDigitalEngine::new(BinomialSettings { step_count: 1 }).unwrap();
@@ -1022,7 +1108,7 @@ fn deterministic_endpoints_and_underflowed_tail_weights_remain_finite() {
     .unwrap();
     // Tail probabilities underflow individually, while their payoff-weighted sum is positive.
     let price = engine.price(&option, &context).unwrap();
-    // Independently rolled back in the public Python contract test.
+    // The reference uses a direct CRR rollback.
     assert!((price / 2.249_054_371_067_649e-140 - 1.0).abs() < 1e-9);
     assert_eq!(
         price,

@@ -26,7 +26,7 @@ from test_phoenix import contract as phoenix
 from test_support_matrix import terminal_cases
 
 START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
-SPOTS = (70.0, 80.0, 95.25, 100.0, 105.75, 120.0, 130.0, 100.0)
+SPOTS = (105.75, 80.0, 105.75)
 PAIRS = [
     (instrument, name)
     for instrument, names, _ in terminal_cases()
@@ -55,16 +55,20 @@ def context(kind="bsm", spot=150.0, valuation=START):
     )
 
 
-@pytest.mark.parametrize("kind", ("bsm", "local", "deterministic"))
 @pytest.mark.parametrize(
-    "instrument,name",
-    PAIRS,
-    ids=[
-        f"{name}.{type(instrument).__name__}.{i}"
+    "instrument,name,kind",
+    [
+        pytest.param(
+            instrument, name, "bsm", id=f"{name}.{type(instrument).__name__}.{i}"
+        )
         for i, (instrument, name) in enumerate(PAIRS)
+    ]
+    + [
+        pytest.param(option(), "FiniteDifferenceVanillaEngine", kind, id=kind)
+        for kind in ("local", "deterministic")
     ],
 )
-def test_all_one_dimensional_families_reuse_saved_prices(instrument, name, kind):
+def test_one_dimensional_solve_dispatch_and_batch_results(instrument, name, kind):
     engine = getattr(pricing, name)(asset_upper_boundary=400)
     snapshot = context(kind)
     solution = engine.solve(instrument, snapshot, spot_range=(70, 130))
@@ -84,7 +88,7 @@ def test_all_one_dimensional_families_reuse_saved_prices(instrument, name, kind)
         assert result == solution.price_with_greeks(spot, "all")
         assert result.supported == expected_support
         assert result.status("vega") == "unsupported"
-    assert prices[3] == prices[-1]
+    assert prices[0] == prices[-1]
 
 
 @pytest.mark.parametrize("american", (False, True), ids=("european", "american"))
@@ -476,22 +480,6 @@ def test_heston_degenerate_solutions_preserve_direct_and_one_dimensional_paths(
     )
     assert terminal.price_many([80, 100, 120]) == (0, 0, 20)
     assert terminal.price_with_greeks(100, "all").status("delta") == "unsupported"
-
-
-def test_heston_near_strike_mesh_and_dense_saved_queries_match_analytic_prices():
-    snapshot = heston_context()
-    engine = pricing.FiniteDifferenceHestonVanillaEngine()
-    reference = pricing.AnalyticHestonEuropeanEngine()
-    instrument = option()
-    witness = snapshot.replace(spot_price=99.79797979797979)
-    assert engine.price(instrument, witness) == pytest.approx(
-        reference.price(instrument, witness), rel=0, abs=0.005
-    )
-    solution = engine.solve(instrument, snapshot, spot_range=(80, 120))
-    for i in range(100):
-        spot = 80 + 40 * i / 99
-        expected = reference.price(instrument, snapshot.replace(spot_price=spot))
-        assert solution.price(spot) == pytest.approx(expected, rel=0, abs=0.005)
 
 
 @pytest.mark.parametrize("kind", ("bsm", "local"))

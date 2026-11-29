@@ -193,25 +193,51 @@ fn terminal_reference(option: &Accumulator, context: &PricingContext) -> f64 {
 
 #[test]
 fn terminal_event_converges_to_independent_digital_portfolio() {
-    let context = market(
-        100.25,
-        Timestamp::new(day(1, 3).date(), 12, 0, 0, 0).unwrap(),
-    );
-    let option = option(day(1, 6));
-    let expected = terminal_reference(&option, &context);
-    let mut errors = Vec::new();
-    for nodes in [400, 1600] {
-        let engine = FiniteDifferenceAccumulatorEngine::new(FiniteDifferenceSettings {
-            asset_step_count: nodes,
-            time_step_count: 2000,
-            asset_upper_boundary: Some(440.0),
-            ..Default::default()
-        })
-        .unwrap();
-        errors.push((engine.price(&option, &context).unwrap() - expected).abs());
+    let valuation = Timestamp::new(day(1, 3).date(), 12, 0, 0, 0).unwrap();
+    let spot = 100.25;
+    let context = market(spot, valuation);
+    let base = option(day(1, 6));
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    for knock_out in [99.7, 100.0, 100.3, 109.75, 110.0, 110.25] {
+        let option = base
+            .replace(AccumulatorChanges {
+                knock_out_level: Some(knock_out),
+                ..Default::default()
+            })
+            .unwrap();
+        let expected = terminal_reference(&option, &context);
+        let bump: f64 = 0.01;
+        let low = terminal_reference(&option, &market(spot - bump, valuation));
+        let high = terminal_reference(&option, &market(spot + bump, valuation));
+        let delta = (high - low) / (2.0 * bump);
+        let gamma = (high - 2.0 * expected + low) / bump.powi(2);
+        for scheme in [
+            FiniteDifferenceScheme::ExplicitEuler,
+            FiniteDifferenceScheme::ImplicitEuler,
+            FiniteDifferenceScheme::CrankNicolson,
+            FiniteDifferenceScheme::Rannacher,
+        ] {
+            let [coarse, fine] = [200, 1600].map(|asset_step_count| {
+                FiniteDifferenceAccumulatorEngine::new(FiniteDifferenceSettings {
+                    asset_step_count,
+                    time_step_count: 2000,
+                    asset_upper_boundary: Some(440.0),
+                    scheme,
+                })
+                .unwrap()
+                .price_with_greeks(&option, &context, request)
+                .unwrap()
+            });
+            let coarse_error = (coarse.price() - expected).abs();
+            let fine_error = (fine.price() - expected).abs();
+            assert!(
+                coarse_error < 0.01 && fine_error < 0.001 && fine_error < coarse_error,
+                "{scheme:?} at {knock_out}: {coarse_error} -> {fine_error}"
+            );
+            assert!((fine.require(Greek::Delta).unwrap() - delta).abs() < 0.002);
+            assert!((fine.require(Greek::Gamma).unwrap() - gamma).abs() < 0.002);
+        }
     }
-    assert!(errors[1] < 0.001, "{errors:?}");
-    assert!(errors[1] < errors[0], "{errors:?}");
 }
 
 #[test]
@@ -411,26 +437,68 @@ fn daily_layers_converge_to_quadrature_and_quantity_is_affine() {
         100.25,
         Timestamp::new(day(1, 1).date(), 12, 0, 0, 0).unwrap(),
     );
-    let reference = QuadratureAccumulatorEngine::new(QuadratureSettings {
+    let reference_engine = QuadratureAccumulatorEngine::new(QuadratureSettings {
         asset_step_count: 1024,
         ..Default::default()
     })
-    .unwrap()
-    .price(&option, &context)
     .unwrap();
-    let mut errors = Vec::new();
-    for nodes in [800, 3200] {
-        let engine = FiniteDifferenceAccumulatorEngine::new(FiniteDifferenceSettings {
-            asset_step_count: nodes,
-            time_step_count: 2000,
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    // At most two units are purchased on each of the 64 remaining weekdays.
+    let exposure = option.strike() * (3.0 + 64.0 * 2.0);
+    let engine = |asset_step_count, time_step_count, scheme| {
+        FiniteDifferenceAccumulatorEngine::new(FiniteDifferenceSettings {
+            asset_step_count,
+            time_step_count,
             asset_upper_boundary: Some(440.0),
-            ..Default::default()
+            scheme,
         })
-        .unwrap();
-        errors.push((engine.price(&option, &context).unwrap() - reference).abs());
+        .unwrap()
+    };
+    for knock_out in [109.75, 110.0, 110.25] {
+        let option = option
+            .replace(AccumulatorChanges {
+                knock_out_level: Some(knock_out),
+                ..Default::default()
+            })
+            .unwrap();
+        let reference = reference_engine
+            .price_with_greeks(&option, &context, request)
+            .unwrap();
+        for scheme in [
+            FiniteDifferenceScheme::ExplicitEuler,
+            FiniteDifferenceScheme::ImplicitEuler,
+        ] {
+            let price = engine(400, 2000, scheme).price(&option, &context).unwrap();
+            assert!((price - reference.price()).abs() / exposure < 1e-4);
+        }
+        let [coarse, fine] = [800, 3200].map(|nodes| {
+            engine(nodes, 2000, FiniteDifferenceScheme::Rannacher)
+                .price_with_greeks(&option, &context, request)
+                .unwrap()
+        });
+        let coarse_error = (coarse.price() - reference.price()).abs() / exposure;
+        let fine_error = (fine.price() - reference.price()).abs() / exposure;
+        assert!(
+            coarse_error < 2e-5 && fine_error < 1e-6 && fine_error < coarse_error,
+            "knock-out {knock_out}: {coarse_error} -> {fine_error}"
+        );
+        for greek in [Greek::Delta, Greek::Gamma] {
+            let expected = reference.require(greek).unwrap();
+            let coarse_error = (coarse.require(greek).unwrap() - expected).abs();
+            let fine_error = (fine.require(greek).unwrap() - expected).abs();
+            assert!(
+                fine_error < 0.01 && fine_error < coarse_error,
+                "knock-out {knock_out}, {greek:?}: {coarse_error} -> {fine_error}"
+            );
+        }
+        let short = engine(1600, 200, FiniteDifferenceScheme::Rannacher)
+            .price_with_greeks(&option, &context, GreeksRequest::new([Greek::Gamma]))
+            .unwrap();
+        assert!(
+            (short.require(Greek::Gamma).unwrap() - reference.require(Greek::Gamma).unwrap()).abs()
+                < 0.15
+        );
     }
-    assert!(errors[1] < 0.014, "{errors:?}");
-    assert!(errors[1] < errors[0], "{errors:?}");
     let engine = FiniteDifferenceAccumulatorEngine::default();
     let prices = [0.0, 3.0, 6.0].map(|q| {
         engine

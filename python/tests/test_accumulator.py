@@ -146,21 +146,6 @@ def terminal_reference(option, context):
     )
 
 
-def exposure(option, context):
-    current = context.valuation_time
-    observations = 0
-    while current <= option.expiry_time:
-        if datetime.combine(
-            current, time()
-        ) >= context.valuation_time and option.calendar.is_trading_day(current.date()):
-            observations += 1
-        current += timedelta(days=1)
-    return option.strike * (
-        option.accumulated_quantity
-        + observations * option.daily_quantity * max(1, option.acceleration_factor)
-    )
-
-
 def test_contract_history_protocols_validation_and_ownership(subtests):
     fields = {
         "strike": 100,
@@ -406,32 +391,6 @@ def test_configuration_protocols_and_ownership(subtests):
     )
     with pytest.raises(UnsupportedOperationError):
         engine.price(vanilla, market())
-
-
-def test_single_observation_matches_independent_cash_asset_decomposition(subtests):
-    valuation = datetime(2025, 1, 3, 12)
-    default = pricing.QuadratureAccumulatorEngine()
-    minimal = pricing.QuadratureAccumulatorEngine(
-        asset_step_count=4, integration_standard_deviations=0.1
-    )
-    for knock_out in (90, 100, 110):
-        for acceleration in (0, 1, 2):
-            for spot in (80, 100, 120):
-                with subtests.test(
-                    knock_out=knock_out, acceleration=acceleration, spot=spot
-                ):
-                    option = contract(datetime(2025, 1, 6), knock_out, acceleration)
-                    context = market(spot, valuation, 0.6, -0.02, 0.03)
-                    actual = default.price(option, context)
-                    assert actual == pytest.approx(
-                        terminal_reference(option, context), rel=0, abs=1e-9
-                    )
-                    assert actual == minimal.price(option, context)
-    option = contract(datetime(2025, 1, 6))
-    context = market(100, datetime(2025, 1, 5, 23, 59, 59))
-    assert default.price(option, context) == pytest.approx(
-        terminal_reference(option, context), rel=0, abs=1e-9
-    )
 
 
 def test_greek_availability_at_boundaries():

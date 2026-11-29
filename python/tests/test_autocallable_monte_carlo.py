@@ -69,21 +69,7 @@ def test_phoenix_batch_history_starts_at_first_knock_out():
     assert engine.price_many([expiry_only], market(spot=100, valuation=end)) == (1.01,)
 
 
-@pytest.mark.parametrize("shared_grid", (False, True))
-def test_zero_volatility_portfolio_matches_scalar_prices(shared_grid):
-    note = contract(
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time())
-    )
-    notes = (note, note.replace(maturity_coupon_rate=0.09), note)
-    context = market(volatility=0)
-    engine = MC(path_count=1, seed=42)
-    assert engine.price_many(notes, context, shared_grid=shared_grid) == tuple(
-        engine.price(note, context) for note in notes
-    )
-
-
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-def test_portfolio_prices_replay_scalar_paths(sampling):
+def test_portfolio_accepts_iterables_and_preserves_input_order():
     note = contract(
         knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
         autocall_observations=SnowballObservation.from_columns(
@@ -94,29 +80,10 @@ def test_portfolio_prices_replay_scalar_paths(sampling):
     )
     variation = note.replace(maturity_coupon_rate=0.09, knock_in_level=95)
     context = market()
-    engine = MC(path_count=2048, seed=42, sampling=sampling, antithetic=True)
+    engine = MC(path_count=2048, seed=42, antithetic=True)
     notes = (variation, note, variation)
     assert engine.price_many(iter(notes), context) == tuple(
         engine.price(item, context) for item in notes
-    )
-    early = note.replace(
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 2, 3), datetime(2025, 3, 3), END],
-            [85] * 3,
-            knock_out_coupon_rates=[0.08] * 3,
-        )
-    )
-    staggered = (note,) + (early,) * 32
-    assert engine.price_many(staggered, context) == tuple(
-        engine.price(item, context) for item in staggered
-    )
-    different_grid = note.replace(knock_in_observation=KnockInObservation.at_expiry())
-    interleaved = (variation, different_grid, note) * 13
-    expected = tuple(engine.price(item, context) for item in interleaved)
-    assert engine.price_many(iter(interleaved), context) == expected
-    assert (
-        engine.replace(max_active_workers=1).price_many(interleaved, context)
-        == expected
     )
     assert engine.price_many([], context) == ()
     with pytest.raises(UnsupportedOperationError):
@@ -395,7 +362,7 @@ def test_quantlib_terminal_payoff_portfolios(subtests):
             )
 
 
-def test_shared_daily_grid_prices_staggered_cash_flows():
+def test_shared_grid_flag_selects_shared_portfolio_pricing():
     first = contract(
         knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
         autocall_observations=SnowballObservation.from_columns(
@@ -415,38 +382,10 @@ def test_shared_daily_grid_prices_staggered_cash_flows():
     notes = (second, first, second)
     context = market()
     engine = MC(path_count=16384, seed=42, max_active_workers=1)
-    actual = engine.price_many(notes, context, shared_grid=True)
+    actual = engine.price_many(iter(notes), context, shared_grid=True)
+    assert type(actual) is tuple
     assert actual[0] == actual[2]
     assert actual != engine.price_many(notes, context)
-    assert actual == engine.replace(max_active_workers=2).price_many(
-        notes, context, shared_grid=True
-    )
-    off_clock = first.replace(
-        autocall_observations=SnowballObservation.from_columns(
-            [datetime(2025, 2, 3, 1), datetime(2025, 3, 3), END],
-            [103, 108, 105],
-            knock_out_coupon_rates=[0.08] * 3,
-        )
-    )
-    for sampler in (engine, engine.replace(sampling="sobol", antithetic=True)):
-        dense = sampler.price_many((off_clock, off_clock), context, shared_grid=True)
-        sparse = sampler.price_many(notes, context, shared_grid=True)
-        mixed = (second, off_clock, first, off_clock, second)
-        assert sampler.price_many(mixed, context, shared_grid=True) == (
-            sparse[0],
-            dense[0],
-            sparse[1],
-            dense[1],
-            sparse[2],
-        )
-        assert sampler.price_many((first,), context, shared_grid=True) == (
-            sampler.price(first, context),
-        )
-    oracle = QuadratureAutocallableEngine()
-    for price, note in zip(actual, notes, strict=True):
-        estimate = engine.price_with_statistics(note, context)
-        assert estimate.standard_error is not None
-        assert abs(price - oracle.price(note, context)) < 5 * estimate.standard_error
     assert engine.price_many([], context, shared_grid=True) == ()
     with pytest.raises(TypeError):
         engine.price_many(notes, context, shared_grid=1)

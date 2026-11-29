@@ -1,11 +1,8 @@
 import math
-import sys
 from datetime import datetime, timedelta
-from functools import partial
 
 import pytest
 from kiyosi import (
-    ComputationFailureError,
     InvalidInputError,
     NonConvergenceError,
     RootNotBracketedError,
@@ -192,6 +189,31 @@ def test_native_interpolation_mixed_greeks_and_event_availability():
     assert small.zomma is None
 
 
+def test_accumulator_joint_and_single_greek_requests_return_the_same_values(subtests):
+    option = contract(datetime(2025, 4, 1))
+    context = market(100.25, datetime(2025, 1, 4, 12))
+    engine = pricing.FiniteDifferenceAccumulatorEngine(
+        asset_step_count=80, time_step_count=80
+    )
+    joint = engine.price_with_greeks(option, context, greeks="all")
+    for greek in (
+        "delta",
+        "gamma",
+        "speed",
+        "vega",
+        "vanna",
+        "zomma",
+        "rho",
+        "theta",
+        "charm",
+        "color",
+    ):
+        with subtests.test(greek=greek):
+            single = engine.price_with_greeks(option, context, greek)
+            assert single.price == joint.price
+            assert single.require(greek) == joint.require(greek)
+
+
 def test_implied_solver_identifiability_protocols_and_failure_state():
     engine = pricing.FiniteDifferenceAccumulatorEngine()
     option = contract(datetime(2025, 1, 6))
@@ -287,28 +309,3 @@ def test_implied_solver_identifiability_protocols_and_failure_state():
     )
     assert engine.price(option, context) == quote
     assert context.model_parameters.volatility == 0.4
-
-
-def test_speed_propagates_nonfinite_shifted_prices_and_preserves_inputs():
-    engine = pricing.FiniteDifferenceAccumulatorEngine(asset_upper_boundary=440)
-    option = contract(datetime(2025, 1, 6), daily=0, quantity=sys.float_info.max)
-    context = market(100, datetime(2025, 1, 3, 12))
-    quote = engine.price(option, context)
-    for spot in (98, 102):
-        assert_rejection(
-            ComputationFailureError,
-            engine.price,
-            option,
-            context.replace(spot_price=spot),
-        )
-    assert_rejection(
-        ComputationFailureError,
-        partial(numerical_greeks, engine),
-        option,
-        context,
-        "speed",
-        spot_shift=2,
-    )
-    assert engine.price(option, context) == quote
-    assert option.accumulated_quantity == sys.float_info.max
-    assert context.spot_price == 100
