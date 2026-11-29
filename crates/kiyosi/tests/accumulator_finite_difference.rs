@@ -678,6 +678,35 @@ fn spline_and_mixed_greeks_match_independent_public_repricing() {
 }
 
 #[test]
+fn deterministic_fixed_holdings_skip_inactive_daily_observations() -> Result<()> {
+    let start = day(1, 6);
+    let valuation = day(1, 7);
+    let expiry = day(1, 10);
+    let clock = TimeOfDay::new(12, 0, 0, 0)?;
+    let inactive_fixing = day(1, 8).date().at_time(clock);
+    let risk = RateTermStructure::new(valuation, vec![inactive_fixing, expiry], vec![1e-300, 1.0])?;
+    let option = Accumulator::new(AccumulatorTerms {
+        knock_out_observation_schedule: Some(ObservationSchedule::new(
+            vec![],
+            start,
+            expiry,
+            &TradingCalendar::weekdays(),
+        )?),
+        accumulated_quantity: Some(10.0),
+        ..AccumulatorTerms::new(50.0, 1e30, 0.0, 1.0, start, expiry, clock)
+    })?;
+    let spot = 1e20;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(risk, 0.0, 0.0)?,
+        spot,
+        valuation,
+    )?;
+    let price = FiniteDifferenceAccumulatorEngine::default().price(&option, &context)?;
+    assert!((price / (10.0 * (spot - 50.0)) - 1.0).abs() < 1e-14);
+    Ok(())
+}
+
+#[test]
 fn node_curves_price_fixed_holdings_and_only_future_cashflows_require_coverage() {
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();
     let risk = RateTermStructure::new(day(1, 1), vec![day(7, 1), end], vec![0.97, 0.94]).unwrap();

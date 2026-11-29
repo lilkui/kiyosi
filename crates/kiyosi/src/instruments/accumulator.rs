@@ -376,15 +376,20 @@ impl Accumulator {
         if end <= valuation {
             return Ok(Vec::new());
         }
-        let start = valuation.max(self.effective_time());
-        let mut times = ObservationSchedule::daily_times(
-            start.min(end),
-            end,
-            self.calendar(),
-            valuation < self.effective_time() && start <= end,
-            self.observation_clock_time(),
-        )?;
-        if let Some(explicit) = self.knock_out_observation_times() {
+        let explicit = self.knock_out_observation_times();
+        let mut times = if self.daily_quantity() == 0.0 && explicit.is_some() {
+            Vec::new()
+        } else {
+            let start = valuation.max(self.effective_time());
+            ObservationSchedule::daily_times(
+                start.min(end),
+                end,
+                self.calendar(),
+                valuation < self.effective_time() && start <= end,
+                self.observation_clock_time(),
+            )?
+        };
+        if let Some(explicit) = explicit {
             let first = explicit.partition_point(|&time| time <= valuation);
             let last = explicit.partition_point(|&time| time <= end);
             times.extend_from_slice(&explicit[first..last]);
