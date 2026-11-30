@@ -328,6 +328,40 @@ fn default_heston_refines_near_zero_call_prices() -> Result<()> {
 }
 
 #[test]
+fn heston_refines_negative_wing_estimates_in_scalar_and_batch_pricing() -> Result<()> {
+    let market = context(HestonParameters::new(HestonParameterInputs {
+        risk_free_rate: 0.07.into(),
+        dividend_yield: 0.01.into(),
+        initial_variance: 0.0018,
+        long_run_variance: 0.006,
+        mean_reversion_speed: 1.25,
+        vol_of_vol: 0.2,
+        correlation: -0.985,
+    })?);
+    let start = dates().0;
+    let call = EuropeanOption::new(OptionType::Call, 117.0, start, start.add_days(90)?)?;
+    // QuantLib 1.44 Gatheral with adaptive integration at tolerance 1e-13.
+    let at_the_money = 1.947_704_670_133_026;
+    let wing = 6.983_838_085_403_044e-14;
+    for absolute_tolerance in [1e-8, 1e-10] {
+        let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+            absolute_tolerance,
+            ..Default::default()
+        })?;
+        let scalar = engine.price(&call, &market)?;
+        let batch = engine.price_strikes(&call, &market, &[100.0, 117.0])?;
+        for price in [scalar, batch[1]] {
+            assert!(
+                price >= 0.0 && (price - wing).abs() <= absolute_tolerance,
+                "{price}"
+            );
+        }
+        assert!((batch[0] - at_the_money).abs() < 1e-8, "{}", batch[0]);
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_heston_preserves_subnormal_integrated_variance() -> Result<()> {
     let start = dates().0;
     let end = start.add_days(1)?;

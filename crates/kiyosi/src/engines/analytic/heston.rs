@@ -914,8 +914,8 @@ fn integrate(
         if estimated_error <= 0.25 * tolerance {
             let price = base + scale * correction;
             match checked_with_scale(price, scale) {
-                // The target can admit a negative estimate beyond roundoff near zero.
-                Err(_) if price < 0.0 && -price / scale <= estimated_error => {}
+                // The error estimate can understate cancellation near a zero price.
+                Err(_) if price.is_finite() && price < 0.0 && -price / scale <= tolerance => {}
                 result => return result,
             }
         }
