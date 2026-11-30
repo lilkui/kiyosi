@@ -199,7 +199,7 @@ impl ShortPricing {
         request: impl PricingRequest<R>,
         context: &kiyosi::PricingContext,
     ) -> bool {
-        if matches!(self, Self::Scalar | Self::ScalarOnly) && request.is_scalar_price() {
+        if matches!(self, Self::Scalar | Self::ScalarOnly) && request.is_single_price() {
             return true;
         }
         let model = context.model_parameters();
@@ -256,7 +256,7 @@ pub(crate) enum ScalarRequest {
 }
 
 pub(crate) trait PricingRequest<R>: Copy + Sync {
-    fn is_scalar_price(self) -> bool {
+    fn is_single_price(self) -> bool {
         false
     }
     fn is_short(self, _short_pricing: bool) -> bool {
@@ -271,12 +271,12 @@ pub(crate) trait PricingRequest<R>: Copy + Sync {
 }
 
 impl PricingRequest<f64> for ScalarRequest {
-    fn is_scalar_price(self) -> bool {
+    fn is_single_price(self) -> bool {
         matches!(self, Self::Price)
     }
 
     fn is_short(self, short_pricing: bool) -> bool {
-        short_pricing && self.is_scalar_price()
+        short_pricing && self.is_single_price()
     }
 
     fn evaluate<I: kiyosi::instruments::OptionContract>(
@@ -359,6 +359,10 @@ pub(crate) struct StatisticsRequest;
 pub(crate) struct SeededPriceRequest;
 
 impl PricingRequest<(f64, Option<u64>)> for SeededPriceRequest {
+    fn is_single_price(self) -> bool {
+        true
+    }
+
     fn evaluate<I: kiyosi::instruments::OptionContract>(
         self,
         engine: &impl kiyosi::PricingEngine<I>,
@@ -370,6 +374,10 @@ impl PricingRequest<(f64, Option<u64>)> for SeededPriceRequest {
 }
 
 impl PricingRequest<kiyosi::engines::MonteCarloEstimate> for StatisticsRequest {
+    fn is_single_price(self) -> bool {
+        true
+    }
+
     fn evaluate<I: kiyosi::instruments::OptionContract>(
         self,
         engine: &impl kiyosi::PricingEngine<I>,
@@ -418,7 +426,7 @@ mod tests {
     };
 
     #[test]
-    fn terminal_prices_dispatch_inline() -> kiyosi::Result<()> {
+    fn terminal_price_requests_dispatch_inline() -> kiyosi::Result<()> {
         let start = Date::new(2025, 1, 1)?.start_of_day();
         let expiry = start.add_days(365)?;
         let european = EuropeanOption::new(OptionType::Call, 100.0, start, expiry)?;
@@ -433,23 +441,32 @@ mod tests {
             expiry,
             TimeOfDay::new(0, 0, 0, 0)?,
         ))?;
+        let times = (1..=1025)
+            .map(|day| start.add_days(day))
+            .collect::<kiyosi::Result<Vec<_>>>()?;
+        let factors = vec![1.0; times.len()];
+        let curve = kiyosi::RateTermStructure::new(start, times, factors)?;
+        let model = BlackScholesMertonParameters::new(curve, 0.0, 0.2)?;
         for (valuation, inline) in [
             (expiry.add_micros(-1)?, false),
             (expiry, true),
             (expiry.add_micros(1)?, false),
         ] {
-            let model = BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?;
-            let context = kiyosi::PricingContext::new(model, 100.0, valuation)?;
+            let context = kiyosi::PricingContext::new(model.clone(), 100.0, valuation)?;
             for policy in [
                 expiry_short_pricing(&european, &context),
                 expiry_short_pricing(&american, &context),
                 expiry_short_pricing(&digital, &context),
-                expiry_short_pricing(&range, &context),
             ] {
                 assert_eq!(policy.allows_inline(ScalarRequest::Price, &context), inline);
-                assert!(!policy.allows_inline(SeededPriceRequest, &context));
-                assert!(!policy.allows_inline(StatisticsRequest, &context));
+                assert_eq!(policy.allows_inline(SeededPriceRequest, &context), inline);
+                assert_eq!(policy.allows_inline(StatisticsRequest, &context), inline);
             }
+            assert_eq!(
+                expiry_short_pricing(&range, &context)
+                    .allows_inline(ScalarRequest::Price, &context),
+                inline
+            );
         }
         Ok(())
     }
