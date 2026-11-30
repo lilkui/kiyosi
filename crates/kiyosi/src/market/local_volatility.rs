@@ -89,7 +89,7 @@ pub fn validate_local_volatility_time_node(previous: Timestamp, node: Timestamp)
 /// dimension holds the nearest endpoint volatility constant; time extrapolation
 /// is rejected. The first time is the reference. Clones share immutable table storage;
 /// accessors borrow from the surface. See [`Self::new`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct LocalVolatilitySurface {
     times: Arc<[Timestamp]>,
     years: Arc<[f64]>,
@@ -97,6 +97,14 @@ pub struct LocalVolatilitySurface {
     values: Arc<[Box<[f64]>]>,
     row_groups: Arc<[usize]>,
     extrema: Arc<[[f64; 2]]>,
+}
+
+impl PartialEq for LocalVolatilitySurface {
+    fn eq(&self, other: &Self) -> bool {
+        self.times == other.times
+            && (Arc::ptr_eq(&self.spots, &other.spots) || self.spots == other.spots)
+            && (Arc::ptr_eq(&self.values, &other.values) || self.values == other.values)
+    }
 }
 
 impl LocalVolatilitySurface {

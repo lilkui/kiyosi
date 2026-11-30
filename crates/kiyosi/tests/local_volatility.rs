@@ -35,6 +35,29 @@ fn close(a: f64, b: f64, tol: f64) {
 }
 
 #[test]
+fn surface_equality_uses_axes_and_values_for_shared_and_independent_tables() -> Result<()> {
+    let (start, end) = dates();
+    let values = vec![vec![0.2, 0.3], vec![0.4, 0.5]];
+    let base = surface(values.clone());
+    assert_eq!(base, base.clone());
+    assert_eq!(base, surface(values.clone()));
+    assert_ne!(
+        base,
+        LocalVolatilitySurface::new(
+            vec![start, end.add_days(1)?],
+            vec![80.0, 120.0],
+            values.clone()
+        )?
+    );
+    assert_ne!(
+        base,
+        LocalVolatilitySurface::new(vec![start, end], vec![80.0, 121.0], values)?
+    );
+    assert_ne!(base, surface(vec![vec![0.2, 0.3], vec![0.4, 0.6]]));
+    Ok(())
+}
+
+#[test]
 fn european_surface_matches_independent_strips_and_preserves_order() -> Result<()> {
     let (start, end) = dates();
     let market = context(surface(vec![vec![0.30, 0.15], vec![0.35, 0.20]]));
