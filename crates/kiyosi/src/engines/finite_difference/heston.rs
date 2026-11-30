@@ -32,6 +32,10 @@ fn absorbing_variance(model: &HestonParameters) -> bool {
         && (model.mean_reversion_speed() == 0.0 || model.long_run_variance() == 0.0)
 }
 
+fn violates_feller_condition(model: &HestonParameters) -> bool {
+    2.0 * model.mean_reversion_speed() * model.long_run_variance() < model.vol_of_vol().powi(2)
+}
+
 fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) -> Result<u64> {
     expiries.iter().try_fold(0_u64, |total, &expiry| {
         crate::cancellation::check()?;
@@ -47,9 +51,10 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// the Feller condition or the square root of expected integrated variance at
 /// the first priced maturity is at most 0.06. Models that violate the Feller
 /// condition with absolute correlation of at least 0.98 also use at least 800
-/// asset intervals. Narrow European scalar prices and saved spot solutions with
-/// automatic bounds and absolute correlation below 0.9 can retry numerical
-/// failures with 200 variance intervals.
+/// asset intervals. For European scalar prices and saved spot solutions,
+/// automatic grids with fewer than 200 variance intervals can retry a
+/// discounted payoff-bound failure with 200 intervals. Narrow grids with
+/// absolute correlation below 0.9 can also retry other numerical failures.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -509,10 +514,12 @@ fn with_grid_retry<T>(
     }
     let model = context.model_parameters().as_heston()?;
     let time = context.valuation_time().years_until(expiry);
-    if model.vol_of_vol() == 0.0
-        || model.correlation().abs() >= 0.9
-        || integrated_variance(model, time) > NARROW_EUROPEAN_VARIANCE
-    {
+    let narrow = integrated_variance(model, time) <= NARROW_EUROPEAN_VARIANCE;
+    let payoff_bound_failure = matches!(quote, Err(crate::Error::NonConvergence(_)));
+    // These grids already start with at least 400 variance intervals.
+    let already_refined =
+        model.correlation().abs() >= 0.9 && (narrow || violates_feller_condition(model));
+    if model.vol_of_vol() == 0.0 || already_refined || !(narrow || payoff_bound_failure) {
         return quote;
     }
     match quote_on_grid(HestonFiniteDifferenceSettings {
@@ -791,8 +798,7 @@ fn prepare_batch(
         && settings.variance_upper_boundary.is_none()
         && correlation >= 0.9
     {
-        let reaches_zero = 2.0 * model.mean_reversion_speed() * model.long_run_variance()
-            < model.vol_of_vol().powi(2);
+        let reaches_zero = violates_feller_condition(model);
         let first_variance = expiries
             .first()
             .map_or(integrated, |&expiry| integrated_variance(model, expiry));

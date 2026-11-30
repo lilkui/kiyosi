@@ -122,6 +122,35 @@ fn automatic_heston_solution_refines_short_european_quotes() -> kiyosi::Result<(
 }
 
 #[test]
+fn automatic_heston_retries_payoff_bound_failures_beyond_short_tenors() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let end = start.add_days(180)?;
+    let option = EuropeanOption::new(OptionType::Call, 60.0, start, end)?;
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.03.into(),
+        dividend_yield: 0.01.into(),
+        initial_variance: 0.04,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 3.0,
+        vol_of_vol: 0.3,
+        correlation: 0.8,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // QuantLib 1.44 analytic Heston, integration tolerance 1e-11.
+    let reference = 40.389_200_475_194_77;
+    let prices = [
+        engine.price(&option, &market)?,
+        engine.price_strikes(&option, &market, &[60.0, 80.0, 100.0])?[0],
+        engine.solve(&option, &market, 99.0..=101.0)?.price(100.0)?,
+    ];
+    for price in prices {
+        assert!((price - reference).abs() < 2e-8, "{price} vs {reference}");
+    }
+    Ok(())
+}
+
+#[test]
 fn european_heston_surface_prices_strikes_outside_the_shared_grid_range() -> kiyosi::Result<()> {
     let (start, first) = dates();
     let second = first.add_days(365)?;

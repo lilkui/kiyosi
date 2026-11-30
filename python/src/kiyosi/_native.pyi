@@ -3288,9 +3288,11 @@ class FiniteDifferenceHestonVanillaEngine(
     violates the Feller condition or the square root of expected integrated
     variance at the first priced maturity is at most 0.06. Models that violate
     the Feller condition with absolute correlation of at least 0.98 also use
-    at least 800 asset intervals. Narrow European scalar prices and saved spot
-    solutions with automatic bounds and absolute correlation below 0.9 can retry
-    numerical failures with 200 variance intervals. Check spatial and time
+    at least 800 asset intervals. For European scalar prices and saved spot
+    solutions, automatic grids with fewer than 200 variance intervals can retry a
+    discounted payoff-bound failure with 200 intervals. Narrow grids with
+    absolute correlation below 0.9 can also retry other numerical failures.
+    Check spatial and time
     refinement and domain enlargement separately. Non-finite or materially
     negative results raise ComputationFailureError. European grid prices outside
     discounted payoff bounds beyond roundoff raise NonConvergenceError.
