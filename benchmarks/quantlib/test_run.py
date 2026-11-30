@@ -924,6 +924,97 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(report.read_bytes(), self.previous)
         self.assertEqual(references.read_bytes(), previous_references)
 
+    def test_american_calibration_requires_both_gates_for_selected_profiles(self):
+        root = self.path.parent
+        reference = {
+            "id": "mc-american-put",
+            "value": 7.0,
+            "uncertainty": 0.0,
+            "provenance": {"method": "independent finite differences"},
+        }
+        case = {
+            "id": reference["id"],
+            "profiles": {
+                backend: {"path_count": 32768, "step_count": 50}
+                for backend in run.BACKENDS
+            },
+            "error_budget": 0.1,
+            "mc_validation": {},
+        }
+        cases = root / "cases/american_monte_carlo.json"
+        references = root / "references/american_monte_carlo.json"
+        report = root / "calibration/american_monte_carlo.json"
+        previous = {"schema_version": 1, "cases": [reference]}
+        write_report(cases, {"schema_version": 1, "cases": [case]})
+        write_report(references, previous)
+        write_report(
+            root / "calibration/american.json",
+            {"quantlib_first_order_time_extrapolation": 7.0},
+        )
+        report.write_bytes(self.previous)
+        previous_references = references.read_bytes()
+
+        def is_selected(experiment, backend):
+            return experiment["profiles"][backend] == case["profiles"][backend]
+
+        for failed_gate in ("ensemble", "timing seed", None):
+            with self.subTest(gate=failed_gate):
+
+                def ensemble(
+                    experiment, _reference, _executable, backend, gate=failed_gate
+                ):
+                    result = {
+                        "samples": [{"price": 7.0}] * 2,
+                        "rmse": 0.0,
+                        "signed_bias": 0.0,
+                        "sample_stddev": 0.0,
+                        "max_absolute_error": 0.0,
+                        "passed": True,
+                    }
+                    if gate == "ensemble" and is_selected(experiment, backend):
+                        result.update(rmse=1.0, max_absolute_error=1.0, passed=False)
+                    return result
+
+                def price(
+                    _executable, experiment, backend, _iterations, gate=failed_gate
+                ):
+                    failed = gate == "timing seed" and is_selected(experiment, backend)
+                    return {"price": 8.0 if failed else 7.0}
+
+                with (
+                    patch.multiple(
+                        calibrate_american_monte_carlo,
+                        HERE=root,
+                        read_build_evidence=lambda _: None,
+                        prebuilt_rust_executable=lambda *_args, **_kwargs: (
+                            root / "rust"
+                        ),
+                        executable_fingerprints=lambda _: {},
+                        executable_fingerprints_changed=lambda *_: False,
+                        command=lambda _: "{}",
+                        seed_ensemble=ensemble,
+                        native=price,
+                    ),
+                    patch("builtins.print"),
+                ):
+                    if failed_gate is None:
+                        calibrate_american_monte_carlo.main()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, failed_gate):
+                            calibrate_american_monte_carlo.main()
+                if failed_gate is None:
+                    self.assertEqual(
+                        json.loads(report.read_text())["selected_profiles"],
+                        case["profiles"],
+                    )
+                    self.assertIn(
+                        "lsm_refinement",
+                        run.load_entries(references)[case["id"]]["provenance"],
+                    )
+                else:
+                    self.assertEqual(report.read_bytes(), self.previous)
+                    self.assertEqual(references.read_bytes(), previous_references)
+
     def test_failed_numerical_calibration_preserves_all_outputs(self):
         root = self.path.parent
         case = {

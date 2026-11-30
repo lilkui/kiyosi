@@ -51,7 +51,7 @@ def main():
     }
     for backend, executable in executables.items():
         profiles = [
-            ("baseline", {"path_count": 65536, "step_count": 50}),
+            ("baseline", {}),
             ("pricing_paths", {"path_count": 131072, "step_count": 50}),
             ("coarser_exercise", {"path_count": 131072, "step_count": 25}),
             ("finer_exercise", {"path_count": 131072, "step_count": 100}),
@@ -82,6 +82,15 @@ def main():
                     timing["price"], reference, case["error_budget"]
                 ),
             }
+            if dimension == "baseline":
+                if not ensemble["passed"]:
+                    raise RuntimeError(
+                        f"selected {backend} profile failed the seed ensemble"
+                    )
+                if not row["timing_seed_accuracy"]["passed"]:
+                    raise RuntimeError(
+                        f"selected {backend} profile failed the timing seed"
+                    )
             if dimension == "pricing_paths":
                 baseline = ensemble
             if baseline is not None and dimension != "pricing_paths":
@@ -116,10 +125,7 @@ def main():
 
     document["wall_seconds"] = time.monotonic() - started
     document["selected_profiles"] = case["profiles"]
-    document["selection_rule"] = (
-        "Select the smallest tested pricing path count that passes the ensemble and timing-seed gates. "
-        "Independent refinements select 50 exercise intervals and 32768 QuantLib calibration paths."
-    )
+    document["selection_rule"] = "Configured profiles pass both accuracy gates."
     reference["provenance"]["lsm_refinement"] = {
         "source": "calibration/american_monte_carlo.json",
         "experiments": [
