@@ -563,7 +563,9 @@ fn price_strikes(
         .asset_upper_boundary
         .filter(|_| active && strikes.len() > 1)
     {
-        return fixed_boundary_prices(option, context, payoff, settings, upper, strikes, budget);
+        return crate::engines::quote_distinct_strikes(strikes, |unique| {
+            fixed_boundary_prices(option, context, payoff, settings, upper, unique, budget)
+        });
     }
     let shared = if share {
         let anchor = super::solution::at_spot(context, high)?;
@@ -611,17 +613,14 @@ fn fixed_boundary_prices(
     strikes: &[f64],
     budget: &RollbackWork,
 ) -> Result<Vec<f64>> {
-    let mut ordered = strikes.to_vec();
-    ordered.sort_unstable_by(f64::total_cmp);
-    ordered.dedup();
     let spot = context.spot_price();
-    if spot.max(ordered[ordered.len() - 1]) >= upper {
+    if spot.max(strikes[strikes.len() - 1]) >= upper {
         return Err(invalid_grid(
             "Heston asset boundary must exceed spot and strike",
         ));
     }
-    let mut prices = Vec::with_capacity(ordered.len());
-    let mut remaining = ordered.as_slice();
+    let mut prices = Vec::with_capacity(strikes.len());
+    let mut remaining = strikes;
     while let Some(&first) = remaining.first() {
         crate::cancellation::check()?;
         let low = spot.min(first);
@@ -674,16 +673,7 @@ fn fixed_boundary_prices(
             )?);
         }
     }
-    strikes
-        .iter()
-        .map(|strike| {
-            crate::cancellation::check()?;
-            let index = ordered
-                .binary_search_by(|k| k.total_cmp(strike))
-                .expect("validated strikes are present");
-            Ok(prices[index])
-        })
-        .collect()
+    Ok(prices)
 }
 
 fn prepare(
