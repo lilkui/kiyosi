@@ -2,7 +2,7 @@ use std::{
     cell::Cell,
     cmp::Ordering,
     collections::{BinaryHeap, HashMap},
-    f64::consts::PI,
+    f64::consts::{PI, TAU},
 };
 
 use rustfft::num_complex::Complex64;
@@ -103,8 +103,9 @@ impl HestonIntegrationSettings {
 /// Uses a continuous square-root/logarithm representation and a deterministic
 /// variance control variate. The integration combines Gauss–Kronrod error
 /// estimates over sampled frequencies with an analytic bound on the remaining
-/// tail. It accepts when their sum is at most one quarter of the target price
-/// error defined by [`HestonIntegrationSettings`].
+/// tail. Sampled transform magnitudes help detect underresolved oscillations.
+/// Integration accepts when the combined error is at most one quarter of the
+/// target price error defined by [`HestonIntegrationSettings`].
 /// At perfect positive correlation and mean reversion equal to half the
 /// volatility of variance, the terminal variance law supplies the tail bound
 /// and any probability mass at zero variance is handled separately.
@@ -908,12 +909,16 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
             }
         }
     };
+    let weighted = |sample: FourierSample, value| {
+        f.weight * value / sample.payoff_denominator * f.frequency_scale
+            / sample.jacobian_denominator
+    };
     let values = samples.map(|sample| {
         let phase = sample.frequency * f.log_moneyness;
-        f.weight * (Complex64::from_polar(1.0, phase) * sample.transform).re
-            / sample.payoff_denominator
-            * f.frequency_scale
-            / sample.jacobian_denominator
+        weighted(
+            sample,
+            (Complex64::from_polar(1.0, phase) * sample.transform).re,
+        )
     });
     if values.iter().any(|value| !value.is_finite()) {
         return Err(computation());
@@ -944,6 +949,16 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
         error = asc * (200.0 * error / asc).powf(1.5).min(1.0);
     }
     error = error.max(50.0 * f64::EPSILON * absolute * half);
+    let frequency_width = f.frequency_scale * ((right - left) / (1.0 - left)) / (1.0 - right);
+    if frequency_width * f.log_moneyness.abs() > 4.0 * TAU {
+        // Both rules can miss the same oscillations. Use the sampled transform
+        // magnitudes to force refinement where the contribution is material.
+        let peak = samples
+            .iter()
+            .map(|&sample| weighted(sample, sample.transform.norm()))
+            .fold(0.0, f64::max);
+        error = error.max(2.0 * half * peak);
+    }
     Ok(Panel {
         left,
         right,

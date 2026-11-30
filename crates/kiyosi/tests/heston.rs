@@ -506,6 +506,36 @@ fn heston_refines_negative_wing_estimates_in_scalar_and_batch_pricing() -> Resul
 }
 
 #[test]
+fn heston_resolves_oscillations_before_accepting_fourier_error() -> Result<()> {
+    let start = dates().0;
+    let strike = 115.513_062_240_929_91;
+    let call = EuropeanOption::new(OptionType::Call, strike, start, start.add_days(730)?)?;
+    let market = context(model().replace(HestonParameterChanges {
+        initial_variance: Some(0.001_519_010_657_599_565),
+        long_run_variance: Some(0.001_106_380_155_693_617_8),
+        mean_reversion_speed: Some(2.090_033_711_992_652_4),
+        vol_of_vol: Some(1.515_891_670_453_315_2),
+        correlation: Some(0.800_290_441_118_372),
+        ..Default::default()
+    })?);
+    let absolute_tolerance = 1e-8;
+    let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        absolute_tolerance,
+        relative_tolerance: 0.0,
+        ..Default::default()
+    })?;
+    // QuantLib 1.44 Gatheral with adaptive Lobatto tolerances 1e-10 and 1e-11.
+    let reference = 0.250_844_882_855_3;
+    for actual in [
+        engine.price(&call, &market)?,
+        engine.price_strikes(&call, &market, &[100.0, strike])?[1],
+    ] {
+        assert!((actual - reference).abs() <= absolute_tolerance, "{actual}");
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_heston_preserves_subnormal_integrated_variance() -> Result<()> {
     let start = dates().0;
     let end = start.add_days(1)?;
