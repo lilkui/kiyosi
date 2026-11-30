@@ -35,6 +35,52 @@ RUNNER = Path(__file__).with_name("run.py")
 
 
 class CommandTests(unittest.TestCase):
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "native calibration uses Linux"
+    )
+    def test_numerical_calibration_holds_probe_lock_through_publication(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = root / "build/american_reference.lock"
+            lock.parent.mkdir()
+            flags = fcntl.LOCK_EX | fcntl.LOCK_NB
+
+            def check_lock():
+                with lock.open("a") as contender, self.assertRaises(BlockingIOError):
+                    fcntl.flock(contender, flags)
+
+            def reference(*_):
+                check_lock()
+                return 10, {}
+
+            def publish(path, report):
+                check_lock()
+                write_report(path, report)
+
+            with (
+                patch.object(calibrate_numerical, "HERE", root),
+                patch.object(calibrate_numerical, "load_entries", return_value={}),
+                patch.object(
+                    calibrate_numerical, "american_reference", side_effect=reference
+                ),
+                patch.object(calibrate_numerical, "command", return_value=""),
+                patch.object(
+                    calibrate_numerical,
+                    "prebuilt_rust_executable",
+                    return_value=Path("rust"),
+                ),
+                patch.object(
+                    calibrate_numerical, "write_report", side_effect=publish
+                ) as writer,
+            ):
+                calibrate_numerical.main()
+
+            self.assertEqual(writer.call_count, 3)
+            with lock.open("a") as contender:
+                fcntl.flock(contender, flags)
+
     def test_fingerprint_hashes_executable_without_reading_it_all_at_once(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / "adapter"

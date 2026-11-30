@@ -17,6 +17,7 @@ from run import (
     build_rust,
     command,
     load_entries,
+    lock_reference_probe,
     native,
     prebuilt_rust_executable,
     write_report,
@@ -57,12 +58,11 @@ def analytic(inputs, precision):
         return vanilla_price(inputs, precision) - reflected
 
 
-def american_reference():
+def american_reference(output):
     """Cross-check independent native FD solvers over time, space and domain."""
     config = shlex.split(os.environ.get("QUANTLIB_CONFIG", "quantlib-config"))
     if command([*config, "--version"]) != "1.44":
         raise ValueError("QuantLib 1.44 required for reference generation")
-    output = HERE / "build/american_reference"
     compiler = [
         *shlex.split(os.environ.get("CXX", "c++")),
         "-std=c++17",
@@ -74,7 +74,6 @@ def american_reference():
         str(output.relative_to(ROOT)),
         *shlex.split(command([*config, "--libs"])),
     ]
-    output.parent.mkdir(exist_ok=True)
     command(compiler)
     reference_binary, _ = build_rust("quantlib_bench_references")
     ql = [json.loads(line) for line in command([str(output)]).splitlines()]
@@ -129,8 +128,14 @@ def american_reference():
 
 def main():
     """Save references and actual native results; never called by normal runs."""
+    executable = HERE / "build/american_reference"
+    with lock_reference_probe(executable, "American"):
+        calibrate(executable)
+
+
+def calibrate(executable):
     cases = load_entries(HERE / "cases/numerical.json")
-    american_value, american_evidence = american_reference()
+    american_value, american_evidence = american_reference(executable)
     references = []
     calibration = {
         "quantlib_version": "1.44",

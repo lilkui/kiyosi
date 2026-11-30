@@ -13,8 +13,6 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     """Refine time, space, and automatic-mesher domain choices separately."""
-    import fcntl
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--case",
@@ -26,13 +24,7 @@ def main():
     if args.case and set(args.case) - cases.keys():
         parser.error("unknown reference case")
     executable = HERE / "build/local_vol_reference"
-    executable.parent.mkdir(exist_ok=True)
-    # Keep the lock file in place so concurrent runs always lock the same inode.
-    with executable.with_suffix(".lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            parser.error("another local-volatility reference generation is running")
+    with run.lock_reference_probe(executable, "local-volatility", on_busy=parser.error):
         generate(cases, args.case, executable)
 
 

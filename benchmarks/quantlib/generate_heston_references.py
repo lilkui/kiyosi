@@ -18,17 +18,8 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     """Write references only after every independent refinement succeeds."""
-    import fcntl
-
     executable = HERE / "build/heston_reference"
-    executable.parent.mkdir(parents=True, exist_ok=True)
-    with executable.with_suffix(".lock").open("ab") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError(
-                "another Heston reference generation is running"
-            ) from error
+    with run.lock_reference_probe(executable, "Heston"):
         generate(executable)
 
 

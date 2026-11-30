@@ -319,6 +319,24 @@ def protect_build_paths(parser, args, rust_executable=None):
 
 
 @contextmanager
+def lock_reference_probe(executable, name, *, on_busy=None):
+    """Guard a reference executable and its outputs through publication."""
+    import fcntl
+
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the lock file so every invocation locks the same inode.
+    with executable.with_suffix(".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            message = f"another {name} reference generation is running"
+            if on_busy is not None:
+                on_busy(message)
+            raise RuntimeError(message) from error
+        yield
+
+
+@contextmanager
 def lock_build_directories(*directories):
     """Keep concurrent benchmark builds from replacing shared artifacts."""
     import fcntl
