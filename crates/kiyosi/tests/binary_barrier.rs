@@ -27,6 +27,41 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn scheduled_cash_touch_payment_timings_match_at_zero_rates() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = start.add_days(365)?;
+    let dividend = 0.05_f64;
+    let spot = 100.0;
+    let barrier = spot * (-dividend).exp();
+    let payout = 1e8;
+    let mut terms = TouchOptionTerms::new(start, end, barrier, BarrierType::DownAndIn);
+    terms.observation_schedule = Some(ObservationSchedule::new(
+        vec![start.add_days(182)?, end],
+        start,
+        end,
+        &TradingCalendar::all_days(),
+    )?);
+    for volatility in [0.2, 0.0001, 0.000_001] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, dividend, volatility)?,
+            spot,
+            start,
+        )?;
+        terms.settlement_timing = SettlementTiming::AtExpiry;
+        let expiry = AnalyticBinaryBarrierEngine
+            .price(&TouchOption::cash(terms.clone(), payout)?, &context)?;
+        terms.settlement_timing = SettlementTiming::AtHit;
+        let at_hit = AnalyticBinaryBarrierEngine
+            .price(&TouchOption::cash(terms.clone(), payout)?, &context)?;
+        assert!(
+            (at_hit - expiry).abs() < 1e-3,
+            "{volatility}: {at_hit} vs {expiry}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_touch_time_bumps_preserve_the_payout() -> Result<()> {
     use std::time::Duration;
 

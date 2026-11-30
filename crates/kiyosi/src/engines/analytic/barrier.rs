@@ -1,7 +1,7 @@
 use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::{
-    LOG_DENSITY, adaptive_simpson, checked, checked_with_scale, log_add, log_normal_tail,
-    log_ratio, scaled_cash, scaled_cdf, standardize,
+    LOG_DENSITY, adaptive_simpson, checked, checked_with_scale, log_add, log_difference,
+    log_interval_mass, log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
 };
 use crate::{AnalyticEuropeanEngine, Error, OptionType, PricingContext, PricingEngine, Result};
 use crate::{BarrierOption, RebateTiming};
@@ -370,9 +370,33 @@ pub(super) fn expiry_touch_adjustment(
     if terminal.is_infinite() {
         return Ok(0.0);
     }
+    let band = shift / width;
+    let lower = terminal * shift.signum();
+    let span = band.abs();
+    let upper = lower + span;
+    let initial_wall_distance = (terminal_ratio + shift).abs();
+    let slope = 2.0 * (initial_wall_distance / width);
+    // Survival removes the reflected density, whose multiplier is exp(slope * (z - upper)).
+    let free_mass = log_interval_mass(lower, upper);
+    let reflected_mass = if upper - slope < -10.0 {
+        // Combine the density and reflection exponents at each edge before taking the tails.
+        log_difference(
+            log_normal_tail(upper - slope, -0.5 * upper * upper),
+            log_normal_tail(lower - slope, -0.5 * lower * lower - slope * span),
+        )
+    } else {
+        0.5 * slope * (slope - 2.0 * upper) + log_interval_mass(lower - slope, upper - slope)
+    };
+    if free_mass - reflected_mass > 0.01 {
+        return checked(scaled_cash(
+            payment.0,
+            payment.1 + log_difference(free_mass, reflected_mass),
+        ));
+    }
+    // An initial spot near the shifted wall can make the two masses nearly equal.
     surviving_band_value(
-        [terminal, shift / width],
-        (terminal_ratio + shift).abs().ln() - width.ln(),
+        [terminal, band],
+        initial_wall_distance.ln() - width.ln(),
         0.0,
         payment,
     )
