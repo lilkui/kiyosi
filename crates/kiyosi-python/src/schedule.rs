@@ -127,6 +127,11 @@ impl ObservationSchedule {
             let length = isize::try_from(self.0.len())
                 .map_err(|_| PyOverflowError::new_err("schedule is too long to slice"))?;
             let indices = slice.indices(length)?;
+            if indices.step < 0 && indices.slicelength > 1 {
+                return Err(crate::error::InvalidInputError::new_err(
+                    "observation times must be ordered and within life bounds",
+                ));
+            }
             if indices.slicelength == self.0.len()
                 && (indices.step == 1 || indices.slicelength <= 1)
             {

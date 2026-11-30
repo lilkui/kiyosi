@@ -408,6 +408,8 @@ def test_schedule_slices_preserve_order_calendar_and_ownership(subtests):
         slice(1, 3),
         slice(-3, None, 2),
         slice(3, 1),
+        slice(0, 2, -1),
+        slice(2, 1, -1),
         slice(-(10**100), 10**100),
         slice(None, None, 10**100),
     ):
@@ -423,8 +425,12 @@ def test_schedule_slices_preserve_order_calendar_and_ownership(subtests):
     assert list(schedule[0:0]) == []
     assert list(schedule[0:0][:]) == []
     assert list(schedule[:: -(10**100)]) == expected[:: -(10**100)]
-    with pytest.raises(InvalidInputError):
-        _ = schedule[::-1]
+    for step in (-1, -2):
+        with (
+            subtests.test(step=step),
+            pytest.raises(InvalidInputError, match="observation times must be ordered"),
+        ):
+            _ = schedule[::step]
     with pytest.raises(ValueError, match="slice step cannot be zero"):
         _ = schedule[::0]
     for selection in (
