@@ -321,6 +321,43 @@ fn heston_strike_batches_match_independent_prices_in_input_order() -> kiyosi::Re
 }
 
 #[test]
+fn heston_strike_batch_retries_quotes_rejected_by_its_shared_grid() -> kiyosi::Result<()> {
+    let start = dates().0;
+    let end = start.add_days(30)?;
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.0125,
+        long_run_variance: 0.059,
+        mean_reversion_speed: 3.9,
+        vol_of_vol: 0.79,
+        correlation: -0.63,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_step_count: 100,
+        variance_step_count: 30,
+        time_step_count: 60,
+        ..Default::default()
+    })?;
+    let call = EuropeanOption::new(OptionType::Call, 115.0, start, end)?;
+    let wing = engine.price(&call, &market)?;
+    assert!(wing > 0.0);
+    let batch = engine.price_strikes(&call, &market, &[115.0, 40.0, 115.0])?;
+    assert_eq!(batch.len(), 3);
+    assert_eq!(batch[0].to_bits(), wing.to_bits());
+    assert_eq!(batch[2].to_bits(), wing.to_bits());
+    let deep_call = EuropeanOption::new(OptionType::Call, 40.0, start, end)?;
+    let reference = AnalyticHestonEuropeanEngine::default().price(&deep_call, &market)?;
+    assert!(
+        (batch[1] - reference).abs() < 1e-6,
+        "{} vs {reference}",
+        batch[1]
+    );
+    Ok(())
+}
+
+#[test]
 fn absorbing_heston_preserves_quoted_forward_payoffs() -> kiyosi::Result<()> {
     use kiyosi::{HestonParameterInputs, PricingContextChanges, engines::FiniteDifferenceEngine};
 

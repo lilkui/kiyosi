@@ -524,38 +524,45 @@ fn price_strikes(
             })
             .collect();
     }
-    if !share {
-        if let Some(upper) = settings
-            .asset_upper_boundary
-            .filter(|_| active && strikes.len() > 1)
-        {
-            return fixed_boundary_prices(
-                option, context, payoff, settings, upper, strikes, budget,
-            );
-        }
-        return strikes
-            .iter()
-            .map(|&strike| {
-                crate::cancellation::check()?;
-                price(
-                    option,
-                    context,
-                    Payoff { strike, ..payoff },
-                    settings,
-                    Some(budget),
-                )
-            })
-            .collect();
+    if let Some(upper) = settings
+        .asset_upper_boundary
+        .filter(|_| active && strikes.len() > 1)
+    {
+        return fixed_boundary_prices(option, context, payoff, settings, upper, strikes, budget);
     }
-    let anchor = super::solution::at_spot(context, high)?;
-    let state = prepare(option, &anchor, payoff, settings, low, Some(budget))?;
+    let shared = if share {
+        let anchor = super::solution::at_spot(context, high)?;
+        match prepare(option, &anchor, payoff, settings, low, Some(budget)) {
+            Ok(state) => Some(state),
+            Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_)) => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
     strikes
         .iter()
         .map(|&strike| {
             crate::cancellation::check()?;
-            let ratio = payoff.strike / strike;
-            let query = super::solution::at_spot(context, spot * ratio)?;
-            crate::numerics::checked(state.price(option, &query)? / ratio)
+            if let Some(state) = &shared {
+                let ratio = payoff.strike / strike;
+                let query = super::solution::at_spot(context, spot * ratio)?;
+                let shared_price = state
+                    .price(option, &query)
+                    .and_then(|value| crate::numerics::checked(value / ratio));
+                match shared_price {
+                    // The wider shared grid can underresolve an individual strike.
+                    Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_)) => {}
+                    result => return result,
+                }
+            }
+            price(
+                option,
+                context,
+                Payoff { strike, ..payoff },
+                settings,
+                Some(budget),
+            )
         })
         .collect()
 }
