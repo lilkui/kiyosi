@@ -1,7 +1,7 @@
 use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::{
-    adaptive_simpson, checked, checked_with_scale, log_normal_tail, log_ratio, scaled_cash,
-    scaled_cdf, standardize,
+    LOG_DENSITY, adaptive_simpson, checked, checked_with_scale, log_add, log_normal_tail,
+    log_ratio, scaled_cash, scaled_cdf, standardize,
 };
 use crate::{AnalyticEuropeanEngine, Error, OptionType, PricingContext, PricingEngine, Result};
 use crate::{BarrierOption, RebateTiming};
@@ -87,11 +87,12 @@ impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
     ///
     /// Current boundary hits settle before future monitoring. Prior at-hit rebates are paid.
     /// Curve coverage is required only for remaining cash flows and stochastic evolution.
-    /// Continuous knock-outs use survival-weighted quadrature when closed-form
+    /// Knock-outs use survival-weighted quadrature when closed-form
     /// payoff terms nearly cancel.
     /// A sole remaining expiry fixing uses the terminal payoff. Multiple remaining
     /// fixings use the Broadie-Glasserman-Kou (BGK) continuity correction based on
-    /// the remaining observation spacing. Unresolved schedules must end at expiry.
+    /// the remaining observation spacing. The expiry fixing uses the contractual
+    /// barrier. Unresolved schedules must end at expiry.
     ///
     /// # Errors
     ///
@@ -160,7 +161,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
     let upper = option.barrier_type().is_up();
     let knock_in = option.barrier_type().is_knock_in();
     let shift = analytic_log_shift(&option.monitoring, context, sigma)?;
-    let strike_above = log_ratio(option.strike(), option.barrier_level()) > shift;
+    let strike_above = option.strike() > option.barrier_level();
     let requires_touch = option.payoff_requires_touch();
     let needs_vanilla = if requires_touch {
         knock_in
@@ -174,25 +175,31 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
     } else {
         0.0
     };
-    let ratio = log_ratio(option.barrier_level(), spot) + shift;
+    let terminal_ratio = log_ratio(option.barrier_level(), spot);
+    let ratio = terminal_ratio + shift;
+    let carry = rate - dividend;
     let hit_value = if option.rebate() != 0.0 && option.rebate_timing() == RebateTiming::AtHit {
         hit_value(
             option.rebate(),
             ratio.abs(),
             upper,
-            rate - dividend - 0.5 * sigma * sigma,
+            carry - 0.5 * sigma * sigma,
             sigma,
             t,
             rate,
+        )? + expiry_touch_adjustment(
+            [terminal_ratio, shift],
+            [carry, sigma, t],
+            (option.rebate(), -rate * t),
+            false,
         )?
     } else {
         0.0
     };
     let x = option.strike();
-    let carry = rate - dividend;
     let ([width, _, x2, y1, y2], reflected) =
-        barrier_terms(log_ratio(spot, x), ratio, carry, sigma, t);
-    let barrier_strike = log_ratio(option.barrier_level(), x) + shift;
+        barrier_terms(log_ratio(spot, x), [terminal_ratio, shift], carry, sigma, t);
+    let barrier_strike = log_ratio(option.barrier_level(), x);
     let call = option.option_type() == OptionType::Call;
     let eta = if upper { -1.0 } else { 1.0 };
     let phi = if call { 1.0 } else { -1.0 };
@@ -201,12 +208,19 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
             - phi * scaled_cdf(x, -rate * t, phi * x2 - phi * width)
     };
     let c = || {
-        phi * reflected(spot, -dividend * t, eta * y1, barrier_strike, true)
-            - phi * reflected(x, -rate * t, eta * y1 - eta * width, barrier_strike, false)
+        phi * reflected(spot, -dividend * t, eta * y1, barrier_strike + shift, true)
+            - phi
+                * reflected(
+                    x,
+                    -rate * t,
+                    eta * y1 - eta * width,
+                    barrier_strike + shift,
+                    false,
+                )
     };
     let d = || {
-        phi * reflected(spot, -dividend * t, eta * y2, 0.0, true)
-            - phi * reflected(x, -rate * t, eta * y2 - eta * width, 0.0, false)
+        phi * reflected(spot, -dividend * t, eta * y2, shift, true)
+            - phi * reflected(x, -rate * t, eta * y2 - eta * width, shift, false)
     };
     let e = || {
         scaled_cdf(option.rebate(), -rate * t, eta * x2 - eta * width)
@@ -214,7 +228,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                 option.rebate(),
                 -rate * t,
                 eta * y2 - eta * width,
-                0.0,
+                shift,
                 false,
             )
     };
@@ -227,7 +241,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                     option.rebate(),
                     -rate * t,
                     eta * y2 - eta * width,
-                    0.0,
+                    shift,
                     false,
                 )
         }
@@ -236,11 +250,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
         let [a, b, c, d] = legs;
         let payoff = a - b + c - d;
         let scale = legs.into_iter().map(f64::abs).fold(0.0, f64::max);
-        if option.monitoring.continuous()
-            && scale > 0.0
-            && scale.is_finite()
-            && payoff.abs() <= f64::EPSILON.sqrt() * scale
-        {
+        if scale > 0.0 && scale.is_finite() && payoff.abs() <= f64::EPSILON.sqrt() * scale {
             let payoff = crate::engines::quadrature::continuous_barrier_price(
                 option,
                 context,
@@ -256,6 +266,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                     ..Default::default()
                 },
                 0.0,
+                shift,
             )?;
             return Ok(payoff + rebate());
         }
@@ -289,11 +300,12 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
 
 pub(super) fn barrier_terms(
     moneyness: f64,
-    ratio: f64,
+    [terminal_ratio, shift]: [f64; 2],
     carry: f64,
     sigma: f64,
     time: f64,
 ) -> ([f64; 5], impl Fn(f64, f64, f64, f64, bool) -> f64) {
+    let ratio = terminal_ratio + shift;
     let root = time.sqrt();
     let width = sigma * root;
     let mu = carry / sigma / sigma - 0.5;
@@ -333,12 +345,72 @@ pub(super) fn barrier_terms(
         [
             width,
             argument(moneyness),
-            argument(-ratio),
+            argument(-terminal_ratio),
             argument(2.0 * ratio + moneyness),
-            argument(ratio),
+            argument(ratio + shift),
         ],
         reflected,
     )
+}
+
+// The final fixing can knock out paths that survive the shifted barrier.
+pub(super) fn expiry_touch_adjustment(
+    [terminal_ratio, shift]: [f64; 2],
+    [carry, sigma, time]: [f64; 3],
+    payment: (f64, f64),
+    asset: bool,
+) -> Result<f64> {
+    if shift == 0.0 {
+        return Ok(0.0);
+    }
+    let root = time.sqrt();
+    let width = sigma * root;
+    let terminal = standardize(terminal_ratio - carry * time, sigma, root)
+        + if asset { -0.5 } else { 0.5 } * width;
+    if terminal.is_infinite() {
+        return Ok(0.0);
+    }
+    surviving_band_value(
+        [terminal, shift / width],
+        (terminal_ratio + shift).abs().ln() - width.ln(),
+        0.0,
+        payment,
+    )
+}
+
+pub(super) fn surviving_band_value(
+    [strike_normal, band_normal]: [f64; 2],
+    log_initial_wall_distance: f64,
+    terminal_wall_distance: f64,
+    (amount, discount): (f64, f64),
+) -> Result<f64> {
+    let wall = strike_normal + band_normal;
+    let peak = 0.0_f64.clamp(strike_normal.min(wall), strike_normal.max(wall));
+    // Factor out the largest density and survival weights before integrating.
+    let log_survival = |log_exponent: f64| {
+        if log_exponent < -36.0 {
+            log_exponent
+        } else {
+            (-(-log_exponent.exp()).exp_m1()).ln()
+        }
+    };
+    let log_band = band_normal.abs().ln();
+    let log_terminal = terminal_wall_distance.abs().ln();
+    let log_crossing = std::f64::consts::LN_2 + log_initial_wall_distance;
+    let survival = |fraction: f64| {
+        log_survival(log_crossing + log_add(log_band + (-fraction).ln_1p(), log_terminal))
+    };
+    let survival_scale = survival(0.0);
+    let mass = crate::engines::quadrature::integrate_barrier_band(
+        strike_normal,
+        band_normal,
+        128,
+        |z, fraction| (-0.5 * (z - peak) * (z + peak) + survival(fraction) - survival_scale).exp(),
+    )?;
+    checked(scaled_cash(
+        amount,
+        discount - 0.5 * peak * peak + LOG_DENSITY + log_band + survival_scale + mass.ln(),
+    ))
 }
 
 fn reflection_tail(argument: f64, distance: f64, sigma: f64, root: f64, exponent: f64) -> f64 {

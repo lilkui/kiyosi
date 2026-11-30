@@ -176,6 +176,7 @@ def test_scheduled_bgk_domain_and_event_sensitive_greeks():
         kind = "up_and_out" if up else "down_and_out"
         scheduled = BarrierOption(
             **make_terms(
+                option_type="put" if up else "call",
                 barrier_type=kind,
                 barrier_level=level,
                 observation_schedule=[datetime(2025, 12, 31), datetime(2026, 1, 1)],
@@ -185,6 +186,7 @@ def test_scheduled_bgk_domain_and_event_sensitive_greeks():
         shift = (1 if up else -1) * 0.5825971579390107 * 0.2 * math.sqrt(364.5 / 730)
         shifted = BarrierOption(
             **make_terms(
+                option_type="put" if up else "call",
                 barrier_type=kind,
                 barrier_level=level * math.exp(shift),
                 touch_state="untouched",

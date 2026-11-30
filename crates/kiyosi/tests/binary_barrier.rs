@@ -76,6 +76,43 @@ fn deterministic_touch_time_bumps_preserve_the_payout() -> Result<()> {
 }
 
 #[test]
+fn scheduled_binary_knock_out_is_bounded_by_the_contractual_expiry_band() -> Result<()> {
+    let engine = AnalyticBinaryBarrierEngine;
+    let payout = 10.0;
+    for (kind, direction, spot, strike) in [
+        (BarrierType::UpAndOut, OptionType::Call, 100.0, 120.0 - 1e-6),
+        (
+            BarrierType::DownAndOut,
+            OptionType::Put,
+            140.0,
+            120.0 + 1e-6,
+        ),
+    ] {
+        let mut terms = terms(kind);
+        terms.option_type = direction;
+        terms.strike = strike;
+        let calendar = TradingCalendar::all_days();
+        terms.observation_schedule = Some(ObservationSchedule::monthly(
+            terms.effective_time,
+            terms.expiry_time,
+            1,
+            &calendar,
+            terms.expiry_time.time_of_day(),
+        )?);
+        let context = market(spot, terms.effective_time);
+        // Ignore the earlier observations to bound the discounted expiry-band probability.
+        let bound = |level: f64| {
+            let z = ((level / spot).ln() - (0.04 - 0.01 - 0.5 * 0.2 * 0.2)) / 0.2;
+            0.5 * libm::erfc(-z / std::f64::consts::SQRT_2)
+        };
+        let bound = payout * (-0.04_f64).exp() * (bound(strike) - bound(terms.barrier_level)).abs();
+        let price = engine.price(&BinaryBarrierOption::cash(terms, payout)?, &context)?;
+        assert!(price > 0.0 && price <= bound, "{kind:?}: {price} > {bound}");
+    }
+    Ok(())
+}
+
+#[test]
 fn expiry_touch_and_binary_use_only_the_terminal_payoff() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = day(2026, 1, 1);
@@ -716,10 +753,15 @@ fn first_hit_and_scheduled_prices_retain_scaled_tails() {
             }
         }
     }
+    let normal = |z: f64| 0.5 * libm::erfc(-z / std::f64::consts::SQRT_2);
+    let terminal = 1.7_f64.ln();
+    let shifted = terminal + 0.582_597_157_939_010_7 / 2.0;
+    let survive =
+        normal(terminal + 0.5) - (-shifted).exp() * normal(terminal + 0.5 - 2.0 * shifted);
     for scale in [1.0, 1e306] {
         for (kind, expected) in [
-            (BarrierType::UpAndIn, 0.257_392_503_011_264_04),
-            (BarrierType::UpAndOut, 0.742_607_496_988_736),
+            (BarrierType::UpAndIn, 1.0 - survive),
+            (BarrierType::UpAndOut, survive),
         ] {
             let mut t = touch(kind);
             t.barrier_level = 170.0 * scale;
@@ -739,9 +781,16 @@ fn first_hit_and_scheduled_prices_retain_scaled_tails() {
             )
             .unwrap();
             let value = engine
-                .price(&TouchOption::cash(t, 1.0).unwrap(), &context)
+                .price(&TouchOption::cash(t.clone(), 1.0).unwrap(), &context)
                 .unwrap();
             assert!((value - expected).abs() < 1e-12);
+            if kind == BarrierType::UpAndIn {
+                t.settlement_timing = SettlementTiming::AtHit;
+                let value = engine
+                    .price(&TouchOption::cash(t, 1.0).unwrap(), &context)
+                    .unwrap();
+                assert!((value - expected).abs() < 1e-11);
+            }
         }
     }
 }

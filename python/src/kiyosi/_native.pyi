@@ -5924,8 +5924,9 @@ class AnalyticBarrierEngine(_PricingMethods[BarrierOption]):
 
     A sole remaining expiry fixing uses the terminal payoff. Multiple remaining
     fixings use the Broadie-Glasserman-Kou (BGK) continuity correction based on
-    their remaining spacing. Continuous knock-outs use survival-weighted quadrature when
-    closed-form payoff terms nearly cancel.
+    their remaining spacing. The expiry fixing uses the contractual barrier.
+    Knock-outs use survival-weighted quadrature when closed-form payoff
+    terms nearly cancel.
 
     See Also
     --------
@@ -6658,8 +6659,9 @@ class AnalyticBinaryBarrierEngine(_PricingMethods[BinaryBarrierOption | TouchOpt
 
     A sole remaining expiry fixing uses the terminal payoff. Multiple remaining
     fixings use the Broadie-Glasserman-Kou (BGK) continuity correction based on
-    their remaining spacing. Continuous binary knock-outs integrate the
-    surviving payoff directly over narrow paying intervals.
+    their remaining spacing. The expiry fixing uses the contractual barrier.
+    Binary knock-outs integrate the surviving payoff directly over narrow
+    paying intervals.
 
     See Also
     --------

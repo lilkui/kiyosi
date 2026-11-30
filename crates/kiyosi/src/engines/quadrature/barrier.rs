@@ -161,7 +161,7 @@ fn price(
     }
     context.validate_curve_horizon(option.expiry_time())?;
     if option.observation_mode() == crate::ObservationMode::Continuous {
-        continuous_price(option, context, settings, option.rebate())
+        continuous_price(option, context, settings, option.rebate(), 0.0)
     } else {
         scheduled_price(option, context, settings, prepared)
     }
@@ -189,13 +189,14 @@ pub(in crate::engines) fn continuous_price(
     context: &PricingContext,
     settings: QuadratureSettings,
     rebate: f64,
+    shift: f64,
 ) -> Result<f64> {
     let (rate, dividend) = flat_rates(context)?;
     let time = context.valuation_time().years_until(option.expiry_time());
     let sigma = context.natural_bsm_parameters()?.volatility();
     let width = sigma * time.sqrt();
     let drift = (rate - dividend - 0.5 * sigma * sigma) * time;
-    let barrier = log_ratio(option.barrier_level(), context.spot_price());
+    let barrier = log_ratio(option.barrier_level(), context.spot_price()) + shift;
     let carry = (rate - dividend) * time;
     let mean_distance = |level| {
         context.log_forward_moneyness(option.expiry_time(), level, carry) - (0.5 * width) * width
@@ -224,12 +225,12 @@ pub(in crate::engines) fn continuous_price(
     let log_discount = -rate * time;
     let integrand = |z: f64, distance: f64, to_barrier: f64, log_measure: f64| {
         let live = if up {
-            to_barrier > 0.0
+            to_barrier >= 0.0
         } else {
-            to_barrier < 0.0
+            to_barrier <= 0.0
         };
         let exponent = if live {
-            -2.0 * (barrier / width) * (to_barrier / width)
+            -2.0 * (barrier / width) * ((to_barrier + shift) / width)
         } else {
             0.0
         };
@@ -278,9 +279,20 @@ pub(in crate::engines) fn continuous_price(
             |z, fraction| integrand(z, fraction * band, (1.0 - fraction) * band, log_measure),
         )?);
     }
-    let mut breaks = vec![-extent, upper];
+    let (mut lower, mut upper) = (-extent, upper);
+    if shift != 0.0 && !knock_in && rebate == 0.0 {
+        if up {
+            upper = upper.min(barrier_normal);
+        } else {
+            lower = lower.max(barrier_normal);
+        }
+    }
+    if lower >= upper {
+        return Ok(0.0);
+    }
+    let mut breaks = vec![lower, upper];
     for point in [strike_normal, barrier_normal] {
-        if point > -extent && point < upper {
+        if point > lower && point < upper {
             breaks.push(point);
         }
     }

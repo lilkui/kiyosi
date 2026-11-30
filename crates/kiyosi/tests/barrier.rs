@@ -695,6 +695,37 @@ fn scheduled_requests_recover_volatility_and_support_concurrent_reads() {
 }
 
 #[test]
+fn scheduled_knock_out_payoff_stops_at_the_contractual_expiry_barrier() -> Result<()> {
+    let engine = AnalyticBarrierEngine;
+    for (kind, direction, strike) in [
+        (BarrierType::UpAndOut, OptionType::Call, 120.0 - 1e-6),
+        (BarrierType::DownAndOut, OptionType::Put, 120.0 + 1e-6),
+    ] {
+        let mut terms = terms(kind);
+        terms.option_type = direction;
+        terms.strike = strike;
+        let calendar = TradingCalendar::all_days();
+        terms.observation_schedule = Some(ObservationSchedule::monthly(
+            terms.effective_time,
+            terms.expiry_time,
+            1,
+            &calendar,
+            terms.expiry_time.time_of_day(),
+        )?);
+        let spot = if kind == BarrierType::UpAndOut {
+            100.0
+        } else {
+            140.0
+        };
+        let context = market(spot, terms.effective_time);
+        let bound = (-0.05_f64).exp() * (strike - terms.barrier_level).abs();
+        let price = engine.price(&BarrierOption::new(terms)?, &context)?;
+        assert!(price > 0.0 && price <= bound, "{kind:?}: {price} > {bound}");
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_bgk_domain_flat_rate_restrictions_and_solver_failures_are_explicit() {
     for (kind, level, sign, outside) in [
         (BarrierType::UpAndOut, 120.0, 1.0, 150.0),
@@ -702,6 +733,12 @@ fn scheduled_bgk_domain_flat_rate_restrictions_and_solver_failures_are_explicit(
     ] {
         let mut t = terms(kind);
         t.barrier_level = level;
+        // The paying region stays on the surviving side of both barriers.
+        t.option_type = if kind == BarrierType::UpAndOut {
+            OptionType::Put
+        } else {
+            OptionType::Call
+        };
         t.observation_schedule = Some(fixture_schedule(
             vec![t.expiry_time.add_days(-1).unwrap(), t.expiry_time],
             t.calendar.as_ref(),

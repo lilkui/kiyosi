@@ -1,8 +1,10 @@
-use crate::engines::analytic::barrier::{analytic_log_shift, barrier_terms, hit_value};
+use super::barrier::{
+    analytic_log_shift, barrier_terms, expiry_touch_adjustment, hit_value, surviving_band_value,
+};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    LOG_DENSITY, checked, log_difference, log_interval_mass, log_narrow_interval_mass,
-    log_normal_cdf, log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
+    checked, log_difference, log_interval_mass, log_narrow_interval_mass, log_normal_cdf,
+    log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
 };
 use crate::{
     AnalyticDigitalEngine, DigitalOption, OptionType, PricingContext, PricingEngine, Result,
@@ -19,8 +21,9 @@ use crate::instruments::binary_barrier::{Contract, Settlement};
 /// Equality counts as a touch before future monitoring. Unresolved scheduled
 /// schedules must end at expiry. A sole remaining expiry fixing uses the
 /// terminal payoff. Multiple remaining fixings use the Broadie-Glasserman-Kou
-/// (BGK) continuity correction based on their remaining spacing.
-/// Continuous binary knock-outs integrate the surviving payoff directly
+/// (BGK) continuity correction based on their remaining spacing. The expiry
+/// fixing uses the contractual barrier.
+/// Binary knock-outs integrate the surviving payoff directly
 /// over narrow paying intervals. Terminal binary equality at strike pays zero.
 /// Settled cash flows do not require curve coverage through expiry.
 ///
@@ -145,30 +148,41 @@ impl Contract<'_> {
         let sigma = model.volatility();
         let upper = option.barrier_type().is_up();
         let shift = analytic_log_shift(option, context, sigma)?;
-        let ratio = log_ratio(option.barrier_level(), spot) + shift;
+        let terminal_ratio = log_ratio(option.barrier_level(), spot);
+        let ratio = terminal_ratio + shift;
+        let carry = rate - dividend;
+        let asset = self.payout.is_none();
+        let amount = self.payout.unwrap_or(spot);
+        let discount = -if asset { dividend } else { rate } * t;
         if at_hit {
-            return hit_value(
-                self.payout.unwrap_or(option.barrier_level()),
-                ratio.abs(),
-                upper,
-                rate - dividend - 0.5 * sigma * sigma,
-                sigma,
-                t,
-                rate,
+            return checked(
+                hit_value(
+                    self.payout.unwrap_or(option.barrier_level()),
+                    ratio.abs(),
+                    upper,
+                    carry - 0.5 * sigma * sigma,
+                    sigma,
+                    t,
+                    rate,
+                )? + expiry_touch_adjustment(
+                    [terminal_ratio, shift],
+                    [carry, sigma, t],
+                    (amount, discount),
+                    asset,
+                )?,
             );
         }
         // Survival alone pays when the strike lies outside the surviving region.
         let digital = self.digital.filter(|digital| {
-            let strike_offset = log_ratio(digital.strike(), option.barrier_level()) - shift;
             knock_in
                 || match (upper, digital.option_type()) {
-                    (true, OptionType::Put) => strike_offset < 0.0,
-                    (false, OptionType::Call) => strike_offset > 0.0,
+                    (true, OptionType::Put) => digital.strike() < option.barrier_level(),
+                    (false, OptionType::Call) => digital.strike() > option.barrier_level(),
                     _ => true,
                 }
         });
         if digital.is_none() && sigma * sigma == 0.0 {
-            let probability = hit_value(1.0, ratio.abs(), upper, rate - dividend, sigma, t, 0.0)?;
+            let probability = hit_value(1.0, terminal_ratio.abs(), upper, carry, sigma, t, 0.0)?;
             let weight = if knock_in {
                 probability
             } else {
@@ -177,25 +191,21 @@ impl Contract<'_> {
             return if weight == 0.0 {
                 Ok(0.0)
             } else {
-                checked(scaled_cash(
-                    self.payout.unwrap_or(spot),
-                    -if self.payout.is_some() {
-                        rate
-                    } else {
-                        dividend
-                    } * t
-                        + weight.ln(),
-                ))
+                checked(scaled_cash(amount, discount + weight.ln()))
             };
         }
         let strike = digital.map_or(option.barrier_level(), DigitalOption::strike);
-        let strike_above = log_ratio(strike, option.barrier_level()) > shift;
+        let strike_above = strike > option.barrier_level();
         let direction = digital.map(DigitalOption::option_type);
         let call = direction == Some(OptionType::Call);
-        let carry = rate - dividend;
-        let ([width, x1, x2, y1, y2], reflected) =
-            barrier_terms(log_ratio(spot, strike), ratio, carry, sigma, t);
-        let barrier_strike = log_ratio(option.barrier_level(), strike) + shift;
+        let ([width, x1, x2, y1, y2], reflected) = barrier_terms(
+            log_ratio(spot, strike),
+            [terminal_ratio, shift],
+            carry,
+            sigma,
+            t,
+        );
+        let barrier_strike = log_ratio(option.barrier_level(), strike);
         let phi = if direction.is_some() {
             if call { 1.0 } else { -1.0 }
         } else if knock_in == upper {
@@ -204,10 +214,7 @@ impl Contract<'_> {
             -1.0
         };
         let eta = if upper { -1.0 } else { 1.0 };
-        let asset = self.payout.is_none();
-        let amount = self.payout.unwrap_or(spot);
-        let discount = -if asset { dividend } else { rate } * t;
-        if direction.is_none() && !knock_in {
+        if direction.is_none() && !knock_in && shift == 0.0 {
             let root = t.sqrt();
             let signed_drift = eta
                 * (standardize(carry * t, sigma, root) + if asset { 0.5 } else { -0.5 } * width);
@@ -224,20 +231,17 @@ impl Contract<'_> {
         let payoff_shift = if asset { 0.0 } else { width };
         let band_normal = barrier_strike / width;
         let strike_normal = payoff_shift - x1;
-        if option.continuous()
-            && !knock_in
+        if !knock_in
             && direction.is_some()
             && upper == call
             && band_normal != 0.0
             && band_normal.abs() <= 0.01
             && strike_normal.is_finite()
         {
-            let log_crossing_exponent =
-                std::f64::consts::LN_2 + ratio.abs().ln() + barrier_strike.abs().ln()
-                    - 2.0 * width.ln();
-            return narrow_knock_out_price(
+            return surviving_band_value(
                 [strike_normal, band_normal],
-                log_crossing_exponent,
+                ratio.abs().ln() - width.ln(),
+                shift / width,
                 (amount, discount),
             );
         }
@@ -248,11 +252,19 @@ impl Contract<'_> {
                 amount,
                 discount,
                 eta * y1 - eta * payoff_shift,
-                barrier_strike,
+                barrier_strike + shift,
                 asset,
             )
         };
-        let f4 = || reflected(amount, discount, eta * y2 - eta * payoff_shift, 0.0, asset);
+        let f4 = || {
+            reflected(
+                amount,
+                discount,
+                eta * y2 - eta * payoff_shift,
+                shift,
+                asset,
+            )
+        };
         let value = if direction.is_none() {
             if knock_in { f2() + f4() } else { f2() - f4() }
         } else {
@@ -271,41 +283,6 @@ impl Contract<'_> {
         };
         crate::numerics::checked_with_scale(value, scaled_cash(amount, discount))
     }
-}
-
-fn narrow_knock_out_price(
-    [strike_normal, band_normal]: [f64; 2],
-    log_crossing_exponent: f64,
-    (amount, discount): (f64, f64),
-) -> Result<f64> {
-    let wall = strike_normal + band_normal;
-    let peak = 0.0_f64.clamp(strike_normal.min(wall), strike_normal.max(wall));
-    // Factor out the largest density and survival weights before integrating.
-    let log_survival = |log_exponent: f64| {
-        if log_exponent < -36.0 {
-            log_exponent
-        } else {
-            (-(-log_exponent.exp()).exp_m1()).ln()
-        }
-    };
-    let survival_scale = log_survival(log_crossing_exponent);
-    let mass = crate::engines::quadrature::integrate_barrier_band(
-        strike_normal,
-        band_normal,
-        128,
-        |z, fraction| {
-            let log_exponent = log_crossing_exponent + (-fraction).ln_1p();
-            (-0.5 * (z - peak) * (z + peak) + log_survival(log_exponent) - survival_scale).exp()
-        },
-    )?;
-    checked(scaled_cash(
-        amount,
-        discount - 0.5 * peak * peak
-            + LOG_DENSITY
-            + band_normal.abs().ln()
-            + survival_scale
-            + mass.ln(),
-    ))
 }
 
 pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64) -> f64 {
