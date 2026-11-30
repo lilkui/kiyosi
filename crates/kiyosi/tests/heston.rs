@@ -327,6 +327,40 @@ fn heston_tail_bound_prices_within_a_tight_evaluation_budget() -> Result<()> {
 }
 
 #[test]
+fn heston_prices_the_terminal_variance_case_at_perfect_positive_correlation() -> Result<()> {
+    // With kappa = xi/2, log spot is affine in terminal variance. The reference
+    // integrates the corresponding Poisson mixture of gamma distributions,
+    // including the probability mass at zero when theta is zero.
+    for (v0, theta, xi, reference) in [
+        (0.04, 0.0, 0.5, 6.071_542_001_665_335),
+        (0.2, 0.2, 0.2, 18.014_355_615_544_662),
+    ] {
+        let market = context(HestonParameters::new(HestonParameterInputs {
+            risk_free_rate: 0.0.into(),
+            dividend_yield: 0.0.into(),
+            initial_variance: v0,
+            long_run_variance: theta,
+            mean_reversion_speed: 0.5 * xi,
+            vol_of_vol: xi,
+            correlation: 1.0,
+        })?);
+        let engine = AnalyticHestonEuropeanEngine::default();
+        for kind in [OptionType::Call, OptionType::Put] {
+            let instrument = option(kind);
+            let price = engine.price(&instrument, &market)?;
+            assert!(
+                (price - reference).abs() < 3e-8,
+                "{kind:?}: {price} != {reference}"
+            );
+            let strip = engine.price_strikes(&instrument, &market, &[100.0, 110.0, 100.0])?;
+            assert_eq!(strip[0], price);
+            assert_eq!(strip[2], price);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn default_heston_budget_prices_high_correlation_call() -> Result<()> {
     let start = dates().0;
     let option = EuropeanOption::new(OptionType::Call, 130.0, start, start.add_days(94)?)?;

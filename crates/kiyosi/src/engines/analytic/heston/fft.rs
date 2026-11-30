@@ -4,8 +4,8 @@ use rustfft::FftPlanner;
 
 use super::{
     Complex64, EuropeanOption, HestonIntegrationSettings, HestonParameters, OptionType, PI,
-    PricingContext, Result, characteristic_difference, checked_with_scale, integrated_variance,
-    lognormal_price, scaled_cash, strike_outside_terminal_spot_bounds,
+    PricingContext, Result, TerminalVariance, characteristic_difference, checked_with_scale,
+    integrated_variance, lognormal_price, scaled_cash, strike_outside_terminal_spot_bounds,
 };
 
 pub(super) const MAX_STRIKES: usize = 16_384;
@@ -39,7 +39,7 @@ pub(super) fn price_strikes(
     let start = context.valuation_time();
     let end = option.expiry_time();
     let time = start.years_until(end);
-    if time == 0.0 {
+    if time == 0.0 || TerminalVariance::new(model, time).is_some() {
         return Ok(None);
     }
     let variance = integrated_variance(model, time);

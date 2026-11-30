@@ -14,8 +14,10 @@ use crate::{
     Error, EuropeanOption, GreeksRequest, HestonParameters, OptionType, PricingContext,
     PricingEngine, PricingResult, Result,
 };
+use terminal_variance::TerminalVariance;
 
 mod fft;
+mod terminal_variance;
 
 const BATCH_WORK_LIMIT: usize = 8_000_000;
 const PANEL_SAMPLES: usize = 15;
@@ -103,6 +105,9 @@ impl HestonIntegrationSettings {
 /// estimates over sampled frequencies with an analytic bound on the remaining
 /// tail. It accepts when their sum is at most one quarter of the target price
 /// error defined by [`HestonIntegrationSettings`].
+/// At perfect positive correlation and mean reversion equal to half the
+/// volatility of variance, the terminal variance law supplies the tail bound
+/// and any probability mass at zero variance is handled separately.
 /// An exponential moment bound can price an out-of-the-money payoff at zero
 /// when its upper bound is within one quarter of the absolute tolerance.
 /// Zero variance parameters and correlation endpoints are valid without the Feller condition.
@@ -346,6 +351,11 @@ impl AnalyticHestonEuropeanEngine {
         if deterministic {
             return checked_with_scale(base, scale);
         }
+        let terminal_variance = TerminalVariance::new(model, time);
+        let base = base
+            - terminal_variance.map_or(0.0, |law| {
+                law.atom_overlap(spot, strike, log_moneyness, [dividend, risk])
+            });
         let weight = (spot.ln() + dividend - scale.ln())
             .midpoint(strike.ln() + risk - scale.ln())
             .exp()
@@ -357,6 +367,7 @@ impl AnalyticHestonEuropeanEngine {
             model,
             time,
             variance,
+            terminal_variance,
             // Keep the payoff transform's unit frequency scale visible when rare paths inflate variance.
             frequency_scale: (1.0 / variance.sqrt()).max(1.0),
             log_moneyness,
@@ -660,6 +671,7 @@ struct Integrand<'a> {
     model: &'a HestonParameters,
     time: f64,
     variance: f64,
+    terminal_variance: Option<TerminalVariance>,
     frequency_scale: f64,
     log_moneyness: f64,
     weight: f64,
@@ -680,11 +692,15 @@ fn fourier_sample(
     model: &HestonParameters,
     time: f64,
     variance: f64,
+    terminal_variance: Option<TerminalVariance>,
     frequency_scale: f64,
     t: f64,
 ) -> FourierSample {
     let u = frequency_scale * t / (1.0 - t);
-    let transform = characteristic_difference(model, time, variance, u);
+    let transform = terminal_variance.map_or_else(
+        || characteristic_difference(model, time, variance, u),
+        |law| law.difference(variance, u),
+    );
     FourierSample {
         frequency: u,
         transform,
@@ -701,6 +717,10 @@ fn characteristic_difference(
 ) -> Complex64 {
     let log_heston = log_characteristic(model, time, u);
     let log_black = -0.5 * variance * (u * u + 0.25);
+    difference_from_black(log_heston, log_black)
+}
+
+fn difference_from_black(log_heston: Complex64, log_black: f64) -> Complex64 {
     let difference = log_heston - log_black;
     if difference.norm_sqr() < 0.25 {
         -log_black.exp() * complex_expm1(difference)
@@ -717,6 +737,14 @@ fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
             .max(f64::MIN_POSITIVE)
     };
     let black = damping(0.5 * (f.variance.sqrt() * frequency).powi(2));
+    if let Some(law) = f.terminal_variance {
+        let bound = law.tail_modulus(frequency);
+        return if bound.is_nan() {
+            1.0 + black
+        } else {
+            bound.max(f64::MIN_POSITIVE) + black
+        };
+    }
     let rho = f.model.correlation().abs();
     let initial = f.model.initial_variance();
     let s = ((1.0 - rho) * (1.0 + rho) * frequency) * frequency;
@@ -844,7 +872,14 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
                     center + offset
                 }
             };
-            fourier_sample(f.model, f.time, f.variance, f.frequency_scale, t)
+            fourier_sample(
+                f.model,
+                f.time,
+                f.variance,
+                f.terminal_variance,
+                f.frequency_scale,
+                t,
+            )
         })
     };
     let key = [left.to_bits(), right.to_bits()];
