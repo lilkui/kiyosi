@@ -1262,6 +1262,30 @@ fn fixed_heston_strike_batches_preserve_boundary_and_payoff_order() -> kiyosi::R
 }
 
 #[test]
+fn fixed_heston_strike_batches_quote_strikes_above_twice_spot() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let market = context(0.0, 0.0);
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_upper_boundary: Some(400.0),
+        ..Default::default()
+    })?;
+    let call = |strike| EuropeanOption::new(OptionType::Call, strike, start, end);
+    let low = engine.price(&call(250.0)?, &market)?;
+    let high = engine.price(&call(300.0)?, &market)?;
+    assert!(low > high && high > 0.0);
+    let template = call(100.0)?;
+    for (strikes, expected) in [([300.0, 250.0], [high, low]), ([250.0, 250.0], [low, low])] {
+        let prices = engine.price_strikes(&template, &market, &strikes)?;
+        assert_eq!(prices, expected);
+        assert_eq!(
+            engine.price_surface(&template, &market, &[end], &strikes)?,
+            [prices]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn dense_fixed_heston_batch_resolves_the_full_strike_range() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let market = context(0.3, -0.7);

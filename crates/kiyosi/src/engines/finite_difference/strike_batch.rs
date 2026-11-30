@@ -388,7 +388,7 @@ fn scalar_strikes(
 }
 
 // A grid is sized for this strike group and the quoted spot.
-fn strike_group_len<T>(spot: f64, remaining: &[T], strike: impl Fn(&T) -> f64) -> usize {
+pub(super) fn strike_group_len<T>(spot: f64, remaining: &[T], strike: impl Fn(&T) -> f64) -> usize {
     let first = strike(&remaining[0]);
     let low = spot.min(first);
     if low >= 0.5 * spot && first <= 2.0 * low {

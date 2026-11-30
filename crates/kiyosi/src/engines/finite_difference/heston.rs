@@ -626,10 +626,8 @@ fn fixed_boundary_prices(
         let low = spot.min(first);
         let count = if payoff.is_american() {
             remaining.len().min(8)
-        } else if low >= 0.5 * spot {
-            remaining.partition_point(|&strike| 0.5 * strike <= low)
         } else {
-            1
+            super::strike_batch::strike_group_len(spot, remaining, |&strike| strike)
         };
         let (chunk, tail) = remaining.split_at(count);
         remaining = tail;
