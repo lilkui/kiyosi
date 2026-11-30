@@ -192,6 +192,41 @@ fn analytic_european_price_survives_overflowing_discounted_legs() -> Result<()> 
 }
 
 #[test]
+fn analytic_european_extreme_discount_preserves_deep_tail_prices() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    for (direction, spot, strike, expected) in [
+        (
+            OptionType::Call,
+            100.0,
+            110.517_091_807_564_77,
+            1.105_170_921_797_979_8,
+        ),
+        (
+            OptionType::Put,
+            110.517_091_807_564_77,
+            100.0,
+            1.105_170_921_797_979_8,
+        ),
+    ] {
+        let rate = -50_000_026.297_374_63;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, rate, 1e-5)?,
+            spot,
+            start,
+        )?;
+        let option = EuropeanOption::new(direction, strike, start, expiry)?;
+        let price = AnalyticEuropeanEngine.price(&option, &context)?;
+        // Reference uses 80-digit arithmetic and the paired normal tails.
+        assert!(
+            (price / expected - 1.0).abs() < 1e-7,
+            "{price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_regressions_retain_tail_prices_and_extreme_scales() {
     let start = Date::new(2025, 1, 1).unwrap().start_of_day();
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();

@@ -1,6 +1,6 @@
 use crate::numerics::{
-    discounted_product, log_difference, log_normal_cdf, scaled_signed_cash, standardize,
-    weighted_cdf,
+    LOG_DENSITY, checked, discounted_product, log_difference, log_normal_cdf, scaled_signed_cash,
+    standardize, weighted_cdf,
 };
 use std::f64::consts::PI;
 
@@ -341,7 +341,9 @@ pub(crate) fn lognormal_price(
     }
     let (d1, d2) = black_scholes_arguments(log_moneyness, volatility, root_time);
     let standardized = standardize(log_moneyness, volatility, root_time);
-    let value = if width < 1e-5 && standardized.abs() >= 10.0 {
+    let distance = standardized.abs();
+    let lower = distance - 0.5 * width;
+    let value = if lower >= 10.0 || (width < 1e-5 && distance >= 10.0) {
         // Put-call parity preserves intrinsic value when both in-the-money legs round alike.
         let intrinsic = if sign * log_moneyness > 0.0 {
             let (amount, discount) = if sign > 0.0 {
@@ -353,25 +355,19 @@ pub(crate) fn lognormal_price(
         } else {
             0.0
         };
-        // Expand both tail legs together to avoid cancellation at tiny positive volatility.
-        let distance = standardized.abs();
+        // The two tails have the same weighted normal density. Subtract their
+        // Mills ratios before restoring that scale.
         let time_value = if distance.is_infinite() {
             0.0
         } else {
-            let inverse_square = (1.0 / distance) / distance;
-            let mut term = 1.0;
-            let mut sum = 1.0;
-            let mut correction = -3.0;
-            for order in 1..=20 {
-                term *= -f64::from(2 * order + 1) * inverse_square;
-                sum += term;
-                correction -= f64::from(2 * order + 3) * term;
-            }
-            (spot.ln() + asset_log - 0.5 * standardized * width + volatility.ln() + root_time.ln()
-                - 0.5 * distance * distance
-                - 0.5 * (2.0 * PI).ln()
-                - 2.0 * distance.ln()
-                + (sum + width * width * correction / 24.0).ln())
+            let upper = distance + 0.5 * width;
+            let density = (-0.5 * standardized).mul_add(standardized, asset_log)
+                - 0.5 * log_moneyness
+                - (0.125 * width) * width;
+            (density + spot.ln() + LOG_DENSITY + volatility.ln() + root_time.ln()
+                - lower.ln()
+                - upper.ln()
+                + mills_difference_factor(lower, upper).ln())
             .exp()
         };
         intrinsic + time_value
@@ -391,7 +387,7 @@ pub(crate) fn lognormal_price(
         let asset = weighted_cdf(spot, asset_log, sign * d1);
         let cash = weighted_cdf(strike, risk_log, sign * d2);
         let direct = sign * (asset - cash);
-        if direct.is_normal() || (asset == 0.0 && cash == 0.0) {
+        if (direct > 0.0 && direct.is_normal()) || (asset == 0.0 && cash == 0.0) {
             direct
         } else {
             // Subtract before rounding when separate discounted legs lose precision.
@@ -405,12 +401,20 @@ pub(crate) fn lognormal_price(
             (strike.ln() + risk_log + difference).exp()
         }
     };
-    if !value.is_finite() {
-        return Err(Error::ComputationFailure(
-            "analytic pricing produced a non-finite result".into(),
-        ));
+    checked(value)
+}
+
+fn mills_difference_factor(lower: f64, upper: f64) -> f64 {
+    let ratio = lower / upper;
+    let inverse_square = (1.0 / lower) / lower;
+    let (mut term, mut weight, mut sum) = (1.0, 1.0, 1.0);
+    for order in 1..=20 {
+        term *= -f64::from(2 * order - 1) * inverse_square;
+        // Factor (1/lower - 1/upper) out of each difference of inverse powers.
+        weight = 1.0 + ratio + ratio * ratio * weight;
+        sum += term * weight;
     }
-    Ok(value)
+    sum
 }
 
 #[cfg(test)]
