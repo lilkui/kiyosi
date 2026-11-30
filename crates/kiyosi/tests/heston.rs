@@ -361,6 +361,59 @@ fn heston_prices_the_terminal_variance_case_at_perfect_positive_correlation() ->
 }
 
 #[test]
+fn heston_prices_exponential_terminal_variance_without_integration() -> Result<()> {
+    let market = context(HestonParameters::new(HestonParameterInputs {
+        risk_free_rate: 0.0.into(),
+        dividend_yield: 0.0.into(),
+        initial_variance: 0.0,
+        long_run_variance: 0.004,
+        mean_reversion_speed: 0.002,
+        vol_of_vol: 0.004,
+        correlation: 1.0,
+    })?);
+    let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        max_evaluations: 1,
+        ..Default::default()
+    })?;
+    let strikes = [101.0, 110.0, 99.0, 99.801, 101.0];
+    // High-precision integration of the exponential terminal distribution.
+    for (direction, reference) in [
+        (
+            OptionType::Call,
+            [
+                5.107_501_663_104_268e-4,
+                1.552_681_241_128_042e-22,
+                1.0,
+                0.199_001_603_192_281_86,
+                5.107_501_663_104_268e-4,
+            ],
+        ),
+        (
+            OptionType::Put,
+            [
+                1.000_510_750_166_310_4,
+                10.0,
+                0.0,
+                1.603_192_283_779_588_4e-6,
+                1.000_510_750_166_310_4,
+            ],
+        ),
+    ] {
+        let template = option(direction);
+        let strip = engine.price_strikes(&template, &market, &strikes)?;
+        for ((strike, expected), price) in strikes.into_iter().zip(reference).zip(strip) {
+            let contract = EuropeanOption::new(direction, strike, dates().0, dates().1)?;
+            assert_eq!(engine.price(&contract, &market)?.to_bits(), price.to_bits());
+            assert!(
+                (price - expected).abs() <= 1e-9 * expected,
+                "{direction:?} {strike}: {price} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn default_heston_budget_prices_high_correlation_call() -> Result<()> {
     let start = dates().0;
     let option = EuropeanOption::new(OptionType::Call, 130.0, start, start.add_days(94)?)?;

@@ -2,7 +2,7 @@ use super::{
     Complex64, HestonParameters, complex_expm1, difference_from_black, logrel_minus_one,
     small_reversion_coefficient,
 };
-use crate::numerics::scaled_cash;
+use crate::numerics::{checked, discounted_product, log_add, scaled_cash};
 
 /// The centered terminal log spot is V(T)/xi minus a fixed offset when
 /// rho = 1 and kappa = xi/2. V(T)/xi follows a Poisson mixture of gamma laws.
@@ -40,6 +40,54 @@ impl TerminalVariance {
             offset,
             poisson_mean: (initial * (-elapsed).exp()) / scale,
         })
+    }
+
+    pub(super) fn exponential_price(
+        self,
+        spot: f64,
+        strike: f64,
+        moneyness: f64,
+        [dividend, risk]: [f64; 2],
+        sign: f64,
+    ) -> Option<crate::Result<f64>> {
+        // Zero initial variance and unit gamma shape give an exponential law
+        // for V(T)/xi. The asset-weighted law is also exponential.
+        let distance = self.offset - moneyness;
+        if !distance.is_finite() {
+            return None;
+        }
+        if distance <= 0.0 {
+            let price = if sign > 0.0 {
+                discounted_product(spot, -(-moneyness).exp_m1(), dividend)
+            } else {
+                0.0
+            };
+            return Some(checked(price));
+        }
+        let asset_tail = (distance / self.scale) * (-self.elapsed).exp();
+        let price = if sign > 0.0 {
+            discounted_product(spot, self.scale, dividend - asset_tail)
+        } else if distance < 0.125 {
+            // The put weight is x*exp(-x)*(exprel(x)-exprel(-asset_tail)).
+            // Expand the two remainders separately near the support boundary.
+            let cash_remainder = distance.ln() + small_reversion_coefficient(-distance).ln();
+            let asset_remainder = if asset_tail < 0.125 {
+                asset_tail.ln() + small_reversion_coefficient(asset_tail).ln()
+            } else {
+                (1.0 + (-asset_tail).exp_m1() / asset_tail).ln()
+            };
+            let weight = distance.ln() - distance + log_add(cash_remainder, asset_remainder);
+            scaled_cash(strike, risk + weight)
+        } else {
+            let exprel = if asset_tail == 0.0 {
+                1.0
+            } else {
+                -(-asset_tail).exp_m1() / asset_tail
+            };
+            let weight = -(-distance).exp_m1() - distance * (-distance).exp() * exprel;
+            discounted_product(strike, weight, risk)
+        };
+        Some(checked(price))
     }
 
     pub(super) fn atom_overlap(

@@ -300,6 +300,18 @@ impl AnalyticHestonEuropeanEngine {
         let risk = model.risk_free_curve().log_factor(start, end)?;
         let dividend = model.dividend_curve().log_factor(start, end)?;
         let log_moneyness = context.log_forward_moneyness(end, strike, dividend - risk);
+        let terminal_variance = TerminalVariance::new(model, time);
+        if let Some(price) = terminal_variance
+            .filter(|_| {
+                model.initial_variance() == 0.0
+                    && model.long_run_variance().to_bits() == model.vol_of_vol().to_bits()
+            })
+            .and_then(|law| {
+                law.exponential_price(spot, strike, log_moneyness, [dividend, risk], sign)
+            })
+        {
+            return price;
+        }
         if strike_outside_terminal_spot_bounds(model, time, log_moneyness, [risk, dividend]) {
             return crate::engines::deterministic::discounted_intrinsic(
                 crate::engines::Payoff::vanilla(option.option_type(), strike, false),
@@ -351,7 +363,6 @@ impl AnalyticHestonEuropeanEngine {
         if deterministic {
             return checked_with_scale(base, scale);
         }
-        let terminal_variance = TerminalVariance::new(model, time);
         let base = base
             - terminal_variance.map_or(0.0, |law| {
                 law.atom_overlap(spot, strike, log_moneyness, [dividend, risk])
