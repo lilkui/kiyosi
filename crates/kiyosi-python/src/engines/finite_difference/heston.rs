@@ -80,7 +80,7 @@ engine_methods!(
     /// ComputationFailureError
     ///     For unrepresentable grids or invalid numerical results.
     /// NonConvergenceError
-    ///     If a European price materially exceeds its discounted payoff bound.
+    ///     If a European grid price falls outside its discounted payoff bounds.
     ///
     FiniteDifferenceHestonVanillaEngine, binomial::VanillaInstrument<'_>,
     [

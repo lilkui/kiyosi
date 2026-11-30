@@ -1,5 +1,5 @@
 use kiyosi::PricingEngine;
-use kiyosi::engines::VanillaBatchEngine;
+use kiyosi::engines::{FiniteDifferenceEngine, VanillaBatchEngine};
 
 use kiyosi::Timestamp;
 use kiyosi::{
@@ -14,6 +14,69 @@ fn dates() -> (Timestamp, Timestamp) {
         Date::new(2025, 1, 1).unwrap().start_of_day(),
         Date::new(2026, 1, 1).unwrap().start_of_day(),
     )
+}
+
+#[test]
+fn heston_european_grid_rejects_prices_below_discounted_intrinsic() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let option = EuropeanOption::new(OptionType::Call, 75.0, start, end)?;
+    let market = context(0.3, 1.0).replace(kiyosi::PricingContextChanges {
+        model_parameters: Some(
+            HestonParameters::new(kiyosi::HestonParameterInputs {
+                risk_free_rate: 0.0.into(),
+                dividend_yield: 0.0.into(),
+                initial_variance: 0.04,
+                long_run_variance: 0.04,
+                mean_reversion_speed: 1.5,
+                vol_of_vol: 0.3,
+                correlation: 1.0,
+            })?
+            .into(),
+        ),
+        ..Default::default()
+    })?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    for result in [
+        engine.price(&option, &market),
+        engine
+            .solve(&option, &market, 99.0..=101.0)
+            .and_then(|saved| saved.price(100.0)),
+        engine
+            .price_strikes(&option, &market, &[75.0, 100.0])
+            .map(|quotes| quotes[0]),
+    ] {
+        match result {
+            Ok(price) => assert!(price >= 25.0, "{price}"),
+            Err(Error::NonConvergence(_)) => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn heston_european_prices_impossible_payoffs_at_perfect_correlation() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let next = end.add_days(10)?;
+    let market = context(0.3, -1.0);
+    let option = EuropeanOption::new(OptionType::Call, 160.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // With correlation -1, log(S_T/S_0) is bounded by carry plus
+    // (initial variance + mean reversion * long-run variance * T) / vol_of_vol.
+    // The bound puts terminal spot below 150 at both dates.
+    assert!(engine.price(&option, &market)?.abs() < 1e-14);
+    let saved = engine.solve(&option, &market, 99.0..=101.0)?;
+    assert!(saved.price(100.0)?.abs() < 1e-14);
+    let strikes = [150.0, 160.0];
+    assert!(
+        engine
+            .price_strikes(&option, &market, &strikes)?
+            .iter()
+            .all(|price| price.abs() < 1e-14)
+    );
+    let rows = engine.price_surface(&option, &market, &[end, next], &strikes)?;
+    assert!(rows.iter().flatten().all(|price| price.abs() < 1e-14));
+    Ok(())
 }
 
 #[test]

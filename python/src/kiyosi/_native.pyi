@@ -3503,7 +3503,7 @@ class FiniteDifferenceHestonVanillaEngine(
         ComputationFailureError
             For unrepresentable grids or invalid numerical results.
         NonConvergenceError
-            If a European price materially exceeds its discounted payoff bound.
+            If a European grid price falls outside its discounted payoff bounds.
         """
 
     def price_with_greeks(

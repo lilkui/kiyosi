@@ -313,9 +313,7 @@ impl AnalyticHestonEuropeanEngine {
         {
             return price;
         }
-        if terminal_variance.is_some_and(|law| law.strike_at_or_below_floor(log_moneyness))
-            || strike_outside_terminal_spot_bounds(model, time, log_moneyness, [risk, dividend])
-        {
+        if strike_outside_terminal_spot_bounds(model, time, log_moneyness, [risk, dividend]) {
             return crate::engines::deterministic::discounted_intrinsic(
                 crate::engines::Payoff::vanilla(option.option_type(), strike, false),
                 spot,
@@ -404,7 +402,7 @@ fn validate_market<'a>(
     Ok(model)
 }
 
-fn strike_outside_terminal_spot_bounds(
+pub(crate) fn strike_outside_terminal_spot_bounds(
     model: &HestonParameters,
     time: f64,
     log_moneyness: f64,
@@ -438,7 +436,9 @@ fn strike_outside_terminal_spot_bounds(
         .max(log_moneyness.abs())
         .max(1.0);
     let gap = distance - 64.0 * f64::EPSILON * scale;
-    gap > 0.0 && log_bound_distance < gap.ln()
+    (gap > 0.0 && log_bound_distance < gap.ln())
+        || TerminalVariance::new(model, time)
+            .is_some_and(|law| law.strike_at_or_below_floor(log_moneyness))
 }
 
 fn negligible_wing(
