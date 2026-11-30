@@ -926,9 +926,15 @@ fn prepare_batch(
             -(-2.0 * kappa * time).exp_m1() / kappa / 2.0
         };
         let spread = model.vol_of_vol() * (mean * horizon).sqrt();
-        let upper = settings
-            .variance_upper_boundary
-            .unwrap_or_else(|| (mean + 8.0 * spread).max(0.25));
+        let upper = settings.variance_upper_boundary.unwrap_or_else(|| {
+            // The variance distribution has an exponential tail even when the mean is small.
+            // Its scale is xi² * (1 - exp(-kappa * time)) / (2 * kappa), including the kappa=0 limit.
+            let tail_scale_root =
+                model.vol_of_vol() * (horizon / (1.0 + (-kappa * time).exp())).sqrt();
+            (mean + 8.0 * spread)
+                .max(4.0 * tail_scale_root.powi(2))
+                .max(0.25)
+        });
         let variance_scale = (0.1 * mean).max(0.05 * spread);
         let mut nodes = variance_nodes(
             settings.variance_step_count,

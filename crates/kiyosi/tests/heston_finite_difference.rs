@@ -42,6 +42,27 @@ fn european_heston_surface_prices_strikes_outside_the_shared_grid_range() -> kiy
 }
 
 #[test]
+fn automatic_heston_variance_domain_covers_rare_large_variance() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.0001,
+        long_run_variance: 0.0001,
+        mean_reversion_speed: 0.1,
+        vol_of_vol: 1.0,
+        correlation: 0.0,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let option = EuropeanOption::new(OptionType::Call, 130.0, start, end)?;
+    let price = FiniteDifferenceHestonVanillaEngine::default().price(&option, &market)?;
+    // QuantLib 1.44 adaptive analytic Heston, tolerance 1e-10.
+    let reference = 0.003_587_255_187_349_645;
+    assert!((price - reference).abs() < 3e-5, "{price} vs {reference}");
+    Ok(())
+}
+
+#[test]
 fn oversized_heston_batch_returns_workspace_error() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
