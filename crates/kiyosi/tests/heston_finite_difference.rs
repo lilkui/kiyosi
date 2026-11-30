@@ -80,6 +80,43 @@ fn heston_european_prices_impossible_payoffs_at_perfect_correlation() -> kiyosi:
 }
 
 #[test]
+fn certain_heston_european_payoffs_skip_grid_work() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let market = context(0.3, -1.0);
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        time_step_count: 30_000,
+        ..Default::default()
+    })?;
+    let call = EuropeanOption::new(OptionType::Call, 160.0, start, end)?;
+    let put = EuropeanOption::new(OptionType::Put, 160.0, start, end)?;
+    assert_eq!(engine.price(&call, &market)?, 0.0);
+    let discounted_intrinsic = 160.0 * (-0.05_f64).exp() - 100.0 * (-0.02_f64).exp();
+    let price = engine.price(&put, &market)?;
+    assert!((price - discounted_intrinsic).abs() < 1e-12);
+
+    let uncertain = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    assert!(matches!(
+        engine.price(&uncertain, &market),
+        Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
+    ));
+    let model = market
+        .model_parameters()
+        .as_heston()?
+        .replace(kiyosi::HestonParameterChanges {
+            risk_free_rate: Some(
+                RateTermStructure::bounded_flat(0.05, start, end.add_days(-1)?)?.into(),
+            ),
+            ..Default::default()
+        })?;
+    let uncovered = PricingContext::new(model, market.spot_price(), start)?;
+    assert!(matches!(
+        engine.price(&call, &uncovered),
+        Err(Error::InvalidInput(message)) if message.contains("outside curve coverage")
+    ));
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_scalar_refines_short_european_quotes() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let expiry = start.add_days(7)?;

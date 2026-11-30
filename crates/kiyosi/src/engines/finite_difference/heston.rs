@@ -128,7 +128,9 @@ impl HestonFiniteDifferenceSettings {
 /// the Feller condition, zero parameters and correlation endpoints. With zero
 /// volatility of volatility, pricing uses the deterministic variance path in
 /// one dimension. Absorbing zero variance uses optimal
-/// deterministic exercise. Requested Greeks have [`crate::GreekStatus::Unsupported`];
+/// deterministic exercise. Scalar European pricing skips the grid when a
+/// terminal spot bound fixes the payoff at perfect correlation.
+/// Requested Greeks have [`crate::GreekStatus::Unsupported`];
 /// implied-parameter solvers return [`crate::Error::UnsupportedOperation`].
 ///
 /// Domain truncation and discretization both require convergence checks. No
@@ -472,6 +474,36 @@ fn price(
     settings: HestonFiniteDifferenceSettings,
     budget: Option<&RollbackWork>,
 ) -> Result<f64> {
+    let model = context.model_parameters().as_heston()?;
+    let start = context.valuation_time();
+    let expiry = option.expiry_time();
+    if !payoff.is_american()
+        && start < expiry
+        && model.correlation().abs() >= 1.0
+        && model.vol_of_vol() > 0.0
+        && !absorbing_variance(model)
+    {
+        validate_life(option, context)?;
+        context.validate_curve_coverage(expiry)?;
+        crate::cancellation::check()?;
+        let risk = model.risk_free_curve().log_factor(start, expiry)?;
+        let dividend = model.dividend_curve().log_factor(start, expiry)?;
+        let moneyness = context.log_forward_moneyness(expiry, payoff.strike, dividend - risk);
+        if strike_outside_terminal_spot_bounds(
+            model,
+            start.years_until(expiry),
+            moneyness,
+            [risk, dividend],
+        ) {
+            return deterministic::discounted_intrinsic(
+                payoff,
+                context.spot_price(),
+                dividend,
+                risk,
+                moneyness,
+            );
+        }
+    }
     let scalar_budget = RollbackWork::default();
     let budget = budget.unwrap_or(&scalar_budget);
     let price_on_grid = |settings| {
@@ -485,13 +517,7 @@ fn price(
         )?
         .price(option, context)
     };
-    with_grid_retry(
-        option.expiry_time(),
-        context,
-        payoff,
-        settings,
-        price_on_grid,
-    )
+    with_grid_retry(expiry, context, payoff, settings, price_on_grid)
 }
 
 fn with_grid_retry<T>(

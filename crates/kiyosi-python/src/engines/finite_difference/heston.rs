@@ -34,7 +34,9 @@ use pyo3::{prelude::*, types::PyTuple};
 /// scheme on nonuniform grids, with Ikonen-Toivanen splitting for American
 /// exercise. Supports HestonParameters and EuropeanOption/AmericanOption,
 /// including violations of the Feller condition, zero parameters, correlation
-/// endpoints and deterministic rate curves. Pricing rejects grids whose estimated
+/// endpoints and deterministic rate curves. Scalar European pricing skips the
+/// grid when a terminal spot bound fixes the payoff at perfect correlation.
+/// Pricing rejects grids whose estimated
 /// workspace exceeds 1 GiB or whose spatial grid point count times the number
 /// of time intervals, including curve knots, exceeds one billion. American
 /// pricing also limits estimated exercise-boundary work to 25 million curve-knot
