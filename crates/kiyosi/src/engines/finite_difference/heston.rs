@@ -159,7 +159,9 @@ impl HestonFiniteDifferenceSettings {
 /// # Batch pricing
 ///
 /// Use [`crate::engines::VanillaBatchEngine`] for strikes or strike–expiry surfaces. European
-/// surfaces share a forward grid spanning the longest maturity. Compatible American
+/// surfaces can share a forward grid spanning the longest maturity. If that grid fails
+/// numerically, pricing retries the affected expiries separately within the same work limit.
+/// Compatible American
 /// surfaces share rollback across tenors or factored operators in expiry tiles.
 /// Check mesh and domain convergence across the surface, including short tenors.
 ///
@@ -306,18 +308,23 @@ impl FiniteDifferenceHestonVanillaEngine {
             };
         let budget = RollbackWork::default();
         let mut surface = Vec::new();
-        for &expiry in &remaining[..independent] {
-            let option = contract(expiry, first)?;
-            surface.extend(price_strikes(
-                &option,
-                context,
-                Payoff::vanilla(option.option_type(), first, false),
-                self.settings,
-                strikes,
-                &budget,
-            )?);
-        }
-        if independent < remaining.len() {
+        let extend_independent = |surface: &mut Vec<f64>, expiries: &[Timestamp]| -> Result<()> {
+            for &expiry in expiries {
+                let option = contract(expiry, first)?;
+                surface.extend(price_strikes(
+                    &option,
+                    context,
+                    Payoff::vanilla(option.option_type(), first, false),
+                    self.settings,
+                    strikes,
+                    &budget,
+                )?);
+            }
+            Ok(())
+        };
+        let (separate, shared) = remaining.split_at(independent);
+        extend_independent(&mut surface, separate)?;
+        if !shared.is_empty() {
             if self
                 .settings
                 .asset_upper_boundary
@@ -327,26 +334,29 @@ impl FiniteDifferenceHestonVanillaEngine {
                     "Heston asset boundary must exceed spot and strike",
                 ));
             }
-            let times = remaining[independent..]
+            let times = shared
                 .iter()
                 .map(|&expiry| valuation.years_until(expiry))
                 .collect::<Vec<_>>();
             let option = contract(end, first)?;
             let payoff = Payoff::vanilla(option.option_type(), first, false);
-            surface.extend(
-                prepare_batch(
-                    &option,
-                    context,
-                    payoff,
-                    self.settings,
-                    context.spot_price().min(strike_range[0]),
-                    rest,
-                    &times,
-                    None,
-                    Some(&budget),
-                )?
-                .1,
-            );
+            match prepare_batch(
+                &option,
+                context,
+                payoff,
+                self.settings,
+                context.spot_price().min(strike_range[0]),
+                rest,
+                &times,
+                None,
+                Some(&budget),
+            ) {
+                Ok((_, prices)) => surface.extend(prices),
+                Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_)) => {
+                    extend_independent(&mut surface, shared)?;
+                }
+                Err(error) => return Err(error),
+            }
         }
         super::assemble_surface_rows(
             expiries,

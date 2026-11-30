@@ -408,6 +408,33 @@ fn european_heston_surface_resolves_startup_grid_cutoff() -> kiyosi::Result<()> 
 }
 
 #[test]
+fn european_heston_surface_recovers_from_a_shared_grid_failure() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let short = start.add_days(7)?;
+    let market = context(0.3, -0.7);
+    let template = EuropeanOption::new(OptionType::Put, 120.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let rows = engine.price_surface(&template, &market, &[end, short, end], &[120.0])?;
+    let analytic = AnalyticHestonEuropeanEngine::default();
+    let short_put = EuropeanOption::new(OptionType::Put, 120.0, start, short)?;
+    let expected = [
+        analytic.price(&template, &market)?,
+        analytic.price(&short_put, &market)?,
+    ];
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2], rows[0]);
+    for (row, (reference, tolerance)) in rows.iter().zip(expected.into_iter().zip([5e-4, 1e-8])) {
+        assert_eq!(row.len(), 1);
+        assert!(
+            (row[0] - reference).abs() < tolerance,
+            "{} vs {reference}",
+            row[0]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn american_surface_matches_scalar_expiries_and_preserves_order() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let market = context(0.3, -0.7);

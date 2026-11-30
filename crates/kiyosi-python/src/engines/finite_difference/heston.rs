@@ -214,7 +214,8 @@ engine_methods!(
         ///
         /// Notes
         /// -----
-        /// European surfaces share a forward grid spanning the longest maturity.
+        /// European surfaces can share a forward grid spanning the longest maturity.
+        /// If that grid fails numerically, pricing retries those expiries separately.
         /// Compatible American surfaces share rollback across tenors or factored
         /// operators in expiry tiles. Check mesh and domain convergence across
         /// the surface. The combined rollback work limit applies across the
