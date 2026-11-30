@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import calibrate_local_vol
+import generate_local_vol_references
 from benchmark_test_support import write_python_adapter
 from calibrate_fd import domain_probes
 from compare_fd_accuracy import main as compare_fd_accuracy
@@ -102,6 +103,32 @@ class CoverageTests(unittest.TestCase):
             ):
                 calibrate_local_vol.main()
             self.assertEqual(report.read_bytes(), previous)
+
+    def test_interrupted_local_vol_reference_generation_preserves_all_rows(self):
+        cases = load_entries(HERE / "cases/fd_local_vol.json")
+        previous = (HERE / "references/fd_local_vol.json").read_bytes()
+        first = next(iter(cases))
+
+        def native(_executable, case, _backend, _iterations):
+            if case["id"] != first:
+                raise KeyboardInterrupt
+            return {"price": 1.0}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / "references/fd_local_vol.json"
+            fixture.parent.mkdir()
+            fixture.write_bytes(previous)
+            with (
+                patch.object(generate_local_vol_references, "HERE", root),
+                patch.object(sys, "argv", ["generate_local_vol_references.py"]),
+                patch("run.load_entries", return_value=cases),
+                patch("run.command", return_value="1.44"),
+                patch("run.native", side_effect=native),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                generate_local_vol_references.main()
+            self.assertEqual(fixture.read_bytes(), previous)
 
     def test_fd_accuracy_times_each_distinct_comparison_once(self):
         measurement = {

@@ -100,13 +100,13 @@ def main():
             uncertainty,
         )
         rows[case["id"]] = row
-        run.write_report(
-            destination,
-            {
-                "schema_version": 1,
-                "cases": [rows[key] for key in cases if key in rows],
-            },
-        )
+    run.write_report(
+        destination,
+        {
+            "schema_version": 1,
+            "cases": [rows[key] for key in cases if key in rows],
+        },
+    )
 
 
 if __name__ == "__main__":
