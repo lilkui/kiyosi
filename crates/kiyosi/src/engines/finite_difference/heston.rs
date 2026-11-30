@@ -952,7 +952,7 @@ fn prepare_batch(
             let tail_scale_root =
                 model.vol_of_vol() * (horizon / (1.0 + (-kappa * time).exp())).sqrt();
             (mean + 8.0 * spread)
-                .max(4.0 * tail_scale_root.powi(2))
+                .max(12.0 * tail_scale_root.powi(2))
                 .max(0.25)
         });
         let variance_scale = (0.1 * mean).max(0.05 * spread);

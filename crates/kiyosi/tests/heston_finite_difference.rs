@@ -126,6 +126,34 @@ fn automatic_heston_variance_domain_covers_rare_large_variance() -> kiyosi::Resu
 }
 
 #[test]
+fn automatic_heston_variance_domain_prices_tail_sensitive_calls() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.0.into(),
+        initial_variance: 0.04,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 1.5,
+        vol_of_vol: 0.8,
+        correlation: 0.0,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let european = EuropeanOption::new(OptionType::Call, 150.0, start, end)?;
+    let american = AmericanOption::new(OptionType::Call, 150.0, start, end)?;
+    // QuantLib 1.44 analytic Heston. With no dividends and a positive rate,
+    // early exercise does not add value to the call.
+    let reference = 0.775_773_406_661_7;
+    for price in [
+        engine.price(&european, &market)?,
+        engine.price(&american, &market)?,
+    ] {
+        assert!((price - reference).abs() < 5e-4, "{price} vs {reference}");
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_variance_grid_resolves_a_low_variance_put_tail() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let end = start.add_days(5 * 365)?;
