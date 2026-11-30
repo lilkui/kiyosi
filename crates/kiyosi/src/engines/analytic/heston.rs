@@ -295,8 +295,14 @@ impl AnalyticHestonEuropeanEngine {
         let risk = model.risk_free_curve().log_factor(start, end)?;
         let dividend = model.dividend_curve().log_factor(start, end)?;
         let log_moneyness = context.log_forward_moneyness(end, strike, dividend - risk);
-        if sign > 0.0 && above_terminal_spot_bound(model, time, log_moneyness, [risk, dividend]) {
-            return Ok(0.0);
+        if strike_outside_terminal_spot_bounds(model, time, log_moneyness, [risk, dividend]) {
+            return crate::engines::deterministic::discounted_intrinsic(
+                crate::engines::Payoff::vanilla(option.option_type(), strike, false),
+                spot,
+                dividend,
+                risk,
+                log_moneyness,
+            );
         }
         let scale = scaled_cash(spot, dividend).max(scaled_cash(strike, risk));
         let deterministic = model.vol_of_vol() == 0.0;
@@ -369,20 +375,31 @@ fn validate_market<'a>(
     Ok(model)
 }
 
-fn above_terminal_spot_bound(
+fn strike_outside_terminal_spot_bounds(
     model: &HestonParameters,
     time: f64,
     log_moneyness: f64,
     discounts: [f64; 2],
 ) -> bool {
     let xi = model.vol_of_vol();
-    if model.correlation() > -1.0 || xi == 0.0 || log_moneyness >= 0.0 {
+    if xi == 0.0 {
         return false;
     }
-    // At rho = -1, adding V/xi to log spot cancels the Brownian shocks.
-    // The remaining variance terms are nonpositive, so centered log spot
-    // grows by at most (V0 + kappa * theta * time) / xi.
-    let log_growth = crate::numerics::log_add(
+    let distance = if model.correlation() <= -1.0 {
+        -log_moneyness
+    } else if model.correlation() >= 1.0 && 2.0 * model.mean_reversion_speed() >= xi {
+        log_moneyness
+    } else {
+        return false;
+    };
+    if distance <= 0.0 {
+        return false;
+    }
+    // At either correlation endpoint, subtracting rho * V/xi from log spot
+    // cancels the Brownian shocks. The integral of variance has coefficient
+    // rho * kappa/xi - 1/2, giving an upper bound at -1 and a lower bound
+    // at +1 when that coefficient is nonnegative.
+    let log_bound_distance = crate::numerics::log_add(
         model.initial_variance().ln(),
         model.mean_reversion_speed().ln() + model.long_run_variance().ln() + time.ln(),
     ) - xi.ln();
@@ -391,8 +408,8 @@ fn above_terminal_spot_bound(
         .max(discounts[1].abs())
         .max(log_moneyness.abs())
         .max(1.0);
-    let gap = -log_moneyness - 64.0 * f64::EPSILON * scale;
-    gap > 0.0 && log_growth < gap.ln()
+    let gap = distance - 64.0 * f64::EPSILON * scale;
+    gap > 0.0 && log_bound_distance < gap.ln()
 }
 
 fn negligible_wing(

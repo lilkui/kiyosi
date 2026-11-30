@@ -113,6 +113,52 @@ fn perfectly_negative_heston_correlation_prices_calls_above_terminal_spot_bound(
 }
 
 #[test]
+fn heston_prices_payoffs_outside_terminal_spot_bounds_without_integration() -> Result<()> {
+    let (start, _) = dates();
+    let expiry = start.add_days(30)?;
+    let time = start.years_until(expiry);
+    let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        max_evaluations: 1,
+        ..Default::default()
+    })?;
+    for (correlation, mean_reversion_speed, first_strike) in [(-1.0, 0.0, 110.0), (1.0, 1.0, 65.0)]
+    {
+        let market = context(model().replace(HestonParameterChanges {
+            correlation: Some(correlation),
+            mean_reversion_speed: Some(mean_reversion_speed),
+            vol_of_vol: Some(2.0),
+            ..Default::default()
+        })?);
+        let strikes = std::array::from_fn::<_, 16, _>(|index| {
+            first_strike + f64::from(u32::try_from(index).unwrap())
+        });
+        // The upper bound is below 103 at rho = -1, and the lower bound is above 97 at rho = 1.
+        let forward_difference =
+            |strike| 100.0 * (-0.02 * time).exp() - strike * (-0.05 * time).exp();
+        for kind in [OptionType::Call, OptionType::Put] {
+            let template = EuropeanOption::new(kind, first_strike, start, expiry)?;
+            let batch = engine.price_strikes(&template, &market, &strikes)?;
+            assert_eq!(batch.len(), strikes.len());
+            for (strike, price) in strikes.into_iter().zip(batch) {
+                let scalar =
+                    engine.price(&EuropeanOption::new(kind, strike, start, expiry)?, &market)?;
+                let difference: f64 = forward_difference(strike);
+                let expected = match kind {
+                    OptionType::Call => difference.max(0.0),
+                    OptionType::Put => (-difference).max(0.0),
+                };
+                assert!(
+                    (price - expected).abs() < 1e-12,
+                    "{correlation} {kind:?} {strike}"
+                );
+                assert_eq!(scalar, price, "{correlation} {kind:?} {strike}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_heston_bounds_combined_adaptive_work() -> Result<()> {
     let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
         absolute_tolerance: 0.0,

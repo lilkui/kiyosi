@@ -404,7 +404,7 @@ fn market_exercise_value(
     )
 }
 
-fn discounted_intrinsic(
+pub(super) fn discounted_intrinsic(
     payoff: Payoff,
     spot: f64,
     dividend_log: f64,
