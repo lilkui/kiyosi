@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import calibrate_local_vol
+import generate_heston_references
 import generate_local_vol_references
 from benchmark_test_support import write_python_adapter
 from calibrate_fd import domain_probes
@@ -176,6 +177,47 @@ class CoverageTests(unittest.TestCase):
                     second: 21,
                 },
             )
+
+    def test_concurrent_heston_reference_generation_preserves_progress(self):
+        cases = load_entries(HERE / "cases/heston.json")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            progress = root / "build/heston-refinements.jsonl"
+            completed = []
+            attempted_overlap = False
+
+            def command(argv):
+                nonlocal attempted_overlap
+                if argv == ["quantlib-config", "--version"]:
+                    return "1.44"
+                if Path(argv[0]).name != "heston_reference":
+                    return ""
+                if len(completed) == 1 and not attempted_overlap:
+                    attempted_overlap = True
+                    previous = progress.read_bytes()
+                    with self.assertRaisesRegex(RuntimeError, "generation is running"):
+                        generate_heston_references.main()
+                    self.assertEqual(progress.read_bytes(), previous)
+                completed.append(dict(item.split("=", 1) for item in argv[1:]))
+                return json.dumps({"price": 10.0})
+
+            with (
+                patch.object(generate_heston_references, "HERE", root),
+                patch("run.load_entries", return_value=cases),
+                patch("run.command", side_effect=command),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                generate_heston_references.main()
+            rows = [json.loads(line) for line in progress.read_text().splitlines()]
+            self.assertEqual(len(rows), 14)
+            self.assertEqual(
+                [
+                    {key: str(value) for key, value in row["parameters"].items()}
+                    for row in rows
+                ],
+                completed,
+            )
+            self.assertTrue((root / "references/heston.json").is_file())
 
     def test_inaccurate_local_vol_reference_preserves_existing_report(self):
         cases = load_entries(HERE / "cases/fd_local_vol.json")

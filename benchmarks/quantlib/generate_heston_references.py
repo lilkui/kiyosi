@@ -18,6 +18,21 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     """Write references only after every independent refinement succeeds."""
+    import fcntl
+
+    executable = HERE / "build/heston_reference"
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    with executable.with_suffix(".lock").open("ab") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(
+                "another Heston reference generation is running"
+            ) from error
+        generate(executable)
+
+
+def generate(executable):
     if run.command(["quantlib-config", "--version"]) != "1.44":
         raise RuntimeError("requires QuantLib 1.44")
     # The independent native probe is deliberately fixed to this ordinary case.
@@ -43,8 +58,6 @@ def main():
             raise RuntimeError(
                 "scenario differs from fixed independent reference probe"
             )
-    executable = HERE / "build/heston_reference"
-    executable.parent.mkdir(parents=True, exist_ok=True)
     run.command(
         [
             "c++",
