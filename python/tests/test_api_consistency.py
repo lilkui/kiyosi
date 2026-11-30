@@ -1,6 +1,7 @@
 """Public API contracts shared by Rust and Python callers."""
 
 import math
+import operator
 from datetime import datetime, timedelta
 from datetime import time as clock_time
 from decimal import Decimal, FloatOperation, Inexact, Rounded, localcontext
@@ -337,6 +338,35 @@ def test_exact_numbers_reject_implicit_rounding(subtests):
     ):
         with subtests.test(value=value):
             assert ins.EuropeanOption(strike=value, **fields).strike == value
+
+
+def test_builtin_integer_strikes_convert_without_python_index(monkeypatch):
+    start, expiry = datetime(2025, 1, 1), datetime(2026, 1, 1)
+    option = ins.AmericanOption(
+        option_type="put", strike=100, effective_time=start, expiry_time=expiry
+    )
+    context = market.PricingContext(
+        model_parameters=market.BlackScholesMertonParameters(
+            risk_free_rate=0, dividend_yield=0, volatility=0.2
+        ),
+        spot_price=100,
+        valuation_time=expiry,
+    )
+    engine = pricing.QuadratureVanillaEngine()
+
+    def unexpected_index(_):
+        raise AssertionError("built-in int must not call operator.index")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(operator, "index", unexpected_index)
+        assert engine.price_strikes(option, context, strikes=[100, 2**53 + 2]) == (
+            0.0,
+            2**53 + 2 - 100,
+        )
+        with pytest.raises(ValueError, match="represented exactly"):
+            engine.price_strikes(option, context, strikes=[2**53 + 1])
+        with pytest.raises(OverflowError):
+            engine.price_strikes(option, context, strikes=[2**1024])
 
 
 def test_float_values_preserve_extremes_and_signed_zero(subtests):

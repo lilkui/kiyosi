@@ -4,8 +4,8 @@ use crate::error::domain;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyDate, PyDateAccess, PyDateTime, PyDelta, PyDeltaAccess, PyFloat, PyList, PyTime,
-    PyTimeAccess, PyTuple,
+    PyBool, PyDate, PyDateAccess, PyDateTime, PyDelta, PyDeltaAccess, PyFloat, PyInt, PyList,
+    PyTime, PyTimeAccess, PyTuple,
 };
 
 fn check_precision(value: &Bound<'_, PyAny>, attribute: &str, kind: &str) -> PyResult<()> {
@@ -90,6 +90,23 @@ pub(crate) fn real(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     if let Ok(number) = value.cast_exact::<PyFloat>() {
         return Ok(number.value());
     }
+    let require_exact = |converted, equal| {
+        if equal {
+            Ok(converted)
+        } else {
+            Err(PyValueError::new_err(
+                "number cannot be represented exactly as a float; convert to float explicitly to round",
+            ))
+        }
+    };
+    if value.is_exact_instance_of::<PyInt>() {
+        let converted: f64 = value.extract()?;
+        // A rounded integer cannot land strictly inside (-2^53, 2^53).
+        return require_exact(
+            converted,
+            converted.abs() < 9_007_199_254_740_992.0 || value.eq(converted)?,
+        );
+    }
     let numbers = value.py().import("numbers")?;
     let decimal =
         if !value.is_instance_of::<PyBool>() && value.is_instance(&numbers.getattr("Real")?)? {
@@ -129,11 +146,7 @@ pub(crate) fn real(value: &Bound<'_, PyAny>) -> PyResult<f64> {
         } else {
             exact.eq(converted)?
         };
-        if !equal {
-            return Err(PyValueError::new_err(
-                "number cannot be represented exactly as a float; convert to float explicitly to round",
-            ));
-        }
+        return require_exact(converted, equal);
     }
     Ok(converted)
 }
