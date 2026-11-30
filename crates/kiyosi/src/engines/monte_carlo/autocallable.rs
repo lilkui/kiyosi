@@ -98,7 +98,8 @@ impl MonteCarloAutocallableEngine {
     /// Prices a batch of notes of one product type in input order.
     ///
     /// Compatible observation grids share simulated paths within the batch
-    /// workspace. All simulations in the batch use one seed. Configure a
+    /// workspace. Repeated references to the same note share one quote.
+    /// All simulations in the batch use one seed. Configure a
     /// seed or call [`Self::with_resolved_seed`] to replay the results.
     ///
     /// # Examples

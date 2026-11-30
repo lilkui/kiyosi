@@ -185,12 +185,49 @@ impl<'a> DailyGrids<'a> {
 }
 
 pub(super) fn price_many<T: AutocallableTerms>(
-    mut engine: MonteCarloAutocallableEngine,
+    engine: MonteCarloAutocallableEngine,
     notes: &[&AutocallableNote<T>],
     context: &PricingContext,
     share_daily_grid: bool,
 ) -> Result<Vec<f64>> {
     crate::binding_support::validate_contract_batch_size(notes.len())?;
+    if share_daily_grid || notes.len() < 2 {
+        return price_batch(engine, notes, context, share_daily_grid);
+    }
+    let mut slots = HashMap::new();
+    let mut distinct = Vec::new();
+    let mut positions = Vec::with_capacity(notes.len());
+    for &note in notes {
+        crate::cancellation::check()?;
+        let position = slots.entry(std::ptr::from_ref(note)).or_insert_with(|| {
+            let position = distinct.len();
+            distinct.push(note);
+            position
+        });
+        positions.push(*position);
+    }
+    drop(slots);
+    let quotes = price_batch(engine, &distinct, context, false)?;
+    if distinct.len() == notes.len() {
+        return Ok(quotes);
+    }
+    let mut prices = Vec::new();
+    prices
+        .try_reserve_exact(notes.len())
+        .map_err(|_| Error::ComputationFailure("cannot reserve Monte Carlo batch output".into()))?;
+    for position in positions {
+        crate::cancellation::check()?;
+        prices.push(quotes[position]);
+    }
+    Ok(prices)
+}
+
+fn price_batch<T: AutocallableTerms>(
+    mut engine: MonteCarloAutocallableEngine,
+    notes: &[&AutocallableNote<T>],
+    context: &PricingContext,
+    share_daily_grid: bool,
+) -> Result<Vec<f64>> {
     let _sampling = super::super::sobol::RequestCache::new();
     let work = BatchWork(Cell::new(BATCH_WORK_LIMIT));
     let mut prices = Vec::new();

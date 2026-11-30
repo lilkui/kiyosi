@@ -29,8 +29,15 @@ fn autocallable_batches_reject_an_excessive_contract_count() -> Result<()> {
 #[test]
 fn autocallable_batches_bound_per_note_path_work() -> Result<()> {
     let (terms, _, _) = autocallable_support::multi_event_terms(KnockInObservation::AtExpiry);
-    let note = SnowballOption::new(terms)?;
-    let notes = [&note; 100];
+    let notes = (0..100)
+        .map(|i| {
+            SnowballOption::new(SnowballTerms {
+                maturity_coupon_rate: terms.maturity_coupon_rate + 0.001 * f64::from(i),
+                ..terms.clone()
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let notes = notes.iter().collect::<Vec<_>>();
     let engine = MonteCarloAutocallableEngine::new(MonteCarloSettings {
         path_count: 10_000_000,
         seed: Some(42),
@@ -46,6 +53,35 @@ fn autocallable_batches_bound_per_note_path_work() -> Result<()> {
             Err(Error::InvalidInput(message)) if message.contains("path and note visits")
         ));
     }
+    Ok(())
+}
+
+#[test]
+fn repeated_autocallable_references_share_one_quote_in_input_order() -> Result<()> {
+    let (terms, _, _) =
+        autocallable_support::multi_event_terms(KnockInObservation::EveryTradingDay {
+            observation_clock_time: date(1, 1).time_of_day(),
+        });
+    let note = SnowballOption::new(terms.clone())?;
+    let other = SnowballOption::new(SnowballTerms {
+        maturity_coupon_rate: 0.09,
+        ..terms
+    })?;
+    let engine = MonteCarloAutocallableEngine::new(MonteCarloSettings {
+        seed: Some(42),
+        max_active_workers: 1,
+        ..Default::default()
+    })?;
+    let context = market(100.0, date(1, 1));
+    let mut notes = [&note; 2_000];
+    notes[1] = &other;
+    let expected = engine.price_many(&[&note, &other], &context)?;
+    assert_ne!(expected[0], expected[1]);
+    let prices = engine.price_many(&notes, &context)?;
+    assert_eq!(prices.len(), notes.len());
+    assert_eq!(prices[1], expected[1]);
+    assert_eq!(prices[0], expected[0]);
+    assert_eq!(prices[2..], vec![expected[0]; notes.len() - 2]);
     Ok(())
 }
 

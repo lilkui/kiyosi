@@ -4562,7 +4562,8 @@ class MonteCarloAutocallableEngine(
         shared_grid : bool, optional
             Share paths between compatible daily knock-in grids across
             cash-flow dates and maturities that fall on the grid. Defaults
-            to False. With True, seeded batch prices can differ from
+            to False, when repeated references to the same note share one quote.
+            With True, seeded batch prices can differ from
             individually seeded scalar prices. Notes that differ only by
             maturity, periodic coupon or knock-in level can share cash-flow exposures.
 
