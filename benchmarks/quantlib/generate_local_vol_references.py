@@ -13,6 +13,8 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     """Refine time, space, and automatic-mesher domain choices separately."""
+    import fcntl
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--case",
@@ -23,10 +25,20 @@ def main():
     cases = run.load_entries(HERE / "cases/fd_local_vol.json")
     if args.case and set(args.case) - cases.keys():
         parser.error("unknown reference case")
-    config = shlex.split(os.environ.get("QUANTLIB_CONFIG", "quantlib-config"))
-    assert run.command([*config, "--version"]) == "1.44"
     executable = HERE / "build/local_vol_reference"
     executable.parent.mkdir(exist_ok=True)
+    # Keep the lock file in place so concurrent runs always lock the same inode.
+    with executable.with_suffix(".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("another local-volatility reference generation is running")
+        generate(cases, args.case, executable)
+
+
+def generate(cases, selected, executable):
+    config = shlex.split(os.environ.get("QUANTLIB_CONFIG", "quantlib-config"))
+    assert run.command([*config, "--version"]) == "1.44"
     compile_command = [
         "c++",
         "-std=c++17",
@@ -40,9 +52,9 @@ def main():
     ]
     run.command(compile_command)
     destination = HERE / "references/fd_local_vol.json"
-    rows = run.load_entries(destination) if args.case and destination.exists() else {}
+    rows = run.load_entries(destination) if selected and destination.exists() else {}
     for case in cases.values():
-        if args.case and case["id"] not in args.case:
+        if selected and case["id"] not in selected:
             continue
         # Discontinuous asset payouts need finer reference space grids.
         asset_digital = case["id"] == "fd-local-vol-asset-digital-put"

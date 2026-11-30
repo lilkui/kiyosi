@@ -1,5 +1,6 @@
 """Complete-suite coverage and diagnostics at the command/report boundary."""
 
+import io
 import json
 import subprocess
 import sys
@@ -129,6 +130,52 @@ class CoverageTests(unittest.TestCase):
             ):
                 generate_local_vol_references.main()
             self.assertEqual(fixture.read_bytes(), previous)
+
+    def test_concurrent_local_vol_reference_generation_preserves_both_updates(self):
+        cases = dict(list(load_entries(HERE / "cases/fd_local_vol.json").items())[:2])
+        first, second = cases
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / "references/fd_local_vol.json"
+            manifest = root / "cases/fd_local_vol.json"
+            manifest.parent.mkdir()
+            manifest.write_text(
+                json.dumps({"schema_version": 1, "cases": list(cases.values())})
+            )
+            invocation = ["generate_local_vol_references.py", "--case", first]
+            with (
+                patch.object(generate_local_vol_references, "HERE", root),
+                patch.object(sys, "argv", invocation),
+                patch("run.command", return_value="1.44") as command,
+                patch("run.native") as native,
+            ):
+
+                def price(_executable, case, _backend, _iterations):
+                    if case["id"] == first and native.call_count == 1:
+                        command_count = command.call_count
+                        with (
+                            patch.object(sys, "argv", [*invocation[:2], second]),
+                            patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                            self.assertRaises(SystemExit) as error,
+                        ):
+                            generate_local_vol_references.main()
+                        self.assertEqual(error.exception.code, 2)
+                        self.assertIn("generation is running", stderr.getvalue())
+                        self.assertEqual(command.call_count, command_count)
+                    return {"price": 11 if case["id"] == first else 21}
+
+                native.side_effect = price
+                generate_local_vol_references.main()
+                with patch.object(sys, "argv", [*invocation[:2], second]):
+                    generate_local_vol_references.main()
+            rows = load_entries(fixture)
+            self.assertEqual(
+                {key: row["value"] for key, row in rows.items()},
+                {
+                    first: 11,
+                    second: 21,
+                },
+            )
 
     def test_fd_accuracy_times_each_distinct_comparison_once(self):
         measurement = {
