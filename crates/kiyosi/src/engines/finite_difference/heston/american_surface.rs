@@ -155,26 +155,14 @@ impl FiniteDifferenceHestonVanillaEngine {
         } else {
             self.expiry_rows(template, context, live, strikes, &budget)?
         };
-        expiries
-            .iter()
-            .map(|expiry| {
-                crate::cancellation::check()?;
-                let index = ordered.binary_search(expiry).map_err(|_| unstable())?;
-                let mut row = Vec::with_capacity(strikes.len());
-                if index < active {
-                    for &strike in strikes {
-                        crate::cancellation::check()?;
-                        row.push(Payoff { strike, ..payoff }.value(spot));
-                    }
-                } else {
-                    for chunk in rows[index - active].chunks(1024) {
-                        crate::cancellation::check()?;
-                        row.extend_from_slice(chunk);
-                    }
-                }
-                Ok(row)
-            })
-            .collect()
+        super::super::assemble_surface_rows(
+            expiries,
+            &ordered,
+            active,
+            strikes,
+            |strike| Payoff { strike, ..payoff }.value(spot),
+            |row| rows.get(row).map(Vec::as_slice),
+        )
     }
     fn dated_surface(
         &self,

@@ -348,33 +348,16 @@ impl FiniteDifferenceHestonVanillaEngine {
                 .1,
             );
         }
-        expiries
-            .iter()
-            .map(|expiry| {
-                crate::cancellation::check()?;
-                let row = ordered.binary_search(expiry).map_err(|_| unstable())?;
-                if row < live {
-                    return strikes
-                        .iter()
-                        .map(|&strike| {
-                            crate::cancellation::check()?;
-                            Ok(Payoff::vanilla(template.option_type(), strike, false)
-                                .value(context.spot_price()))
-                        })
-                        .collect();
-                }
-                let start = (row - live) * strikes.len();
-                let values = surface
-                    .get(start..start + strikes.len())
-                    .ok_or_else(unstable)?;
-                let mut result = Vec::with_capacity(values.len());
-                for chunk in values.chunks(1024) {
-                    crate::cancellation::check()?;
-                    result.extend_from_slice(chunk);
-                }
-                Ok(result)
-            })
-            .collect()
+        super::assemble_surface_rows(
+            expiries,
+            &ordered,
+            live,
+            strikes,
+            |strike| {
+                Payoff::vanilla(template.option_type(), strike, false).value(context.spot_price())
+            },
+            |row| surface.chunks_exact(strikes.len()).nth(row),
+        )
     }
 }
 

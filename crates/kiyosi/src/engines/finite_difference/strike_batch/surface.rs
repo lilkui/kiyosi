@@ -152,29 +152,14 @@ impl FiniteDifferenceVanillaEngine {
         } else {
             scalar(active)?
         };
-        expiries
-            .iter()
-            .map(|expiry| {
-                crate::cancellation::check()?;
-                let row = ordered.binary_search(expiry).map_err(|_| unstable())?;
-                if row < live {
-                    return strikes
-                        .iter()
-                        .map(|&strike| {
-                            crate::cancellation::check()?;
-                            Ok(Payoff { strike, ..payoff }.value(anchor))
-                        })
-                        .collect();
-                }
-                let values = &rows[row - live];
-                let mut output = Vec::with_capacity(values.len());
-                for chunk in values.chunks(1024) {
-                    crate::cancellation::check()?;
-                    output.extend_from_slice(chunk);
-                }
-                Ok(output)
-            })
-            .collect()
+        super::super::assemble_surface_rows(
+            expiries,
+            &ordered,
+            live,
+            strikes,
+            |strike| Payoff { strike, ..payoff }.value(anchor),
+            |row| rows.get(row).map(Vec::as_slice),
+        )
     }
 }
 

@@ -227,9 +227,41 @@ fn prepare_rate_curves(
     ))
 }
 
+fn assemble_surface_rows<'a>(
+    expiries: &[Timestamp],
+    ordered: &[Timestamp],
+    first_live: usize,
+    strikes: &[f64],
+    terminal_price: impl Fn(f64) -> f64,
+    live_row: impl Fn(usize) -> Option<&'a [f64]>,
+) -> Result<Vec<Vec<f64>>> {
+    expiries
+        .iter()
+        .map(|expiry| {
+            crate::cancellation::check()?;
+            let index = ordered.binary_search(expiry).map_err(|_| unstable())?;
+            let mut row = Vec::with_capacity(strikes.len());
+            if index < first_live {
+                for &strike in strikes {
+                    crate::cancellation::check()?;
+                    row.push(terminal_price(strike));
+                }
+            } else {
+                let values = live_row(index - first_live).ok_or_else(unstable)?;
+                for chunk in values.chunks(1024) {
+                    crate::cancellation::check()?;
+                    row.extend_from_slice(chunk);
+                }
+            }
+            Ok(row)
+        })
+        .collect()
+}
+
 fn invalid_grid(message: &'static str) -> Error {
     Error::InvalidInput(message.into())
 }
+
 fn unstable() -> Error {
     Error::ComputationFailure("finite-difference system is numerically unstable".into())
 }
