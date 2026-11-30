@@ -42,18 +42,16 @@ def sync_docstrings(declarations, owner):
             continue
         if node.name.startswith("_"):
             continue
+        if ast.get_docstring(node) is not None:
+            node.body.pop(0)
+        if not node.body:
+            node.body.append(ast.Expr(value=ast.Constant(value=Ellipsis)))
         if node.name in documented:
-            if ast.get_docstring(node) is not None:
-                node.body.pop(0)
-            if not node.body:
-                node.body.append(ast.Expr(value=ast.Constant(value=Ellipsis)))
             continue
         documented.add(node.name)
         value = getattr(owner, node.name)
         doc = inspect.getdoc(value)
         if doc:
-            if ast.get_docstring(node) is not None:
-                node.body.pop(0)
             if (
                 len(node.body) == 1
                 and isinstance(node.body[0], ast.Expr)
