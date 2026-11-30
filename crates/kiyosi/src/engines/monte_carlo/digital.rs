@@ -1,4 +1,6 @@
-use super::{greeks, path_means, scaled_value, unstable};
+use super::{
+    PathBlocks, TERMINAL_PEAK_SCALING_WIDTH, greeks, path_means, run_blocks, scaled_value, unstable,
+};
 use crate::{
     DigitalOption, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine, PricingResult,
     Result,
@@ -99,86 +101,107 @@ impl MonteCarloDigitalEngine {
         );
         let asset = option.payout().is_none();
         let amount = option.payout().unwrap_or(spot);
-        let drift = if asset {
-            (-dividend - 0.5 * sigma * sigma) * time
-        } else {
-            -rate * time
-        };
-        if !width.is_finite() || !carry.is_finite() || !drift.is_finite() {
+        let discount = -if asset { dividend } else { rate } * time;
+        let half_variance = if asset { (0.5 * width) * width } else { 0.0 };
+        if !width.is_finite() || !carry.is_finite() || !(discount - half_variance).is_finite() {
             return Err(unstable());
         }
-        let log_spot = spot.ln();
-        let log_width = sigma.ln() + root.ln();
-        let (means, standard_error, seed) = path_means(self.settings, 1, statistics, |normals| {
-            let normal = normals[0];
+        let pays = |normal| {
             // Standardization retains exercise when the terminal spot rounds to strike.
             let distance = d2 + normal;
-            if !(if call { distance > 0.0 } else { distance < 0.0 }) {
+            if call { distance > 0.0 } else { distance < 0.0 }
+        };
+        let mut settings = self.settings;
+        let (anchor, drift, log_scale) = if asset && width > TERMINAL_PEAK_SCALING_WIDTH {
+            // Center wide samples on their largest paying draw to retain small payoffs.
+            settings = settings.with_resolved_seed()?;
+            let peak = peak_paying_normal(settings, pays)?;
+            (peak, 0.0, width.mul_add(peak, discount - half_variance))
+        } else {
+            (0.0, -half_variance, discount)
+        };
+        let (means, standard_error, seed) = path_means(settings, 1, statistics, |normals| {
+            let normal = normals[0];
+            if !pays(normal) {
                 return Ok([0.0; 3]);
             }
-            let score = (-width).mul_add(normal, normal * normal - 1.0);
-            if !asset {
-                return Ok([
-                    1.0,
-                    if request.has(Greek::Delta) {
-                        normal
-                    } else {
-                        0.0
-                    },
-                    if request.has(Greek::Gamma) {
-                        score
-                    } else {
-                        0.0
-                    },
-                ]);
-            }
-            let exponent = drift + width * normal;
-            let payoff = scaled_value(amount, 1.0, exponent)?;
-            let log_payoff = amount.ln() + exponent;
-            let delta = if request.has(Greek::Delta) && normal != 0.0 {
-                (log_payoff + normal.abs().ln() - log_spot - log_width)
-                    .exp()
-                    .copysign(normal)
+            let payoff = if asset {
+                width.mul_add(normal - anchor, drift).exp()
             } else {
-                0.0
+                1.0
             };
-            let gamma = if request.has(Greek::Gamma) && score != 0.0 {
-                (log_payoff + score.abs().ln() - 2.0 * log_spot - 2.0 * log_width)
-                    .exp()
-                    .copysign(score)
-            } else {
-                0.0
-            };
-            if !delta.is_finite() || !gamma.is_finite() {
-                return Err(unstable());
-            }
-            Ok([payoff, delta, gamma])
+            Ok([
+                payoff,
+                if request.has(Greek::Delta) {
+                    payoff * normal
+                } else {
+                    0.0
+                },
+                if request.has(Greek::Gamma) {
+                    payoff * (-width).mul_add(normal, normal * normal - 1.0)
+                } else {
+                    0.0
+                },
+            ])
         })?;
-        let scale = |mean, exponent| {
-            if asset {
-                Ok(mean)
-            } else {
-                scaled_value(amount, mean, drift + exponent)
-            }
+        let mut result = PricingResult::new(scaled_value(amount, means[0], log_scale)?)?;
+        let log_width = sigma.ln() + root.ln();
+        // For asset Greeks one factor of spot cancels against the payoff scale.
+        let log_spot = spot.ln();
+        let (greek_amount, delta_weight) = if asset {
+            (1.0, -log_width)
+        } else {
+            (amount, -log_width - log_spot)
         };
-        let mut result = PricingResult::new(scale(means[0], 0.0)?)?;
         if request.has(Greek::Delta) {
             result.set(
                 request,
                 Greek::Delta,
-                scale(means[1], -log_spot - log_width)?,
+                scaled_value(greek_amount, means[1], log_scale + delta_weight)?,
             )?;
         }
         if request.has(Greek::Gamma) {
             result.set(
                 request,
                 Greek::Gamma,
-                scale(means[2], -2.0 * log_spot - 2.0 * log_width)?,
+                scaled_value(
+                    greek_amount,
+                    means[2],
+                    log_scale + delta_weight - log_spot - log_width,
+                )?,
             )?;
         }
-        let standard_error = standard_error.map(|error| scale(error, 0.0)).transpose()?;
+        let standard_error = standard_error
+            .map(|error| scaled_value(amount, error, log_scale))
+            .transpose()?;
         Ok((result.with_seed(Some(seed)), standard_error))
     }
+}
+
+fn peak_paying_normal(
+    settings: MonteCarloSettings,
+    pays: impl Fn(f64) -> bool + Sync,
+) -> Result<f64> {
+    let blocks = PathBlocks::new(settings, 1)?;
+    let mut peaks = vec![f64::NEG_INFINITY; blocks.count()];
+    run_blocks(&mut peaks, settings.max_active_workers, |block| {
+        let mut peak = f64::NEG_INFINITY;
+        blocks.sample(block, false, |draws, paired| {
+            let normal = draws.normal();
+            for draw in [Some(normal), paired.then_some(-normal)]
+                .into_iter()
+                .flatten()
+            {
+                if pays(draw) {
+                    peak = peak.max(draw);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(peak)
+    })?;
+    let peak = peaks.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    Ok(if peak.is_finite() { peak } else { 0.0 })
 }
 
 impl PricingEngine<DigitalOption> for MonteCarloDigitalEngine {

@@ -185,6 +185,73 @@ fn cash_digital_statistics_scale_after_averaging() -> Result<()> {
 }
 
 #[test]
+fn asset_digital_statistics_and_greeks_scale_after_averaging() -> Result<()> {
+    let (start, end) = dates();
+    let model = BlackScholesMertonParameters::new(0.0, 0.0, 0.5)?;
+    let option = |strike| DigitalOption::asset_or_nothing(OptionType::Call, strike, start, end);
+    let engine = MonteCarloDigitalEngine::new(MonteCarloSettings {
+        seed: Some(42),
+        path_count: 256,
+        max_active_workers: 1,
+        ..Default::default()
+    })?;
+    let unit_market = PricingContext::new(model.clone(), 1.0, start)?;
+    let scale = 1e308;
+    let market = PricingContext::new(model, scale, start)?;
+    let unit = option(1e-208)?;
+    let large = option(1e100)?;
+    let reference = engine.price_with_statistics(&unit, &unit_market)?;
+    let estimate = engine.price_with_statistics(&large, &market)?;
+    assert_eq!(
+        estimate.price().to_bits(),
+        engine.price(&large, &market)?.to_bits(),
+    );
+    assert!((estimate.price() / scale - 1.006_070_221_904_772).abs() < 1e-13);
+    let error = estimate.standard_error().expect("positive sampling error");
+    let reference_error = reference.standard_error().expect("positive sampling error");
+    assert!((error / scale - reference_error).abs() < 1e-13);
+    assert!(estimate.confidence_interval().is_some());
+
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let base = engine.price_with_greeks(&unit, &unit_market, request)?;
+    let scaled = engine.price_with_greeks(&large, &market, request)?;
+    assert!((scaled.require(Greek::Delta)? - base.require(Greek::Delta)?).abs() < 1e-13);
+    assert!((scaled.require(Greek::Gamma)? * scale - base.require(Greek::Gamma)?).abs() < 1e-13);
+    Ok(())
+}
+
+#[test]
+fn wide_asset_digital_retains_scaled_terminal_samples() -> Result<()> {
+    let (start, end) = dates();
+    let settings = MonteCarloSettings {
+        seed: Some(42),
+        path_count: 256,
+        max_active_workers: 1,
+        antithetic: true,
+        ..Default::default()
+    };
+    let market = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 44.0)?,
+        1e308,
+        start,
+    )?;
+    let strike = 1e-300;
+    let digital = DigitalOption::asset_or_nothing(OptionType::Call, strike, start, end)?;
+    let vanilla = EuropeanOption::new(OptionType::Call, strike, start, end)?;
+    // The discounted terminal payoffs differ only by a negligible strike on the same draws.
+    let reference =
+        MonteCarloVanillaEngine::new(settings.into())?.price_with_statistics(&vanilla, &market)?;
+    let estimate =
+        MonteCarloDigitalEngine::new(settings)?.price_with_statistics(&digital, &market)?;
+    assert!(reference.price() > 0.0);
+    assert!((estimate.price() / reference.price() - 1.0).abs() < 2e-12);
+    let error = estimate.standard_error().expect("positive sampling error");
+    let reference_error = reference.standard_error().expect("positive sampling error");
+    assert!((error / reference_error - 1.0).abs() < 2e-12);
+    Ok(())
+}
+
+#[test]
 fn digital_uncertainty_matches_independent_bernoulli_and_pair_formulas() {
     let (start, end) = dates();
     let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end).unwrap();
