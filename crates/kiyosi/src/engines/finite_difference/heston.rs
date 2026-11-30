@@ -40,9 +40,12 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// Configures fixed Heston grids; see [`FiniteDifferenceHestonVanillaEngine::new`].
 ///
 /// Counts specify intervals, not nodes. Curve knots are added to the time grid.
-/// When both spatial bounds are automatic, European models with absolute correlation
-/// of at least 0.98 that violate the Feller condition use at least 800 asset
-/// intervals and 400 variance intervals.
+/// With automatic spatial bounds and absolute correlation of at least 0.9,
+/// European grids use at least 400 variance intervals if the model violates
+/// the Feller condition or the square root of expected integrated variance at
+/// the first priced maturity is at most 0.06. Models that violate the Feller
+/// condition with absolute correlation of at least 0.98 also use at least 800
+/// asset intervals.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -745,23 +748,29 @@ fn prepare_batch(
         ));
     }
     let deterministic = model.vol_of_vol() == 0.0;
-    // Near-perfect correlation and an accessible zero-variance boundary require
-    // resolution on both axes to limit the spurious diffusion of the narrow tail.
-    let settings = if !payoff.is_american()
+    let correlation = model.correlation().abs();
+    let mut settings = settings;
+    if !deterministic
+        && !payoff.is_american()
         && settings.asset_upper_boundary.is_none()
         && settings.variance_upper_boundary.is_none()
-        && model.correlation().abs() >= 0.98
-        && 2.0 * model.mean_reversion_speed() * model.long_run_variance()
-            < model.vol_of_vol().powi(2)
+        && correlation >= 0.9
     {
-        HestonFiniteDifferenceSettings {
-            asset_step_count: settings.asset_step_count.max(800),
-            variance_step_count: settings.variance_step_count.max(400),
-            ..settings
+        let reaches_zero = 2.0 * model.mean_reversion_speed() * model.long_run_variance()
+            < model.vol_of_vol().powi(2);
+        let first_variance = expiries
+            .first()
+            .map_or(integrated, |&expiry| integrated_variance(model, expiry));
+        let narrow = first_variance <= 0.06_f64.powi(2);
+        // Strong coupling across the two axes can underresolve a narrow terminal
+        // distribution or a variance distribution that reaches zero.
+        if narrow || reaches_zero {
+            settings.variance_step_count = settings.variance_step_count.max(400);
         }
-    } else {
-        settings
-    };
+        if reaches_zero && correlation >= 0.98 {
+            settings.asset_step_count = settings.asset_step_count.max(800);
+        }
+    }
     let assets = u64::try_from(settings.asset_step_count).map_err(|_| unstable())? + 1;
     let rows = if deterministic {
         1

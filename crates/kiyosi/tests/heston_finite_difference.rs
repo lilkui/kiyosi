@@ -184,6 +184,27 @@ fn automatic_heston_variance_grid_resolves_a_low_variance_put_tail() -> kiyosi::
 }
 
 #[test]
+fn automatic_heston_grid_prices_short_correlated_calls_near_the_payoff_bound() -> kiyosi::Result<()>
+{
+    let (start, _) = dates();
+    let end = start.add_days(30)?;
+    let option = EuropeanOption::new(OptionType::Call, 80.0, start, end)?;
+    let market = context(0.3, 0.9);
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // QuantLib 1.44 analytic Heston, tolerance 1e-9.
+    let reference = 20.163_843_972_996_684;
+    let prices = [
+        engine.price(&option, &market)?,
+        engine.price_strikes(&option, &market, &[80.0, 100.0])?[0],
+        engine.solve(&option, &market, 99.0..=101.0)?.price(100.0)?,
+    ];
+    for price in prices {
+        assert!((price - reference).abs() < 5e-6, "{price} vs {reference}");
+    }
+    Ok(())
+}
+
+#[test]
 fn oversized_heston_batch_returns_workspace_error() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;

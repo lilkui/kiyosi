@@ -3279,9 +3279,12 @@ class FiniteDifferenceHestonVanillaEngine(
     workspace exceeds 1 GiB or whose spatial grid point count times the number
     of time intervals, including curve knots, exceeds one billion. American
     pricing also limits estimated exercise-boundary work to 25 million curve-knot
-    visits. With both spatial bounds automatic, European models with absolute
-    correlation of at least 0.98 that violate the Feller condition use at least
-    800 asset intervals and 400 variance intervals. Check spatial and time
+    visits. With automatic spatial bounds and absolute correlation of at least
+    0.9, European grids use at least 400 variance intervals if the model
+    violates the Feller condition or the square root of expected integrated
+    variance at the first priced maturity is at most 0.06. Models that violate
+    the Feller condition with absolute correlation of at least 0.98 also use
+    at least 800 asset intervals. Check spatial and time
     refinement and domain enlargement separately. Non-finite or materially
     negative results raise ComputationFailureError. European grid prices outside
     discounted payoff bounds beyond roundoff raise NonConvergenceError.
