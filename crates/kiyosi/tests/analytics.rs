@@ -577,8 +577,8 @@ fn new_parameter_greeks_keep_unavailable_stencils_and_bump_errors() {
                 .flat_dividend_yield()?
                 > 0.02
             {
-                return Err(Error::UnsupportedOperation(
-                    "bumped dividend is unsupported".into(),
+                return Err(Error::ComputationFailure(
+                    "bumped dividend calculation failed".into(),
                 ));
             }
             AnalyticEuropeanEngine.price(option, context)
@@ -622,7 +622,7 @@ fn new_parameter_greeks_keep_unavailable_stencils_and_bump_errors() {
             request,
             Default::default()
         ),
-        Err(Error::UnsupportedOperation(_))
+        Err(Error::ComputationFailure(_))
     ));
     assert_eq!(
         context

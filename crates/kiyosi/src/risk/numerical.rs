@@ -138,8 +138,9 @@ pub(crate) fn expiry_greeks(
 /// eighth of the remaining life, and are halved down to one microsecond when needed
 /// to avoid observations or changes in the deterministic payoff branch. An explicit
 /// bump that crosses one of these boundaries leaves the time Greek unavailable.
-/// Rate stencils rejected by the engine's market applicability check are unavailable.
-/// Feasible bumped pricing errors fail the request.
+/// Rate stencils are unavailable when the engine's applicability check or pricing
+/// returns [`crate::Error::UnsupportedOperation`] for a bumped market.
+/// Other bumped pricing errors fail the request.
 /// Returns unscaled partial derivatives in the units documented by [`Greek`].
 /// Volatility and rates use decimals; valuation time uses Actual/365 Fixed years.
 /// Dividend rho shifts the dividend curve in parallel using `settings.rate_shift`.
@@ -590,17 +591,20 @@ pub(crate) fn complete_greeks_with_pair(
     }
     let has_deterministic_prefix = (want(Greek::Rho) || want(Greek::DividendRho))
         && context.deterministic_until(option.expiry_time())? > time;
-    let rate_stencil_available = |low: &PricingContext, high: &PricingContext| {
+    let rate_derivative = |low: &PricingContext, high: &PricingContext, bump| {
         for scenario in [low, high] {
             match rate_applicability(scenario) {
-                Err(crate::Error::UnsupportedOperation(_)) => return Ok(false),
+                Err(crate::Error::UnsupportedOperation(_)) => return Ok(None),
                 result => result?,
             }
         }
-        if has_deterministic_prefix {
-            option.rate_stencil_available(low, high)
-        } else {
-            Ok(true)
+        if has_deterministic_prefix && !option.rate_stencil_available(low, high)? {
+            return Ok(None);
+        }
+        match evaluate_pair(high, low, GreeksRequest::new([])) {
+            Ok((high, low)) => Ok(Some((high.price() - low.price()) / (2.0 * bump))),
+            Err(crate::Error::UnsupportedOperation(_)) => Ok(None),
+            Err(error) => Err(error),
         }
     };
     if want(Greek::Rho) {
@@ -608,13 +612,8 @@ pub(crate) fn complete_greeks_with_pair(
         if r > 0.0 && (2.0 * r).is_finite() {
             let low = shifted(spot, vol, -r, time)?;
             let high = shifted(spot, vol, r, time)?;
-            if rate_stencil_available(&low, &high)? {
-                let (high, low) = evaluate_pair(&high, &low, GreeksRequest::new([]))?;
-                result.set(
-                    request,
-                    Greek::Rho,
-                    (high.price() - low.price()) / (2.0 * r),
-                )?;
+            if let Some(value) = rate_derivative(&low, &high, r)? {
+                result.set(request, Greek::Rho, value)?;
             }
         }
     }
@@ -634,13 +633,8 @@ pub(crate) fn complete_greeks_with_pair(
             };
             let low = evaluate(-q)?;
             let high = evaluate(q)?;
-            if rate_stencil_available(&low, &high)? {
-                let (high, low) = evaluate_pair(&high, &low, GreeksRequest::new([]))?;
-                result.set(
-                    request,
-                    Greek::DividendRho,
-                    (high.price() - low.price()) / (2.0 * q),
-                )?;
+            if let Some(value) = rate_derivative(&low, &high, q)? {
+                result.set(request, Greek::DividendRho, value)?;
             }
         }
     }

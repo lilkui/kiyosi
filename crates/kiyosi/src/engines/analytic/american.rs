@@ -318,7 +318,8 @@ impl PricingEngine<AmericanOption> for BjerksundStenslandVanillaEngine {
     ///
     /// Returns the price and requested finite-difference Greeks with core bump defaults.
     ///
-    /// Expiry Greeks follow terminal payoffs; time Greeks are absent. Feasible bumped domain failures propagate.
+    /// Expiry Greeks follow terminal payoffs; time Greeks are absent. Rate bumps
+    /// outside the approximation's domain leave the affected Greek unavailable.
     ///
     /// ## Errors
     ///

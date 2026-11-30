@@ -209,6 +209,39 @@ fn american_expiry_and_exercise_window_are_inclusive() {
 }
 
 #[test]
+fn bjerksund_stensland_preserves_other_greeks_at_rate_boundaries() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = day(2026, 1, 1);
+    let engine = BjerksundStenslandVanillaEngine;
+    for (kind, rate, dividend, unavailable, available) in [
+        (OptionType::Call, 0.0, 0.02, Greek::Rho, Greek::DividendRho),
+        (OptionType::Put, 0.05, 0.0, Greek::DividendRho, Greek::Rho),
+    ] {
+        let option = AmericanOption::new(kind, 100.0, start, end)?;
+        let context = market(100.0, rate, dividend, 0.2);
+        let expected = engine.price_with_greeks(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Delta, available]),
+        )?;
+        let result = engine.price_with_greeks(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Delta, available, unavailable]),
+        )?;
+        assert_eq!(result.price().to_bits(), expected.price().to_bits());
+        assert_eq!(
+            result.get(Greek::Delta),
+            Some(expected.require(Greek::Delta)?)
+        );
+        assert_eq!(result.get(available), Some(expected.require(available)?));
+        assert_eq!(result.get(unavailable), None);
+        assert_eq!(result.status(unavailable), GreekStatus::StencilUnavailable);
+    }
+    Ok(())
+}
+
+#[test]
 fn american_analysis_defaults_selection_solving_and_failure_state() {
     let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
     let option = AmericanOption::new(OptionType::Call, 100.0, start, end).unwrap();
@@ -402,15 +435,6 @@ fn american_applicability_and_error_order_are_preserved() {
             ));
         }
     }
-    let call = AmericanOption::new(OptionType::Call, 100.0, start, end).unwrap();
-    let zero_rate = market(100.0, 0.0, 0.02, 0.2);
-    assert!(engine.price(&call, &zero_rate).is_ok());
-    assert!(matches!(
-        engine
-            .price_with_greeks(&call, &zero_rate, GreeksRequest::new([Greek::Rho]))
-            .unwrap_err(),
-        Error::UnsupportedOperation(_)
-    ));
 }
 
 #[test]
