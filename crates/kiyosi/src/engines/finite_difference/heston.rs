@@ -147,7 +147,8 @@ impl HestonFiniteDifferenceSettings {
 /// more than one billion spatial grid points times time intervals, or American
 /// exercise-boundary work estimated above 25 million curve-knot visits, and
 /// [`crate::Error::ComputationFailure`] for unrepresentable grids, intermediates or
-/// invalid prices. Fixed grids do not report error-target nonconvergence.
+/// invalid prices. Returns [`crate::Error::NonConvergence`] when a European
+/// grid price exceeds its discounted payoff bound by more than roundoff.
 ///
 /// # Batch pricing
 ///
@@ -1377,6 +1378,7 @@ fn european_strike_weights(
                     payoff,
                     strikes,
                     scale,
+                    asset.asset(valuation_node % nx),
                     &mut prices,
                 )?;
                 remaining = &remaining[1..];
@@ -1414,6 +1416,7 @@ fn european_weighted_prices(
     payoff: Payoff,
     strikes: &[f64],
     scale: f64,
+    spot: f64,
     prices: &mut Vec<f64>,
 ) -> Result<()> {
     let nx = asset.count + 1;
@@ -1423,7 +1426,9 @@ fn european_weighted_prices(
             *weight += value;
         }
     }
-    let discount = [risk, dividend].map(|curve| curve.log_factor(0.0, end).exp());
+    let log_discount = [risk, dividend].map(|curve| curve.log_factor(0.0, end));
+    let discount = log_discount.map(f64::exp);
+    let discounted_spot = crate::numerics::discounted_product(scale, spot, log_discount[1]);
     let terminal_moments = StrikeMoments::new(
         asset
             .spots
@@ -1436,6 +1441,13 @@ fn european_weighted_prices(
     let mut price = |strike| {
         crate::cancellation::check()?;
         let payoff = Payoff { strike, ..payoff };
+        let upper = if payoff.sign > 0.0 {
+            discounted_spot
+        } else {
+            crate::numerics::discounted_product(scale, strike, log_discount[0])
+        };
+        let checked_quote =
+            |price| checked_european_grid_price(checked_with_scale(scale * price, scale)?, upper);
         if let Some(([boundary, boundary_scale], [mut value, terminal_scale])) = edge_index
             .and_then(|edges| edges.at(strike, discount))
             .zip(terminal_moments.at(strike))
@@ -1460,7 +1472,7 @@ fn european_weighted_prices(
                 && (boundary_scale + terminal_scale == 0.0
                     || price.abs() > 1e-6 * (boundary_scale + terminal_scale))
             {
-                return checked_with_scale(scale * price, scale);
+                return checked_quote(price);
             }
         }
         // Use compensated summation for extreme scales or cancellation.
@@ -1483,7 +1495,7 @@ fn european_weighted_prices(
             let payment = project_payoff(asset, &[payoff.strike], i, |spot| payoff.value(spot));
             value.add(weight * payment);
         }
-        checked_with_scale(scale * value.total(), scale)
+        checked_quote(value.total())
     };
     for &strike in strikes {
         prices.push(price(strike)?);
@@ -1515,10 +1527,35 @@ impl HestonState {
                 asset,
                 payoff,
                 spline,
-            } => grid_price(asset, spline, *payoff, *scale, spot),
+            } => {
+                let price = grid_price(asset, spline, *payoff, *scale, spot)?;
+                if payoff.is_american() {
+                    return Ok(price);
+                }
+                let start = context.valuation_time();
+                let end = option.expiry_time();
+                let model = context.model_parameters();
+                let upper = if payoff.sign > 0.0 {
+                    scaled_cash(spot, model.dividend_curve().log_factor(start, end)?)
+                } else {
+                    let discount = model.risk_free_curve().log_factor(start, end)?;
+                    crate::numerics::discounted_product(*scale, payoff.strike, discount)
+                };
+                checked_european_grid_price(price, upper)
+            }
         }
     }
 }
+
+fn checked_european_grid_price(price: f64, upper: f64) -> Result<f64> {
+    if price - upper > (64.0 * f64::EPSILON) * upper {
+        return Err(crate::Error::NonConvergence(
+            "Heston finite-difference price exceeds its discounted payoff bound".into(),
+        ));
+    }
+    Ok(price.min(upper))
+}
+
 fn grid_price(
     asset: &SpatialGrid,
     spline: &Spline,

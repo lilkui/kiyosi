@@ -3281,8 +3281,9 @@ class FiniteDifferenceHestonVanillaEngine(
     visits. Check spatial
     and time refinement and domain enlargement
     separately. Non-finite or materially negative results raise
-    ComputationFailureError. Requested Greeks have status "unsupported";
-    implied-parameter solvers raise UnsupportedOperationError. Inputs and settings
+    ComputationFailureError. European prices materially above the discounted payoff
+    bound raise NonConvergenceError. Requested Greeks have status "unsupported".
+    Implied-parameter solvers raise UnsupportedOperationError. Inputs and settings
     are immutable; core pricing releases the GIL and permits concurrent calls
     with independent state.
     """
@@ -3500,6 +3501,8 @@ class FiniteDifferenceHestonVanillaEngine(
             insufficient explicit bounds.
         ComputationFailureError
             For unrepresentable grids or invalid numerical results.
+        NonConvergenceError
+            If a European price materially exceeds its discounted payoff bound.
         """
 
     def price_with_greeks(

@@ -742,6 +742,44 @@ fn coarse_wide_asset_grid_keeps_heston_price_within_payoff_bounds() {
 }
 
 #[test]
+fn heston_grid_rejects_calls_above_discounted_spot() -> kiyosi::Result<()> {
+    use kiyosi::engines::FiniteDifferenceEngine;
+
+    let (start, _) = dates();
+    let option = EuropeanOption::new(OptionType::Call, 5.0, start, start.add_days(1825)?)?;
+    let market = PricingContext::new(
+        HestonParameters::new(kiyosi::HestonParameterInputs {
+            risk_free_rate: 0.05.into(),
+            dividend_yield: 0.02.into(),
+            initial_variance: 1.0,
+            long_run_variance: 1.0,
+            mean_reversion_speed: 1.5,
+            vol_of_vol: 0.3,
+            correlation: -0.9,
+        })?,
+        100.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_step_count: 40,
+        variance_step_count: 20,
+        time_step_count: 40,
+        ..Default::default()
+    })?;
+    let saved_price = engine
+        .solve(&option, &market, 99.0..=101.0)
+        .and_then(|saved| saved.price(100.0));
+    for price in [engine.price(&option, &market), saved_price] {
+        assert!(matches!(price, Err(Error::NonConvergence(_))), "{price:?}");
+    }
+    assert!(matches!(
+        engine.price_strikes(&option, &market, &[5.0, 6.0]),
+        Err(Error::NonConvergence(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn numerical_failure_is_distinct_from_invalid_model_inputs() {
     let (start, end) = dates();
     let model = HestonParameters::new(kiyosi::HestonParameterInputs {
