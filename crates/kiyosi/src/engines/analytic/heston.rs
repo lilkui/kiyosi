@@ -104,8 +104,8 @@ impl HestonIntegrationSettings {
 /// variance control variate. The integration combines Gauss–Kronrod error
 /// estimates over sampled frequencies with an analytic bound on the remaining
 /// tail. Sampled transform magnitudes help detect underresolved oscillations.
-/// Integration accepts when the combined error is at most one quarter of the
-/// target price error defined by [`HestonIntegrationSettings`].
+/// Integration compares the sum of analytic bounds and four times the sampled
+/// error estimate with the target price error in [`HestonIntegrationSettings`].
 /// At perfect positive correlation and mean reversion equal to half the
 /// volatility of variance, the terminal variance law supplies the tail bound
 /// and any probability mass at zero variance is handled separately.
@@ -635,16 +635,26 @@ fn logrel_minus_one(z: Complex64) -> Complex64 {
     }
 }
 
+fn riccati_terms(model: &HestonParameters, u: f64) -> (Complex64, Complex64) {
+    let xi = model.vol_of_vol();
+    let rho = model.correlation();
+    let b = Complex64::new(
+        (-0.5 * rho).mul_add(xi, model.mean_reversion_speed()),
+        -rho * xi * u,
+    );
+    // Keep the real part positive without subtracting nearly equal u² terms.
+    let orthogonal = xi * ((1.0 - rho) * (1.0 + rho)).sqrt() * u;
+    let real = b.re * b.re + (0.5 * xi).powi(2) + orthogonal * orthogonal;
+    (b, Complex64::new(real, 2.0 * b.re * b.im))
+}
+
 // Rationalize the Riccati solution to avoid dividing by xi squared near deterministic variance.
 fn log_characteristic(model: &HestonParameters, time: f64, u: f64) -> Complex64 {
     let xi = model.vol_of_vol();
     let kappa = model.mean_reversion_speed();
     let q = u * u + 0.25;
-    let b = Complex64::new(
-        kappa - 0.5 * model.correlation() * xi,
-        -model.correlation() * xi * u,
-    );
-    let d = (b * b + xi * (xi * q)).sqrt();
+    let (b, discriminant) = riccati_terms(model, u);
+    let d = discriminant.sqrt();
     let c = q / (b + d);
     let small_time = (d * time).norm_sqr() < 0.25;
     let (h, em1) = if small_time {
@@ -707,12 +717,17 @@ fn fourier_sample(
     terminal_variance: Option<TerminalVariance>,
     frequency_scale: f64,
     t: f64,
+    black_underflows: bool,
 ) -> FourierSample {
     let u = frequency_scale * t / (1.0 - t);
-    let transform = terminal_variance.map_or_else(
-        || characteristic_difference(model, time, variance, u),
-        |law| law.difference(variance, u),
-    );
+    let transform = if black_underflows {
+        -log_characteristic(model, time, u).exp()
+    } else {
+        terminal_variance.map_or_else(
+            || characteristic_difference(model, time, variance, u),
+            |law| law.difference(variance, u),
+        )
+    };
     FourierSample {
         frequency: u,
         transform,
@@ -741,6 +756,45 @@ fn difference_from_black(log_heston: Complex64, log_black: f64) -> Complex64 {
     }
 }
 
+fn affine_tail_decay(model: &HestonParameters, time: f64, frequency: f64) -> f64 {
+    let xi_squared = model.vol_of_vol().powi(2);
+    if !xi_squared.is_normal() {
+        return 0.0;
+    }
+    let (b, discriminant) = riccati_terms(model, frequency);
+    let b = b.re;
+    // The real part of the Riccati square root increases with frequency and
+    // bounds its modulus divided by sqrt(2).
+    let a =
+        (0.5 * discriminant.norm() + 0.5 * discriminant.re).sqrt() * (1.0 - 64.0 * f64::EPSILON);
+    let elapsed = a * time;
+    if !elapsed.is_finite() || elapsed < 1.0 || a <= b.abs() {
+        return 0.0;
+    }
+    // For d = sqrt(discriminant) and g = (b_complex - d)/(b_complex + d),
+    // |g| = (Re(d) - b)/(Re(d) + b). Use a decreasing upper bound
+    // and bound the finite-time corrections by |g exp(-d*time)|.
+    let g = (a + b.abs()) / (a - b.abs());
+    let residual = g * (-elapsed).exp();
+    if !residual.is_finite() || residual >= 1.0 {
+        return 0.0;
+    }
+    // Beyond elapsed = 1, a * exp(-a*time) decreases as well.
+    let distance = a - b;
+    let terminal = distance - (2.0 * std::f64::consts::SQRT_2 * a) * residual / (1.0 - residual);
+    let drift = distance * time - 2.0 * (g.ln_1p() - (-residual).ln_1p());
+    if terminal < 0.0 || drift < 0.0 {
+        return 0.0;
+    }
+    let decay = model.initial_variance() / xi_squared * terminal
+        + (model.mean_reversion_speed() * model.long_run_variance() / xi_squared) * drift;
+    if decay.is_finite() {
+        decay.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
     // Allow for roundoff in the exponent and keep the bound positive on underflow.
     let damping = |exponent: f64| {
@@ -757,11 +811,12 @@ fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
             bound.max(f64::MIN_POSITIVE) + black
         };
     }
+    let affine = damping(affine_tail_decay(f.model, f.time, frequency));
     let rho = f.model.correlation().abs();
     let initial = f.model.initial_variance();
     let s = ((1.0 - rho) * (1.0 + rho) * frequency) * frequency;
     if !s.is_normal() {
-        return 1.0 + black;
+        return affine + black;
     }
     // Conditioning on the variance path and applying Cauchy-Schwarz bounds the
     // squared half-moment transform by E[exp(-s * integrated variance)].
@@ -784,7 +839,7 @@ fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
     } else {
         1.0
     };
-    heston + black
+    heston.min(affine) + black
 }
 
 struct Panel {
@@ -853,24 +908,38 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
     if center == left || center == right {
         return Err(nonconvergence());
     }
-    if right == 1.0 {
-        let frequency = f.frequency_scale * left / (1.0 - left);
+    crate::cancellation::check()?;
+    let frequency = f.frequency_scale * left / (1.0 - left);
+    let frequency_width = f.frequency_scale * ((right - left) / (1.0 - left)) / (1.0 - right);
+    let oscillatory = frequency_width * f.log_moneyness.abs() > 4.0 * TAU;
+    let black_underflows =
+        f.terminal_variance.is_none() && 0.5 * (f.variance.sqrt() * frequency).powi(2) >= 746.0;
+    if right == 1.0 || (oscillatory && black_underflows) {
         // Both modulus bounds decrease with frequency. Integrate the payoff
-        // denominator exactly over the unresolved tail.
+        // denominator without sampling panels that cannot resolve the phase.
+        let upper = f.frequency_scale * right / (1.0 - right);
+        let angle = if upper.is_finite() && frequency_width.is_finite() {
+            (0.5 * (frequency_width / upper)).atan2(frequency + 0.25 / upper)
+        } else {
+            0.5_f64.atan2(frequency)
+        };
+        if let Some(remaining) = f.batch_work {
+            charge_batch_work(remaining, 1)?;
+        }
         return Ok(Panel {
             left,
             right,
             value: 0.0,
-            error: 2.0 * f.weight * 0.5_f64.atan2(frequency) * tail_modulus_bound(f, frequency),
+            error: 2.0 * f.weight * angle * tail_modulus_bound(f, frequency),
         });
     }
-    crate::cancellation::check()?;
+    let evaluations = PANEL_SAMPLES * if black_underflows { 1 } else { 2 };
     f.remaining = f
         .remaining
-        .checked_sub(2 * PANEL_SAMPLES)
+        .checked_sub(evaluations)
         .ok_or_else(nonconvergence)?;
     if let Some(remaining) = f.batch_work {
-        charge_batch_work(remaining, 2 * PANEL_SAMPLES)?;
+        charge_batch_work(remaining, evaluations)?;
     }
     let evaluate = || {
         std::array::from_fn(|i| {
@@ -891,6 +960,7 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
                 f.terminal_variance,
                 f.frequency_scale,
                 t,
+                black_underflows,
             )
         })
     };
@@ -949,8 +1019,7 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
         error = asc * (200.0 * error / asc).powf(1.5).min(1.0);
     }
     error = error.max(50.0 * f64::EPSILON * absolute * half);
-    let frequency_width = f.frequency_scale * ((right - left) / (1.0 - left)) / (1.0 - right);
-    if frequency_width * f.log_moneyness.abs() > 4.0 * TAU {
+    if oscillatory {
         // Both rules can miss the same oscillations. Use the sampled transform
         // magnitudes to force refinement where the contribution is material.
         let peak = samples
@@ -963,7 +1032,8 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
         left,
         right,
         value: kronrod * half,
-        error,
+        // Allow extra margin for sampled error estimates, which are not bounds.
+        error: 4.0 * error,
     })
 }
 
@@ -993,13 +1063,17 @@ fn integrate(
         if !correction.is_finite() || !estimated_error.is_finite() || estimated_error < 0.0 {
             return Err(computation());
         }
-        if estimated_error <= 0.25 * tolerance {
+        if estimated_error <= tolerance {
             let price = base + scale * correction;
             match checked_with_scale(price, scale) {
                 // The error estimate can understate cancellation near a zero price.
                 Err(_) if price.is_finite() && price < 0.0 && -price / scale <= tolerance => {}
                 result => return result,
             }
+        }
+        // Bound panels can subdivide without spending characteristic-function evaluations.
+        if panels.len() >= settings.max_evaluations {
+            return Err(nonconvergence());
         }
         let old = panels.pop().ok_or_else(computation)?;
         let mid = old.left.midpoint(old.right);

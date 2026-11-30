@@ -442,6 +442,26 @@ fn default_heston_budget_prices_high_correlation_call() -> Result<()> {
 }
 
 #[test]
+fn default_heston_budget_prices_near_perfect_correlation_call() -> Result<()> {
+    let (start, end) = dates();
+    let option = EuropeanOption::new(OptionType::Call, 120.0, start, end)?;
+    let market = context(HestonParameters::new(HestonParameterInputs {
+        risk_free_rate: 0.03.into(),
+        dividend_yield: 0.01.into(),
+        initial_variance: 0.01,
+        long_run_variance: 0.02,
+        mean_reversion_speed: 0.1,
+        vol_of_vol: 0.5,
+        correlation: 0.999_999,
+    })?);
+    // QuantLib 1.44 Gatheral with adaptive Lobatto integration at 1e-12.
+    let reference = 1.231_278_198_716_843;
+    let price = AnalyticHestonEuropeanEngine::default().price(&option, &market)?;
+    assert!((price - reference).abs() < 1e-8, "{price} != {reference}");
+    Ok(())
+}
+
+#[test]
 fn default_heston_budget_prices_deep_out_of_money_call() -> Result<()> {
     let market = context(HestonParameters::new(HestonParameterInputs {
         risk_free_rate: 0.05.into(),

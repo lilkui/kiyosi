@@ -1789,8 +1789,8 @@ class AnalyticHestonEuropeanEngine(_PricingMethods[EuropeanOption]):
     Supports HestonParameters and EuropeanOption only, including zero variance
     parameters and correlation endpoints. Deterministic rates may be curves.
     The target price error is absolute_tolerance + relative_tolerance *
-    abs(price). Integration accepts when the estimated quadrature error is
-    at most one quarter of that target. The budget counts Heston and
+    abs(price). Integration compares the sum of analytic bounds and four times
+    the sampled quadrature error estimate with that target. The budget counts Heston and
     control-variate characteristic-function evaluations. Expiry and deterministic-variance
     branches need no evaluations. Requested Greeks have status "unsupported";
     implied-parameter solvers raise UnsupportedOperationError. Pricing releases
