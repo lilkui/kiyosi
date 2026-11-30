@@ -28,6 +28,15 @@ fn uses_terminal_sampling(option: &AmericanOption, rate: f64, dividend: f64) -> 
     option.option_type() == OptionType::Call && dividend <= 0.0 && rate >= 0.0
 }
 
+fn validate_exercise_intervals(step_count: i32) -> Result<()> {
+    if step_count < 2 {
+        return Err(Error::InvalidInput(
+            "American Monte Carlo requires at least two exercise intervals".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_curve_coverage(context: &PricingContext, expiry: Timestamp) -> Result<()> {
     if crate::engines::deterministic::enabled(context) {
         // Exact exercise can use the dated intervals. Simulation uses constant rates.
@@ -572,9 +581,10 @@ impl MonteCarloVanillaEngine {
     /// Fits an American exercise rule and prices it on a separate set of paths.
     ///
     /// The configured path count applies to valuation; training uses the supplied
-    /// count and a separate seed derived from the engine seed. Valuation streams each
-    /// path until exercise without retaining the training matrix. Fitting error is
-    /// part of the estimator; check convergence in both training and valuation counts.
+    /// count and a separate seed derived from the engine seed. Training also decides
+    /// whether to exercise immediately. If the rule continues, valuation streams each
+    /// path until exercise without retaining the training matrix. The estimate can
+    /// fall below intrinsic value due to fitting and sampling error.
     ///
     /// # Errors
     ///
@@ -596,9 +606,14 @@ impl MonteCarloVanillaEngine {
         let (rate, dividend) = crate::engines::flat_rates(context)?;
         if context.valuation_time() == option.expiry_time()
             || crate::engines::deterministic::enabled(context)
-            || uses_terminal_sampling(option, rate, dividend)
         {
             return self.price(option, context);
+        }
+        if uses_terminal_sampling(option, rate, dividend) {
+            validate_curve_coverage(context, option.expiry_time())?;
+            crate::instruments::monitoring::validate_life(option, context)?;
+            validate_exercise_intervals(self.settings.step_count)?;
+            return <Self as PricingEngine<EuropeanOption>>::price(self, option.vanilla(), context);
         }
         let intervals = self.settings.step_count.unsigned_abs();
         let work =
@@ -612,18 +627,23 @@ impl MonteCarloVanillaEngine {
         let seed = valuation.settings.sampling.resolved_seed()?;
         training.settings.sampling.seed = Some(seed ^ 0x9e37_79b9_7f4a_7c15);
         let mut policy = Vec::new();
-        let (_, used_seed) = training.american_spots(option, [context], true, Some(&mut policy))?;
+        let ([training_price], used_seed) =
+            training.american_spots(option, [context], true, Some(&mut policy))?;
         if used_seed.is_none() || policy.is_empty() {
             return valuation.price(option, context);
+        }
+        let strike = option.strike();
+        let spot = context.spot_price();
+        let payoff = crate::engines::Payoff::vanilla(option.option_type(), strike, true);
+        let immediate = payoff.value(spot);
+        if immediate > 0.0 && training_price <= immediate {
+            return Ok(immediate);
         }
         let sigma = context.natural_bsm_parameters()?.volatility();
         let time = context.valuation_time().years_until(option.expiry_time());
         let dt = time / f64::from(intervals);
         let drift = (rate - dividend - 0.5 * sigma * sigma) * dt;
         let diffusion = sigma * dt.sqrt();
-        let strike = option.strike();
-        let spot = context.spot_price();
-        let payoff = crate::engines::Payoff::vanilla(option.option_type(), strike, true);
         let ([moments], _, _) = super::path_samples_skipping(
             valuation.settings.sampling,
             intervals as usize,
@@ -652,7 +672,7 @@ impl MonteCarloVanillaEngine {
                 Ok([scaled_value(1.0, payoff.value(current), -rate * time)?])
             },
         )?;
-        Ok(scaled_value(moments.scale, moments.mean, 0.0)?.max(payoff.value(spot)))
+        scaled_value(moments.scale, moments.mean, 0.0)
     }
 
     /// Prices American strikes on the same simulated spot paths.
@@ -715,11 +735,7 @@ impl MonteCarloVanillaEngine {
         {
             *self
         } else {
-            if self.settings.step_count < 2 {
-                return Err(Error::InvalidInput(
-                    "American Monte Carlo requires at least two exercise intervals".into(),
-                ));
-            }
+            validate_exercise_intervals(self.settings.step_count)?;
             self.with_resolved_seed()?
         };
         super::quote_distinct_strikes(strikes, |unique| {
@@ -1062,11 +1078,7 @@ impl MonteCarloVanillaEngine {
         if time == 0.0 {
             return Ok((immediate, None));
         }
-        if step_count < 2 {
-            return Err(Error::InvalidInput(
-                "American Monte Carlo requires at least two exercise intervals".into(),
-            ));
-        }
+        validate_exercise_intervals(step_count)?;
         if terminal_only && uses_terminal_sampling(option, rate, dividend) {
             let passes =
                 1 + usize::from(parameters[0][2] * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH);

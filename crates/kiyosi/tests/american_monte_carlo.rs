@@ -1027,6 +1027,60 @@ fn out_of_sample_american_skips_unused_exercise_budget() -> Result<()> {
 }
 
 #[test]
+fn out_of_sample_american_keeps_the_training_exercise_decision() -> Result<()> {
+    let put = option(OptionType::Put, 100.0);
+    let context = market(0.05, 0.0, 0.2, 60.0);
+    let engine = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
+        sampling: MonteCarloSettings {
+            path_count: 256,
+            seed: Some(32),
+            max_active_workers: 1,
+            ..Default::default()
+        },
+        step_count: 50,
+    })?;
+    assert_eq!(
+        engine.price_american_out_of_sample(&put, &context, 4096)?,
+        40.0
+    );
+    let out_of_money = market(0.05, 0.0, 0.2, 160.0);
+    let price = engine.price_american_out_of_sample(&put, &out_of_money, 1)?;
+    assert!(price > 0.0, "valuation paths give a positive payoff");
+    Ok(())
+}
+
+#[test]
+fn out_of_sample_american_call_keeps_the_terminal_sampling_decision() -> Result<()> {
+    let call = option(OptionType::Call, 100.0);
+    let context = market(0.0, 0.0, 0.2, 160.0);
+    let engine = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
+        sampling: MonteCarloSettings {
+            path_count: 256,
+            seed: Some(0),
+            max_active_workers: 1,
+            ..Default::default()
+        },
+        step_count: 50,
+    })?;
+    let european = EuropeanOption::new(
+        OptionType::Call,
+        100.0,
+        call.effective_time(),
+        call.expiry_time(),
+    )?;
+    let terminal_sample = engine.price(&european, &context)?;
+    assert!(
+        terminal_sample < 60.0,
+        "terminal sample was {terminal_sample}"
+    );
+    assert_eq!(
+        engine.price_american_out_of_sample(&call, &context, 4096)?,
+        terminal_sample
+    );
+    Ok(())
+}
+
+#[test]
 fn out_of_sample_american_policy_replays_and_converges() -> Result<()> {
     let put = option(OptionType::Put, 100.0);
     let context = market(0.05, 0.02, 0.2, 100.0);

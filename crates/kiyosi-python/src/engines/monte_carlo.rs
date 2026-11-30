@@ -441,6 +441,8 @@ sampling_settings!(
         /// Notes
         /// -----
         /// The engine seed determines the separate training and valuation streams.
+        /// Training decides whether to exercise immediately. If the policy continues,
+        /// the estimate can fall below intrinsic value due to fitting and sampling error.
         /// Accuracy depends on both path counts and the number of exercise dates.
         /// Cancellation propagates without a partial price.
         #[pyo3(signature = (instrument, context, *, training_path_count))]
