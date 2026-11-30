@@ -1317,6 +1317,27 @@ fn american_local_volatility_strips_match_refined_scalar_pricing() -> Result<()>
 }
 
 #[test]
+fn american_local_surface_budgets_only_started_rollbacks() -> Result<()> {
+    let (start, end) = dates();
+    let snapshot = context(surface(vec![vec![0.01; 2]; 2]));
+    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 6600,
+        time_step_count: 5000,
+        ..Default::default()
+    })?;
+    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let expiries = [end.add_days(-31)?, end];
+    let strikes = [95.0, 98.0, 101.0, 104.0];
+    let rows = engine.price_surface(&put, &snapshot, &expiries, &strikes)?;
+    assert_eq!(rows.len(), expiries.len());
+    for (expiry, row) in expiries.into_iter().zip(rows) {
+        let option = AmericanOption::new(OptionType::Put, 100.0, start, expiry)?;
+        assert_eq!(row, engine.price_strikes(&option, &snapshot, &strikes)?);
+    }
+    Ok(())
+}
+
+#[test]
 fn american_local_surface_matches_separate_expiry_strips() -> Result<()> {
     let (start, end) = dates();
     let snapshot = context(surface(vec![vec![0.30, 0.21], vec![0.34, 0.23]]));

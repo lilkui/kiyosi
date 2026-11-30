@@ -92,18 +92,16 @@ fn local_expiries(
             })
             .collect::<Result<Vec<_>>>()?;
         let nodes = u64::from(settings.asset_step_count.unsigned_abs()) + 1;
-        let work = (nodes * unique.len().next_multiple_of(LOCAL_LANES) as u64)
+        let tile_work = (nodes * LOCAL_LANES as u64)
             .saturating_mul(steps)
             .saturating_mul(expiries.len() as u64);
-        validate_work(1, work)?;
+        validate_work(tile_work, unique.len().div_ceil(LOCAL_LANES) as u64)?;
         validate_workspace(
             settings.scheme,
             nodes * (3 + 2 * expiries.len() as u64) * LOCAL_LANES as u64,
             grid.widths.len() as u64,
             risk.workspace_bytes() + dividend.workspace_bytes(),
         )?;
-        budget.charge(work)?;
-
         for tile in unique.chunks(LOCAL_LANES) {
             crate::cancellation::check()?;
             let anchor = tile[tile.len() / 2].1;
@@ -168,6 +166,7 @@ fn local_expiries(
                 .map(|&asset| payoffs.map(|payoff| payoff.value(asset)))
                 .collect();
             let mut stepper = model.stepper(space.count);
+            budget.charge(tile_work)?;
             for step in (0..grid.widths.len()).rev() {
                 crate::cancellation::check()?;
                 for damped in [false, true] {
