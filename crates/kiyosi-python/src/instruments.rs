@@ -1,3 +1,23 @@
+macro_rules! construct_with_monitoring {
+    ($py:expr, $terms:ident, $schedule:expr, $calendar:expr, $constructor:ident $(, $payoff:expr)?) => {{
+        let (schedule, times) = $crate::conversions::monitoring_schedule(
+            $schedule,
+            $terms.effective_time,
+            $terms.expiry_time,
+        )?;
+        $terms.observation_schedule = schedule.flatten();
+        $terms.calendar = $crate::calendar::explicit_calendar($calendar)?;
+        let work = $crate::instruments::monitoring_work(
+            $terms.observation_schedule.as_ref(),
+            times.as_deref(),
+            $terms.calendar.as_ref(),
+        );
+        $crate::calendar::run_date_scan($py, work, || {
+            kiyosi::binding_support::barrier_monitoring::$constructor($terms, times $(, $payoff)?)
+        })
+    }};
+}
+
 fn monitoring_work(
     schedule: Option<&kiyosi::ObservationSchedule>,
     times: Option<&[kiyosi::Timestamp]>,

@@ -1,4 +1,3 @@
-use crate::calendar::run_date_scan;
 use crate::conversions::{real, timestamp};
 use crate::instruments::barrier;
 use pyo3::prelude::*;
@@ -137,20 +136,9 @@ monitoring_properties!(
         );
         let payout = real(payout)?;
         terms.settlement_timing = settlement_timing;
-        let (schedule, times) = crate::conversions::monitoring_schedule(
-            observation_schedule,
-            terms.effective_time,
-            terms.expiry_time,
-        )?;
-        terms.observation_schedule = schedule.flatten();
         terms.touch_state = touch_state;
-        terms.calendar = crate::calendar::explicit_calendar(calendar)?;
-        let work = super::monitoring_work(
-            terms.observation_schedule.as_ref(),
-            times.as_deref(),
-            terms.calendar.as_ref(),
-        );
-        run_date_scan(py, work, || kiyosi::binding_support::barrier_monitoring::new_double_touch(terms, times, payout)).map(Self)
+        construct_with_monitoring!(py, terms, observation_schedule, calendar, new_double_touch, payout)
+            .map(Self)
     },
     /// Return positive finite lower trigger; equality counts as a touch.
     #[getter]

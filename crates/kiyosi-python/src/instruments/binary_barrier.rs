@@ -1,4 +1,3 @@
-use crate::calendar::run_date_scan;
 use crate::conversions::{direction, real, timestamp};
 use crate::instruments::barrier;
 use pyo3::exceptions::PyValueError;
@@ -245,20 +244,9 @@ binary_properties!(
             barrier::kind(barrier_type)?,
         );
         let payoff = payoff(payoff_type, payout.map(real).transpose()?)?;
-        let (schedule, times) = crate::conversions::monitoring_schedule(
-            observation_schedule,
-            terms.effective_time,
-            terms.expiry_time,
-        )?;
-        terms.observation_schedule = schedule.flatten();
         terms.touch_state = touch_state;
-        terms.calendar = crate::calendar::explicit_calendar(calendar)?;
-        let work = super::monitoring_work(
-            terms.observation_schedule.as_ref(),
-            times.as_deref(),
-            terms.calendar.as_ref(),
-        );
-        run_date_scan(py, work, || kiyosi::binding_support::barrier_monitoring::new_binary_barrier(terms, times, payoff)).map(Self)
+        construct_with_monitoring!(py, terms, observation_schedule, calendar, new_binary_barrier, payoff)
+            .map(Self)
     },
     /// Return call or put payoff direction.
     #[getter]
@@ -366,20 +354,9 @@ binary_properties!(
         // Convert the payoff before monitoring to preserve error precedence.
         let payoff = payoff(payoff_type, payout.map(real).transpose()?)?;
         terms.settlement_timing = settlement_timing;
-        let (schedule, times) = crate::conversions::monitoring_schedule(
-            observation_schedule,
-            terms.effective_time,
-            terms.expiry_time,
-        )?;
-        terms.observation_schedule = schedule.flatten();
         terms.touch_state = touch_state;
-        terms.calendar = crate::calendar::explicit_calendar(calendar)?;
-        let work = super::monitoring_work(
-            terms.observation_schedule.as_ref(),
-            times.as_deref(),
-            terms.calendar.as_ref(),
-        );
-        run_date_scan(py, work, || kiyosi::binding_support::barrier_monitoring::new_touch(terms, times, payoff)).map(Self)
+        construct_with_monitoring!(py, terms, observation_schedule, calendar, new_touch, payoff)
+            .map(Self)
     },
     /// Return at-hit or expiry payment; no-touch contracts settle only at expiry.
     #[getter]
