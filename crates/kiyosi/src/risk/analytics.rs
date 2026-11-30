@@ -479,6 +479,8 @@ pub enum GreekMethod {
     Mixed,
     /// Uses native estimates with spot shifts for availability or rebate derivatives.
     NativeWithSpotControl,
+    /// Uses scalar spot differences for delta and gamma with the model held fixed.
+    NumericalWithSpotControl,
     /// Uses terminal-payoff spot stencils at expiry.
     Terminal,
     /// Provides no Greeks for this model and engine.
@@ -493,6 +495,7 @@ impl GreekMethod {
             Self::Numerical => "numerical",
             Self::Mixed => "mixed",
             Self::NativeWithSpotControl => "native_with_spot_control",
+            Self::NumericalWithSpotControl => "numerical_with_spot_control",
             Self::Terminal => "terminal",
             Self::Unsupported => "unsupported",
         }
@@ -506,7 +509,9 @@ impl GreekMethod {
     pub const fn active_controls(self) -> &'static [&'static str] {
         match self {
             Self::Native | Self::Unsupported => &[],
-            Self::NativeWithSpotControl | Self::Terminal => &["spot_shift"],
+            Self::NativeWithSpotControl | Self::NumericalWithSpotControl | Self::Terminal => {
+                &["spot_shift"]
+            }
             Self::Numerical | Self::Mixed => {
                 &["spot_shift", "volatility_shift", "rate_shift", "time_shift"]
             }

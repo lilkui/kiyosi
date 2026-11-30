@@ -6,17 +6,15 @@ pub(super) fn greek_method(
     context: &PricingContext,
 ) -> Result<GreekMethod> {
     validate_model(context)?;
-    Ok(GreekMethod::for_valuation(
-        option,
-        context,
-        if local_model(context).is_some() {
-            GreekMethod::NativeWithSpotControl
-        } else if crate::engines::deterministic::enabled_until(context, option.expiry_time())? {
-            GreekMethod::Numerical
-        } else {
-            GreekMethod::Mixed
-        },
-    ))
+    let deterministic =
+        crate::engines::deterministic::enabled_until(context, option.expiry_time())?;
+    let method = match (local_model(context).is_some(), deterministic) {
+        (true, true) => GreekMethod::NumericalWithSpotControl,
+        (true, false) => GreekMethod::NativeWithSpotControl,
+        (false, true) => GreekMethod::Numerical,
+        (false, false) => GreekMethod::Mixed,
+    };
+    Ok(GreekMethod::for_valuation(option, context, method))
 }
 
 pub(super) fn validate_request(

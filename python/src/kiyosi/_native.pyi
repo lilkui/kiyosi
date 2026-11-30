@@ -55,6 +55,7 @@ class GreekMethod:
         "numerical",
         "mixed",
         "native_with_spot_control",
+        "numerical_with_spot_control",
         "terminal",
         "unsupported",
     ]:

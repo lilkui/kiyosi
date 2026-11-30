@@ -4,7 +4,13 @@ from datetime import datetime, timedelta
 
 from kiyosi import instruments as ins
 from kiyosi import pricing
-from kiyosi.market import BlackScholesMertonParameters, PricingContext, TradingCalendar
+from kiyosi.market import (
+    BlackScholesMertonParameters,
+    LocalVolatilityParameters,
+    LocalVolatilitySurface,
+    PricingContext,
+    TradingCalendar,
+)
 from test_support_matrix import HESTON_ENGINES, terminal_cases
 
 
@@ -32,6 +38,33 @@ def test_finite_difference_greek_method_uses_numerical_path_without_remaining_va
     assert engine.greek_method(option, context).name == "mixed"
     weekend = context.replace(valuation_time=saturday)
     assert engine.greek_method(option, weekend).name == "numerical"
+
+
+def test_closed_local_volatility_greek_method_reports_only_numerical_spot_controls():
+    friday = datetime(2025, 1, 3, 12)
+    saturday = friday + timedelta(days=1)
+    expiry = friday + timedelta(days=2)
+    option = ins.EuropeanOption(
+        option_type="call", strike=100, effective_time=friday, expiry_time=expiry
+    )
+    context = PricingContext(
+        model_parameters=LocalVolatilityParameters(
+            risk_free_rate=0.02,
+            dividend_yield=0.01,
+            surface=LocalVolatilitySurface(
+                times=[friday, expiry], spots=[90, 110], values=[[0.2, 0.2]] * 2
+            ),
+            variance_time_convention="business",
+            calendar=TradingCalendar.weekdays(),
+        ),
+        spot_price=110,
+        valuation_time=friday,
+    )
+    engine = pricing.FiniteDifferenceVanillaEngine()
+    assert engine.greek_method(option, context).name == "native_with_spot_control"
+    method = engine.greek_method(option, context.replace(valuation_time=saturday))
+    assert method.name == "numerical_with_spot_control"
+    assert method.active_controls == ("spot_shift",)
 
 
 def test_finite_difference_greek_methods_follow_deterministic_and_expiry_paths(

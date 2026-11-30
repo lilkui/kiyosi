@@ -24,7 +24,7 @@ impl GreekMethod {
         use kiyosi::GreekMethod as Method;
 
         // Each result depends only on the method, so queries can share its Python values.
-        static METHODS: [PyOnceLock<Py<GreekMethod>>; 6] = [const { PyOnceLock::new() }; 6];
+        static METHODS: [PyOnceLock<Py<GreekMethod>>; 7] = [const { PyOnceLock::new() }; 7];
         let index = match method {
             Method::Native => 0,
             Method::Numerical => 1,
@@ -32,6 +32,7 @@ impl GreekMethod {
             Method::NativeWithSpotControl => 3,
             Method::Terminal => 4,
             Method::Unsupported => 5,
+            Method::NumericalWithSpotControl => 6,
         };
         let result = METHODS[index].get_or_try_init(py, || {
             Py::new(
