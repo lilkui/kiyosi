@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import calibrate_american_monte_carlo
 import calibrate_fd
 import calibrate_heston
 import calibrate_numerical
@@ -856,6 +857,72 @@ class ReportWriteTests(unittest.TestCase):
 
                 self.assertEqual(output.read_bytes(), self.previous)
                 self.assertEqual(list(output.parent.iterdir()), [output])
+
+    def test_american_calibration_preserves_outputs_when_an_adapter_changes(self):
+        root = self.path.parent
+        case = {
+            "id": "mc-american-put",
+            "profiles": {"kiyosi": {}, "quantlib": {}},
+            "error_budget": 0.1,
+            "mc_validation": {},
+        }
+        reference = {
+            "id": case["id"],
+            "value": 7.0,
+            "uncertainty": 0.0,
+            "provenance": {"method": "independent finite differences"},
+        }
+        write_report(
+            root / "cases/american_monte_carlo.json",
+            {"schema_version": 1, "cases": [case]},
+        )
+        references = root / "references/american_monte_carlo.json"
+        write_report(references, {"schema_version": 1, "cases": [reference]})
+        write_report(
+            root / "calibration/american.json",
+            {"quantlib_first_order_time_extrapolation": 7.0},
+        )
+        report = root / "calibration/american_monte_carlo.json"
+        report.write_bytes(self.previous)
+        previous_references = references.read_bytes()
+        quantlib = root / "build/quantlib_bench"
+        quantlib.parent.mkdir()
+        quantlib.write_bytes(b"QuantLib adapter")
+        rust = quantlib.with_name("rust-bench")
+        rust.write_bytes(b"Rust adapter")
+        executables = {"kiyosi": rust, "quantlib": quantlib}
+        write_report(
+            build_evidence_path(quantlib),
+            {"executables": run.executable_fingerprints(executables)},
+        )
+
+        def sample(_case, _reference, executable, backend):
+            if backend == "quantlib":
+                executable.write_bytes(b"rebuilt QuantLib adapter")
+            return {
+                "samples": [{"price": 7.0}, {"price": 7.0}],
+                "rmse": 0.0,
+                "signed_bias": 0.0,
+                "sample_stddev": 0.0,
+                "max_absolute_error": 0.0,
+                "passed": True,
+            }
+
+        with (
+            patch.multiple(
+                calibrate_american_monte_carlo,
+                HERE=root,
+                command=lambda _: "{}",
+                seed_ensemble=sample,
+                native=lambda *_: {"price": 7.0},
+            ),
+            patch("builtins.print"),
+            self.assertRaisesRegex(RuntimeError, "native executables changed"),
+        ):
+            calibrate_american_monte_carlo.main()
+
+        self.assertEqual(report.read_bytes(), self.previous)
+        self.assertEqual(references.read_bytes(), previous_references)
 
     def test_failed_numerical_calibration_preserves_all_outputs(self):
         root = self.path.parent

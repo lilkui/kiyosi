@@ -9,12 +9,14 @@ from run import (
     HERE,
     accuracy,
     command,
+    executable_fingerprints,
+    executable_fingerprints_changed,
     load_entries,
+    match_build_evidence,
     native,
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
-    verified_build_evidence,
     write_report,
 )
 
@@ -32,10 +34,11 @@ def main():
         "kiyosi": prebuilt_rust_executable(evidence, quantlib_executable=quantlib),
         "quantlib": quantlib,
     }
+    fingerprints = executable_fingerprints(executables)
     document = {
         "schema_version": 1,
         "protocol": "methodology.md#american-least-squares-monte-carlo; limits and seeds declared before outputs",
-        "build_evidence": verified_build_evidence(evidence, executables),
+        "build_evidence": match_build_evidence(evidence, fingerprints),
         "libraries": {
             backend: json.loads(command([str(binary), "--info"]))
             for backend, binary in executables.items()
@@ -117,7 +120,6 @@ def main():
         "Select the smallest tested pricing path count that passes the ensemble and timing-seed gates. "
         "Independent refinements select 50 exercise intervals and 32768 QuantLib calibration paths."
     )
-    write_report(HERE / "calibration/american_monte_carlo.json", document)
     reference["provenance"]["lsm_refinement"] = {
         "source": "calibration/american_monte_carlo.json",
         "experiments": [
@@ -132,6 +134,11 @@ def main():
             for row in document["experiments"]
         ],
     }
+    if executable_fingerprints_changed(executables, fingerprints):
+        raise RuntimeError(
+            "native executables changed during American Monte Carlo calibration"
+        )
+    write_report(HERE / "calibration/american_monte_carlo.json", document)
     write_report(
         HERE / "references/american_monte_carlo.json",
         {
