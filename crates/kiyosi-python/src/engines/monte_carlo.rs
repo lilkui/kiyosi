@@ -674,8 +674,9 @@ sampling_settings!(
     ///     Shared market snapshot and valuation instant.
     /// shared_grid : bool, optional
     ///     Share paths between compatible daily knock-in grids across
-    ///     cash-flow dates and maturities that fall on the grid. Defaults
-    ///     to False, when repeated references to the same note share one quote.
+    ///     cash-flow dates and maturities that fall on the grid. Defaults to False.
+    ///     Repeated references share one quote when False, or when the note has
+    ///     no daily knock-in monitoring.
     ///     With True, seeded batch prices can differ from
     ///     individually seeded scalar prices. Notes that differ only by
     ///     maturity, periodic coupon or knock-in level can share cash-flow exposures.

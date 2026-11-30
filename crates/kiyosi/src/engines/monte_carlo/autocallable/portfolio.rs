@@ -191,7 +191,12 @@ pub(super) fn price_many<T: AutocallableTerms>(
     share_daily_grid: bool,
 ) -> Result<Vec<f64>> {
     crate::binding_support::validate_contract_batch_size(notes.len())?;
-    if share_daily_grid || notes.len() < 2 {
+    if notes.len() < 2
+        || share_daily_grid
+            && notes
+                .iter()
+                .all(|note| note.observation_clock_time().is_some())
+    {
         return price_batch(engine, notes, context, share_daily_grid);
     }
     let mut slots = HashMap::new();
@@ -199,6 +204,12 @@ pub(super) fn price_many<T: AutocallableTerms>(
     let mut positions = Vec::with_capacity(notes.len());
     for &note in notes {
         crate::cancellation::check()?;
+        // Daily groups can select a different estimator when their size changes.
+        if share_daily_grid && note.observation_clock_time().is_some() {
+            positions.push(distinct.len());
+            distinct.push(note);
+            continue;
+        }
         let position = slots.entry(std::ptr::from_ref(note)).or_insert_with(|| {
             let position = distinct.len();
             distinct.push(note);
@@ -207,7 +218,7 @@ pub(super) fn price_many<T: AutocallableTerms>(
         positions.push(*position);
     }
     drop(slots);
-    let quotes = price_batch(engine, &distinct, context, false)?;
+    let quotes = price_batch(engine, &distinct, context, share_daily_grid)?;
     if distinct.len() == notes.len() {
         return Ok(quotes);
     }

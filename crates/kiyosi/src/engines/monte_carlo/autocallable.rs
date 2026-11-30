@@ -134,6 +134,7 @@ impl MonteCarloAutocallableEngine {
     /// batch is reproducible with a fixed seed.
     /// Notes that differ only by maturity, periodic coupon or knock-in level can share
     /// cash-flow exposures on the common grid.
+    /// Repeated references to a note without daily knock-in monitoring share one quote.
     /// Shared paths can differ from the seeded scalar Brownian bridge. See
     /// [`Self::price_many`] for an example of pricing a batch of notes.
     ///

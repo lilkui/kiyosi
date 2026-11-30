@@ -86,6 +86,45 @@ fn repeated_autocallable_references_share_one_quote_in_input_order() -> Result<(
 }
 
 #[test]
+fn shared_grid_reuses_expiry_only_quotes_and_preserves_daily_quotes() -> Result<()> {
+    let (terms, _, _) = autocallable_support::multi_event_terms(KnockInObservation::AtExpiry);
+    let expiry_only = SnowballOption::new(terms.clone())?;
+    let daily_terms = SnowballTerms {
+        knock_in_observation: KnockInObservation::EveryTradingDay {
+            observation_clock_time: date(1, 1).time_of_day(),
+        },
+        ..terms
+    };
+    let daily = SnowballOption::new(daily_terms.clone())?;
+    let other_daily = SnowballOption::new(SnowballTerms {
+        knock_in_level: 85.0,
+        ..daily_terms
+    })?;
+    let engine = MonteCarloAutocallableEngine::new(MonteCarloSettings {
+        path_count: 100_000,
+        seed: Some(42),
+        max_active_workers: 1,
+        ..Default::default()
+    })?;
+    let context = market(100.0, date(1, 1));
+    let expected =
+        engine.price_many_on_shared_grid(&[&daily, &expiry_only, &other_daily], &context)?;
+    assert_ne!(expected[0], expected[2]);
+    let mut notes = vec![&expiry_only; 10_000];
+    notes[0] = &daily;
+    notes[2] = &other_daily;
+    let prices = engine.price_many_on_shared_grid(&notes, &context)?;
+    assert_eq!(prices.len(), notes.len());
+    assert_eq!(&prices[..3], &expected);
+    assert!(
+        prices[3..]
+            .iter()
+            .all(|price| price.to_bits() == expected[1].to_bits())
+    );
+    Ok(())
+}
+
+#[test]
 fn portfolio_prices_replay_scalar_paths() -> Result<()> {
     let (mut terms, _, _) =
         autocallable_support::multi_event_terms(KnockInObservation::EveryTradingDay {
