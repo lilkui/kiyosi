@@ -263,6 +263,66 @@ fn geometric_exact_sampling_matches_analytic_and_ignores_steps() {
 }
 
 #[test]
+fn stochastic_asians_skip_unresolvable_knots_on_flat_curves() -> Result<()> {
+    let start = date(1, 1);
+    let end = Date::new(2525, 1, 1)?.start_of_day();
+    // Near expiry, adjacent microseconds can round to the same pricing time.
+    let times = vec![
+        end.add_micros(-3)?,
+        end.add_micros(-2)?,
+        end.add_micros(-1)?,
+        end,
+    ];
+    let flat = RateTermStructure::new(start, times, vec![1.0; 4])?;
+    let market = |rate: Rate, valuation| {
+        PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.001, 0.02)?,
+            100.0,
+            valuation,
+        )
+    };
+    let engine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
+        sampling: MonteCarloSettings {
+            path_count: 1024,
+            seed: Some(3),
+            max_active_workers: 1,
+            ..Default::default()
+        },
+        step_count: 16,
+    })?;
+    let scalar = market(0.0.into(), start)?;
+    let dated = market(flat.clone().into(), start)?;
+    let geometric =
+        GeometricAveragePriceOption::new(OptionType::Call, 90.0, start, start, end, None)?;
+    let arithmetic =
+        ArithmeticAveragePriceOption::new(OptionType::Call, 90.0, start, start, end, None)?;
+    assert_eq!(
+        engine.price(&geometric, &dated)?,
+        engine.price(&geometric, &scalar)?
+    );
+    assert_eq!(
+        engine.price(&arithmetic, &dated)?,
+        engine.price(&arithmetic, &scalar)?
+    );
+
+    let valuation = Date::new(2075, 1, 1)?.start_of_day();
+    let scalar = market(0.0.into(), valuation)?;
+    let dated = market(flat.into(), valuation)?;
+    let accrued =
+        ArithmeticAveragePriceOption::new(OptionType::Call, 25.0, start, start, end, 300.0)?;
+    assert_eq!(
+        engine.price(&accrued, &dated)?,
+        engine.price(&accrued, &scalar)?
+    );
+    let strikes = [25.0, 100.0];
+    assert_eq!(
+        engine.price_strikes(&accrued, &dated, &strikes)?,
+        engine.price_strikes(&accrued, &scalar, &strikes)?
+    );
+    Ok(())
+}
+
+#[test]
 fn geometric_flat_node_curves_match_scalar_prices_and_greeks() {
     let start = date(1, 1);
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();

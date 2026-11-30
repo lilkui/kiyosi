@@ -2,9 +2,8 @@ use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
 use crate::numerics::{Sum, checked, log_add, log_mean_exponential, log_ratio, scaled_cash};
 use crate::{
-    ArithmeticAveragePriceOption, AveragePriceOptionChanges, BlackScholesMertonParameters, Error,
-    GeometricAveragePriceOption, Greek, GreeksRequest, PricingContext, PricingEngine,
-    PricingResult, Result,
+    ArithmeticAveragePriceOption, AveragePriceOptionChanges, Error, GeometricAveragePriceOption,
+    Greek, GreeksRequest, PricingContext, PricingEngine, PricingResult, Result,
     engines::{MonteCarloEstimate, MonteCarloSampling, MonteCarloSettings},
 };
 
@@ -193,7 +192,7 @@ impl MonteCarloAsianEngine {
         let stochastic = tau > 0.0 && !crate::engines::deterministic::enabled(context);
         if tau > 0.0 {
             let expiry = option.terms.expiry_time();
-            if !stochastic && context.model_parameters().has_flat_rate_curves() {
+            if context.model_parameters().has_flat_rate_curves() {
                 context.validate_curve_coverage(expiry)?;
             } else {
                 context.validate_curve_horizon(expiry)?;
@@ -266,11 +265,10 @@ impl MonteCarloAsianEngine {
                 ..Default::default()
             })
         };
-        let reuse_affine = shared && has_rate_nodes(context.bsm_parameters()?);
         let mut affine = None;
         let mut scalar = |engine: &Self, strike| {
             let remaining = remaining_strike(strike);
-            if reuse_affine && remaining <= 0.0 {
+            if shared && remaining <= 0.0 {
                 let average = match affine {
                     Some(value) => value,
                     None => *affine.insert(ArithmeticAffine::new(option, context)?),
@@ -391,9 +389,13 @@ impl MonteCarloAsianEngine {
         let valuation = context.valuation_time();
         let start = o.averaging_start;
         let expiry = o.terms.expiry_time();
-        context.validate_curve_horizon(expiry)?;
+        let flat = context.model_parameters().has_flat_rate_curves();
+        if flat {
+            context.validate_curve_coverage(expiry)?;
+        } else {
+            context.validate_curve_horizon(expiry)?;
+        }
         let single = o.period() == 0.0;
-        let flat = !has_rate_nodes(model);
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
         if !geometric && !single && strike <= 0.0 {
             let average = ArithmeticAffine::new(o, context)?;
@@ -886,10 +888,6 @@ macro_rules! asian_pricing {
 asian_pricing!(GeometricAveragePriceOption, true);
 asian_pricing!(ArithmeticAveragePriceOption, false);
 
-fn has_rate_nodes(model: &BlackScholesMertonParameters) -> bool {
-    !model.risk_free_curve().nodes().is_empty() || !model.dividend_curve().nodes().is_empty()
-}
-
 #[derive(Clone, Copy)]
 struct ArithmeticAffine {
     log_discount: f64,
@@ -905,7 +903,10 @@ impl ArithmeticAffine {
         let risk_free = model.risk_free_curve();
         let dividend = model.dividend_curve();
         let log_discount = risk_free.log_factor(valuation, expiry)?;
-        let log_mean = if has_rate_nodes(model) {
+        let log_mean = if context.model_parameters().has_flat_rate_curves() {
+            let carry = (model.flat_risk_free_rate()? - model.flat_dividend_yield()?) * future;
+            log_mean_exponential(carry)
+        } else {
             let mut previous = valuation;
             let mut carry = Sum::default();
             let mut mean = f64::NEG_INFINITY;
@@ -923,9 +924,6 @@ impl ArithmeticAffine {
                 previous = to;
             }
             mean
-        } else {
-            let carry = (model.flat_risk_free_rate()? - model.flat_dividend_yield()?) * future;
-            log_mean_exponential(carry)
         };
         let period = option.period();
         Ok(Self {
