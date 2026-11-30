@@ -24,6 +24,10 @@ const FULL_PATH_OVERHEAD: usize = 8 << 20;
 const MAX_CACHED_PATH_VALUES: usize = 128 * 1024 * 1024 / size_of::<f64>();
 const PATH_BLOCK_OVERHEAD: usize = size_of::<Vec<f64>>() + 2 * size_of::<usize>();
 
+fn uses_terminal_sampling(option: &AmericanOption, rate: f64, dividend: f64) -> bool {
+    option.option_type() == OptionType::Call && dividend <= 0.0 && rate >= 0.0
+}
+
 fn validate_curve_coverage(context: &PricingContext, expiry: Timestamp) -> Result<()> {
     if crate::engines::deterministic::enabled(context) {
         // Exact exercise can use the dated intervals. Simulation uses constant rates.
@@ -589,6 +593,13 @@ impl MonteCarloVanillaEngine {
         let mut training = *self;
         training.settings.sampling.path_count = training_path_count;
         training.settings.sampling.validate()?;
+        let (rate, dividend) = crate::engines::flat_rates(context)?;
+        if context.valuation_time() == option.expiry_time()
+            || crate::engines::deterministic::enabled(context)
+            || uses_terminal_sampling(option, rate, dividend)
+        {
+            return self.price(option, context);
+        }
         let intervals = self.settings.step_count.unsigned_abs();
         let work =
             u64::from(self.settings.sampling.path_count.unsigned_abs()) * u64::from(intervals);
@@ -605,7 +616,6 @@ impl MonteCarloVanillaEngine {
         if used_seed.is_none() || policy.is_empty() {
             return valuation.price(option, context);
         }
-        let (rate, dividend) = crate::engines::flat_rates(context)?;
         let sigma = context.natural_bsm_parameters()?.volatility();
         let time = context.valuation_time().years_until(option.expiry_time());
         let dt = time / f64::from(intervals);
@@ -753,13 +763,12 @@ impl MonteCarloVanillaEngine {
                 .collect();
         }
         let (rate, dividend) = crate::engines::flat_rates(context)?;
-        let work_per_path =
-            if option.option_type() == OptionType::Call && dividend <= 0.0 && rate >= 0.0 {
-                let sigma = context.natural_bsm_parameters()?.volatility();
-                1 + usize::from(sigma * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH)
-            } else {
-                (self.settings.step_count.unsigned_abs() as usize).saturating_sub(1)
-            };
+        let work_per_path = if uses_terminal_sampling(option, rate, dividend) {
+            let sigma = context.natural_bsm_parameters()?.volatility();
+            1 + usize::from(sigma * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH)
+        } else {
+            (self.settings.step_count.unsigned_abs() as usize).saturating_sub(1)
+        };
         validate_work(
             strikes
                 .len()
@@ -863,9 +872,11 @@ impl MonteCarloVanillaEngine {
         for scenario in &scenarios {
             let model = scenario.natural_bsm_parameters()?;
             if model.volatility() == 0.0
-                || (option.option_type() == OptionType::Call
-                    && model.flat_risk_free_rate()? >= 0.0
-                    && model.flat_dividend_yield()? <= 0.0)
+                || uses_terminal_sampling(
+                    option,
+                    model.flat_risk_free_rate()?,
+                    model.flat_dividend_yield()?,
+                )
             {
                 return Ok(Vec::new());
             }
@@ -1023,11 +1034,7 @@ impl MonteCarloVanillaEngine {
         if N > 1
             && !same_growth
             && parameters.iter().any(|&[rate, dividend, sigma]| {
-                sigma == 0.0
-                    || (terminal_only
-                        && option.option_type() == OptionType::Call
-                        && dividend <= 0.0
-                        && rate >= 0.0)
+                sigma == 0.0 || (terminal_only && uses_terminal_sampling(option, rate, dividend))
             })
         {
             return scalar();
@@ -1060,11 +1067,7 @@ impl MonteCarloVanillaEngine {
                 "American Monte Carlo requires at least two exercise intervals".into(),
             ));
         }
-        if terminal_only
-            && option.option_type() == OptionType::Call
-            && dividend <= 0.0
-            && rate >= 0.0
-        {
+        if terminal_only && uses_terminal_sampling(option, rate, dividend) {
             let passes =
                 1 + usize::from(parameters[0][2] * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH);
             charge_work(
@@ -1504,11 +1507,11 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
         if option.option_type() != OptionType::Call || super::super::deterministic::enabled(high) {
             return Ok(None);
         }
-        let uses_terminal_sampling = |context| {
+        let terminal_sampling_at = |context| {
             crate::engines::flat_rates(context)
-                .map(|(rate, dividend)| rate >= 0.0 && dividend <= 0.0)
+                .map(|(rate, dividend)| uses_terminal_sampling(option, rate, dividend))
         };
-        if uses_terminal_sampling(high)? == uses_terminal_sampling(low)? {
+        if terminal_sampling_at(high)? == terminal_sampling_at(low)? {
             return Ok(None);
         }
         // Keep one estimator on both sides of the shortcut boundary.

@@ -985,6 +985,48 @@ fn equal_volatility_rate_stencils_match_scalar_exercise_paths() -> Result<()> {
 }
 
 #[test]
+fn out_of_sample_american_skips_unused_exercise_budget() -> Result<()> {
+    let engine = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
+        sampling: MonteCarloSettings {
+            path_count: 100_001,
+            seed: Some(42),
+            max_active_workers: 1,
+            ..Default::default()
+        },
+        step_count: 10_000,
+    })?;
+    let put = option(OptionType::Put, 100.0);
+    let call = option(OptionType::Call, 100.0);
+    let live = market(0.05, 0.0, 0.2, 95.0);
+    let expiry = live.replace(PricingContextChanges {
+        valuation_time: Some(put.expiry_time()),
+        ..Default::default()
+    })?;
+    assert_eq!(
+        engine.price_american_out_of_sample(&put, &expiry, 4096)?,
+        5.0
+    );
+    let deterministic = market(0.05, 0.0, 0.0, 95.0);
+    assert_eq!(
+        engine.price_american_out_of_sample(&put, &deterministic, 4096)?,
+        5.0
+    );
+    assert_eq!(
+        engine.price_american_out_of_sample(&call, &live, 4096)?,
+        engine.price(&call, &live)?
+    );
+    assert!(matches!(
+        engine.price_american_out_of_sample(&put, &live, 4096),
+        Err(Error::InvalidInput(message)) if message.contains("one billion path steps")
+    ));
+    assert!(matches!(
+        engine.price_american_out_of_sample(&put, &expiry, 0),
+        Err(Error::InvalidInput(message)) if message.contains("path_count")
+    ));
+    Ok(())
+}
+
+#[test]
 fn out_of_sample_american_policy_replays_and_converges() -> Result<()> {
     let put = option(OptionType::Put, 100.0);
     let context = market(0.05, 0.02, 0.2, 100.0);
