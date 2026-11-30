@@ -361,6 +361,45 @@ fn heston_prices_the_terminal_variance_case_at_perfect_positive_correlation() ->
 }
 
 #[test]
+fn heston_prices_strikes_at_the_terminal_spot_floor_without_integration() -> Result<()> {
+    let market = context(HestonParameters::new(HestonParameterInputs {
+        risk_free_rate: 0.02.into(),
+        dividend_yield: 0.0.into(),
+        initial_variance: 0.0,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 0.25,
+        vol_of_vol: 0.5,
+        correlation: 1.0,
+    })?);
+    let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        max_evaluations: 1,
+        ..Default::default()
+    })?;
+    let strikes = [99.0, 100.0, 100.0];
+    // The terminal spot is 100 * exp(V(T) / 0.5), so all these strikes are
+    // at or below the floor. The call payoff is linear and the put is zero.
+    for kind in [OptionType::Call, OptionType::Put] {
+        let template = option(kind);
+        let quotes = engine.price_strikes(&template, &market, &strikes)?;
+        assert_eq!(quotes.len(), strikes.len());
+        for (strike, quote) in strikes.into_iter().zip(quotes) {
+            let expected = if kind == OptionType::Call {
+                100.0 - strike * (-0.02_f64).exp()
+            } else {
+                0.0
+            };
+            let contract = template.replace(VanillaOptionChanges {
+                strike: Some(strike),
+                ..Default::default()
+            })?;
+            assert!((quote - expected).abs() < 1e-12, "{kind:?} {strike}");
+            assert_eq!(engine.price(&contract, &market)?, quote);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn heston_prices_exponential_terminal_variance_without_integration() -> Result<()> {
     let market = context(HestonParameters::new(HestonParameterInputs {
         risk_free_rate: 0.0.into(),

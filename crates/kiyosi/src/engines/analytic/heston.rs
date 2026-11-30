@@ -313,7 +313,9 @@ impl AnalyticHestonEuropeanEngine {
         {
             return price;
         }
-        if strike_outside_terminal_spot_bounds(model, time, log_moneyness, [risk, dividend]) {
+        if terminal_variance.is_some_and(|law| law.strike_at_or_below_floor(log_moneyness))
+            || strike_outside_terminal_spot_bounds(model, time, log_moneyness, [risk, dividend])
+        {
             return crate::engines::deterministic::discounted_intrinsic(
                 crate::engines::Payoff::vanilla(option.option_type(), strike, false),
                 spot,

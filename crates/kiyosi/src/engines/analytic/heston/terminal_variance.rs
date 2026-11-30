@@ -27,8 +27,12 @@ impl TerminalVariance {
         let scale = -(-elapsed).exp_m1();
         let initial = model.initial_variance() / xi;
         let shape = model.long_run_variance() / xi;
-        let offset = shape.mul_add(elapsed, initial);
-        if !offset.is_finite() || scale <= 0.0 || (shape == 0.0 && model.long_run_variance() > 0.0)
+        let offset = model.long_run_variance().mul_add(0.5 * time, initial);
+        if !offset.is_finite()
+            || !elapsed.is_finite()
+            || !shape.is_finite()
+            || scale <= 0.0
+            || (shape == 0.0 && model.long_run_variance() > 0.0)
         {
             return None;
         }
@@ -40,6 +44,11 @@ impl TerminalVariance {
             offset,
             poisson_mean: (initial * (-elapsed).exp()) / scale,
         })
+    }
+
+    pub(super) fn strike_at_or_below_floor(self, moneyness: f64) -> bool {
+        // Centered terminal log spot is bounded below by -offset.
+        self.offset > 0.0 && moneyness >= self.offset
     }
 
     pub(super) fn exponential_price(
