@@ -38,7 +38,9 @@ def main():
 
 def generate(cases, selected, executable):
     config = shlex.split(os.environ.get("QUANTLIB_CONFIG", "quantlib-config"))
-    assert run.command([*config, "--version"]) == "1.44"
+    version = run.command([*config, "--version"])
+    if version != "1.44":
+        raise RuntimeError(f"QuantLib 1.44 required; quantlib-config reports {version}")
     compile_command = [
         "c++",
         "-std=c++17",
@@ -91,6 +93,11 @@ def generate(cases, selected, executable):
             ),
         }
         uncertainty = 2 * sum(shifts.values()) + 1e-10
+        limit = case["error_budget"] * 0.1
+        if not uncertainty <= limit:
+            raise ValueError(
+                f"{case['id']}: reference uncertainty {uncertainty} exceeds {limit}: {shifts}"
+            )
         row = {
             "id": case["id"],
             "value": extrap_fine + p["space_refined"] - p["time_fine"],
@@ -106,11 +113,6 @@ def generate(cases, selected, executable):
                 "observed_shifts": shifts,
             },
         }
-        assert uncertainty <= case["error_budget"] * 0.1, (
-            case["id"],
-            shifts,
-            uncertainty,
-        )
         rows[case["id"]] = row
     run.write_report(
         destination,

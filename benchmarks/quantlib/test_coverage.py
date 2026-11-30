@@ -177,6 +177,28 @@ class CoverageTests(unittest.TestCase):
                 },
             )
 
+    def test_inaccurate_local_vol_reference_preserves_existing_report(self):
+        cases = load_entries(HERE / "cases/fd_local_vol.json")
+        previous = (HERE / "references/fd_local_vol.json").read_bytes()
+        first = next(iter(cases))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / "references/fd_local_vol.json"
+            fixture.parent.mkdir()
+            fixture.write_bytes(previous)
+            with (
+                patch.object(generate_local_vol_references, "HERE", root),
+                patch.object(sys, "argv", ["generate_local_vol_references.py"]),
+                patch("run.load_entries", return_value={first: cases[first]}),
+                patch("run.command", return_value="1.44"),
+                patch(
+                    "run.native", side_effect=({"price": p} for p in (1, 1, 2, 2, 2, 2))
+                ),
+                self.assertRaisesRegex(ValueError, f"{first}: reference uncertainty"),
+            ):
+                generate_local_vol_references.main()
+            self.assertEqual(fixture.read_bytes(), previous)
+
     def test_fd_accuracy_times_each_distinct_comparison_once(self):
         measurement = {
             "status": "passed",
