@@ -263,6 +263,9 @@ impl MonteCarloAutocallableEngine {
             context,
             GreeksRequest::new(greeks),
             shifts,
+            |scenario| {
+                <Self as PricingEngine<AutocallableNote<T>>>::validate_applicability(self, scenario)
+            },
         )?;
         let batch = match &scenarios[1..] {
             [a, b, c, d] => self
@@ -983,6 +986,11 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>> for MonteCarloAuto
             false,
             base,
             native,
+            |scenario| {
+                <Self as PricingEngine<AutocallableNote<T>>>::validate_applicability(
+                    &engine, scenario,
+                )
+            },
             |a, b, _| {
                 if let Some((high, low, [_, up, down], _)) = &spot_batch {
                     if a == high && b == low {

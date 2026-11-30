@@ -1040,6 +1040,7 @@ fn complete_greeks(
             true,
             result,
             &native,
+            |_| Ok(()),
             |high, low, measures| {
                 if !parallel_pairs || high.model_parameters() == low.model_parameters() {
                     return Ok(None);

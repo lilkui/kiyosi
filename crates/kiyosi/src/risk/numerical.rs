@@ -138,6 +138,7 @@ pub(crate) fn expiry_greeks(
 /// eighth of the remaining life, and are halved down to one microsecond when needed
 /// to avoid observations or changes in the deterministic payoff branch. An explicit
 /// bump that crosses one of these boundaries leaves the time Greek unavailable.
+/// Rate stencils rejected by the engine's market applicability check are unavailable.
 /// Feasible bumped pricing errors fail the request.
 /// Returns unscaled partial derivatives in the units documented by [`Greek`].
 /// Volatility and rates use decimals; valuation time uses Actual/365 Fixed years.
@@ -222,6 +223,10 @@ pub fn numerical_greeks<I: OptionContract, E: PricingEngine<I> + ?Sized>(
         false,
         native(context, request)?,
         native,
+        |scenario| match &prepared {
+            Some(prepared) => prepared.validate_applicability(scenario),
+            None => engine.validate_applicability(scenario),
+        },
         |high, low, _| {
             let prices = match &prepared {
                 Some(prepared) => prepared.price_numerical_pair(option, high, low)?,
@@ -314,6 +319,7 @@ pub(crate) fn complete_greeks(
         native_spot_greeks,
         result,
         native,
+        |_| Ok(()),
         |_, _, _| Ok(None),
     )
 }
@@ -323,6 +329,7 @@ pub(crate) fn greek_scenarios(
     context: &PricingContext,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
+    rate_applicability: impl Fn(&PricingContext) -> Result<()>,
 ) -> Result<Vec<PricingContext>> {
     let scenarios = std::cell::RefCell::new(vec![context.clone()]);
     let zero = PricingResult::new(0.0)?;
@@ -343,6 +350,7 @@ pub(crate) fn greek_scenarios(
         false,
         zero.clone(),
         |scenario, _| Ok(record(scenario)),
+        rate_applicability,
         |high, low, _| Ok(Some((record(high), record(low)))),
     )?;
     Ok(scenarios.into_inner())
@@ -361,6 +369,7 @@ pub(crate) fn complete_greeks_with_pair(
     native_spot_greeks: bool,
     mut result: PricingResult,
     native: impl Fn(&PricingContext, GreeksRequest) -> Result<PricingResult>,
+    rate_applicability: impl Fn(&PricingContext) -> Result<()>,
     scenario_pair: impl Fn(
         &PricingContext,
         &PricingContext,
@@ -582,6 +591,12 @@ pub(crate) fn complete_greeks_with_pair(
     let has_deterministic_prefix = (want(Greek::Rho) || want(Greek::DividendRho))
         && context.deterministic_until(option.expiry_time())? > time;
     let rate_stencil_available = |low: &PricingContext, high: &PricingContext| {
+        for scenario in [low, high] {
+            match rate_applicability(scenario) {
+                Err(crate::Error::UnsupportedOperation(_)) => return Ok(false),
+                result => result?,
+            }
+        }
         if has_deterministic_prefix {
             option.rate_stencil_available(low, high)
         } else {

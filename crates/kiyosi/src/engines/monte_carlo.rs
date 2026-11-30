@@ -1389,11 +1389,14 @@ impl PricingEngine for MonteCarloVanillaEngine {
         request: GreeksRequest,
         settings: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        use crate::risk::numerical::{complete_greeks, greek_scenarios};
+        use crate::risk::numerical::{complete_greeks_with_pair, greek_scenarios};
 
         let scalar = || crate::numerical_greeks(self, option, context, request, settings);
+        let rate_applicability = |scenario: &PricingContext| {
+            <Self as PricingEngine>::validate_applicability(self, scenario)
+        };
         context.bsm_parameters()?;
-        <Self as PricingEngine>::validate_applicability(self, context)?;
+        rate_applicability(context)?;
         settings.validate()?;
         if request == GreeksRequest::new([]) {
             return scalar();
@@ -1404,11 +1407,12 @@ impl PricingEngine for MonteCarloVanillaEngine {
         if base.needs_peak_scaling() {
             return scalar();
         }
-        let scenarios = match greek_scenarios(option, context, request, settings) {
-            Ok(scenarios) if scenarios.len() > 1 => scenarios,
-            Err(error @ Error::Io(_)) => return Err(error),
-            _ => return scalar(),
-        };
+        let scenarios =
+            match greek_scenarios(option, context, request, settings, rate_applicability) {
+                Ok(scenarios) if scenarios.len() > 1 => scenarios,
+                Err(error @ Error::Io(_)) => return Err(error),
+                _ => return scalar(),
+            };
         let shifted_payoffs =
             scenarios
                 .iter()
@@ -1442,7 +1446,7 @@ impl PricingEngine for MonteCarloVanillaEngine {
             // Scalar evaluation preserves the first failing scenario.
             Err(_) => return crate::numerical_greeks(&engine, option, context, request, settings),
         };
-        complete_greeks(
+        complete_greeks_with_pair(
             option,
             context,
             request,
@@ -1455,6 +1459,8 @@ impl PricingEngine for MonteCarloVanillaEngine {
                 }
                 PricingResult::new(engine.price(option, scenario)?)
             },
+            rate_applicability,
+            |_, _, _| Ok(None),
         )
         .map(|result| result.with_seed(Some(seed)))
     }

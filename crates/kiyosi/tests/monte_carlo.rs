@@ -24,6 +24,43 @@ fn market() -> PricingContext {
 }
 
 #[test]
+fn monte_carlo_greek_plans_exclude_unsupported_calendar_rate_bumps() -> Result<()> {
+    let european = contract(OptionType::Put);
+    let (start, end) = (european.effective_time(), european.expiry_time());
+    let american = AmericanOption::new(OptionType::Put, european.strike(), start, end)?;
+    let risk = RateTermStructure::bounded_flat_with_calendar(
+        0.0,
+        start,
+        end,
+        TradingCalendar::weekdays(),
+    )?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(risk, 0.01, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let engine = MonteCarloVanillaEngine::new(
+        MonteCarloSettings {
+            path_count: 1024,
+            seed: Some(42),
+            ..Default::default()
+        }
+        .into(),
+    )?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Vega, Greek::Rho]);
+    for result in [
+        engine.price_with_greeks(&european, &context, request)?,
+        engine.price_with_greeks(&american, &context, request)?,
+    ] {
+        assert_eq!(result.status(Greek::Rho), GreekStatus::StencilUnavailable);
+        assert_eq!(result.status(Greek::Delta), GreekStatus::Available);
+        assert_eq!(result.status(Greek::Vega), GreekStatus::Available);
+        assert_eq!(result.seed(), Some(42));
+    }
+    Ok(())
+}
+
+#[test]
 fn vanilla_sampling_preserves_time_value_below_normal_widths() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let spot = 1e300;

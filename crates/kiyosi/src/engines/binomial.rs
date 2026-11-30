@@ -199,7 +199,7 @@ impl CoxRossRubinsteinVanillaEngine {
         let evaluate = |context: &PricingContext, stencil| {
             self.banded_native(option, payoff, context, tolerance, stencil, None)
         };
-        crate::risk::numerical::complete_greeks(
+        crate::risk::numerical::complete_greeks_with_pair(
             option,
             context,
             request,
@@ -207,6 +207,8 @@ impl CoxRossRubinsteinVanillaEngine {
             true,
             evaluate(context, request)?,
             evaluate,
+            |scenario| flat_rates(scenario).map(|_| ()),
+            |_, _, _| Ok(None),
         )
     }
 
@@ -1084,7 +1086,7 @@ macro_rules! vanilla_pricing {
                         None,
                     )
                 };
-                crate::risk::numerical::complete_greeks(
+                crate::risk::numerical::complete_greeks_with_pair(
                     option,
                     context,
                     request,
@@ -1092,6 +1094,8 @@ macro_rules! vanilla_pricing {
                     true,
                     evaluate(context, request)?,
                     evaluate,
+                    |scenario| flat_rates(scenario).map(|_| ()),
+                    |_, _, _| Ok(None),
                 )
             }
             fn prepare_implied_volatility(

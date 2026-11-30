@@ -3,6 +3,34 @@ use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
 #[test]
+fn vanilla_tree_keeps_node_greeks_when_calendar_rho_is_unavailable() -> Result<()> {
+    let (start, end) = dates();
+    let risk = RateTermStructure::bounded_flat_with_calendar(
+        0.0,
+        start,
+        end,
+        TradingCalendar::weekdays(),
+    )?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(risk, 0.01, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Rho]);
+    for rollback_tolerance in [None, Some(1e-6)] {
+        let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+            rollback_tolerance,
+            ..Default::default()
+        })?;
+        let result = engine.price_with_greeks(&put, &context, request)?;
+        assert_eq!(result.status(Greek::Rho), GreekStatus::StencilUnavailable);
+        assert!(result.require(Greek::Delta)? < 0.0);
+    }
+    Ok(())
+}
+
+#[test]
 fn flat_curve_knots_do_not_limit_binomial_batch_time_resolution() -> Result<()> {
     let (start, _) = dates();
     let knot = Date::new(2500, 1, 1)?.start_of_day();

@@ -31,6 +31,8 @@ when controls are omitted or Ellipsis;
 ``None`` selects automatic spot, volatility and time bumps. Automatic volatility
 bumps use the smaller of 0.0001 and half the current volatility. Every supplied
 control is validated.
+Numerical rate bumps that fail the engine's market applicability check leave
+the affected Greek unavailable.
 Supported expiry Greeks follow the payoff; time Greeks are absent at expiry.
 
 Monte Carlo engines support pseudo-random and scrambled Sobol draws. A fixed seed

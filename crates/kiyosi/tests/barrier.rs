@@ -24,6 +24,45 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn unsupported_calendar_rate_bumps_preserve_available_barrier_greeks() -> Result<()> {
+    let mut terms = terms(BarrierType::DownAndOut);
+    terms.barrier_level = 85.0;
+    let (start, end) = (terms.effective_time, terms.expiry_time);
+    let option = BarrierOption::new(terms)?;
+    let engine = AnalyticBarrierEngine;
+    let calendar_curve = RateTermStructure::bounded_flat_with_calendar(
+        0.0,
+        start,
+        end,
+        TradingCalendar::weekdays(),
+    )?;
+    let flat = RateTermStructure::flat(0.01, None)?;
+    for (risk, dividend, unavailable, available) in [
+        (
+            calendar_curve.clone(),
+            flat.clone(),
+            Greek::Rho,
+            Greek::DividendRho,
+        ),
+        (flat, calendar_curve, Greek::DividendRho, Greek::Rho),
+    ] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(risk, dividend, 0.2)?,
+            100.0,
+            start,
+        )?;
+        let result = engine.price_with_greeks(&option, &context, GreeksRequest::all())?;
+        let delta =
+            engine.price_with_greeks(&option, &context, GreeksRequest::new([Greek::Delta]))?;
+        assert_eq!(result.price(), delta.price());
+        assert_eq!(result.require(Greek::Delta)?, delta.require(Greek::Delta)?);
+        assert_eq!(result.status(unavailable), GreekStatus::StencilUnavailable);
+        assert_eq!(result.status(available), GreekStatus::Available);
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_barrier_ignores_unused_knots_on_flat_curves() -> Result<()> {
     let mut terms = terms(BarrierType::UpAndOut);
     let start = terms.effective_time;

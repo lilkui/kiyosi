@@ -842,12 +842,19 @@ impl MonteCarloVanillaEngine {
         {
             return Ok(Vec::new());
         }
-        let mut scenarios =
-            match crate::risk::numerical::greek_scenarios(option, context, request, shifts) {
-                Ok(scenarios) => scenarios,
-                Err(error @ Error::Io(_)) => return Err(error),
-                Err(_) => return Ok(Vec::new()),
-            };
+        let mut scenarios = match crate::risk::numerical::greek_scenarios(
+            option,
+            context,
+            request,
+            shifts,
+            |scenario| {
+                <Self as PricingEngine<AmericanOption>>::validate_applicability(self, scenario)
+            },
+        ) {
+            Ok(scenarios) => scenarios,
+            Err(error @ Error::Io(_)) => return Err(error),
+            Err(_) => return Ok(Vec::new()),
+        };
         if scenarios.len() <= 3 {
             return Ok(Vec::new());
         }
@@ -1638,6 +1645,9 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
             false,
             native(context, request)?,
             native,
+            |scenario| {
+                <Self as PricingEngine<AmericanOption>>::validate_applicability(&engine, scenario)
+            },
             |high, low, _| {
                 if let Some([up, down]) = engine.price_numerical_pair(option, high, low)? {
                     return Ok(Some((PricingResult::new(up)?, PricingResult::new(down)?)));
