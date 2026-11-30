@@ -74,6 +74,7 @@ def protect_output_path(parser, option, output, *, tracked_output=None, **inputs
 
 def write_report(path, report):
     """Write the complete JSON report to a temporary file and publish it atomically."""
+    path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with atomic_text_writer(path) as output:
         json.dump(report, output, indent=2, allow_nan=False)
@@ -924,7 +925,7 @@ def main(argv=None):
                 row.update(status="prerequisite_failed", error=str(error))
     table(report["cases"])
     report["wall_seconds"] = time.monotonic() - start
-    write_report(args.report, report)
+    write_report(report_path, report)
     return 0 if report["status"] == "passed" else 1
 
 

@@ -593,6 +593,21 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    @unittest.skipUnless(
+        os.name == "posix", "creating symlinks requires POSIX permissions"
+    )
+    def test_report_write_updates_symlink_target(self):
+        target = self.path.parent / "reports" / "current.json"
+        target.parent.mkdir()
+        self.path.rename(target)
+        self.path.symlink_to(target.relative_to(self.path.parent))
+
+        write_report(self.path, self.report)
+
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), self.report)
+        self.assertEqual(list(target.parent.iterdir()), [target])
+
     @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
     def test_replacing_report_preserves_existing_permissions(self):
         self.path.chmod(0o644)
