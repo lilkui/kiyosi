@@ -294,9 +294,6 @@ impl FiniteDifferenceHestonVanillaEngine {
         } else {
             short
         };
-        if absorbing {
-            validate_work(1, deterministic_surface_work(context, remaining)?)?;
-        }
         let budget = RollbackWork::default();
         let mut surface = Vec::new();
         for &expiry in &remaining[..independent] {
@@ -514,8 +511,6 @@ fn price_strikes(
                 context, expiry, payoff, strikes, budget,
             );
         }
-        budget.charge(AmericanExerciseMarket::estimate_intervals(context, expiry))?;
-        context.validate_curve_horizon(expiry)?;
         return strikes
             .iter()
             .map(|&strike| {
@@ -721,7 +716,6 @@ fn prepare_batch(
                 Vec::new(),
             ));
         }
-        context.validate_curve_horizon(end)?;
         return Ok((Some(HestonState::Direct(payoff)), Vec::new()));
     }
     let scale = if expiries.is_empty() {

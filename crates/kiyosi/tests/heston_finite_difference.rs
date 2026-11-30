@@ -62,6 +62,35 @@ fn american_heston_surface_caps_combined_expiry_rollbacks() -> kiyosi::Result<()
 }
 
 #[test]
+fn absorbing_heston_european_surface_skips_grid_work_for_dense_curves() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let mut nodes = (1..=100_000)
+        .map(|second| start.add_micros(second * 1_000_000))
+        .collect::<kiyosi::Result<Vec<_>>>()?;
+    let expiries = (1..=10_000)
+        .rev()
+        .map(|second| end.add_micros(-second * 1_000_000))
+        .collect::<kiyosi::Result<Vec<_>>>()?;
+    nodes.push(end);
+    let factors = vec![1.0; nodes.len()];
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: RateTermStructure::new(start, nodes, factors)?.into(),
+        dividend_yield: 0.0.into(),
+        initial_variance: 0.0,
+        long_run_variance: 0.0,
+        mean_reversion_speed: 1.0,
+        vol_of_vol: 0.3,
+        correlation: 0.0,
+    })?;
+    let market = PricingContext::new(model, 110.0, start)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let prices = engine.price_surface(&option, &market, &expiries, &[100.0, 115.0])?;
+    assert_eq!(prices, vec![vec![10.0, 0.0]; expiries.len()]);
+    Ok(())
+}
+
+#[test]
 fn absorbing_heston_american_batches_bound_distinct_exercise_searches() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let nodes = (1..=20_000)
