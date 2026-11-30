@@ -447,6 +447,22 @@ fn reflection_tail(argument: f64, distance: f64, sigma: f64, root: f64, exponent
             - 0.5 * (2.0 * std::f64::consts::PI).ln()
     }
 }
+
+pub(super) fn log_hit_bound(distance: f64, toward: f64, volatility: f64, time: f64) -> f64 {
+    let advance = toward.max(0.0) * time;
+    let rounding = 8.0 * f64::EPSILON * distance.max(advance);
+    let width = volatility * time.sqrt();
+    let z = (distance - advance - rounding).max(0.0) / width;
+    let reflected = std::f64::consts::LN_2 - 0.5 * z * z;
+    if toward < 0.0 {
+        // The probability of ever hitting also bounds a hit against the drift.
+        let ever_hit = 2.0 * ((toward / volatility) * (distance / volatility));
+        reflected.min(ever_hit)
+    } else {
+        reflected
+    }
+}
+
 pub(crate) fn hit_value(
     amount: f64,
     distance: f64,
@@ -521,6 +537,11 @@ fn integrated_hit_value(
 ) -> Result<f64> {
     if amount == 0.0 || distance == 0.0 {
         return Ok(amount);
+    }
+    let log_payout_bound = amount.ln() + (-rate * time).max(0.0);
+    let log_underflow = f64::from_bits(1).ln() - std::f64::consts::LN_2;
+    if log_payout_bound + log_hit_bound(distance, -drift, sigma, time) < log_underflow {
+        return Ok(0.0);
     }
     let root = time.sqrt();
     let lower = distance / sigma / root;

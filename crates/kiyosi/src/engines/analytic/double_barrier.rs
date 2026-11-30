@@ -555,18 +555,7 @@ impl AbsorbingDistribution {
     }
 
     fn log_hit_bound(&self, distance: f64, toward: f64) -> f64 {
-        let advance = toward.max(0.0) * self.time;
-        let rounding = 8.0 * f64::EPSILON * distance.max(advance);
-        let width = self.volatility * self.time.sqrt();
-        let z = (distance - advance - rounding).max(0.0) / width;
-        let reflected = std::f64::consts::LN_2 - 0.5 * z * z;
-        if toward < 0.0 {
-            // The probability of ever hitting also bounds a hit against the drift.
-            let ever_hit = 2.0 * ((toward / self.volatility) * (distance / self.volatility));
-            reflected.min(ever_hit)
-        } else {
-            reflected
-        }
+        super::barrier::log_hit_bound(distance, toward, self.volatility, self.time)
     }
 
     fn log_exit_bound(&self, drift: f64) -> f64 {

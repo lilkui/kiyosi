@@ -62,6 +62,25 @@ fn scheduled_cash_touch_payment_timings_match_at_zero_rates() -> Result<()> {
 }
 
 #[test]
+fn remote_at_hit_cash_touch_rounds_to_zero_with_negative_rates() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = start.add_days(7)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(-0.01, -0.01, 0.005)?,
+        100.0,
+        start,
+    )?;
+    let mut terms = TouchOptionTerms::new(start, end, 120.0, BarrierType::UpAndIn);
+    terms.settlement_timing = SettlementTiming::AtHit;
+    // The barrier is over 260 standard deviations away, even before the adverse drift.
+    for payout in [1e6, 1e300] {
+        let option = TouchOption::cash(terms.clone(), payout)?;
+        assert_eq!(AnalyticBinaryBarrierEngine.price(&option, &context)?, 0.0);
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_touch_time_bumps_preserve_the_payout() -> Result<()> {
     use std::time::Duration;
 
