@@ -80,6 +80,25 @@ fn heston_european_prices_impossible_payoffs_at_perfect_correlation() -> kiyosi:
 }
 
 #[test]
+fn automatic_heston_scalar_refines_short_european_quotes() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let expiry = start.add_days(7)?;
+    let market = context(0.3, -0.7);
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let analytic = AnalyticHestonEuropeanEngine::default();
+    for (kind, tolerance) in [(OptionType::Put, 1e-8), (OptionType::Call, 2e-10)] {
+        let option = EuropeanOption::new(kind, 115.0, start, expiry)?;
+        let reference = analytic.price(&option, &market)?;
+        let price = engine.price(&option, &market)?;
+        assert!(
+            (price - reference).abs() < tolerance,
+            "{kind:?}: {price} vs {reference}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn european_heston_surface_prices_strikes_outside_the_shared_grid_range() -> kiyosi::Result<()> {
     let (start, first) = dates();
     let second = first.add_days(365)?;

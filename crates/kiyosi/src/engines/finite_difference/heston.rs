@@ -24,6 +24,8 @@ mod american_surface;
 use american_surface::AmericanSurface;
 
 const EUROPEAN_STARTUP_STEPS: i32 = 24;
+const NARROW_EUROPEAN_VARIANCE: f64 = 0.06 * 0.06;
+const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
 
 fn absorbing_variance(model: &HestonParameters) -> bool {
     model.initial_variance() == 0.0
@@ -45,7 +47,8 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// the Feller condition or the square root of expected integrated variance at
 /// the first priced maturity is at most 0.06. Models that violate the Feller
 /// condition with absolute correlation of at least 0.98 also use at least 800
-/// asset intervals.
+/// asset intervals. A narrow European scalar price with automatic bounds and
+/// absolute correlation below 0.9 can retry numerical failures with 200 variance intervals.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -463,15 +466,49 @@ fn price(
     settings: HestonFiniteDifferenceSettings,
     budget: Option<&RollbackWork>,
 ) -> Result<f64> {
-    prepare(
-        option,
-        context,
-        payoff,
-        settings,
-        context.spot_price(),
-        budget,
-    )?
-    .price(option, context)
+    let scalar_budget = RollbackWork::default();
+    let budget = budget.unwrap_or(&scalar_budget);
+    let price_on_grid = |settings| {
+        prepare(
+            option,
+            context,
+            payoff,
+            settings,
+            context.spot_price(),
+            Some(budget),
+        )?
+        .price(option, context)
+    };
+    let price = price_on_grid(settings);
+    if !matches!(
+        price,
+        Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_))
+    ) || payoff.is_american()
+        || settings.asset_upper_boundary.is_some()
+        || settings.variance_upper_boundary.is_some()
+        || settings.variance_step_count >= EUROPEAN_RETRY_VARIANCE_STEPS
+    {
+        return price;
+    }
+    let model = context.model_parameters().as_heston()?;
+    let time = context.valuation_time().years_until(option.expiry_time());
+    if model.vol_of_vol() == 0.0
+        || model.correlation().abs() >= 0.9
+        || integrated_variance(model, time) > NARROW_EUROPEAN_VARIANCE
+    {
+        return price;
+    }
+    match price_on_grid(HestonFiniteDifferenceSettings {
+        variance_step_count: EUROPEAN_RETRY_VARIANCE_STEPS,
+        ..settings
+    }) {
+        Err(
+            crate::Error::InvalidInput(_)
+            | crate::Error::ComputationFailure(_)
+            | crate::Error::NonConvergence(_),
+        ) => price,
+        refined => refined,
+    }
 }
 
 fn price_strikes(
@@ -754,7 +791,7 @@ fn prepare_batch(
         let first_variance = expiries
             .first()
             .map_or(integrated, |&expiry| integrated_variance(model, expiry));
-        let narrow = first_variance <= 0.06_f64.powi(2);
+        let narrow = first_variance <= NARROW_EUROPEAN_VARIANCE;
         // Strong coupling across the two axes can underresolve a narrow terminal
         // distribution or a variance distribution that reaches zero.
         if narrow || reaches_zero {
