@@ -144,8 +144,11 @@ def test_configuration_representation_and_domain_boundaries():
         def __index__(self):
             return 17
 
-    for factory in (CoxRossRubinsteinVanillaEngine, CoxRossRubinsteinDigitalEngine):
-        assert factory().step_count == 256
+    for factory, default_steps in (
+        (CoxRossRubinsteinVanillaEngine, 256),
+        (CoxRossRubinsteinDigitalEngine, 257),
+    ):
+        assert factory().step_count == default_steps
         assert factory(step_count=Index()).step_count == 17
         for count in (1, 1_000_000):
             engine = factory(step_count=count)

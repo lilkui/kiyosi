@@ -79,7 +79,7 @@ macro_rules! binomial_engine {
                 const _STATE_FIELDS: &'static [&'static str] = &["step_count"];
 
                 #[new]
-                #[pyo3(signature = (*, step_count=kiyosi::engines::BinomialSettings::default().step_count))]
+                #[pyo3(signature = (*, step_count=kiyosi::$name::default().settings().step_count))]
                 fn new(
                     #[pyo3(from_py_with = integer)] step_count: i32,
                 ) -> PyResult<Self> {
@@ -95,7 +95,7 @@ macro_rules! binomial_engine {
         /// Parameters
         /// ----------
         /// step_count : int, optional
-        ///     Number of tree time steps, from 1 through 1,000,000; defaults to 256.
+        ///     Number of tree time steps, from 1 through 1,000,000.
         ///
         /// Raises
         /// ------
@@ -141,6 +141,7 @@ binomial_engine!(
     /// Notes
     /// -----
     /// Accepts EuropeanOption and AmericanOption.
+    /// Defaults to 256 steps.
     /// Set rollback_tolerance to a positive absolute tolerance in price units
     /// to bound discarded lattice tails in ordinary American option pricing,
     /// Greeks, and implied volatility. The default, None, uses full rollback.
@@ -249,6 +250,8 @@ binomial_engine!(
     ///
     /// Notes
     /// -----
+    /// Defaults to 257 steps so there is no terminal node at the initial spot.
+    /// A digital price is sensitive to how the strike aligns with the terminal nodes.
     /// Provides node delta/gamma for its product family; other Greeks are absent.
     ///
     CoxRossRubinsteinDigitalEngine,
@@ -263,6 +266,7 @@ binomial_engine!(
     ///
     /// Notes
     /// -----
+    /// Defaults to 256 steps.
     /// Reflected trees and sparse schedules can exceed 16,000 steps when
     /// their rollback fits the work budget.
     /// Provides node delta/gamma for its product family; other Greeks are absent.

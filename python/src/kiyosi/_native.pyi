@@ -2077,7 +2077,7 @@ class CoxRossRubinsteinBarrierEngine(_PricingMethods[BarrierOption]):
     Parameters
     ----------
     step_count : int, optional
-        Number of tree time steps, from 1 through 1,000,000; defaults to 256.
+        Number of tree time steps, from 1 through 1,000,000.
 
     Raises
     ------
@@ -2091,6 +2091,7 @@ class CoxRossRubinsteinBarrierEngine(_PricingMethods[BarrierOption]):
 
     Notes
     -----
+    Defaults to 256 steps.
     Reflected trees and sparse schedules can exceed 16,000 steps when
     their rollback fits the work budget.
     Provides node delta/gamma for its product family; other Greeks are absent.
@@ -2475,7 +2476,7 @@ class CoxRossRubinsteinVanillaEngine(_PricingMethods[EuropeanOption | AmericanOp
     Parameters
     ----------
     step_count : int, optional
-        Number of tree time steps, from 1 through 1,000,000; defaults to 256.
+        Number of tree time steps, from 1 through 1,000,000.
 
     Raises
     ------
@@ -2486,6 +2487,7 @@ class CoxRossRubinsteinVanillaEngine(_PricingMethods[EuropeanOption | AmericanOp
     Notes
     -----
     Accepts EuropeanOption and AmericanOption.
+    Defaults to 256 steps.
     Set rollback_tolerance to a positive absolute tolerance in price units
     to bound discarded lattice tails in ordinary American option pricing,
     Greeks, and implied volatility. The default, None, uses full rollback.
@@ -2641,7 +2643,7 @@ class CoxRossRubinsteinDigitalEngine(
     Parameters
     ----------
     step_count : int, optional
-        Number of tree time steps, from 1 through 1,000,000; defaults to 256.
+        Number of tree time steps, from 1 through 1,000,000.
 
     Raises
     ------
@@ -2656,6 +2658,8 @@ class CoxRossRubinsteinDigitalEngine(
 
     Notes
     -----
+    Defaults to 257 steps so there is no terminal node at the initial spot.
+    A digital price is sensitive to how the strike aligns with the terminal nodes.
     Provides node delta/gamma for its product family; other Greeks are absent.
     """
 

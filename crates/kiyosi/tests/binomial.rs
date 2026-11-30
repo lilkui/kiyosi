@@ -791,6 +791,23 @@ fn american_early_exercise_and_no_dividend_limit() {
 }
 
 #[test]
+fn default_digital_tree_prices_at_the_money_cash_payoffs() -> Result<()> {
+    let (start, end) = dates();
+    let context = market(100.0, 0.05, 0.02, 0.2);
+    let engine = CoxRossRubinsteinDigitalEngine::default();
+    // Black-Scholes-Merton cash digital values for a unit payout.
+    for (direction, reference) in [
+        (OptionType::Call, 0.494_581_091_053_223_6),
+        (OptionType::Put, 0.456_648_333_447_490_4),
+    ] {
+        let option = DigitalOption::cash_or_nothing(direction, 100.0, 1.0, start, end)?;
+        let price = engine.price(&option, &context)?;
+        assert!((price - reference).abs() < 5e-5, "{price} vs {reference}");
+    }
+    Ok(())
+}
+
+#[test]
 fn digital_odd_even_and_off_strike_grids_refine_with_negative_carry() {
     let (start, end) = dates();
     for (rate, dividend, sigma) in [

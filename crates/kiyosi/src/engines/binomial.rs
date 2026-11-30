@@ -1101,12 +1101,22 @@ vanilla_pricing!(AmericanOption, true);
 
 /// Prices European cash-or-nothing and asset-or-nothing contracts with a CRR tree.
 ///
+/// The default uses 257 steps so there is no terminal node at the initial spot.
+/// A digital price is sensitive to how the strike aligns with the terminal nodes.
 /// Supports only node delta/gamma; other requested Greeks are absent.
 /// Values own their settings; shared instances support concurrent pricing.
 /// See [`Self::price_with_greeks`] for an example.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CoxRossRubinsteinDigitalEngine {
     settings: BinomialSettings,
+}
+
+impl Default for CoxRossRubinsteinDigitalEngine {
+    fn default() -> Self {
+        Self {
+            settings: BinomialSettings { step_count: 257 },
+        }
+    }
 }
 
 impl CoxRossRubinsteinDigitalEngine {
