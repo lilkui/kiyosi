@@ -408,6 +408,24 @@ fn numerical_greeks_are_stable_across_absolute_bumps() {
 }
 
 #[test]
+fn numerical_rho_uses_a_nearby_symmetric_bump() -> Result<()> {
+    let (option, context) = market();
+    let context = context.replace(PricingContextChanges {
+        model_parameters: Some(BlackScholesMertonParameters::new(-0.00005, 0.02, 0.2)?.into()),
+        ..Default::default()
+    })?;
+    let request = GreeksRequest::new([Greek::Rho]);
+    let engine = AnalyticEuropeanEngine;
+    let expected = engine
+        .price_with_greeks(&option, &context, request)?
+        .require(Greek::Rho)?;
+    let actual = numerical_greeks(&engine, &option, &context, request, Default::default())?
+        .require(Greek::Rho)?;
+    assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+    Ok(())
+}
+
+#[test]
 fn volga_and_dividend_rho_preserve_units_curves_and_selectivity() {
     let (call, original) = market();
     let start = call.effective_time();

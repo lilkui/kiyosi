@@ -10,19 +10,24 @@ use crate::{
 )]
 pub(crate) fn symmetric_shift(value: f64, requested: f64) -> f64 {
     // Reconstruct the bump so both stencil legs use the same representable distance.
-    let high = value + requested;
-    let shift = high - value;
-    let low = value - shift;
-    if high.is_finite()
-        && shift.is_finite()
-        && shift > 0.0
-        && low.is_finite()
-        && value - low == shift
-    {
-        shift
-    } else {
-        0.0
+    let shift_at = |bump| (value + bump) - value;
+    let shift = shift_at(requested);
+    if !shift.is_finite() || shift <= 0.0 {
+        return 0.0;
     }
+    let symmetric = |shift| value - (value - shift) == shift;
+    if symmetric(shift) {
+        return shift;
+    }
+    // A rounding tie can make the requested bump asymmetric by one increment.
+    [
+        libm::nextafter(requested, 0.0),
+        libm::nextafter(requested, f64::INFINITY),
+    ]
+    .into_iter()
+    .map(shift_at)
+    .find(|&shift| shift.is_finite() && shift > 0.0 && symmetric(shift))
+    .unwrap_or(0.0)
 }
 
 #[expect(

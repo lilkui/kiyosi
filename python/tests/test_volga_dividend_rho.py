@@ -146,13 +146,16 @@ def test_american_dividend_stencil_crossing_zero_keeps_one_estimator():
     )
     engine = MonteCarloVanillaEngine(path_count=2048, step_count=6, seed=42)
     requested = 0.0001
-    for dividend in (-requested / 2, 0, requested / 2, requested):
+    for dividend, bump in (
+        (-requested / 2, math.nextafter(requested, 0.0)),
+        (0, requested),
+        (requested / 2, requested),
+        (requested, requested),
+    ):
         context = market(rate=0, dividend=dividend)
         actual = engine.price_with_greeks(option, context, "dividend_rho")
-        shift = (dividend + requested) - dividend
-        if dividend - (dividend - shift) != shift:
-            assert actual.dividend_rho is None
-            continue
+        shift = (dividend + bump) - dividend
+        assert dividend - (dividend - shift) == shift
         # A subnormal negative rate forces the exercise grid without changing BSM coefficients.
         up, down = [
             engine.price(option, market(rate=-math.ulp(0.0), dividend=dividend + bump))
