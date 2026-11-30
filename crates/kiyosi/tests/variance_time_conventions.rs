@@ -537,6 +537,52 @@ fn closed_weekend_needs_no_surface_coverage_at_expiry() -> Result<()> {
 }
 
 #[test]
+fn local_volatility_surface_may_end_before_a_closed_expiry() -> Result<()> {
+    let friday = instant(2026, 11, 13, 0);
+    let saturday = friday.add_days(1)?;
+    let monday = friday.add_days(3)?;
+    let surface = LocalVolatilitySurface::new(
+        vec![friday, saturday],
+        vec![50.0, 150.0],
+        vec![vec![0.8; 2]; 2],
+    )?;
+    let model = LocalVolatilityParameters::new_with_variance_time_convention(
+        0.07,
+        0.02,
+        surface,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let context = PricingContext::new(model, 100.0, friday)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, friday, monday)?;
+    let engine = FiniteDifferenceVanillaEngine::default();
+
+    // One trading day of variance and three calendar days of carry and discounting.
+    let volatility = 0.8 * (365.0_f64 / (3.0 * 261.0)).sqrt();
+    let reference = PricingContext::new(
+        BlackScholesMertonParameters::new(0.07, 0.02, volatility)?,
+        100.0,
+        friday,
+    )?;
+    let expected = AnalyticEuropeanEngine.price(&option, &reference)?;
+    assert!((engine.price(&option, &context)? - expected).abs() < 0.002);
+    let strikes = [95.0, 99.0, 100.0, 105.0];
+    let quotes = engine.price_strikes(&option, &context, &strikes)?;
+    assert!((quotes[2] - expected).abs() < 0.002);
+    let rows = engine.price_surface(&option, &context, &[saturday, monday], &strikes)?;
+    assert!((rows[1][2] - expected).abs() < 0.002);
+
+    let open_expiry = option.replace(VanillaOptionChanges {
+        expiry_time: Some(monday.add_micros(1)?),
+        ..Default::default()
+    })?;
+    assert!(matches!(
+        engine.price(&open_expiry, &context),
+        Err(Error::InvalidInput(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn changing_local_volatility_preserves_natural_dates_and_business_variance() {
     let start = instant(2026, 11, 13, 12);
     let end = start.add_days(3).unwrap();

@@ -304,23 +304,27 @@ fn time_grid_with(
 ) -> Result<TimeGrid> {
     let start = context.valuation_time();
     let time = start.years_until(horizon);
+    let clock = context.model_parameters().variance_time_convention();
     let mut knots = events.to_vec();
-    knots.extend(
-        context
-            .model_parameters()
-            .variance_time_convention()
-            .transitions(start, horizon)?
-            .into_iter()
-            .map(|t| start.years_until(t)),
-    );
     if let Some(model) = local_volatility::local_model(context) {
         let surface = model.surface();
-        surface.validate_time(horizon)?;
         let times = surface.times();
+        let surface_end = times[times.len() - 1];
+        // The interpolator clamps to the last row, whose volatility is multiplied
+        // by zero on uncovered closed dates. Carry and discounting still run.
+        if surface_end < horizon && clock.variance_start(surface_end, horizon)? < horizon {
+            surface.validate_time(horizon)?;
+        }
         let after_start = &times[times.partition_point(|&time| time <= start)..];
         let interior = &after_start[..after_start.partition_point(|&time| time < horizon)];
         knots.extend(interior.iter().map(|&time| start.years_until(time)));
     }
+    knots.extend(
+        clock
+            .transitions(start, horizon)?
+            .into_iter()
+            .map(|t| start.years_until(t)),
+    );
     let curve_bytes = risk.workspace_bytes() + dividend.workspace_bytes();
     let steps = settings.time_step_count;
     let validate = |steps| validate_grid(settings, steps, curve_bytes);
