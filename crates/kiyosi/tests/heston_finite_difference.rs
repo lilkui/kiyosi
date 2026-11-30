@@ -99,6 +99,29 @@ fn automatic_heston_scalar_refines_short_european_quotes() -> kiyosi::Result<()>
 }
 
 #[test]
+fn automatic_heston_solution_refines_short_european_quotes() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let option = EuropeanOption::new(OptionType::Put, 115.0, start, start.add_days(7)?)?;
+    let market = context(0.3, -0.7);
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let spots = [99.0, 100.0, 101.0];
+    let saved = engine.solve(&option, &market, 99.0..=101.0)?;
+    // QuantLib 1.44 analytic Heston, integration tolerance 1e-12.
+    let expected = [
+        15.927_744_202_847_185,
+        14.928_127_691_184_343,
+        13.928_511_184_397_033,
+    ];
+    for (spot, expected) in spots.into_iter().zip(expected) {
+        let actual = saved
+            .price(spot)
+            .unwrap_or_else(|error| panic!("short European quote failed at {spot}: {error}"));
+        assert!((actual - expected).abs() < 1e-8, "{actual} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn european_heston_surface_prices_strikes_outside_the_shared_grid_range() -> kiyosi::Result<()> {
     let (start, first) = dates();
     let second = first.add_days(365)?;

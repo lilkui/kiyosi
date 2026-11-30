@@ -47,8 +47,9 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// the Feller condition or the square root of expected integrated variance at
 /// the first priced maturity is at most 0.06. Models that violate the Feller
 /// condition with absolute correlation of at least 0.98 also use at least 800
-/// asset intervals. A narrow European scalar price with automatic bounds and
-/// absolute correlation below 0.9 can retry numerical failures with 200 variance intervals.
+/// asset intervals. Narrow European scalar prices and saved spot solutions with
+/// automatic bounds and absolute correlation below 0.9 can retry numerical
+/// failures with 200 variance intervals.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -479,26 +480,42 @@ fn price(
         )?
         .price(option, context)
     };
-    let price = price_on_grid(settings);
+    with_grid_retry(
+        option.expiry_time(),
+        context,
+        payoff,
+        settings,
+        price_on_grid,
+    )
+}
+
+fn with_grid_retry<T>(
+    expiry: Timestamp,
+    context: &PricingContext,
+    payoff: Payoff,
+    settings: HestonFiniteDifferenceSettings,
+    quote_on_grid: impl Fn(HestonFiniteDifferenceSettings) -> Result<T>,
+) -> Result<T> {
+    let quote = quote_on_grid(settings);
     if !matches!(
-        price,
+        quote,
         Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_))
     ) || payoff.is_american()
         || settings.asset_upper_boundary.is_some()
         || settings.variance_upper_boundary.is_some()
         || settings.variance_step_count >= EUROPEAN_RETRY_VARIANCE_STEPS
     {
-        return price;
+        return quote;
     }
     let model = context.model_parameters().as_heston()?;
-    let time = context.valuation_time().years_until(option.expiry_time());
+    let time = context.valuation_time().years_until(expiry);
     if model.vol_of_vol() == 0.0
         || model.correlation().abs() >= 0.9
         || integrated_variance(model, time) > NARROW_EUROPEAN_VARIANCE
     {
-        return price;
+        return quote;
     }
-    match price_on_grid(HestonFiniteDifferenceSettings {
+    match quote_on_grid(HestonFiniteDifferenceSettings {
         variance_step_count: EUROPEAN_RETRY_VARIANCE_STEPS,
         ..settings
     }) {
@@ -506,7 +523,7 @@ fn price(
             crate::Error::InvalidInput(_)
             | crate::Error::ComputationFailure(_)
             | crate::Error::NonConvergence(_),
-        ) => price,
+        ) => quote,
         refined => refined,
     }
 }
@@ -1718,16 +1735,33 @@ macro_rules! heston_solution {
                 super::solution::validate_range(&range)?;
                 crate::cancellation::check()?;
                 let anchor = super::solution::at_spot(context, *range.end())?;
-                let state = prepare(
-                    option,
-                    &anchor,
-                    Payoff::vanilla(option.option_type(), option.strike(), $american),
-                    self.settings,
-                    *range.start(),
-                    None,
-                )?;
                 let low = super::solution::at_spot(context, *range.start())?;
-                state.price(option, &low)?;
+                let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
+                let budget = RollbackWork::default();
+                let prepare_grid = |settings| {
+                    let state = prepare(
+                        option,
+                        &anchor,
+                        payoff,
+                        settings,
+                        *range.start(),
+                        Some(&budget),
+                    )?;
+                    state.price(option, &low)?;
+                    // A range boundary can pass the payoff bounds while the market quote fails.
+                    let spot = context.spot_price();
+                    if !$american && *range.start() < spot && spot <= *range.end() {
+                        state.price(option, context)?;
+                    }
+                    Ok(state)
+                };
+                let state = with_grid_retry(
+                    option.expiry_time(),
+                    context,
+                    payoff,
+                    self.settings,
+                    prepare_grid,
+                )?;
                 crate::cancellation::check()?;
                 Ok(super::FiniteDifferenceSolution::new(
                     option.clone(),
