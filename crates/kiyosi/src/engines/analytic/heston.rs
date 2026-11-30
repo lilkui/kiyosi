@@ -424,31 +424,48 @@ fn negligible_wing(
     scale: f64,
     tolerance: f64,
 ) -> bool {
-    let distance = sign * log_moneyness;
-    if distance >= 0.0 || tolerance == 0.0 {
+    let distance = -sign * log_moneyness;
+    if !distance.is_finite() || distance <= 0.0 || tolerance == 0.0 {
         return false;
     }
-    // Bound the exercise tail by an exponential moment. A call also needs
-    // one power of the terminal asset to bound its payoff.
-    let order = 64.0;
-    let power = if sign > 0.0 { 1.0 + order } else { -order };
-    let source = 0.5 * power * (power - 1.0);
-    let loading = 2.0 * source * time;
     let kappa = model.mean_reversion_speed();
     let xi = model.vol_of_vol();
-    let drift = (model.correlation() * xi * power - kappa).max(0.0);
-    // If the Riccati derivative stays below twice its initial value, the
-    // line from zero to loading bounds the variance coefficient throughout.
-    let feedback = drift.mul_add(loading, 0.5 * (xi * loading).powi(2));
-    if !feedback.is_finite() || feedback > source {
+    let variance =
+        time * (model.initial_variance() + (0.5 * time * kappa) * model.long_run_variance());
+    if !variance.is_finite() {
         return false;
     }
-    let log_moment = model.initial_variance() * loading
-        + (0.5 * time * loading * kappa) * model.long_run_variance();
-    let log_decay = -order * distance;
-    let rounding = 64.0 * f64::EPSILON * log_moment.max(log_decay);
-    let log_bound = log_moment - log_decay + rounding;
-    log_bound.is_finite() && log_bound <= tolerance.ln() - scale.ln() - 4.0_f64.ln()
+    // Minimize the quadratic log bound over integer orders up to 64.
+    let mut upper = (0.5 * (distance / variance - 1.0)).round().clamp(1.0, 64.0);
+    let target = tolerance.ln() - scale.ln() - 4.0_f64.ln();
+    if upper * distance < -target {
+        return false;
+    }
+    let mut lower = 0.0;
+    let mut order = upper;
+    while order > lower {
+        // Calls need one additional power of the terminal asset to bound their payoff.
+        let power = if sign > 0.0 { 1.0 + order } else { -order };
+        let source = 0.5 * order * (order + 1.0);
+        let loading = 2.0 * source * time;
+        let drift = (model.correlation() * xi * power - kappa).max(0.0);
+        // The linear bound on the Riccati solution holds when its slope is at
+        // most twice the initial slope. The test grows stricter with order.
+        let feedback = drift.mul_add(loading, 0.5 * (xi * loading).powi(2));
+        if feedback <= source {
+            let log_moment = variance * order * (order + 1.0);
+            let log_decay = order * distance;
+            let rounding = 64.0 * f64::EPSILON * log_moment.max(log_decay);
+            if log_moment - log_decay + rounding <= target {
+                return true;
+            }
+            lower = order;
+        } else {
+            upper = order - 1.0;
+        }
+        order = lower.midpoint(upper).ceil();
+    }
+    false
 }
 
 impl PricingEngine for AnalyticHestonEuropeanEngine {

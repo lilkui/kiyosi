@@ -116,6 +116,39 @@ fn short_dated_heston_wings_converge_with_negligible_initial_variance() -> Resul
 }
 
 #[test]
+fn short_dated_heston_wings_use_admissible_lower_moment_orders() -> Result<()> {
+    let (start, _) = dates();
+    let expiry = start.add_days(7)?;
+    let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        max_evaluations: 1,
+        ..Default::default()
+    })?;
+    for (kind, strikes, correlation) in [
+        (OptionType::Put, [50.0, 45.0], -1.0),
+        (OptionType::Call, [200.0, 220.0], 1.0),
+    ] {
+        let market = context(HestonParameters::new(HestonParameterInputs {
+            risk_free_rate: 0.02.into(),
+            dividend_yield: 0.01.into(),
+            initial_variance: 0.01,
+            long_run_variance: 0.04,
+            mean_reversion_speed: 2.0,
+            vol_of_vol: 0.5,
+            correlation,
+        })?);
+        // Order 40 bounds the nearer strikes below 3e-10, within the absolute tolerance.
+        let contract = EuropeanOption::new(kind, strikes[0], start, expiry)?;
+        assert_eq!(engine.price(&contract, &market)?, 0.0, "{kind:?}");
+        assert_eq!(
+            engine.price_strikes(&contract, &market, &strikes)?,
+            [0.0; 2],
+            "{kind:?}",
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn perfectly_negative_heston_correlation_prices_calls_above_terminal_spot_bound() -> Result<()> {
     let (start, _) = dates();
     let expiry = start.add_days(30)?;
