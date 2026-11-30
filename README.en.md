@@ -73,21 +73,21 @@ See [`examples/`](examples/) for more detailed usage.
 
 ## Supported products and algorithms
 
-| Product | Models | Pricing algorithms |
-| --- | --- | --- |
-| European vanilla options | BSM, local volatility, Heston | Analytic, quadrature, binomial tree, FD, MC |
-| American vanilla options | BSM, local volatility, Heston | Bjerksund–Stensland 2002 approximation, quadrature, binomial tree, FD, least-squares MC |
-| Digital options | BSM, local volatility | Analytic, quadrature, binomial tree, FD, MC |
-| Geometric-average Asian options | BSM | Analytic (continuous average), MC |
-| Arithmetic-average Asian options | BSM | Turnbull–Wakeman continuous-average approximation, MC |
-| Single-barrier options | BSM, local volatility | Analytic, quadrature, binomial tree, FD, MC |
-| Double-barrier options | BSM, local volatility | Analytic series, FD, MC |
-| Binary barriers, one-touch and no-touch options | BSM, local volatility | Analytic, FD |
-| Double-touch and double-no-touch options | BSM, local volatility | Analytic series, FD |
-| Snowballs, binary and ternary snowballs | BSM, local volatility | Quadrature, FD, MC |
-| Phoenix notes | BSM, local volatility | Quadrature, FD, MC |
-| Accumulators and decumulators | BSM, local volatility | Quadrature, FD, MC |
-| Range accruals | BSM | Analytic (sum of range probabilities) |
+| Product | BSM | Local volatility | Heston |
+| --- | --- | --- | --- |
+| European vanilla options | Analytic, quadrature, binomial tree, FD, MC | FD | Analytic, FD |
+| American vanilla options | Bjerksund–Stensland 2002 approximation, quadrature, binomial tree, FD, least-squares MC | FD | FD |
+| Digital options | Analytic, quadrature, binomial tree, FD, MC | FD | — |
+| Geometric-average Asian options | Analytic (continuous average), MC | — | — |
+| Arithmetic-average Asian options | Turnbull–Wakeman continuous-average approximation, MC | — | — |
+| Single-barrier options | Analytic, quadrature, binomial tree, FD, MC | FD | — |
+| Double-barrier options | Analytic series, FD, MC | FD | — |
+| Binary barriers, one-touch and no-touch options | Analytic, FD | FD | — |
+| Double-touch and double-no-touch options | Analytic series, FD | FD | — |
+| Snowballs, binary and ternary snowballs | Quadrature, FD, MC | FD | — |
+| Phoenix notes | Quadrature, FD, MC | FD | — |
+| Accumulators and decumulators | Quadrature, FD, MC | FD | — |
+| Range accruals | Analytic (sum of range probabilities) | — | — |
 
 Abbreviations: FD = finite differences; MC = Monte Carlo simulation.
 
