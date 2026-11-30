@@ -34,12 +34,7 @@ fn short_pricing(
     terminal: bool,
     context: &kiyosi::PricingContext,
 ) -> ShortPricing {
-    // Terminal payoffs use a linear-work fallback at 256 steps and above.
-    let bounded = if terminal {
-        step_count <= 64 || (256..=1024).contains(&step_count)
-    } else {
-        step_count <= 32
-    };
+    let bounded = step_count <= if terminal { 1024 } else { 32 };
     let model = context.model_parameters();
     if bounded
         && model.risk_free_curve().nodes().is_empty()
@@ -290,12 +285,10 @@ mod tests {
         let inline = |steps, terminal| {
             short_pricing(steps, terminal, &context).allows_inline(ScalarRequest::Price, &context)
         };
-        for steps in [33, 64, 256, 1024] {
+        for steps in [33, 64, 65, 255, 256, 1024] {
             assert!(inline(steps, true), "{steps} terminal steps");
         }
-        for steps in [65, 255, 1025] {
-            assert!(!inline(steps, true), "{steps} terminal steps");
-        }
+        assert!(!inline(1025, true));
         assert!(inline(32, false));
         assert!(!inline(33, false));
         assert!(!inline(256, false));

@@ -693,7 +693,7 @@ fn terminal_tail_levels(
     visits: &mut u64,
 ) -> Option<(f64, [f64; 3])> {
     // Use the full log-space sum for rare tails or extreme asset ranges.
-    if steps < 256 || !(0.1..=0.9).contains(&p) || steps as f64 * width + spot.ln().abs() > 600.0 {
+    if !(0.1..=0.9).contains(&p) || steps as f64 * width + spot.ln().abs() > 600.0 {
         return None;
     }
     let moneyness = log_ratio(spot, payoff.strike);
@@ -856,23 +856,10 @@ fn native(
     let mut first = [0.0; 2];
     let mut second = [0.0; 3];
     // The log-space sum can price rare large payoffs whose discounted values overflow.
-    let direct = no_early_exercise
-        && (steps >= 256
-            || !discount.factor.is_normal()
-            || !scaled(
-                values.iter().copied().fold(0.0, f64::max),
-                steps as f64 * discount.log_factor,
-            )
-            .is_finite());
-    if direct {
-        let level = if request.has(Greek::Gamma) {
-            2.min(steps)
-        } else {
-            usize::from(request.has(Greek::Delta))
-        };
-        let (price, nodes) = european_levels(&values, p, discount.log_factor, level)?;
+    if no_early_exercise {
+        let (price, nodes) = european_levels(&values, p, discount.log_factor, tail_level)?;
         second = nodes;
-        first = if level == 2 {
+        first = if tail_level == 2 {
             [
                 discount.rollback(nodes[0], nodes[1], p),
                 discount.rollback(nodes[1], nodes[2], p),
@@ -886,7 +873,6 @@ fn native(
             0.0
         });
     } else {
-        settings.validate_rollback()?;
         if let Some(budget) = budget {
             budget.charge(rollback_nodes(steps))?;
         }
@@ -902,7 +888,7 @@ fn native(
             if level < steps - 1 {
                 node_spot *= up;
             }
-            if payoff.is_american() && level == 0 {
+            if level == 0 {
                 let continuation = discount.rollback(values[0], values[1], p);
                 if exercise(spot) > 0.0 && exercise(spot) > continuation {
                     let mut result = PricingResult::new(exercise(spot))?;
@@ -914,11 +900,7 @@ fn native(
             let mut asset = node_spot;
             for index in 0..=level {
                 let continuation = discount.rollback(values[index], values[index + 1], p);
-                let value = if payoff.is_american() {
-                    continuation.max(exercise(asset))
-                } else {
-                    continuation
-                };
+                let value = continuation.max(exercise(asset));
                 if !value.is_finite() {
                     return Err(unstable());
                 }
@@ -978,16 +960,21 @@ fn european_terminal_sum_charges_every_node_to_the_batch_budget() -> Result<()> 
         100.0,
         start,
     )?;
-    let engine = CoxRossRubinsteinVanillaEngine::default();
     let payoff = Payoff::vanilla(option.option_type(), option.strike(), false);
-    let budget = RollbackWork::default();
-    budget.charge(1_000_000_000 - 257)?;
-    let price = engine.price_vanilla(&option, payoff, &context, Some(&budget))?;
-    assert!(price > 0.0);
-    assert!(matches!(
-        engine.price_vanilla(&option, payoff, &context, Some(&budget)),
-        Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
-    ));
+    for step_count in [255, 256] {
+        let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+            step_count,
+            ..Default::default()
+        })?;
+        let budget = RollbackWork::default();
+        budget.charge(1_000_000_000 - u64::from(step_count.unsigned_abs() + 1))?;
+        let price = engine.price_vanilla(&option, payoff, &context, Some(&budget))?;
+        assert!(price > 0.0);
+        assert!(matches!(
+            engine.price_vanilla(&option, payoff, &context, Some(&budget)),
+            Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
+        ));
+    }
     Ok(())
 }
 
