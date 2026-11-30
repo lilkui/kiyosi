@@ -251,6 +251,7 @@ class CommandTests(unittest.TestCase):
                 source = {"revision": name, "dirty_state": ""}
                 with (
                     patch("run.HERE", root),
+                    patch("run.cargo_rust_executable", return_value=rust),
                     patch("run.source_state", return_value=source),
                     patch(
                         "run.command",
@@ -268,6 +269,92 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(
                     recorded["executables"]["quantlib"], fingerprint(binary)
                 )
+
+    def test_build_rejects_contention_on_either_output_directory(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cargo_target = root / "target"
+            adapters = root / "adapters"
+            cargo_target.mkdir()
+            adapters.mkdir()
+            rust = cargo_target / "release" / "quantlib_bench"
+            rust.parent.mkdir()
+            rust.write_bytes(b"rust artifact")
+            args = SimpleNamespace(
+                quantlib_config="quantlib-config",
+                cxx="c++",
+                cxxflags="",
+                cases=root / "cases",
+                references=root / "references",
+                report=root / "report.json",
+                quantlib_executable=adapters / "quantlib_bench",
+            )
+            args.quantlib_executable.write_bytes(b"QuantLib artifact")
+            with patch("run.cargo_rust_executable", return_value=rust):
+                for shared in (cargo_target, adapters):
+                    with self.subTest(shared=shared.name):
+                        lock = os.open(shared, os.O_RDONLY)
+                        try:
+                            fcntl.flock(lock, fcntl.LOCK_EX)
+                            with (
+                                patch("run.command", return_value="1.44"),
+                                patch(
+                                    "run.build_rust", return_value=(rust, ["cargo"])
+                                ) as cargo,
+                                self.assertRaisesRegex(RuntimeError, "benchmark build"),
+                            ):
+                                build(args, argparse.ArgumentParser())
+                            cargo.assert_not_called()
+                            self.assertFalse(
+                                build_evidence_path(args.quantlib_executable).exists()
+                            )
+                        finally:
+                            os.close(lock)
+
+    def test_build_report_rejects_replaced_artifact_before_pricing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust = root / "kiyosi"
+            quantlib = root / "quantlib"
+            report = root / "report.json"
+            rust.write_bytes(b"rust artifact")
+            quantlib.write_bytes(b"first build")
+            evidence = {
+                "executables": {
+                    "kiyosi": fingerprint(rust),
+                    "quantlib": fingerprint(quantlib),
+                }
+            }
+
+            def replaced_build(*_args):
+                quantlib.write_bytes(b"second build")
+                return rust, evidence
+
+            with (
+                patch("run.cargo_rust_executable", return_value=rust),
+                patch("run.build", side_effect=replaced_build),
+                patch("run.command", return_value="fixture"),
+                patch("sys.stderr", new_callable=io.StringIO),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                status = run.main(
+                    [
+                        "--case",
+                        "european-bsm-atm-call",
+                        "--quantlib-executable",
+                        str(quantlib),
+                        "--price-only",
+                        "--report",
+                        str(report),
+                    ]
+                )
+            self.assertEqual(status, 1)
+            data = json.loads(report.read_text())
+            self.assertIn("changed after the benchmark build", data["error"])
+            self.assertEqual(data["cases"][0]["status"], "prerequisite_failed")
+            self.assertEqual(data["cases"][0]["backends"], {})
 
     def test_prebuilt_adapter_uses_configured_cargo_target_directory(self):
         with tempfile.TemporaryDirectory() as directory:

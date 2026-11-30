@@ -15,6 +15,7 @@ import statistics
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from suite_coverage import REQUIRED, audit, matches
@@ -317,9 +318,27 @@ def protect_build_paths(parser, args, rust_executable=None):
         protect_output_path(parser, "rust-executable", rust_executable, **inputs)
 
 
+@contextmanager
+def lock_build_directories(*directories):
+    """Keep concurrent benchmark builds from replacing shared artifacts."""
+    import fcntl
+
+    with ExitStack() as locks:
+        for directory in sorted({path.resolve() for path in directories}):
+            directory.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            locks.callback(os.close, descriptor)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError(
+                    f"another benchmark build is using {directory}"
+                ) from error
+        yield
+
+
 def build(args, parser):
     """Build optimized companion executables against the installed QuantLib."""
-    source = source_state()
     config = shlex.split(args.quantlib_config)
     version = command([*config, "--version"])
     if version != "1.44":
@@ -337,26 +356,33 @@ def build(args, parser):
         str(args.quantlib_executable),
         *libs,
     ]
-    args.quantlib_executable.parent.mkdir(parents=True, exist_ok=True)
-    rust_executable, rust = build_rust()
-    protect_build_paths(parser, args, rust_executable)
-    protect_output_path(parser, "report", args.report, rust_executable=rust_executable)
-    command(cpp)
-    evidence = {
-        "source": source,
-        "rust_command": rust,
-        "cpp_command": cpp,
-        "quantlib_config_version": version,
-        "rust_profile": "Cargo release; thin LTO",
-        "installed_quantlib_build_flags": "unavailable: verify optimized installation manually",
-        "executables": {
-            "kiyosi": fingerprint(rust_executable),
-            "quantlib": fingerprint(args.quantlib_executable),
-        },
-        "rustflags": os.environ.get("RUSTFLAGS", "unset"),
-        "cxx_version": command([*shlex.split(args.cxx), "--version"]),
-    }
-    write_report(build_evidence_path(args.quantlib_executable), evidence)
+    # Target-specific Cargo outputs also share this target root.
+    cargo_target = cargo_rust_executable().parent.parent
+    with lock_build_directories(
+        cargo_target, args.quantlib_executable.resolve().parent
+    ):
+        source = source_state()
+        rust_executable, rust = build_rust()
+        protect_build_paths(parser, args, rust_executable)
+        protect_output_path(
+            parser, "report", args.report, rust_executable=rust_executable
+        )
+        command(cpp)
+        evidence = {
+            "source": source,
+            "rust_command": rust,
+            "cpp_command": cpp,
+            "quantlib_config_version": version,
+            "rust_profile": "Cargo release; thin LTO",
+            "installed_quantlib_build_flags": "unavailable: verify optimized installation manually",
+            "executables": {
+                "kiyosi": fingerprint(rust_executable),
+                "quantlib": fingerprint(args.quantlib_executable),
+            },
+            "rustflags": os.environ.get("RUSTFLAGS", "unset"),
+            "cxx_version": command([*shlex.split(args.cxx), "--version"]),
+        }
+        write_report(build_evidence_path(args.quantlib_executable), evidence)
     return rust_executable, evidence
 
 
@@ -832,6 +858,8 @@ def main(argv=None):
         except FileNotFoundError as error:
             raise RuntimeError(f"missing executable: {error.filename}") from error
         report["build"] = match_build_evidence(report["build"], fingerprints)
+        if not args.no_build and not isinstance(report["build"], dict):
+            raise ValueError("native executables changed after the benchmark build")
         info = {
             backend: json.loads(
                 command([str(executable), "--info"], timeout=NATIVE_TIMEOUT_SECONDS),
