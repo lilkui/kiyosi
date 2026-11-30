@@ -302,6 +302,8 @@ pub(crate) use implied::implied_volatility;
 /// -----
 /// Monte Carlo draws use a fixed seed throughout the request, matching the
 /// Rust numerical_greeks operation.
+/// American Monte Carlo uses the exercise grid for both rate bumps when
+/// the bumps fall on opposite sides of the terminal-sampling boundary.
 ///
 #[pyfunction]
 #[pyo3(signature = (engine, instrument, context, greeks, *, spot_shift=crate::conversions::OMITTED, volatility_shift=crate::conversions::OMITTED, rate_shift=crate::conversions::OMITTED, time_shift=crate::conversions::OMITTED))]

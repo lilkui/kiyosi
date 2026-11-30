@@ -5368,6 +5368,8 @@ def numerical_greeks(
     -----
     Monte Carlo draws use a fixed seed throughout the request, matching the
     Rust numerical_greeks operation.
+    American Monte Carlo uses the exercise grid for both rate bumps when
+    the bumps fall on opposite sides of the terminal-sampling boundary.
     """
 
 @overload

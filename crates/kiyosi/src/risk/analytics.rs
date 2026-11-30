@@ -729,6 +729,21 @@ pub trait PricingEngine<I = EuropeanOption> {
         Ok(None)
     }
 
+    /// Returns paired prices when scalar scenarios would switch estimators.
+    ///
+    /// The default uses separate scalar prices.
+    /// # Errors
+    /// Propagates errors from either scenario.
+    #[doc(hidden)]
+    fn price_numerical_pair(
+        &self,
+        _option: &I,
+        _high: &PricingContext,
+        _low: &PricingContext,
+    ) -> Result<Option<[f64; 2]>> {
+        Ok(None)
+    }
+
     /// Prices both coupon bracket endpoints together when they can share calculations.
     ///
     /// Returns the scalar prices in lower, upper order, or `None` for separate pricing.

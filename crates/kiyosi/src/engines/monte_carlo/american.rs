@@ -1479,6 +1479,27 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
         prepare_seeded_request!(self, self.settings.sampling)
     }
 
+    fn price_numerical_pair(
+        &self,
+        option: &AmericanOption,
+        high: &PricingContext,
+        low: &PricingContext,
+    ) -> Result<Option<[f64; 2]>> {
+        if option.option_type() != OptionType::Call || super::super::deterministic::enabled(high) {
+            return Ok(None);
+        }
+        let uses_terminal_sampling = |context| {
+            crate::engines::flat_rates(context)
+                .map(|(rate, dividend)| rate >= 0.0 && dividend <= 0.0)
+        };
+        if uses_terminal_sampling(high)? == uses_terminal_sampling(low)? {
+            return Ok(None);
+        }
+        // Keep one estimator on both sides of the shortcut boundary.
+        let (prices, _) = self.american_spots(option, [high, low], false, None)?;
+        Ok(Some(prices))
+    }
+
     fn price(&self, option: &AmericanOption, context: &PricingContext) -> Result<f64> {
         self.price_with_seed(option, context)
             .map(|(price, _)| price)
@@ -1586,7 +1607,7 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
                 }
             }
         }
-        let native = |scenario: &PricingContext, requested: GreeksRequest| {
+        let native = |scenario: &PricingContext, _| {
             if let Some(result) = lookup(scenario) {
                 return Ok(result);
             }
@@ -1598,64 +1619,7 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
                 Some((_, _, [base, _, _], seed)) => (*base, *seed),
                 None => engine.american_price(option, scenario, true)?,
             };
-            let context = scenario;
-            let mut result = PricingResult::new(price)?.with_seed(seed);
-            if option.option_type() != OptionType::Call
-                || super::super::deterministic::enabled(context)
-            {
-                return Ok(result);
-            }
-            let model = context.natural_bsm_parameters()?;
-            let rate = model.flat_risk_free_rate()?;
-            let dividend = model.flat_dividend_yield()?;
-            for (greek, curve, can_switch) in [
-                (Greek::Rho, model.risk_free_curve(), dividend <= 0.0),
-                (Greek::DividendRho, model.dividend_curve(), rate >= 0.0),
-            ] {
-                if !requested.has(greek) || !can_switch {
-                    continue;
-                }
-                let shift = crate::risk::numerical::symmetric_shift(
-                    curve.shift_origin(),
-                    settings.rate_shift,
-                );
-                if shift <= 0.0 || !(2.0 * shift).is_finite() {
-                    continue;
-                }
-                let down = curve.shifted(-shift)?;
-                let up = curve.shifted(shift)?;
-                let Some((lo, hi)) = down.exact_flat_rate().zip(up.exact_flat_rate()) else {
-                    continue;
-                };
-                let crosses_shortcut = if greek == Greek::Rho {
-                    lo < 0.0 && hi >= 0.0
-                } else {
-                    lo <= 0.0 && hi > 0.0
-                };
-                if !crosses_shortcut {
-                    continue;
-                }
-                // Keep the exercise-grid estimator on both sides of the terminal shortcut boundary.
-                let evaluate = |curve: crate::RateTermStructure| {
-                    let mut changes = BlackScholesMertonParameterChanges::default();
-                    if greek == Greek::Rho {
-                        changes.risk_free_rate = Some(curve.into());
-                    } else {
-                        changes.dividend_yield = Some(curve.into());
-                    }
-                    let shifted = context.replace(PricingContextChanges {
-                        model_parameters: Some(model.replace(changes)?.into()),
-                        ..Default::default()
-                    })?;
-                    Ok::<_, Error>(engine.american_price(option, &shifted, false)?.0)
-                };
-                result.set(
-                    requested,
-                    greek,
-                    (evaluate(up)? - evaluate(down)?) / (2.0 * shift),
-                )?;
-            }
-            Ok(result)
+            Ok(PricingResult::new(price)?.with_seed(seed))
         };
         crate::risk::numerical::complete_greeks_with_pair(
             option,
@@ -1666,6 +1630,9 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
             native(context, request)?,
             native,
             |high, low, _| {
+                if let Some([up, down]) = engine.price_numerical_pair(option, high, low)? {
+                    return Ok(Some((PricingResult::new(up)?, PricingResult::new(down)?)));
+                }
                 if let Some(prices) = lookup(high).zip(lookup(low)) {
                     return Ok(Some(prices));
                 }
@@ -1890,6 +1857,21 @@ mod tests {
                     engine.price(&option, &context(dividend)).unwrap()
                 );
                 assert!(result.get(Greek::Rho).is_none());
+                let numerical = crate::numerical_greeks(
+                    &engine,
+                    &option,
+                    &context(dividend),
+                    GreeksRequest::new([Greek::DividendRho]),
+                    NumericalShiftSettings::default(),
+                )
+                .unwrap();
+                assert!(
+                    (numerical.require(Greek::DividendRho).unwrap() - (up - down) / (2.0 * shift))
+                        .abs()
+                        < 1e-10
+                );
+                assert_eq!(numerical.price(), result.price());
+                assert_eq!(numerical.seed(), Some(42));
                 let unavailable = crate::numerical_greeks(
                     &engine,
                     &option,

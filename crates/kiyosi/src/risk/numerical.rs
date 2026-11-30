@@ -137,6 +137,8 @@ pub(crate) fn expiry_greeks(
 /// Returns unscaled partial derivatives in the units documented by [`Greek`].
 /// Volatility and rates use decimals; valuation time uses Actual/365 Fixed years.
 /// Dividend rho shifts the dividend curve in parallel using `settings.rate_shift`.
+/// American Monte Carlo uses the exercise grid on both sides of a rate stencil
+/// that crosses its terminal-sampling boundary.
 /// Rate stencils preserve deterministic payoff branches for digitals, barriers,
 /// range accruals, autocallable notes and accumulators, including fixings before
 /// variance starts.
@@ -207,7 +209,7 @@ pub fn numerical_greeks<I: OptionContract, E: PricingEngine<I> + ?Sized>(
         }
         PricingResult::new(price)
     };
-    complete_greeks(
+    complete_greeks_with_pair(
         option,
         context,
         request,
@@ -215,6 +217,15 @@ pub fn numerical_greeks<I: OptionContract, E: PricingEngine<I> + ?Sized>(
         false,
         native(context, request)?,
         native,
+        |high, low, _| {
+            let prices = match &prepared {
+                Some(prepared) => prepared.price_numerical_pair(option, high, low)?,
+                None => engine.price_numerical_pair(option, high, low)?,
+            };
+            prices
+                .map(|[high, low]| Ok((PricingResult::new(high)?, PricingResult::new(low)?)))
+                .transpose()
+        },
     )
     .map(|result| result.with_seed(seed.get()))
 }
