@@ -14,6 +14,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -370,26 +371,28 @@ def build(args, parser):
         "-O3",
         "-DNDEBUG",
         str(HERE / "quantlib.cpp"),
-        "-o",
-        str(args.quantlib_executable),
         *libs,
+        "-o",
     ]
     # Target-specific Cargo outputs also share this target root.
     cargo_target = cargo_rust_executable().parent.parent
-    with lock_build_directories(
-        cargo_target, args.quantlib_executable.resolve().parent
-    ):
+    destination = args.quantlib_executable.resolve()
+    with lock_build_directories(cargo_target, destination.parent):
         source = source_state()
         rust_executable, rust = build_rust()
         protect_build_paths(parser, args, rust_executable)
         protect_output_path(
             parser, "report", args.report, rust_executable=rust_executable
         )
-        command(cpp)
+        cxx_version = command([*shlex.split(args.cxx), "--version"])
+        with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+            adapter = Path(temporary) / destination.name
+            command([*cpp, str(adapter)])
+            adapter.replace(destination)
         evidence = {
             "source": source,
             "rust_command": rust,
-            "cpp_command": cpp,
+            "cpp_command": [*cpp, str(args.quantlib_executable)],
             "quantlib_config_version": version,
             "rust_profile": "Cargo release; thin LTO",
             "installed_quantlib_build_flags": "unavailable: verify optimized installation manually",
@@ -398,7 +401,7 @@ def build(args, parser):
                 "quantlib": fingerprint(args.quantlib_executable),
             },
             "rustflags": os.environ.get("RUSTFLAGS", "unset"),
-            "cxx_version": command([*shlex.split(args.cxx), "--version"]),
+            "cxx_version": cxx_version,
         }
         write_report(build_evidence_path(args.quantlib_executable), evidence)
     return rust_executable, evidence

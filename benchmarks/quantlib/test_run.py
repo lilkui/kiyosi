@@ -292,17 +292,24 @@ class CommandTests(unittest.TestCase):
             )
             for name in ("quantlib", "custom-quantlib"):
                 binary = root / name
-                binary.write_bytes(name.encode())
                 args.quantlib_executable = binary
                 source = {"revision": name, "dirty_state": ""}
+
+                def compile_adapter(argv, **_):
+                    if "-o" in argv:
+                        Path(argv[argv.index("-o") + 1]).write_bytes(name.encode())
+                        return ""
+                    return {
+                        "quantlib-config": "1.44" if "--version" in argv else "",
+                        "cargo": cargo_output,
+                        "c++": "c++",
+                    }[argv[0]]
+
                 with (
                     patch("run.HERE", root),
                     patch("run.cargo_rust_executable", return_value=rust),
                     patch("run.source_state", return_value=source),
-                    patch(
-                        "run.command",
-                        side_effect=["1.44", "", "", cargo_output, "", "c++"],
-                    ),
+                    patch("run.command", side_effect=compile_adapter),
                 ):
                     executable, evidence = build(args, argparse.ArgumentParser())
                 self.assertEqual(executable, rust)
@@ -315,6 +322,52 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(
                     recorded["executables"]["quantlib"], fingerprint(binary)
                 )
+
+    def test_failed_link_preserves_existing_quantlib_adapter_and_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust = root / "target/release/quantlib_bench"
+            rust.parent.mkdir(parents=True)
+            rust.write_bytes(b"Rust adapter")
+            binary = root / "quantlib_bench"
+            binary.write_bytes(b"working adapter")
+            record = build_evidence_path(binary)
+            record.write_bytes(b"previous build evidence")
+            args = SimpleNamespace(
+                quantlib_config="quantlib-config",
+                cxx="c++",
+                cxxflags="",
+                cases=root / "cases",
+                references=root / "references",
+                report=root / "report.json",
+                quantlib_executable=binary,
+            )
+
+            def fail_link(argv):
+                if "-o" in argv:
+                    output = Path(argv[argv.index("-o") + 1])
+                    output.write_bytes(b"partial executable")
+                    output.unlink()
+                    raise RuntimeError("linker failed")
+                return (
+                    "1.44"
+                    if argv[0] == "quantlib-config" and "--version" in argv
+                    else ""
+                )
+
+            with (
+                patch("run.HERE", root),
+                patch("run.cargo_rust_executable", return_value=rust),
+                patch("run.build_rust", return_value=(rust, ["cargo"])),
+                patch("run.source_state", return_value={}),
+                patch("run.command", side_effect=fail_link),
+                self.assertRaisesRegex(RuntimeError, "linker failed"),
+            ):
+                build(args, argparse.ArgumentParser())
+
+            self.assertEqual(binary.read_bytes(), b"working adapter")
+            self.assertEqual(record.read_bytes(), b"previous build evidence")
+            self.assertEqual(set(root.iterdir()), {root / "target", binary, record})
 
     def test_build_rejects_contention_on_either_output_directory(self):
         import fcntl
