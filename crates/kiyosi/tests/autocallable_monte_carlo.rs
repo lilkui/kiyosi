@@ -1035,6 +1035,57 @@ fn shared_daily_grid_prices_staggered_cash_flows() -> Result<()> {
 }
 
 #[test]
+fn shared_daily_grid_prices_large_batches_with_different_calendars() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?;
+    let expiry = Date::new(2035, 1, 2)?.start_of_day();
+    let calendar = TradingCalendar::weekdays();
+    let terms = SnowballTerms::new(
+        0.12,
+        100.0,
+        80.0,
+        100.0,
+        0.0,
+        start.start_of_day(),
+        expiry,
+        vec![SnowballObservation::new(expiry, 103.0, 0.12)?],
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: expiry.time_of_day(),
+        },
+        calendar.clone(),
+    );
+    let mut notes = Vec::new();
+    for offset in 1..start.days_until(expiry.date()) {
+        let date = start.add_days(offset)?;
+        if calendar.is_trading_day(date) {
+            notes.push(SnowballOption::new(SnowballTerms {
+                calendar: TradingCalendar::custom(calendar.clone(), vec![date], vec![], None)?,
+                ..terms.clone()
+            })?);
+        }
+        if notes.len() == 2_200 {
+            break;
+        }
+    }
+    let notes: Vec<_> = notes.iter().collect();
+    let context = market(100.0, start.start_of_day());
+    let engine = MonteCarloAutocallableEngine::new(MonteCarloSettings {
+        path_count: 1,
+        seed: Some(42),
+        max_active_workers: 1,
+        ..Default::default()
+    })?;
+    let prices = engine.price_many_on_shared_grid(&notes, &context)?;
+    assert_eq!(prices.len(), 2_200);
+    for index in [0, 1_100, 2_199] {
+        assert_eq!(
+            prices[index].to_bits(),
+            engine.price_many_on_shared_grid(&[notes[index]], &context)?[0].to_bits()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_daily_grid_settles_notes_at_their_own_maturities() -> Result<()> {
     let (terms, _, _) =
         autocallable_support::multi_event_terms(KnockInObservation::EveryTradingDay {

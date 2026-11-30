@@ -47,7 +47,7 @@ impl BatchWork {
 
 pub(super) struct SparseEvents {
     key: u64,
-    maturity_on_grid: bool,
+    prefix_key: Option<u64>,
     events: Vec<(usize, CashEvent)>,
 }
 
@@ -64,7 +64,7 @@ struct DailyGrid<'a> {
     dates: Vec<Timestamp>,
     steps: Arc<Vec<PathStep>>,
     key: u64,
-    maturity_on_grid: bool,
+    prefix_key: Option<u64>,
     excursion: f64,
 }
 
@@ -140,12 +140,19 @@ impl<'a> DailyGrids<'a> {
                 });
                 previous = date;
             }
-            let key = if maturity_on_grid {
+            let key = grid_key(&steps, true, false)?.0;
+            let prefix_key = if maturity_on_grid {
+                charge(
+                    calendar
+                        .overrides()
+                        .map_or(0, |(_, closed, open)| (closed.len() + open.len()) as u64),
+                )?;
                 let mut key = DefaultHasher::new();
-                ("daily", clock.micros_since_midnight()).hash(&mut key);
-                key.finish()
+                clock.micros_since_midnight().hash(&mut key);
+                calendar.hash_key(&mut key)?;
+                Some(key.finish())
             } else {
-                grid_key(&steps, true, false)?.0
+                None
             };
             if self.0.len() == DAILY_GRID_SLOTS {
                 self.0.remove(0);
@@ -157,7 +164,7 @@ impl<'a> DailyGrids<'a> {
                 dates,
                 steps: Arc::new(steps),
                 key,
-                maturity_on_grid,
+                prefix_key,
                 excursion,
             }
         };
@@ -176,7 +183,7 @@ impl<'a> DailyGrids<'a> {
             steps: Arc::clone(&grid.steps),
             events: SparseEvents {
                 key: grid.key,
-                maturity_on_grid: grid.maturity_on_grid,
+                prefix_key: grid.prefix_key,
                 events: sparse,
             },
             excursion: grid.excursion,
@@ -250,7 +257,8 @@ fn price_batch<T: AutocallableTerms>(
         return price_deterministic(notes, context, prices, &work);
     }
     let mut groups: Vec<Vec<IndexedPlan<'_, T>>> = Vec::new();
-    let mut index_by_grid: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut index_by_grid: HashMap<(bool, u64), Vec<usize>> = HashMap::new();
+    let mut index_by_calendar: HashMap<u64, Vec<usize>> = HashMap::new();
     let mut daily_grids = DailyGrids::default();
     let mut charged_grids = HashSet::new();
     let budget = BATCH_BYTES
@@ -284,6 +292,7 @@ fn price_batch<T: AutocallableTerms>(
                     &work,
                 )?;
                 index_by_grid.clear();
+                index_by_calendar.clear();
                 charged_grids.clear();
                 bytes = 0;
                 let (price, seed) = scalar_quote(note, engine, context, &work)?;
@@ -318,6 +327,7 @@ fn price_batch<T: AutocallableTerms>(
                 &work,
             )?;
             index_by_grid.clear();
+            index_by_calendar.clear();
             charged_grids.clear();
             bytes = 0;
             charge = plan_bytes + grid.map_or(0, |_| grid_bytes);
@@ -329,9 +339,24 @@ fn price_batch<T: AutocallableTerms>(
         if let Some(grid) = grid {
             charged_grids.insert(grid);
         }
-        let candidates = index_by_grid.entry(key).or_default();
+        let prefix_key = plan
+            .shared_events
+            .as_ref()
+            .and_then(|events| events.prefix_key);
+        let key = (prefix_key.is_some(), key);
+        let exact = index_by_grid.get(&key).into_iter().flatten().copied();
+        let prefixes = prefix_key
+            .and_then(|key| index_by_calendar.get(&key))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&candidate| groups[candidate][0].1.steps.len() != plan.steps.len());
         let mut matched = None;
-        for &candidate in candidates.iter() {
+        for candidate in exact.chain(prefixes) {
+            // Preserve the earliest matching group when both indexes have a match.
+            if matched.is_some_and(|first| candidate >= first) {
+                continue;
+            }
             let base = &groups[candidate][0].1;
             if !shared || !Arc::ptr_eq(&base.steps, &plan.steps) {
                 let steps = base.steps.len().min(plan.steps.len()) as u64;
@@ -343,11 +368,16 @@ fn price_batch<T: AutocallableTerms>(
                 base.shares_portfolio_grid(&plan)?
             } {
                 matched = Some(candidate);
-                break;
             }
         }
         let group = matched.unwrap_or_else(|| {
-            candidates.push(groups.len());
+            index_by_grid.entry(key).or_default().push(groups.len());
+            if let Some(prefix_key) = prefix_key {
+                index_by_calendar
+                    .entry(prefix_key)
+                    .or_default()
+                    .push(groups.len());
+            }
             groups.push(Vec::new());
             groups.len() - 1
         });
@@ -925,7 +955,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             let aligned = |plan: &Self| {
                 plan.shared_events
                     .as_ref()
-                    .is_some_and(|events| events.maturity_on_grid)
+                    .is_some_and(|events| events.prefix_key.is_some())
             };
             if !aligned(self)
                 || !aligned(other)

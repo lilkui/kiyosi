@@ -1,4 +1,8 @@
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
 
 use crate::{Date, Error, Result, Timestamp};
 
@@ -128,6 +132,28 @@ impl PartialEq for TradingCalendar {
 impl Eq for TradingCalendar {}
 
 impl TradingCalendar {
+    pub(crate) fn hash_key(&self, state: &mut impl Hasher) -> Result<()> {
+        self.basis.hash(state);
+        std::mem::discriminant(&self.kind).hash(state);
+        match &self.kind {
+            CalendarKind::Predicate(predicate) => Arc::as_ptr(predicate).cast::<()>().hash(state),
+            CalendarKind::Overrides(overrides) => {
+                overrides.base.hash_key(state)?;
+                for dates in [&overrides.closed, &overrides.open] {
+                    dates.len().hash(state);
+                    for chunk in dates.chunks(1024) {
+                        crate::cancellation::check()?;
+                        for &date in chunk {
+                            date_key(date).hash(state);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(crate) fn shares_trading_days(&self, other: &Self) -> bool {
         match (&self.kind, &other.kind) {
             (CalendarKind::Predicate(left), CalendarKind::Predicate(right)) => {
