@@ -288,12 +288,16 @@ impl FiniteDifferenceHestonVanillaEngine {
         let short = remaining.partition_point(|&expiry| {
             valuation.micros_until(expiry) < i64::from(EUROPEAN_STARTUP_STEPS)
         });
-        let absorbing = absorbing_variance(model);
-        let independent = if absorbing || remaining.len() - short < 2 {
-            remaining.len()
-        } else {
-            short
-        };
+        // The shared grid is measured in units of spot and extends to twice the largest strike.
+        let shared_upper = 2.0 * (strike_range[1] / context.spot_price());
+        let unrepresentable_grid =
+            self.settings.asset_upper_boundary.is_none() && !shared_upper.is_finite();
+        let independent =
+            if absorbing_variance(model) || unrepresentable_grid || remaining.len() - short < 2 {
+                remaining.len()
+            } else {
+                short
+            };
         let budget = RollbackWork::default();
         let mut surface = Vec::new();
         for &expiry in &remaining[..independent] {

@@ -17,6 +17,31 @@ fn dates() -> (Timestamp, Timestamp) {
 }
 
 #[test]
+fn european_heston_surface_prices_strikes_outside_the_shared_grid_range() -> kiyosi::Result<()> {
+    let (start, first) = dates();
+    let second = first.add_days(365)?;
+    let market = context(0.3, -0.7).replace(kiyosi::PricingContextChanges {
+        spot_price: Some(1.0),
+        ..Default::default()
+    })?;
+    let template = EuropeanOption::new(OptionType::Put, 1.0, start, second)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let strikes = [1.0, 1e308];
+    let expiries = [second, first, second];
+    let rows = engine.price_surface(&template, &market, &expiries, &strikes)?;
+    assert_eq!(rows.len(), expiries.len());
+    for (row, expiry) in rows.iter().zip(expiries) {
+        assert_eq!(row.len(), strikes.len());
+        for (&price, strike) in row.iter().zip(strikes) {
+            let option = EuropeanOption::new(OptionType::Put, strike, start, expiry)?;
+            let expected = engine.price(&option, &market)?;
+            assert!(expected > 0.0 && (price / expected - 1.0).abs() < 1e-10);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn oversized_heston_batch_returns_workspace_error() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
