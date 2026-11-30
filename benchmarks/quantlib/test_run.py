@@ -218,6 +218,57 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(source.read_bytes(), original)
                     command.assert_not_called()
 
+    def test_outputs_cannot_replace_git_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            linked = Path(directory) / "linked"
+            subprocess.run(["git", "init", "--quiet", root], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "--quiet",
+                    "--allow-empty",
+                    "-m",
+                    "initial",
+                ],
+                cwd=root,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "worktree", "add", "--quiet", "--detach", linked],
+                cwd=root,
+                check=True,
+            )
+            shared_head = root / ".git/HEAD"
+            linked_entry = linked / ".git"
+            linked_head = (
+                Path(linked_entry.read_text().removeprefix("gitdir: ").strip()) / "HEAD"
+            )
+            for checkout, output in (
+                (root, shared_head),
+                (linked, linked_entry),
+                (linked, linked_head),
+                (linked, shared_head),
+            ):
+                original = output.read_bytes()
+                with (
+                    self.subTest(checkout=checkout, output=output),
+                    patch.object(run, "ROOT", checkout),
+                    patch.object(run, "command") as command,
+                    patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                ):
+                    with self.assertRaises(SystemExit) as error:
+                        run.main(["--report", str(output)])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn("overlaps Git metadata", stderr.getvalue())
+                    self.assertEqual(output.read_bytes(), original)
+                    command.assert_not_called()
+
     def test_native_launch_errors_are_reported_as_case_failures(self):
         case = {
             "id": "fixture",

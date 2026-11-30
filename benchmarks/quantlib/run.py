@@ -52,9 +52,31 @@ def protect_output_path(parser, option, output, *, tracked_output=None, **inputs
         if overlaps:
             parser.error(f"--{option} overlaps --{name.replace('_', '-')}: {output}")
 
-    if not (ROOT / ".git").exists():
+    git_entry = ROOT / ".git"
+    if not git_entry.exists():
         return
     try:
+        git_dirs = subprocess.run(
+            [
+                "git",
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-dir",
+                "--git-common-dir",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+            timeout=NATIVE_TIMEOUT_SECONDS,
+        ).stdout
+        git_dirs = git_dirs.splitlines()
+        if len(git_dirs) != 2:
+            parser.error(f"cannot determine Git directories for --{option}")
+        if same_path(git_entry) or any(
+            destination.is_relative_to(Path(os.fsdecode(directory)).resolve())
+            for directory in git_dirs
+        ):
+            parser.error(f"--{option} overlaps Git metadata: {output}")
         tracked = subprocess.run(
             ["git", "ls-files", "-z"],
             cwd=ROOT,
