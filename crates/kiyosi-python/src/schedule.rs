@@ -3,6 +3,7 @@ use crate::conversions::{integer, integer_index, python_timestamp, python_timest
 use crate::error::domain;
 use kiyosi::binding_support::{
     barrier_monitoring::requires_calendar_scan, reuse_observation_schedule,
+    select_observation_times,
 };
 use pyo3::exceptions::{PyIndexError, PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
@@ -138,17 +139,11 @@ impl ObservationSchedule {
                 return Ok(Py::new(py, self.clone())?.into_bound(py).into_any());
             }
             let result = run_date_scan(py, indices.slicelength as u64, || {
-                let mut times = Vec::with_capacity(indices.slicelength);
-                let mut position = indices.start;
-                for _ in 0..indices.slicelength {
-                    times.push(self.0.times()[position.unsigned_abs()]);
-                    position = position.saturating_add(indices.step);
-                }
-                kiyosi::ObservationSchedule::new(
-                    times,
-                    self.0.times()[0],
-                    self.0.times()[self.0.len() - 1],
-                    self.0.calendar(),
+                select_observation_times(
+                    &self.0,
+                    indices.start.unsigned_abs(),
+                    indices.step.unsigned_abs(),
+                    indices.slicelength,
                 )
             })?;
             return Ok(Py::new(py, Self(result))?.into_bound(py).into_any());

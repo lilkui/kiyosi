@@ -201,6 +201,21 @@ pub mod binding_support {
         schedule.for_contract(start, end, calendar)
     }
 
+    /// Copies an ordered subset of a previously validated schedule.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidInput`] for a zero step or indices outside the source.
+    /// An empty selection ignores the start index. Cancellation propagates during copying.
+    pub fn select_observation_times(
+        schedule: &crate::ObservationSchedule,
+        start: usize,
+        step: usize,
+        count: usize,
+    ) -> crate::Result<crate::ObservationSchedule> {
+        schedule.select(start, step, count)
+    }
+
     /// Checks the input count for analytic Heston and American quadrature strike batches.
     ///
     /// See [`crate::AnalyticHestonEuropeanEngine::price_strikes`] for a batch example.

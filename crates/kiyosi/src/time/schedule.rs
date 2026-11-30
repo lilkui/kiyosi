@@ -56,6 +56,25 @@ impl ObservationSchedule {
         }
     }
 
+    pub(crate) fn select(&self, start: usize, step: usize, count: usize) -> Result<Self> {
+        let invalid = || Error::InvalidInput("invalid observation schedule slice".into());
+        if step == 0 {
+            return Err(invalid());
+        }
+        if count == 0 {
+            return Ok(Self::from_validated_times(Vec::new(), &self.calendar));
+        }
+        let end = start.saturating_add((count - 1).saturating_mul(step));
+        let source = self.times().get(start..=end).ok_or_else(invalid)?;
+        let mut times = Vec::with_capacity(count);
+        let mut selected = source.iter().copied().step_by(step);
+        for _ in (0..count).step_by(1024) {
+            crate::cancellation::check()?;
+            times.extend(selected.by_ref().take(1024));
+        }
+        Ok(Self::from_validated_times(times, &self.calendar))
+    }
+
     fn validate_times(
         times: &[Timestamp],
         start_time: Timestamp,
@@ -379,6 +398,33 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn schedule_selection_reuses_calendar_validation() -> Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let queries = Arc::clone(&calls);
+        let calendar = TradingCalendar::new(
+            move |_| {
+                queries.fetch_add(1, Ordering::Relaxed);
+                true
+            },
+            365,
+        )?;
+        let start = crate::Date::new(2025, 1, 1)?.start_of_day();
+        let middle = start.add_days(1)?;
+        let end = middle.add_days(1)?;
+        let schedule = ObservationSchedule::new(vec![start, middle, end], start, end, &calendar)?;
+        let validated = calls.load(Ordering::Relaxed);
+        let subset = schedule.select(0, 2, 2)?;
+        assert_eq!(subset.times(), &[start, end]);
+        assert_eq!(subset.calendar(), &calendar);
+        assert_eq!(calls.load(Ordering::Relaxed), validated);
+        assert!(matches!(
+            schedule.select(1, usize::MAX, 2),
+            Err(Error::InvalidInput(_))
+        ));
+        Ok(())
+    }
 
     #[test]
     fn explicit_schedule_validation_polls_between_calendar_queries() -> Result<()> {
