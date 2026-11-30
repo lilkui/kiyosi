@@ -333,7 +333,13 @@ impl Monitoring {
             return terminal_discontinuity();
         };
         if self.barrier_type().is_knock_in() {
-            (touched || !finished) && terminal_discontinuity()
+            (touched || !finished)
+                && terminal_discontinuity()
+                && (touched
+                    || !matches!(context.deterministic_until(self.expiry_time()), Ok(end) if end == self.expiry_time())
+                    || self
+                        .deterministic_touch(context, radius, upper, SettlementTiming::AtExpiry)
+                        .is_some())
         } else {
             !touched
                 && terminal_discontinuity()

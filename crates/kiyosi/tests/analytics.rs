@@ -85,6 +85,38 @@ fn redundant_barriers_preserve_spot_greeks() -> Result<()> {
 }
 
 #[test]
+fn a_deterministic_knock_in_rebate_retains_spot_and_rate_greeks() -> Result<()> {
+    let (vanilla, _) = market();
+    let start = vanilla.effective_time();
+    let end = vanilla.expiry_time();
+    let mut terms = BarrierOptionTerms::new(
+        OptionType::Call,
+        100.0,
+        start,
+        end,
+        120.0,
+        BarrierType::UpAndIn,
+    );
+    terms.rebate = 5.0;
+    let option = BarrierOption::new(terms)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        100.0,
+        start,
+    )?;
+    let result = AnalyticBarrierEngine.price_with_greeks(
+        &option,
+        &context,
+        GreeksRequest::new([Greek::Delta, Greek::Gamma, Greek::Rho]),
+    )?;
+    assert_eq!(result.price(), 5.0);
+    assert_eq!(result.require(Greek::Delta)?, 0.0);
+    assert_eq!(result.require(Greek::Gamma)?, 0.0);
+    assert!((result.require(Greek::Rho)? + 5.0).abs() < 1e-8);
+    Ok(())
+}
+
+#[test]
 fn numerical_rate_greeks_require_distinct_parallel_shifts() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_micros(2)?;
