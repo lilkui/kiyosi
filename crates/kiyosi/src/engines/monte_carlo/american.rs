@@ -13,7 +13,7 @@ use super::{
 use crate::engines::{Payoff, deterministic::AmericanExerciseMarket};
 use crate::risk::numerical::symmetric_shift;
 use crate::{
-    AmericanOption, BlackScholesMertonParameterChanges, Greek, PricingContextChanges,
+    AmericanOption, BlackScholesMertonParameterChanges, Greek, PricingContextChanges, Timestamp,
     VanillaOptionChanges, instruments::OptionContract,
 };
 
@@ -23,6 +23,15 @@ const PREFERRED_PATH_WORKSPACE: usize = 256 << 20;
 const FULL_PATH_OVERHEAD: usize = 8 << 20;
 const MAX_CACHED_PATH_VALUES: usize = 128 * 1024 * 1024 / size_of::<f64>();
 const PATH_BLOCK_OVERHEAD: usize = size_of::<Vec<f64>>() + 2 * size_of::<usize>();
+
+fn validate_curve_coverage(context: &PricingContext, expiry: Timestamp) -> Result<()> {
+    if crate::engines::deterministic::enabled(context) {
+        // Exact exercise can use the dated intervals. Simulation uses constant rates.
+        context.validate_curve_horizon(expiry)
+    } else {
+        context.validate_curve_coverage(expiry)
+    }
+}
 
 #[derive(PartialEq)]
 struct PathKey {
@@ -682,7 +691,7 @@ impl MonteCarloVanillaEngine {
     ) -> Result<Vec<f64>> {
         crate::engines::flat_rates(context)?;
         crate::instruments::monitoring::validate_life(option, context)?;
-        context.validate_curve_horizon(option.expiry_time())?;
+        validate_curve_coverage(context, option.expiry_time())?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
         for &strike in strikes {
             crate::cancellation::check()?;
@@ -994,7 +1003,7 @@ impl MonteCarloVanillaEngine {
                 return scalar();
             }
             let model = scenario.natural_bsm_parameters()?;
-            scenario.validate_curve_horizon(option.expiry_time())?;
+            validate_curve_coverage(scenario, option.expiry_time())?;
             *values = [
                 model.flat_risk_free_rate()?,
                 model.flat_dividend_yield()?,

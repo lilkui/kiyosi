@@ -23,6 +23,51 @@ fn market(rate: f64, dividend: f64, volatility: f64, spot: f64) -> PricingContex
 }
 
 #[test]
+fn stochastic_american_prices_ignore_unused_flat_curve_knots() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let late = Date::new(2500, 1, 1)?.start_of_day();
+    let end = late.add_days(1)?;
+    let curve = RateTermStructure::new(start, vec![late, late.add_micros(1)?, end], vec![1.0; 3])?;
+    let node_market = PricingContext::new(
+        BlackScholesMertonParameters::new(curve, 0.0, 0.01)?,
+        100.0,
+        start,
+    )?;
+    let flat_market = market(0.0, 0.0, 0.01, 100.0);
+    let engine = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
+        sampling: MonteCarloSettings {
+            path_count: 512,
+            seed: Some(42),
+            ..Default::default()
+        },
+        step_count: 7,
+    })?;
+
+    for direction in [OptionType::Call, OptionType::Put] {
+        let option = AmericanOption::new(direction, 100.0, start, end)?;
+        let strikes = [100.0, 110.0];
+        assert_eq!(
+            engine.price(&option, &node_market)?,
+            engine.price(&option, &flat_market)?
+        );
+        assert_eq!(
+            engine.price_strikes(&option, &node_market, &strikes)?,
+            engine.price_strikes(&option, &flat_market, &strikes)?,
+        );
+        let uncovered = AmericanOption::new(direction, 100.0, start, end.add_micros(1)?)?;
+        assert!(matches!(
+            engine.price(&uncovered, &node_market),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            engine.price_strikes(&uncovered, &node_market, &strikes),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn american_strike_batch_caps_combined_exercise_work() -> Result<()> {
     let put = option(OptionType::Put, 100.0);
     let engine = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
