@@ -512,6 +512,39 @@ fn implied_volatility_rejects_closed_horizon() -> Result<()> {
 }
 
 #[test]
+fn european_grid_resolves_short_trading_windows_before_closed_expiry() -> Result<()> {
+    let expiry = instant(2025, 1, 6, 0);
+    let saturday = instant(2025, 1, 4, 0);
+    let clock = VarianceTimeConvention::Business(TradingCalendar::weekdays());
+    let engine = FiniteDifferenceVanillaEngine::default();
+    for micros in [1, 1_000_000, 60_000_000, 3_600_000_000] {
+        let start = saturday.add_micros(-micros)?;
+        let option = EuropeanOption::new(OptionType::Call, 1_000_000.0, start, expiry)?;
+        let variance_time = clock.year_fraction(start, expiry)?;
+        let equivalent_vol = 0.2 * (variance_time / start.years_until(expiry)).sqrt();
+        let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+            0.0,
+            0.0,
+            0.2,
+            clock.clone(),
+        )?;
+        let market = PricingContext::new(model, 1_000_000.0, start)?;
+        let reference = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, equivalent_vol)?,
+            1_000_000.0,
+            start,
+        )?;
+        let expected = AnalyticEuropeanEngine.price(&option, &reference)?;
+        let actual = engine.price(&option, &market)?;
+        assert!(
+            (actual - expected).abs() < 0.005 * expected,
+            "{micros}us: {actual} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn closed_weekend_needs_no_surface_coverage_at_expiry() -> Result<()> {
     let start = instant(2026, 11, 14, 0);
     let expiry = start.add_days(1)?;

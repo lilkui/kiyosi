@@ -215,7 +215,14 @@ pub(super) fn strike_rollback_work(
     let knots = [model.risk_free_curve(), model.dividend_curve()]
         .map(|curve| Curve::interval_count(curve, valuation, expiry) - 1);
     let variance_knots = if diffusion::uses_business_time(context) {
+        let variance_time = model
+            .variance_time_convention()
+            .year_fraction(valuation, expiry)?;
         valuation.date().days_until(expiry.date()).unsigned_abs()
+            + u64::from(
+                diffusion::variance_refinement_steps(context, expiry, settings, variance_time)
+                    .unsigned_abs(),
+            )
     } else {
         0
     };

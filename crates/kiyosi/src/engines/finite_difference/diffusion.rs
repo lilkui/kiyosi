@@ -16,6 +16,31 @@ pub(super) fn uses_business_time(context: &PricingContext) -> bool {
         .uses_actual365_clock()
 }
 
+pub(super) fn variance_refinement_steps(
+    context: &PricingContext,
+    expiry: Timestamp,
+    settings: FiniteDifferenceSettings,
+    variance_time: f64,
+) -> i32 {
+    let clock = context.model_parameters().variance_time_convention();
+    let Some(calendar) = clock.calendar().filter(|_| uses_business_time(context)) else {
+        return 0;
+    };
+    if settings.scheme == FiniteDifferenceScheme::ExplicitEuler {
+        return 0;
+    }
+    // Retain the calendar-time grid for carry. Add variance steps only when
+    // that grid gives most of its resolution to closed dates.
+    let steps = settings.time_step_count.min(64);
+    let trading_time = variance_time * (f64::from(calendar.trading_days_per_year()) / 365.0);
+    let elapsed = context.valuation_time().years_until(expiry);
+    if trading_time * f64::from(settings.time_step_count) < elapsed * f64::from(steps) {
+        steps
+    } else {
+        0
+    }
+}
+
 // Analytic continuations accept the Actual/365 Fixed convention at their API boundary.
 pub(super) fn analytic_context(context: &PricingContext) -> Result<Cow<'_, PricingContext>> {
     if let ModelParameters::BlackScholesMerton(model) = context.model_parameters() {

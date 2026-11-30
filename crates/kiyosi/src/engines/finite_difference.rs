@@ -374,6 +374,13 @@ fn solve_model<D: Diffusion>(
     if remove_carry {
         rollback_payoff.strike = adjusted_strike;
     }
+    let variance_time = if diffusion::uses_business_time(context) {
+        model
+            .variance_time_convention()
+            .year_fraction(context.valuation_time(), expiry)?
+    } else {
+        time
+    };
     let width = diffusion.sigma(
         0.0,
         if payoff.is_american() {
@@ -381,7 +388,7 @@ fn solve_model<D: Diffusion>(
         } else {
             spot
         },
-    ) * time.sqrt();
+    ) * variance_time.sqrt();
     let margin = 1.5 * log_width;
     let narrow = width < 0.04;
     let compact = concentrate && narrow && settings.scheme != FiniteDifferenceScheme::ExplicitEuler;
@@ -425,6 +432,29 @@ fn solve_model<D: Diffusion>(
         }
     }
     let mut startup = Vec::new();
+    let variance_steps =
+        diffusion::variance_refinement_steps(context, expiry, settings, variance_time);
+    if variance_steps > 1 {
+        let valuation = context.valuation_time();
+        let clock = model.variance_time_convention();
+        let transitions = clock.transitions(valuation, expiry)?;
+        let intervals = std::iter::once(valuation)
+            .chain(transitions.iter().copied())
+            .zip(transitions.iter().copied().chain([expiry]));
+        for (start, end) in intervals {
+            crate::cancellation::check()?;
+            let span = start.years_until(end);
+            let interval_variance = span * clock.variance_rate(start.date());
+            let target = interval_variance / variance_time * f64::from(variance_steps);
+            let steps = (1..=variance_steps)
+                .find(|&step| f64::from(step) >= target)
+                .unwrap_or(variance_steps);
+            let offset = valuation.years_until(start);
+            startup.extend(
+                (1..steps).map(|index| (f64::from(index) / f64::from(steps)).mul_add(span, offset)),
+            );
+        }
+    }
     if resolve_drift && settings.scheme == FiniteDifferenceScheme::Rannacher {
         // Shorten the damped steps so implicit advection adds less numerical variance.
         let dt = time / f64::from(settings.time_step_count);
