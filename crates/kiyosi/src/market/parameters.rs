@@ -315,11 +315,19 @@ pub struct PricingContextChanges {
 /// Owns a validated valuation snapshot.
 ///
 /// Contract-life validation occurs at pricing time; see [`Self::new`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PricingContext {
     model_parameters: ModelParameters,
     spot_price: f64,
     valuation_time: Timestamp,
+}
+
+impl PartialEq for PricingContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.spot_price == other.spot_price
+            && self.valuation_time == other.valuation_time
+            && self.model_parameters == other.model_parameters
+    }
 }
 
 impl PricingContext {

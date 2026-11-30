@@ -488,6 +488,7 @@ fn flat_and_parallel_shifted_curves_preserve_coverage_and_ownership() {
     let curve = RateTermStructure::new(reference, vec![end], vec![0.95]).unwrap();
     let changed = curve.shifted(0.01).unwrap();
     assert_eq!(curve.shifted(0.0).unwrap(), curve);
+    assert_ne!(changed, curve);
     assert_eq!(changed.nodes(), curve.nodes());
     assert_eq!(changed.reference_time(), curve.reference_time());
     assert_eq!(changed.max_time(), curve.max_time());

@@ -13,7 +13,7 @@ const MAX_RATE_CURVE_NODES: usize = 1 << 20;
 /// node-based curves also enforce their upper coverage bounds. Negative rates
 /// are allowed. Clones share immutable node storage; parallel shifts retain that
 /// storage and own their shift. See [`Self::flat`], [`Self::bounded_flat`] and [`Self::new`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RateTermStructure {
     reference: Option<Timestamp>,
     upper_bound: Option<Timestamp>,
@@ -24,6 +24,21 @@ pub struct RateTermStructure {
     node_flat_rate: Option<f64>,
     spread: f64,
     calendar_accrual: Option<CalendarAccrual>,
+}
+
+impl PartialEq for RateTermStructure {
+    fn eq(&self, other: &Self) -> bool {
+        self.reference == other.reference
+            && self.upper_bound == other.upper_bound
+            && self.rate == other.rate
+            && self.spread == other.spread
+            && self.node_flat_rate == other.node_flat_rate
+            && self.calendar_accrual == other.calendar_accrual
+            // Validated factors and forwards are finite and immutable.
+            && (Arc::ptr_eq(&self.nodes, &other.nodes) || self.nodes == other.nodes)
+            && (Arc::ptr_eq(&self.factors, &other.factors) || self.factors == other.factors)
+            && (Arc::ptr_eq(&self.forwards, &other.forwards) || self.forwards == other.forwards)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
