@@ -314,21 +314,29 @@ impl Monitoring {
                 option_type == OptionType::Put && strike <= self.barrier_level()
             }
     }
-    pub(crate) fn live_payoff_discontinuity(
+    pub(crate) fn payoff_discontinuity(
         &self,
         context: &PricingContext,
         radius: f64,
         upper: Option<f64>,
-        payoff_discontinuity: impl FnOnce() -> bool,
+        payoff_requires_touch_without_rebate: bool,
+        touch_discontinuity: impl FnOnce() -> bool,
+        terminal_discontinuity: impl FnOnce() -> bool,
     ) -> bool {
+        if payoff_requires_touch_without_rebate {
+            return self.barrier_type().is_knock_in() && terminal_discontinuity();
+        }
+        if touch_discontinuity() {
+            return true;
+        }
         let Ok((_, touched, finished)) = self.state(context, upper) else {
-            return payoff_discontinuity();
+            return terminal_discontinuity();
         };
         if self.barrier_type().is_knock_in() {
-            (touched || !finished) && payoff_discontinuity()
+            (touched || !finished) && terminal_discontinuity()
         } else {
             !touched
-                && payoff_discontinuity()
+                && terminal_discontinuity()
                 && self.deterministic_touch(context, radius, upper, SettlementTiming::AtExpiry)
                     != Some(DeterministicTouch::Confirmed)
         }

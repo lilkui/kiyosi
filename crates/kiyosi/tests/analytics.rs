@@ -17,6 +17,74 @@ fn market() -> (EuropeanOption, PricingContext) {
 }
 
 #[test]
+fn redundant_barriers_preserve_spot_greeks() -> Result<()> {
+    let (vanilla, context) = market();
+    let start = vanilla.effective_time();
+    let end = vanilla.expiry_time();
+    let vanilla = EuropeanOption::new(OptionType::Call, 110.0, start, end)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 110.0, 1.0, start, end)?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let reference = AnalyticEuropeanEngine.price_with_greeks(&vanilla, &context, request)?;
+    let digital_reference = AnalyticDigitalEngine.price_with_greeks(&digital, &context, request)?;
+
+    for (single, double, active) in [
+        (BarrierType::UpAndIn, DoubleBarrierType::KnockIn, true),
+        (BarrierType::UpAndOut, DoubleBarrierType::KnockOut, false),
+    ] {
+        let terms = BarrierOptionTerms::new(OptionType::Call, 110.0, start, end, 100.0, single);
+        let option = BarrierOption::new(terms)?;
+        let double = DoubleBarrierOption::new(DoubleBarrierOptionTerms::new(
+            OptionType::Call,
+            110.0,
+            start,
+            end,
+            80.0,
+            100.0,
+            double,
+        ))?;
+        let binary = BinaryBarrierOption::cash(
+            BinaryBarrierTerms::new(OptionType::Call, 110.0, start, end, 100.0, single),
+            1.0,
+        )?;
+        for (actual, expected) in [
+            (
+                AnalyticBarrierEngine.price_with_greeks(&option, &context, request)?,
+                &reference,
+            ),
+            (
+                AnalyticDoubleBarrierEngine.price_with_greeks(&double, &context, request)?,
+                &reference,
+            ),
+            (
+                AnalyticBinaryBarrierEngine.price_with_greeks(&binary, &context, request)?,
+                &digital_reference,
+            ),
+        ] {
+            for greek in [Greek::Delta, Greek::Gamma] {
+                let expected = if active {
+                    expected.require(greek)?
+                } else {
+                    0.0
+                };
+                assert!((actual.require(greek)? - expected).abs() < 1e-6);
+            }
+        }
+    }
+
+    let active_barrier = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Call,
+        90.0,
+        start,
+        end,
+        100.0,
+        BarrierType::UpAndOut,
+    ))?;
+    let result = AnalyticBarrierEngine.price_with_greeks(&active_barrier, &context, request)?;
+    assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+    Ok(())
+}
+
+#[test]
 fn numerical_rate_greeks_require_distinct_parallel_shifts() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_micros(2)?;

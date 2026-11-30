@@ -58,10 +58,10 @@ impl PricingEngine<BarrierOption> for FiniteDifferenceBarrierEngine {
     /// default first-order market sensitivities. Custom bumps reprice the contract
     /// using [`NumericalShiftSettings`] and the central BSM upper boundary.
     /// Local volatility accepts only delta/gamma, holding the absolute surface fixed.
-    /// Stencils crossing observations or barriers leave affected Greeks absent.
-    /// Expiry Greeks follow terminal payoffs. Before expiry at positive BSM volatility,
-    /// barrier equality without a prior touch leaves spot derivatives absent; rate
-    /// and volatility Greeks follow the resolved payoff.
+    /// Stencils crossing observations or barriers that change cash flows can leave
+    /// Greeks absent. Expiry Greeks follow terminal payoffs. Before expiry at positive
+    /// BSM volatility, spot derivatives can be undefined where a touch changes cash
+    /// flows. Rate and volatility Greeks follow the resolved payoff.
     ///
     /// ## Errors
     ///

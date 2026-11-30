@@ -57,9 +57,9 @@ impl PricingEngine<DoubleBarrierOption> for AnalyticDoubleBarrierEngine {
     /// Computes all requested numerical Greeks using the shared core bump defaults.
     ///
     /// Expiry Greeks follow terminal payoffs. At a current touch, rate and
-    /// volatility Greeks follow the resolved payoff. Spot derivatives are absent
-    /// at equality. Stencils reaching
-    /// boundaries or changing observation/history regimes omit affected measures.
+    /// volatility Greeks follow the resolved payoff. Spot derivatives can be
+    /// undefined where a touch changes cash flows. Stencils reaching such boundaries
+    /// or changing observation/history regimes omit affected measures.
     /// See [`Self::price`] for a construction example.
     ///
     /// ## Errors

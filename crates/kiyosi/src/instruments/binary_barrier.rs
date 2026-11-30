@@ -414,25 +414,37 @@ macro_rules! monitoring_accessors {
                 self.expiry_time()
             }
             fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
-                self.contract().spot_discontinuity(context, radius)
-                    || self
-                        .monitoring
-                        .live_payoff_discontinuity(context, radius, None, || {
-                            self.contract().digital.is_some_and(|digital| {
-                                digital.at_spot_discontinuity(context, radius)
-                            })
-                        })
+                let contract = self.contract();
+                self.monitoring.payoff_discontinuity(
+                    context,
+                    radius,
+                    None,
+                    contract.payoff_requires_touch(),
+                    || contract.spot_discontinuity(context, radius),
+                    || {
+                        contract
+                            .digital
+                            .is_some_and(|digital| digital.at_spot_discontinuity(context, radius))
+                    },
+                )
             }
             fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
-                self.monitoring
-                    .all_greeks_unavailable(context, None, self.contract().timing)
-                    || self
-                        .monitoring
-                        .live_payoff_discontinuity(context, 0.0, None, || {
-                            self.contract()
-                                .digital
-                                .is_some_and(|digital| digital.all_greeks_unavailable(context))
-                        })
+                let contract = self.contract();
+                self.monitoring.payoff_discontinuity(
+                    context,
+                    0.0,
+                    None,
+                    contract.payoff_requires_touch(),
+                    || {
+                        self.monitoring
+                            .all_greeks_unavailable(context, None, contract.timing)
+                    },
+                    || {
+                        contract
+                            .digital
+                            .is_some_and(|digital| digital.all_greeks_unavailable(context))
+                    },
+                )
             }
             fn time_stencil_available(
                 &self,

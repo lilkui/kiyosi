@@ -123,9 +123,9 @@ impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
     /// Computes requested scalar numerical Greeks with shared bump defaults.
     ///
     /// Expiry Greeks follow terminal payoffs. At a current touch, rate and
-    /// volatility Greeks follow the resolved payoff. Spot derivatives are absent
-    /// at equality. Stencils crossing
-    /// observations or spot barriers leave affected measures absent; see [`Self::price`].
+    /// volatility Greeks follow the resolved payoff. Spot derivatives can be
+    /// undefined where a touch changes cash flows. Stencils crossing an
+    /// observation or barrier that changes cash flows can leave measures absent.
     ///
     /// ## Errors
     ///
