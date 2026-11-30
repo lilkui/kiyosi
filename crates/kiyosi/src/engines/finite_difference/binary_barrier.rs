@@ -9,7 +9,6 @@ use crate::Timestamp;
 use crate::engines::deterministic::{self, continuation_context};
 use crate::instruments::binary_barrier::{Contract, Settlement};
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::checked;
 use crate::{
     AnalyticDigitalEngine, BinaryBarrierOption, DigitalOption, DoubleTouchOption, ObservationMode,
     SettlementTiming, TouchOption,
@@ -100,71 +99,25 @@ fn native(
     shifts: NumericalShiftSettings,
 ) -> Result<PricingResult> {
     let request = local_volatility::validate_request(context, request)?;
-    let option = contract.monitoring;
-    validate_life(option, context)?;
-    if crate::engines::deterministic::enabled_until(context, option.expiry_time())? {
-        return PricingResult::new(crate::engines::deterministic::binary(contract, context)?);
-    }
-    let spot = context.spot_price();
-    let terminal = |asset| {
-        if let Some(digital) = contract.digital {
-            Payoff::digital(digital).value(asset)
-        } else {
-            contract.payout.unwrap_or(asset)
-        }
+    validate_life(contract.monitoring, context)?;
+    let digital = |digital: &DigitalOption, request| {
+        Ok(super::native(
+            digital,
+            Payoff::digital(digital),
+            context,
+            settings,
+            request,
+            shifts,
+            false,
+        )?
+        .0)
     };
-    let expiry = option.expiry_time();
-    let (settlement, end) = settlement_through_prefix(contract, context)?;
-    match settlement {
-        Settlement::Value(value) => return PricingResult::new(value),
-        Settlement::AtExpiry => {
-            if context.valuation_time() == expiry {
-                return PricingResult::new(terminal(spot));
-            }
-            let value = if let Some(digital) = contract.digital {
-                if uses_local_diffusion(context) {
-                    let h =
-                        crate::risk::numerical::symmetric_shift(spot, shifts.spot_shift_at(spot));
-                    let request = if contract.spot_discontinuity(context, h) {
-                        GreeksRequest::new([])
-                    } else {
-                        request
-                    };
-                    return Ok(super::native(
-                        digital,
-                        Payoff::digital(digital),
-                        context,
-                        settings,
-                        request,
-                        shifts,
-                        false,
-                    )?
-                    .0);
-                }
-                AnalyticDigitalEngine
-                    .price(digital, diffusion::analytic_context(context)?.as_ref())?
-            } else {
-                let model = context.model_parameters();
-                let curve = if contract.payout.is_some() {
-                    model.risk_free_curve()
-                } else {
-                    model.dividend_curve()
-                };
-                checked(scaled(
-                    contract.payout.unwrap_or(spot),
-                    curve.log_factor(context.valuation_time(), expiry)?,
-                ))?
-            };
-            return PricingResult::new(value);
-        }
-        Settlement::Pending => {}
-    }
-    evaluate_after_prefix(
+    evaluate_contract(
+        contract,
         context,
-        end,
         request,
         shifts,
-        |radius| contract.spot_discontinuity(context, radius),
+        uses_local_diffusion(context).then_some(digital),
         |context, request, shifts| {
             let grid = diffusion::with_diffusion!(context, |diffusion| solve_grid(
                 contract,
@@ -176,6 +129,65 @@ fn native(
             grid.evaluate(contract, context, request, shifts)
         },
     )
+}
+
+fn evaluate_contract(
+    contract: &Contract<'_>,
+    context: &PricingContext,
+    request: GreeksRequest,
+    shifts: NumericalShiftSettings,
+    digital_continuation: Option<
+        impl FnOnce(&DigitalOption, GreeksRequest) -> Result<PricingResult>,
+    >,
+    pending: impl FnOnce(
+        &PricingContext,
+        GreeksRequest,
+        NumericalShiftSettings,
+    ) -> Result<PricingResult>,
+) -> Result<PricingResult> {
+    let expiry = contract.monitoring.expiry_time();
+    if deterministic::enabled_until(context, expiry)? {
+        return PricingResult::new(deterministic::binary(contract, context)?);
+    }
+    let (settlement, end) = settlement_through_prefix(contract, context)?;
+    match settlement {
+        Settlement::Value(value) => PricingResult::new(value),
+        Settlement::AtExpiry => {
+            let spot = context.spot_price();
+            if context.valuation_time() == expiry {
+                return PricingResult::new(contract.digital.map_or_else(
+                    || contract.payout.unwrap_or(spot),
+                    |digital| Payoff::digital(digital).value(spot),
+                ));
+            }
+            let Some(digital) = contract.digital else {
+                return PricingResult::new(deterministic::touch_value_at_expiry(
+                    contract, context,
+                )?);
+            };
+            if let Some(continuation) = digital_continuation {
+                let h = crate::risk::numerical::symmetric_shift(spot, shifts.spot_shift_at(spot));
+                let request = if contract.spot_discontinuity(context, h) {
+                    GreeksRequest::new([])
+                } else {
+                    request
+                };
+                return continuation(digital, request);
+            }
+            PricingResult::new(
+                AnalyticDigitalEngine
+                    .price(digital, diffusion::analytic_context(context)?.as_ref())?,
+            )
+        }
+        Settlement::Pending => evaluate_after_prefix(
+            context,
+            end,
+            request,
+            shifts,
+            |radius| contract.spot_discontinuity(context, radius),
+            pending,
+        ),
+    }
 }
 
 fn settlement_through_prefix(
@@ -626,65 +638,23 @@ impl<I: BinaryInstrument> super::solution::Backend<I> for BinaryState {
         shifts: NumericalShiftSettings,
     ) -> Result<PricingResult> {
         let contract = instrument.saved_contract();
-        if crate::engines::deterministic::enabled_until(context, contract.monitoring.expiry_time())?
-        {
-            return PricingResult::new(crate::engines::deterministic::binary(&contract, context)?);
-        }
-        let (settlement, end) = settlement_through_prefix(&contract, context)?;
-        match settlement {
-            Settlement::Value(value) => PricingResult::new(value),
-            Settlement::AtExpiry => {
-                if context.valuation_time() == contract.monitoring.expiry_time() {
-                    return PricingResult::new(contract.digital.map_or_else(
-                        || contract.payout.unwrap_or(context.spot_price()),
-                        |d| Payoff::digital(d).value(context.spot_price()),
-                    ));
+        evaluate_contract(
+            &contract,
+            context,
+            request,
+            shifts,
+            self.digital.as_ref().map(|saved| {
+                move |digital: &DigitalOption, request| {
+                    super::solution::Backend::evaluate(saved, digital, context, request, shifts)
                 }
-                if let Some(digital) = contract.digital {
-                    if let Some(saved) = &self.digital {
-                        let h = crate::risk::numerical::symmetric_shift(
-                            context.spot_price(),
-                            shifts.spot_shift_at(context.spot_price()),
-                        );
-                        let request = if contract.spot_discontinuity(context, h) {
-                            GreeksRequest::new([])
-                        } else {
-                            request
-                        };
-                        return super::solution::Backend::evaluate(
-                            saved, digital, context, request, shifts,
-                        );
-                    }
-                    return PricingResult::new(
-                        AnalyticDigitalEngine
-                            .price(digital, diffusion::analytic_context(context)?.as_ref())?,
-                    );
-                }
-                let curve = if contract.payout.is_some() {
-                    context.model_parameters().risk_free_curve()
-                } else {
-                    context.model_parameters().dividend_curve()
-                };
-                PricingResult::new(checked(scaled(
-                    contract.payout.unwrap_or(context.spot_price()),
-                    curve
-                        .log_factor(context.valuation_time(), contract.monitoring.expiry_time())?,
-                ))?)
-            }
-            Settlement::Pending => evaluate_after_prefix(
-                context,
-                end,
-                request,
-                shifts,
-                |radius| contract.spot_discontinuity(context, radius),
-                |context, request, shifts| {
-                    self.grid
-                        .as_ref()
-                        .ok_or_else(unstable)?
-                        .evaluate(&contract, context, request, shifts)
-                },
-            ),
-        }
+            }),
+            |context, request, shifts| {
+                self.grid
+                    .as_ref()
+                    .ok_or_else(unstable)?
+                    .evaluate(&contract, context, request, shifts)
+            },
+        )
     }
 }
 
