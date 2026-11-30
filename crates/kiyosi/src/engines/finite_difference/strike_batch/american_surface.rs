@@ -1,8 +1,9 @@
 use super::super::RollbackWork;
 use super::{
-    AmericanOption, FiniteDifferenceScheme, FiniteDifferenceVanillaEngine, Payoff, PricingContext,
-    Result, SpatialGrid, VanillaOptionChanges, american, diffusion, invalid_grid, local_volatility,
-    payoff, strike_group_len, surface::fallback_work,
+    AmericanExerciseMarket, AmericanOption, FiniteDifferenceScheme, FiniteDifferenceVanillaEngine,
+    Payoff, PricingContext, Result, SpatialGrid, VanillaOptionChanges, american, deterministic,
+    diffusion, invalid_grid, local_volatility, payoff, strike_group_len,
+    surface::{strike_rollback_work, validate_expiry_work},
 };
 
 impl FiniteDifferenceVanillaEngine {
@@ -59,24 +60,36 @@ impl FiniteDifferenceVanillaEngine {
             .collect::<Result<Vec<_>>>()?;
         let budget = RollbackWork::default();
         let local = local_volatility::local_model(context);
+        let settings = self.settings;
         let scalar = |dates: &[crate::Timestamp], strikes: &[f64]| {
-            budget.charge(fallback_work(
-                context,
-                self.settings,
-                dates,
-                strikes,
-                local.map(|_| american::LOCAL_LANES as u64),
-                true,
-            )?)?;
+            if strikes.len() == 1
+                || deterministic::enabled(context)
+                || settings.asset_step_count < 128
+                || settings.scheme != FiniteDifferenceScheme::Rannacher
+                || local.is_none() && settings.asset_upper_boundary.is_some()
+            {
+                validate_expiry_work(dates, strikes.len() as u64, |expiry| {
+                    if valuation < expiry && deterministic::enabled_until(context, expiry)? {
+                        Ok(AmericanExerciseMarket::estimate_intervals(context, expiry))
+                    } else {
+                        strike_rollback_work(context, settings, expiry)
+                    }
+                })?;
+            }
             dates
                 .iter()
                 .map(|&expiry| {
                     crate::cancellation::check()?;
-                    self.price_american_strikes(&contract(expiry)?, context, strikes)
+                    self.price_american_strikes_with_budget(
+                        &contract(expiry)?,
+                        context,
+                        strikes,
+                        &budget,
+                    )
                 })
                 .collect::<Result<Vec<_>>>()
         };
-        let shared = |sigma: f64, strikes: &[f64]| -> Result<Vec<Vec<f64>>> {
+        let shared = |sigma: f64, strikes: &[f64]| -> Result<Option<_>> {
             let spot = context.spot_price();
             // A singleton can roll back its own payoff on the original spot grid.
             let reference = if let [strike] = strikes {
@@ -101,7 +114,7 @@ impl FiniteDifferenceVanillaEngine {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if low.min(spot) < 0.5 * high.max(spot) {
-                return scalar(&ordered, strikes);
+                return Ok(None);
             }
             let longest = valuation.years_until(end);
             let first = ordered.partition_point(|&date| {
@@ -110,7 +123,7 @@ impl FiniteDifferenceVanillaEngine {
             });
             let (short, live) = ordered.split_at(first);
             if live.len() < 2 {
-                return scalar(&ordered, strikes);
+                return Ok(None);
             }
             let mut surface = AmericanSurface {
                 times: live.iter().map(|&expiry| expiry.years_until(end)).collect(),
@@ -121,7 +134,7 @@ impl FiniteDifferenceVanillaEngine {
             if surface.times.windows(2).any(|pair| pair[0] <= pair[1])
                 || surface.times[0] >= longest
             {
-                return scalar(&ordered, strikes);
+                return Ok(None);
             }
             let anchor = super::super::solution::at_spot(context, high)?;
             let payoff = Payoff::vanilla(template.option_type(), reference, true);
@@ -139,11 +152,8 @@ impl FiniteDifferenceVanillaEngine {
             if surface.rows.len() != live.len() {
                 return Err(super::super::unstable());
             }
-            let mut rows = scalar(short, strikes)?;
-            rows.extend(surface.rows);
-            Ok(rows)
+            Ok(Some((short, surface.rows)))
         };
-        let settings = self.settings;
         let model = context.bsm_parameters().ok().filter(|model| {
             settings.asset_upper_boundary.is_none()
                 && settings.scheme == FiniteDifferenceScheme::Rannacher
@@ -163,9 +173,13 @@ impl FiniteDifferenceVanillaEngine {
                 let (group, tail) =
                     remaining.split_at(strike_group_len(context.spot_price(), remaining, |&k| k));
                 let prices = match shared(model.volatility(), group) {
-                    Ok(prices) => prices,
+                    Ok(Some((short, long_rows))) => {
+                        let mut prices = scalar(short, group)?;
+                        prices.extend(long_rows);
+                        prices
+                    }
                     Err(error @ crate::Error::Io(_)) => return Err(error),
-                    Err(_) => scalar(&ordered, group)?,
+                    Ok(None) | Err(_) => scalar(&ordered, group)?,
                 };
                 for (row, prices) in rows.iter_mut().zip(prices) {
                     row.extend(prices);

@@ -8,7 +8,7 @@ use crate::engines::deterministic::ExerciseBoundaries;
 use crate::{LocalVolatilityParameters, Timestamp};
 use rayon::prelude::*;
 
-pub(super) const LOCAL_LANES: usize = 8;
+const LOCAL_LANES: usize = 8;
 
 pub(super) fn local_strikes(
     engine: &FiniteDifferenceVanillaEngine,

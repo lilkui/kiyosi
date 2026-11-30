@@ -1473,6 +1473,47 @@ fn european_surface_resolves_short_expiries_on_a_long_grid() -> Result<()> {
 }
 
 #[test]
+fn wide_strike_surfaces_charge_shared_grid_work() -> Result<()> {
+    let (start, end) = dates();
+    let context = market(100.0, 0.05, 0.02, 0.2);
+    let strikes: Vec<_> = (0..=4_000)
+        .rev()
+        .map(|i| 80.0 + f64::from(i) / 100.0)
+        .collect();
+    let european = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let american = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let engine = FiniteDifferenceVanillaEngine::default();
+    let expiries = [end, end];
+    let row = engine.price_strikes(&european, &context, &strikes)?;
+    assert_eq!(
+        engine.price_surface(&european, &context, &expiries, &strikes)?,
+        [row.clone(), row]
+    );
+    let row = engine.price_strikes(&american, &context, &strikes)?;
+    assert_eq!(
+        engine.price_surface(&american, &context, &expiries, &strikes)?,
+        [row.clone(), row]
+    );
+
+    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        asset_upper_boundary: Some(400.0),
+        ..Default::default()
+    })?;
+    let earlier = european.replace(VanillaOptionChanges {
+        expiry_time: Some(start.add_days(180)?),
+        ..Default::default()
+    })?;
+    let strikes = &strikes[..2_501];
+    let rows = [&european, &earlier].map(|option| engine.price_strikes(option, &context, strikes));
+    let [later, sooner] = rows;
+    assert_eq!(
+        engine.price_surface(&european, &context, &[end, earlier.expiry_time()], strikes)?,
+        [later?, sooner?],
+    );
+    Ok(())
+}
+
+#[test]
 fn european_surface_caps_combined_expiry_rollbacks() -> Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;

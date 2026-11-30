@@ -258,6 +258,16 @@ impl FiniteDifferenceVanillaEngine {
         context: &PricingContext,
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
+        self.price_american_strikes_with_budget(option, context, strikes, &RollbackWork::default())
+    }
+
+    fn price_american_strikes_with_budget(
+        &self,
+        option: &AmericanOption,
+        context: &PricingContext,
+        strikes: &[f64],
+        budget: &RollbackWork,
+    ) -> Result<Vec<f64>> {
         local_volatility::validate_model(context)?;
         validate_life(option, context)?;
         super::validate_finite_difference_strike_batch_size(strikes.len())?;
@@ -269,14 +279,13 @@ impl FiniteDifferenceVanillaEngine {
             return Ok(Vec::new());
         }
         let expiry = option.expiry_time();
-        let budget = RollbackWork::default();
         if context.valuation_time() < expiry && deterministic::enabled_until(context, expiry)? {
             return deterministic_american_strikes(
                 context,
                 expiry,
                 Payoff::vanilla(option.option_type(), option.strike(), true),
                 strikes,
-                &budget,
+                budget,
             );
         }
         let work = surface::strike_rollback_work(context, self.settings, expiry)?;
@@ -301,7 +310,7 @@ impl FiniteDifferenceVanillaEngine {
         let spot = context.spot_price();
         if local_volatility::local_model(context).is_some() {
             return batch_strikes(spot, strikes, scalar, |group, prices| {
-                american::local_strikes(self, option, context, group, prices, &budget)
+                american::local_strikes(self, option, context, group, prices, budget)
             });
         }
         if self.settings.asset_upper_boundary.is_some() {

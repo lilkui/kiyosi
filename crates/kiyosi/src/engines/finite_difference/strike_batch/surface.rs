@@ -1,12 +1,9 @@
-use std::cell::Cell;
-
 use super::{
     BusinessDiffusion, Diffusion, EuropeanOption, FiniteDifferenceScheme,
     FiniteDifferenceVanillaEngine, Payoff, PricingContext, Result, RollbackWork, Stepper,
-    StripModel, diffusion, indexed_value, invalid_grid, local_volatility, payoff, strike_group_len,
-    strip_grid, terminal_moments, validate_work, validate_workspace,
+    StripModel, diffusion, indexed_value, invalid_grid, local_volatility, payoff, strip_grid,
+    terminal_moments, validate_work, validate_workspace,
 };
-use crate::engines::deterministic::{self, AmericanExerciseMarket};
 use crate::engines::finite_difference::{
     Curve,
     edge_weights::{BYTES_PER_STEP, EdgeWeights},
@@ -60,7 +57,13 @@ impl FiniteDifferenceVanillaEngine {
             })
         };
         let budget = RollbackWork::default();
+        let settings = self.settings;
         let scalar = |expiries: &[Timestamp]| {
+            if limits[0].to_bits() == limits[1].to_bits() {
+                validate_expiry_work(expiries, 1, |expiry| {
+                    strike_rollback_work(context, settings, expiry)
+                })?;
+            }
             expiries
                 .iter()
                 .map(|&expiry| {
@@ -73,13 +76,6 @@ impl FiniteDifferenceVanillaEngine {
                     )
                 })
                 .collect::<Result<Vec<_>>>()
-        };
-        let settings = self.settings;
-        let shared_work = Cell::new(0_u64);
-        let fallback = |dates: &[Timestamp]| {
-            let work = fallback_work(context, settings, dates, strikes, None, false)?;
-            validate_work(1, shared_work.get().saturating_add(work))?;
-            scalar(dates)
         };
         let rows = if active.len() >= 2
             && strikes.len() >= 4
@@ -133,7 +129,6 @@ impl FiniteDifferenceVanillaEngine {
                 if compatible.len() < 2 {
                     return Ok(None);
                 }
-                let short_work = fallback_work(context, settings, short, strikes, None, false)?;
                 let rows = strip_rows(
                     self,
                     context,
@@ -141,12 +136,7 @@ impl FiniteDifferenceVanillaEngine {
                     (compatible, strikes),
                     limits,
                     (payoff, width(compatible[0])?),
-                    |work| {
-                        validate_work(1, work.saturating_add(short_work))?;
-                        budget.charge(work)?;
-                        shared_work.set(work);
-                        Ok(())
-                    },
+                    |work| budget.charge(work),
                 )?;
                 Ok(Some((short, rows)))
             };
@@ -157,10 +147,10 @@ impl FiniteDifferenceVanillaEngine {
                     rows
                 }
                 Err(error @ Error::Io(_)) => return Err(error),
-                Ok(None) | Err(_) => fallback(active)?,
+                Ok(None) | Err(_) => scalar(active)?,
             }
         } else {
-            fallback(active)?
+            scalar(active)?
         };
         expiries
             .iter()
@@ -188,62 +178,18 @@ impl FiniteDifferenceVanillaEngine {
     }
 }
 
-pub(super) fn fallback_work(
-    context: &PricingContext,
-    settings: FiniteDifferenceSettings,
+pub(super) fn validate_expiry_work(
     expiries: &[Timestamp],
-    strikes: &[f64],
-    local_lanes: Option<u64>,
-    american: bool,
-) -> Result<u64> {
-    if expiries.is_empty() || !american && deterministic::enabled(context) {
-        return Ok(0);
-    }
-    let mut ordered = strikes.to_vec();
-    ordered.sort_unstable_by(f64::total_cmp);
-    crate::cancellation::check()?;
-    let can_share =
-        settings.scheme == FiniteDifferenceScheme::Rannacher && settings.asset_step_count >= 128;
-    let mut rollbacks = 0_u64;
-    let mut distinct = 0_u64;
-    let mut remaining = ordered.as_slice();
-    while let Some(&first) = remaining.first() {
-        crate::cancellation::check()?;
-        let (group, tail) = remaining.split_at(strike_group_len(
-            context.spot_price(),
-            remaining,
-            |&strike| strike,
-        ));
-        let mut unique = 1;
-        for (index, pair) in group.windows(2).enumerate() {
-            if index % 1024 == 0 {
-                crate::cancellation::check()?;
-            }
-            unique += u64::from(pair[0].to_bits() != pair[1].to_bits());
-        }
-        rollbacks += unique;
-        distinct += unique;
-        // A failed shared strike grid can be followed by a solve for each strike.
-        if can_share && group.len() >= 4 && first < group[group.len() - 1] {
-            rollbacks += local_lanes.map_or(1, |lanes| unique.next_multiple_of(lanes));
-        }
-        remaining = tail;
-    }
-
+    strikes: u64,
+    work_per_strike: impl Fn(Timestamp) -> Result<u64>,
+) -> Result<()> {
     let mut work = 0_u64;
-    let valuation = context.valuation_time();
     for &expiry in expiries {
         crate::cancellation::check()?;
-        let expiry_work =
-            if american && valuation < expiry && deterministic::enabled_until(context, expiry)? {
-                AmericanExerciseMarket::estimate_intervals(context, expiry).saturating_mul(distinct)
-            } else {
-                strike_rollback_work(context, settings, expiry)?.saturating_mul(rollbacks)
-            };
-        work = work.saturating_add(expiry_work);
+        work = work.saturating_add(work_per_strike(expiry)?.saturating_mul(strikes));
         validate_work(1, work)?;
     }
-    Ok(work)
+    Ok(())
 }
 
 pub(super) fn strike_rollback_work(
