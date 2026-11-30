@@ -838,6 +838,11 @@ class ReportWriteTests(unittest.TestCase):
                 output = root / output_name
                 output.parent.mkdir(exist_ok=True)
                 output.write_bytes(self.previous)
+                rust = root / "build/rust-bench"
+                rust.parent.mkdir()
+                for name in ("rust-bench", "quantlib_bench", "heston_reference"):
+                    rust.with_name(name).write_text(name)
+                previous_entries = set(output.parent.iterdir())
 
                 def fail_one_replace(source, destination, failing_path=output):
                     if destination == failing_path:
@@ -847,7 +852,7 @@ class ReportWriteTests(unittest.TestCase):
                 with (
                     patch.object(script, "HERE", root),
                     patch("run.load_entries", return_value={}),
-                    patch("run.prebuilt_rust_executable", return_value=Path("rust")),
+                    patch("run.prebuilt_rust_executable", return_value=rust),
                     patch.object(
                         Path, "replace", autospec=True, side_effect=fail_one_replace
                     ),
@@ -856,7 +861,48 @@ class ReportWriteTests(unittest.TestCase):
                     script.main()
 
                 self.assertEqual(output.read_bytes(), self.previous)
-                self.assertEqual(list(output.parent.iterdir()), [output])
+                self.assertEqual(set(output.parent.iterdir()), previous_entries)
+
+    def test_heston_calibration_preserves_outputs_when_an_executable_changes(self):
+        root = self.path.parent
+        cases = root / "cases/heston.json"
+        report = root / "heston_calibration.json"
+        references = root / "references/heston.json"
+        case = {
+            "id": "heston",
+            "family": "heston_analytic",
+            "profiles": {"kiyosi": {}, "quantlib": {}},
+            "error_budget": 0.1,
+        }
+        reference = {"id": case["id"], "value": 7.0, "uncertainty": 0.0}
+        write_report(cases, {"schema_version": 1, "cases": [case]})
+        write_report(references, {"schema_version": 1, "cases": [reference]})
+        report.write_bytes(self.previous)
+        previous_cases = cases.read_bytes()
+        rust = root / "build/rust-bench"
+        rust.parent.mkdir()
+        for name in ("rust-bench", "quantlib_bench", "heston_reference"):
+            with self.subTest(executable=name):
+                for executable in ("rust-bench", "quantlib_bench", "heston_reference"):
+                    rust.with_name(executable).write_text(executable)
+
+                def price(*_, target=rust.with_name(name)):
+                    replacement = target.with_name("rebuilt-adapter")
+                    replacement.write_text("rebuilt")
+                    replacement.replace(target)
+                    return {"price": 7.0}
+
+                with (
+                    patch.object(calibrate_heston, "HERE", root),
+                    patch.object(run, "prebuilt_rust_executable", return_value=rust),
+                    patch.object(run, "native", side_effect=price),
+                    patch("builtins.print"),
+                    self.assertRaisesRegex(RuntimeError, "native executables changed"),
+                ):
+                    calibrate_heston.main()
+
+                self.assertEqual(report.read_bytes(), self.previous)
+                self.assertEqual(cases.read_bytes(), previous_cases)
 
     def test_american_calibration_preserves_outputs_when_an_adapter_changes(self):
         root = self.path.parent

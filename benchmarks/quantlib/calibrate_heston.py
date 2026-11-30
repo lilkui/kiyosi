@@ -43,6 +43,9 @@ def main():
         "kiyosi": run.prebuilt_rust_executable(),
         "quantlib": HERE / "build/quantlib_bench",
     }
+    reference_probe = HERE / "build/heston_reference"
+    artifacts = {**executables, "reference_probe": reference_probe}
+    fingerprints = run.executable_fingerprints(artifacts)
     records = []
     for case in cases.values():
         if case["family"] != "heston_analytic":
@@ -133,7 +136,7 @@ def main():
                     probe = json.loads(
                         run.command(
                             [
-                                str(HERE / "build/heston_reference"),
+                                str(reference_probe),
                                 *(
                                     f"{key}={value}"
                                     for key, value in parameters.items()
@@ -155,6 +158,8 @@ def main():
                 print(json.dumps(record), flush=True)
                 if not check["passed"]:
                     raise RuntimeError(f"calibration failed: {record}")
+    if run.executable_fingerprints_changed(artifacts, fingerprints):
+        raise RuntimeError("native executables changed during Heston calibration")
     run.write_report(
         HERE / "heston_calibration.json",
         {"schema_version": 1, "quantlib_version": "1.44", "records": records},
