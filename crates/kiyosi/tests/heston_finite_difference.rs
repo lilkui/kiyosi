@@ -126,6 +126,36 @@ fn automatic_heston_variance_domain_covers_rare_large_variance() -> kiyosi::Resu
 }
 
 #[test]
+fn automatic_heston_variance_grid_resolves_a_low_variance_put_tail() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let end = start.add_days(5 * 365)?;
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.035.into(),
+        dividend_yield: 0.0.into(),
+        initial_variance: 0.2,
+        long_run_variance: 0.005,
+        mean_reversion_speed: 0.25,
+        vol_of_vol: 0.3,
+        correlation: 0.99,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let option = EuropeanOption::new(OptionType::Put, 60.0, start, end)?;
+    // QuantLib 1.44 adaptive analytic Heston, tolerance 1e-12.
+    let reference = 0.098_699_144_372_679_79;
+    let refined = HestonFiniteDifferenceSettings {
+        asset_step_count: 1200,
+        variance_step_count: 600,
+        time_step_count: 800,
+        ..Default::default()
+    };
+    for settings in [HestonFiniteDifferenceSettings::default(), refined] {
+        let price = FiniteDifferenceHestonVanillaEngine::new(settings)?.price(&option, &market)?;
+        assert!((price - reference).abs() < 0.005, "{price} vs {reference}");
+    }
+    Ok(())
+}
+
+#[test]
 fn oversized_heston_batch_returns_workspace_error() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;

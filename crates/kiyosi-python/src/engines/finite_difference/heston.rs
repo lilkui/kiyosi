@@ -38,11 +38,13 @@ use pyo3::{prelude::*, types::PyTuple};
 /// workspace exceeds 1 GiB or whose spatial grid point count times the number
 /// of time intervals, including curve knots, exceeds one billion. American
 /// pricing also limits estimated exercise-boundary work to 25 million curve-knot
-/// visits. Check spatial
-/// and time refinement and domain enlargement
-/// separately. Non-finite or materially negative results raise
-/// ComputationFailureError. European prices materially above the discounted payoff
-/// bound raise NonConvergenceError. Requested Greeks have status "unsupported".
+/// visits. With both spatial bounds automatic, European models with absolute
+/// correlation of at least 0.98 that violate the Feller condition use at least
+/// 800 asset intervals and 400 variance intervals. Check spatial and time
+/// refinement and domain enlargement separately. Non-finite or materially
+/// negative results raise ComputationFailureError. European grid prices outside
+/// discounted payoff bounds beyond roundoff raise NonConvergenceError.
+/// Requested Greeks have status "unsupported".
 /// Implied-parameter solvers raise UnsupportedOperationError. Inputs and settings
 /// are immutable; core pricing releases the GIL and permits concurrent calls
 /// with independent state.

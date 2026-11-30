@@ -40,6 +40,9 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// Configures fixed Heston grids; see [`FiniteDifferenceHestonVanillaEngine::new`].
 ///
 /// Counts specify intervals, not nodes. Curve knots are added to the time grid.
+/// When both spatial bounds are automatic, European models with absolute correlation
+/// of at least 0.98 that violate the Feller condition use at least 800 asset
+/// intervals and 400 variance intervals.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,7 +120,7 @@ impl HestonFiniteDifferenceSettings {
 /// implied-parameter solvers return [`crate::Error::UnsupportedOperation`].
 ///
 /// Domain truncation and discretization both require convergence checks. No
-/// automatic error estimate or refinement is performed. Shared and independent
+/// automatic error estimate is available. Shared and independent
 /// instances support concurrent calls with request-local state. See [`Self::new`].
 ///
 /// # References
@@ -742,6 +745,23 @@ fn prepare_batch(
         ));
     }
     let deterministic = model.vol_of_vol() == 0.0;
+    // Near-perfect correlation and an accessible zero-variance boundary require
+    // resolution on both axes to limit the spurious diffusion of the narrow tail.
+    let settings = if !payoff.is_american()
+        && settings.asset_upper_boundary.is_none()
+        && settings.variance_upper_boundary.is_none()
+        && model.correlation().abs() >= 0.98
+        && 2.0 * model.mean_reversion_speed() * model.long_run_variance()
+            < model.vol_of_vol().powi(2)
+    {
+        HestonFiniteDifferenceSettings {
+            asset_step_count: settings.asset_step_count.max(800),
+            variance_step_count: settings.variance_step_count.max(400),
+            ..settings
+        }
+    } else {
+        settings
+    };
     let assets = u64::try_from(settings.asset_step_count).map_err(|_| unstable())? + 1;
     let rows = if deterministic {
         1
