@@ -305,8 +305,12 @@ impl AnalyticHestonEuropeanEngine {
             );
         }
         let scale = scaled_cash(spot, dividend).max(scaled_cash(strike, risk));
+        if scale == 0.0 {
+            // The discounted spot and strike bound the call and put prices, respectively.
+            return Ok(0.0);
+        }
         let deterministic = model.vol_of_vol() == 0.0;
-        if !deterministic && (!scale.is_finite() || scale == 0.0) {
+        if !deterministic && !scale.is_finite() {
             return Err(computation());
         }
         let variance = integrated_variance(model, time);

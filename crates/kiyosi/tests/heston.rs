@@ -72,6 +72,30 @@ fn analytic_strike_batch_preserves_independent_prices_and_errors() -> Result<()>
 }
 
 #[test]
+fn analytic_heston_rounds_prices_to_zero_when_discounted_bounds_underflow() -> Result<()> {
+    let market = context(model().replace(HestonParameterChanges {
+        risk_free_rate: Some(1000.0.into()),
+        dividend_yield: Some(1000.0.into()),
+        ..Default::default()
+    })?);
+    let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        absolute_tolerance: 0.0,
+        max_evaluations: 1,
+        ..Default::default()
+    })?;
+    for kind in [OptionType::Call, OptionType::Put] {
+        let contract = option(kind);
+        assert_eq!(engine.price(&contract, &market)?, 0.0, "{kind:?}");
+        assert_eq!(
+            engine.price_strikes(&contract, &market, &[90.0, 100.0, 110.0])?,
+            [0.0; 3],
+            "{kind:?}",
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn short_dated_heston_wings_converge_with_negligible_initial_variance() -> Result<()> {
     let (start, _) = dates();
     let expiry = start.add_days(1)?;
