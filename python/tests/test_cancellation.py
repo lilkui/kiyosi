@@ -257,6 +257,9 @@ def test_signals_cancel_numerical_requests_without_poisoning_engines(case):
                             option = i.AmericanOption(option_type="put", strike=100,
                                 effective_time=start, expiry_time=end)
                             engine = p.CoxRossRubinsteinVanillaEngine(step_count=16_000)
+                            if case == "tree_batch":
+                                # Four distinct 16,000-step rollbacks fit the batch work limit.
+                                tree_contracts = [option.replace(strike=k) for k in range(100, 104)]
                         elif case in ("fd", "fd_solution_solve"):
                             engine = p.FiniteDifferenceVanillaEngine(asset_step_count=4000, time_step_count=100_000)
                         elif case == "fd_solution_batch":
@@ -312,8 +315,7 @@ def test_signals_cancel_numerical_requests_without_poisoning_engines(case):
                             elif case == "fd_solution_batch":
                                 saved.price_many(spots)
                             elif case == "tree_batch":
-                                # Four 16,000-step rollbacks fit the batch work limit.
-                                engine.price_many([option] * 4, context)
+                                engine.price_many(tree_contracts, context)
                             elif case == "seeded_mc":
                                 engine.price_with_seed(option, context)
                             elif case in ("analytic_greeks", "tree"):

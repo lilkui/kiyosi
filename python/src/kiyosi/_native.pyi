@@ -2527,8 +2527,9 @@ class CoxRossRubinsteinVanillaEngine(_PricingMethods[EuropeanOption | AmericanOp
         Pricing runs in one cancellable request with the GIL released.
         Compatible contracts can share lattice geometry and run in parallel.
         The engine's rollback tolerance applies to American contracts.
-        The request accepts up to 1,048,576 contracts and caps combined
-        terminal-node, rollback and deterministic exercise work at one billion updates.
+        The request accepts up to 1,048,576 contracts, including duplicates.
+        The one-billion-update limit counts combined terminal-node, rollback
+        and deterministic exercise work across distinct contracts.
         A failed request returns no partial results.
         """
 

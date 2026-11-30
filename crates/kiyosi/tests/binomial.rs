@@ -65,13 +65,15 @@ fn vanilla_batch_rejects_an_excessive_contract_count() -> Result<()> {
 #[test]
 fn american_binomial_batch_caps_combined_rollback_work() -> Result<()> {
     let (start, end) = dates();
-    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let puts = (93..=100)
+        .map(|strike| AmericanOption::new(OptionType::Put, f64::from(strike), start, end))
+        .collect::<Result<Vec<_>>>()?;
     let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
         step_count: 16_000,
         ..Default::default()
     })?;
     let snapshot = market(100.0, 0.05, 0.02, 0.2);
-    let instruments = [BinomialVanilla::American(&put); 8];
+    let instruments: Vec<_> = puts.iter().map(BinomialVanilla::American).collect();
     assert!(matches!(
         engine.price_many(&instruments, &snapshot),
         Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
@@ -80,7 +82,35 @@ fn american_binomial_batch_caps_combined_rollback_work() -> Result<()> {
         valuation_time: Some(end),
         ..Default::default()
     })?;
-    assert_eq!(engine.price_many(&instruments, &expired)?, vec![0.0; 8]);
+    assert_eq!(
+        engine.price_many(&instruments, &expired)?,
+        vec![0.0; puts.len()]
+    );
+    Ok(())
+}
+
+#[test]
+fn binomial_batch_quotes_repeated_terms_once_and_preserves_input_order() -> Result<()> {
+    let (start, end) = dates();
+    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let equivalent = put.clone();
+    let european = EuropeanOption::new(OptionType::Put, 100.0, start, end)?;
+    let snapshot = market(100.0, 0.05, 0.02, 0.2);
+    let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 1024,
+        ..Default::default()
+    })?;
+    let american_price = engine.price(&put, &snapshot)?;
+    let european_price = engine.price(&european, &snapshot)?;
+    assert!(american_price > european_price);
+    let instruments = [
+        BinomialVanilla::American(&put),
+        BinomialVanilla::European(&european),
+        BinomialVanilla::American(&equivalent),
+    ]
+    .repeat(1024);
+    let expected = [american_price, european_price, american_price].repeat(1024);
+    assert_eq!(engine.price_many(&instruments, &snapshot)?, expected);
     Ok(())
 }
 
@@ -95,8 +125,17 @@ fn deterministic_binomial_batch_rejects_excessive_exercise_work_before_replay() 
     let curve = RateTermStructure::new(start, times, vec![1.0; 16_384])?;
     let model = BlackScholesMertonParameters::new(curve, 0.0, 0.0)?;
     let snapshot = PricingContext::new(model, 100.0, start)?;
-    let options = vec![BinomialVanilla::American(&put); 64_000];
     let engine = CoxRossRubinsteinVanillaEngine::default();
+    let repeated = vec![BinomialVanilla::American(&put); 64_000];
+    let price = engine.price(&put, &snapshot)?;
+    assert_eq!(
+        engine.price_many(&repeated, &snapshot)?,
+        vec![price; repeated.len()]
+    );
+    let puts = (110..64_110)
+        .map(|strike| AmericanOption::new(OptionType::Put, f64::from(strike), start, end))
+        .collect::<Result<Vec<_>>>()?;
+    let options: Vec<_> = puts.iter().map(BinomialVanilla::American).collect();
     assert!(matches!(
         engine.price_many(&options, &snapshot),
         Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
@@ -113,13 +152,17 @@ fn binomial_batch_reports_earlier_expired_contract_before_rollback_limit() -> Re
         start.add_days(-1)?,
         start.add_days(-1)?,
     )?;
-    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let puts = (100..108)
+        .map(|strike| AmericanOption::new(OptionType::Put, f64::from(strike), start, end))
+        .collect::<Result<Vec<_>>>()?;
     let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
         step_count: 16_000,
         ..Default::default()
     })?;
-    let mut instruments = [BinomialVanilla::American(&put); 9];
-    instruments[0] = BinomialVanilla::European(&expired);
+    let instruments = [BinomialVanilla::European(&expired)]
+        .into_iter()
+        .chain(puts.iter().map(BinomialVanilla::American))
+        .collect::<Vec<_>>();
     for volatility in [0.0, 0.2] {
         assert!(matches!(
             engine.price_many(&instruments, &market(100.0, 0.05, 0.02, volatility)),
@@ -132,17 +175,20 @@ fn binomial_batch_reports_earlier_expired_contract_before_rollback_limit() -> Re
 #[test]
 fn binomial_batch_reports_unstable_tree_before_rollback_limit() -> Result<()> {
     let (start, end) = dates();
-    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let puts = (100..108)
+        .map(|strike| AmericanOption::new(OptionType::Put, f64::from(strike), start, end))
+        .collect::<Result<Vec<_>>>()?;
     let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
         step_count: 16_000,
         ..Default::default()
     })?;
     let snapshot = market(100.0, 0.05, 0.0, 0.000_01);
-    let Err(Error::ComputationFailure(expected)) = engine.price(&put, &snapshot) else {
+    let Err(Error::ComputationFailure(expected)) = engine.price(&puts[0], &snapshot) else {
         panic!("expected an unstable scalar tree");
     };
+    let instruments: Vec<_> = puts.iter().map(BinomialVanilla::American).collect();
     assert!(matches!(
-        engine.price_many(&[BinomialVanilla::American(&put); 8], &snapshot),
+        engine.price_many(&instruments, &snapshot),
         Err(Error::ComputationFailure(message)) if message == expected
     ));
     Ok(())

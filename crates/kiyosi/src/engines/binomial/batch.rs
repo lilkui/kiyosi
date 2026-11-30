@@ -1,5 +1,5 @@
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::deterministic::{self, AmericanExerciseMarket};
@@ -25,6 +25,7 @@ impl CoxRossRubinsteinVanillaEngine {
     /// Compatible American contracts can share lattice geometry and parallel
     /// work runs on a bounded library pool. Configured American rollback
     /// tolerances apply as in [`PricingEngine::price`](crate::PricingEngine::price).
+    /// Each distinct contract is priced once, and duplicate prices retain their input positions.
     ///
     /// # Examples
     ///
@@ -46,7 +47,8 @@ impl CoxRossRubinsteinVanillaEngine {
     /// # Errors
     ///
     /// Returns [`crate::Error::InvalidInput`] above 1,048,576 contracts or for
-    /// excessive combined terminal-node, rollback or deterministic exercise work.
+    /// excessive combined terminal-node, rollback or deterministic exercise work
+    /// across distinct contracts. The contract count includes duplicates.
     /// Checks the deterministic batch work limit before exercise pricing.
     /// Propagates the first contract pricing error in input order or a cancellation error.
     /// A failed request returns no partial prices.
@@ -55,8 +57,54 @@ impl CoxRossRubinsteinVanillaEngine {
         options: &[BinomialVanilla<'_>],
         context: &PricingContext,
     ) -> Result<Vec<f64>> {
-        const LANES: usize = 4;
         crate::binding_support::validate_contract_batch_size(options.len())?;
+        if options.len() <= 1 {
+            return self.price_distinct(options, context);
+        }
+        let mut slots = HashMap::new();
+        let mut unique = Vec::new();
+        let mut positions = Vec::with_capacity(options.len());
+        for &contract in options {
+            crate::cancellation::check()?;
+            let (american, option) = match contract {
+                BinomialVanilla::European(option) => (false, option),
+                BinomialVanilla::American(option) => (true, option.vanilla()),
+            };
+            let key = (
+                american,
+                option.option_type() == crate::OptionType::Call,
+                option.strike().to_bits(),
+                option.effective_time(),
+                option.expiry_time(),
+            );
+            let position = slots.entry(key).or_insert_with(|| {
+                let position = unique.len();
+                unique.push(contract);
+                position
+            });
+            positions.push(*position);
+        }
+        drop(slots);
+
+        let prices = self.price_distinct(&unique, context)?;
+        if unique.len() == options.len() {
+            return Ok(prices);
+        }
+        positions
+            .into_iter()
+            .map(|position| {
+                crate::cancellation::check()?;
+                Ok(prices[position])
+            })
+            .collect()
+    }
+
+    fn price_distinct(
+        &self,
+        options: &[BinomialVanilla<'_>],
+        context: &PricingContext,
+    ) -> Result<Vec<f64>> {
+        const LANES: usize = 4;
         let budget = RollbackWork::default();
         if !options.is_empty() && deterministic::enabled(context) {
             return self.price_deterministic_many(options, context, &budget);
