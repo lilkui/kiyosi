@@ -564,6 +564,33 @@ fn completed_schedules_resolve_before_analytic_applicability_and_do_not_repeat_f
 }
 
 #[test]
+fn analytic_knock_in_preserves_nearly_cancelled_reflected_payoff() -> Result<()> {
+    let spot = 1e16;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 1e-15)?,
+        spot,
+        terms(BarrierType::DownAndIn).effective_time,
+    )?;
+    // 90-digit evaluation of each reflected European payoff at H²/S, scaled by S/H.
+    let expected = 2.304_388_369_474_53;
+    for (kind, direction, barrier) in [
+        (BarrierType::DownAndIn, OptionType::Call, spot - 2.0),
+        (BarrierType::UpAndIn, OptionType::Put, spot + 2.0),
+    ] {
+        let mut terms = terms(kind);
+        terms.option_type = direction;
+        terms.strike = spot;
+        terms.barrier_level = barrier;
+        let price = AnalyticBarrierEngine.price(&BarrierOption::new(terms)?, &context)?;
+        assert!(
+            (price - expected).abs() < 1e-12,
+            "{kind:?}: {price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn tiny_positive_volatility_retains_time_value_and_extreme_monetary_scales() {
     for kind in [
         BarrierType::UpAndIn,

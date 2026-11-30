@@ -208,15 +208,43 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
             - phi * scaled_cdf(x, -rate * t, phi * x2 - phi * width)
     };
     let c = || {
-        phi * reflected(spot, -dividend * t, eta * y1, barrier_strike + shift, true)
-            - phi
-                * reflected(
+        let asset = reflected(spot, -dividend * t, eta * y1, barrier_strike + shift, true);
+        let cash = reflected(
+            x,
+            -rate * t,
+            eta * y1 - eta * width,
+            barrier_strike + shift,
+            false,
+        );
+        let value = phi * (asset - cash);
+        let scale = asset.max(cash);
+        if call != upper
+            && scale > 0.0
+            && scale.is_finite()
+            && value.abs() <= f64::EPSILON.sqrt() * scale
+        {
+            // The reflected payoff is a full lognormal option when the signs agree.
+            let cash_weight = if ratio == 0.0 {
+                0.0
+            } else {
+                2.0 * (carry / sigma / sigma - 0.5) * ratio
+            };
+            if cash_weight.is_finite() {
+                return super::european::lognormal_price(
+                    spot,
                     x,
-                    -rate * t,
-                    eta * y1 - eta * width,
-                    barrier_strike + shift,
-                    false,
-                )
+                    barrier_strike + shift + ratio + carry * t,
+                    (
+                        cash_weight + 2.0 * ratio - dividend * t,
+                        cash_weight - rate * t,
+                    ),
+                    sigma,
+                    t.sqrt(),
+                    phi,
+                );
+            }
+        }
+        Ok(value)
     };
     let d = || {
         phi * reflected(spot, -dividend * t, eta * y2, shift, true)
@@ -277,15 +305,15 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
     } else {
         match (call, knock_in, upper, strike_above) {
             (true, true, true, true) | (false, true, false, false) => a + e(),
-            (true, true, true, false) | (false, true, false, true) => b() - c() + d() + e(),
-            (true, true, false, true) | (false, true, true, false) => c() + e(),
+            (true, true, true, false) | (false, true, false, true) => b() - c()? + d() + e(),
+            (true, true, false, true) | (false, true, true, false) => c()? + e(),
             (true, true, false, false) | (false, true, true, true) => a - b() + d() + e(),
             (true, false, true, true) | (false, false, false, false) => rebate(),
             (true, false, true, false) | (false, false, false, true) => {
-                knock_out_value([a, b(), c(), d()])?
+                knock_out_value([a, b(), c()?, d()])?
             }
             (true, false, false, true) | (false, false, true, false) => {
-                knock_out_value([a, c(), 0.0, 0.0])?
+                knock_out_value([a, c()?, 0.0, 0.0])?
             }
             (true, false, false, false) | (false, false, true, true) => {
                 knock_out_value([b(), d(), 0.0, 0.0])?
