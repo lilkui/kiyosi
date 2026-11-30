@@ -370,6 +370,43 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(record.read_bytes(), b"previous build evidence")
             self.assertEqual(set(root.iterdir()), {root / "target", binary, record})
 
+    def test_target_specific_cargo_build_preserves_existing_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target"
+            predicted = target / "release/quantlib_bench"
+            actual = target / "x86_64-unknown-linux-gnu/release/quantlib_bench"
+            actual.parent.mkdir(parents=True)
+            original = b'{"status": "passed"}\n'
+            actual.write_bytes(original)
+            args = SimpleNamespace(
+                quantlib_config="quantlib-config",
+                cxx="c++",
+                cxxflags="",
+                cases=root / "cases",
+                references=root / "references",
+                report=actual,
+                quantlib_executable=root / "quantlib",
+            )
+
+            def compile_rust():
+                actual.write_bytes(b"Rust adapter")
+                return actual, ["cargo"]
+
+            with (
+                patch("run.cargo_rust_executable", return_value=predicted),
+                patch("run.build_rust", side_effect=compile_rust) as cargo,
+                patch("run.source_state", return_value={}),
+                patch("run.command", return_value="1.44"),
+                patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                self.assertRaises(SystemExit) as error,
+            ):
+                build(args, argparse.ArgumentParser())
+            self.assertEqual(error.exception.code, 2)
+            self.assertEqual(actual.read_bytes(), original)
+            self.assertIn("overlaps --report", stderr.getvalue())
+            cargo.assert_not_called()
+
     def test_build_rejects_contention_on_either_output_directory(self):
         import fcntl
 

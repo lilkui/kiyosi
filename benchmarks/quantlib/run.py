@@ -319,6 +319,30 @@ def protect_build_paths(parser, args, rust_executable=None):
         protect_output_path(parser, "rust-executable", rust_executable, **inputs)
 
 
+def protect_cargo_outputs(parser, args, executable):
+    """Reserve the native and target-specific output paths before Cargo writes."""
+    target = executable.parent.parent.resolve()
+    inputs = {
+        **benchmark_inputs(args),
+        "report": args.report,
+        "quantlib_executable": args.quantlib_executable,
+        "build_record": build_evidence_path(args.quantlib_executable),
+    }
+    outputs = {executable, *target.glob(f"*/release/{executable.name}")}
+    # Cargo can select a target through configuration we never see in metadata.
+    # Also check prospective paths whose target directories do not exist yet.
+    for path in inputs.values():
+        path = path.resolve()
+        if (
+            path.name == executable.name
+            and path.parent.name == "release"
+            and path.parent.parent.parent == target
+        ):
+            outputs.add(path)
+    for output in sorted(outputs):
+        protect_output_path(parser, "rust-executable", output, **inputs)
+
+
 @contextmanager
 def lock_reference_probe(executable, name, *, on_busy=None):
     """Guard a reference executable and its outputs through publication."""
@@ -375,9 +399,11 @@ def build(args, parser):
         "-o",
     ]
     # Target-specific Cargo outputs also share this target root.
-    cargo_target = cargo_rust_executable().parent.parent
+    expected_rust = cargo_rust_executable()
+    cargo_target = expected_rust.parent.parent
     destination = args.quantlib_executable.resolve()
     with lock_build_directories(cargo_target, destination.parent):
+        protect_cargo_outputs(parser, args, expected_rust)
         source = source_state()
         rust_executable, rust = build_rust()
         protect_build_paths(parser, args, rust_executable)
