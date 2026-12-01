@@ -42,8 +42,10 @@ def generate(executable):
         "correlation": -0.7,
     }
     manifest = HERE / "cases/heston.json"
+    destination = HERE / "references/heston.json"
     snapshot = manifest.read_bytes()
-    cases = run.load_entries(manifest)
+    previous = run.read_if_present(destination)
+    cases = run.load_entries(manifest, contents=snapshot)
     for case in cases.values():
         if case["inputs"] != {
             **expected,
@@ -194,12 +196,14 @@ def generate(executable):
             },
         }
     )
+
     def check_inputs():
-        if manifest.read_bytes() != snapshot:
-            raise RuntimeError(f"Heston reference input changed: {manifest}")
+        for path, original in ((manifest, snapshot), (destination, previous)):
+            if run.read_if_present(path) != original:
+                raise RuntimeError(f"Heston reference input changed: {path}")
 
     run.write_report(
-        HERE / "references/heston.json",
+        destination,
         {"schema_version": 1, "cases": references},
         before_publish=check_inputs,
     )

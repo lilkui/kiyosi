@@ -7,15 +7,9 @@ import shlex
 from pathlib import Path
 
 import run
+from run import read_if_present
 
 HERE = Path(__file__).resolve().parent
-
-
-def read_if_present(path):
-    try:
-        return path.read_bytes()
-    except FileNotFoundError:
-        return None
 
 
 def main():

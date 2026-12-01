@@ -209,6 +209,13 @@ def match_build_evidence(evidence, fingerprints):
     return evidence
 
 
+def read_if_present(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def load_entries(path, *, contents=None):
     """Load unique scenario/reference IDs from a file, fragments, or a file snapshot."""
     entries = {}

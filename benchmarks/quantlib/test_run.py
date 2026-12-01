@@ -1261,6 +1261,35 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(json.loads(cases.read_bytes()), edited)
         self.assertEqual(references.read_bytes(), self.previous)
 
+    def test_heston_reference_generation_preserves_edits_to_its_destination(self):
+        root = self.path.parent
+        cases = root / "cases/heston.json"
+        cases.parent.mkdir()
+        cases.write_bytes((run.HERE / "cases/heston.json").read_bytes())
+        references = root / "references/heston.json"
+        references.parent.mkdir()
+        references.write_bytes(self.previous)
+        probe = root / "build/heston_reference"
+        edited = b'{"schema_version": 1, "cases": []}\n'
+
+        def command(argv):
+            if argv == ["quantlib-config", "--version"]:
+                return "1.44"
+            if argv[0] == str(probe):
+                references.write_bytes(edited)
+                return '{"price": 9.0}'
+            return ""
+
+        with (
+            patch.object(generate_heston_references, "HERE", root),
+            patch.object(run, "command", side_effect=command),
+            patch("builtins.print"),
+            self.assertRaisesRegex(RuntimeError, "Heston reference input changed"),
+        ):
+            generate_heston_references.main()
+
+        self.assertEqual(references.read_bytes(), edited)
+
     def test_heston_calibration_publishes_cases_and_evidence_together(self):
         root = self.path.parent
         case_id = "heston-fd-european-call"
