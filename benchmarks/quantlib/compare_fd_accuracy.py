@@ -35,6 +35,13 @@ def main(argv=None):
         baseline_executable=baseline,
         updated_executable=updated,
     )
+    report_path = args.report.resolve()
+    manifests = [
+        (HERE / "cases" / f"{family}.json", HERE / "references" / f"{family}.json")
+        for family in ("fd_bsm", "fd_local_vol")
+    ]
+    snapshots = {report_path: run.read_if_present(report_path)}
+    snapshots.update((path, path.read_bytes()) for pair in manifests for path in pair)
     cpu = min(os.sched_getaffinity(0))
     os.sched_setaffinity(0, {cpu})
     executables = {"baseline": baseline, "updated": updated}
@@ -55,9 +62,11 @@ def main(argv=None):
         "cases": [],
     }
     passed = True
-    for family in ["fd_bsm", "fd_local_vol"]:
-        cases = run.load_entries(HERE / "cases" / f"{family}.json")
-        references = run.load_entries(HERE / "references" / f"{family}.json")
+    for case_path, reference_path in manifests:
+        cases = run.load_entries(case_path, contents=snapshots[case_path])
+        references = run.load_entries(
+            reference_path, contents=snapshots[reference_path]
+        )
         for case in cases.values():
             if case["inputs"]["product"] not in ("vanilla", "barrier") or (
                 case["inputs"].get("exercise") == "american"
@@ -112,18 +121,18 @@ def main(argv=None):
             evidence["cases"].append(row)
             print(case["id"], flush=True)
     passed &= len(evidence["cases"]) == 4
-    if run.executable_fingerprints_changed(executables, fingerprints):
-        evidence["error"] = "native executables changed during the FD calibration"
-        evidence["cases"].clear()
-        passed = False
     evidence["passed"] = passed
-    run.write_report(args.report, evidence)
+    run.write_calibration_report(
+        report_path,
+        evidence,
+        snapshots,
+        executables,
+        fingerprints,
+        operation="FD comparison",
+    )
     if not passed:
         raise SystemExit(
-            evidence.get(
-                "error",
-                "FD accuracy/latency target failed; inspect saved paired samples",
-            )
+            "FD accuracy/latency target failed; inspect saved paired samples"
         )
 
 

@@ -532,7 +532,7 @@ class CoverageTests(unittest.TestCase):
         )
         self.assertGreater(continuation["continuation_constant_spacing"]["space"], 800)
 
-    def test_fd_accuracy_discards_results_if_an_executable_changes(self):
+    def test_fd_accuracy_preserves_report_if_an_executable_changes_during_measurement(self):
         references = load_entries(HERE / "references")
         with tempfile.TemporaryDirectory() as directory:
             baseline = Path(directory) / "baseline"
@@ -540,6 +540,8 @@ class CoverageTests(unittest.TestCase):
             report = Path(directory) / "comparison.json"
             baseline.write_bytes(b"baseline")
             updated.write_bytes(b"before")
+            previous = b'{"passed": true}\n'
+            report.write_bytes(previous)
 
             def native(executable, case, backend, iterations, *, warmup=True):
                 if executable == updated:
@@ -565,7 +567,7 @@ class CoverageTests(unittest.TestCase):
                     return_value=json.dumps({"families": ["fd_bsm", "fd_local_vol"]}),
                 ),
                 patch("run.native", side_effect=native),
-                self.assertRaisesRegex(SystemExit, "executables changed"),
+                self.assertRaisesRegex(RuntimeError, "executables changed"),
             ):
                 compare_fd_accuracy(
                     [
@@ -577,10 +579,7 @@ class CoverageTests(unittest.TestCase):
                         str(report),
                     ]
                 )
-            document = json.loads(report.read_text())
-        self.assertFalse(document["passed"])
-        self.assertIn("executables changed", document["error"])
-        self.assertEqual(document["cases"], [])
+            self.assertEqual(report.read_bytes(), previous)
 
     def test_fd_call_policy_uses_baseline_capabilities_for_both_runs(self):
         references = load_entries(HERE / "references")

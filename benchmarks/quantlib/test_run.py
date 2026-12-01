@@ -22,6 +22,7 @@ import calibrate_heston
 import calibrate_local_vol
 import calibrate_monte_carlo
 import calibrate_numerical
+import compare_fd_accuracy
 import generate_barrier_references
 import generate_digitals_asian_references
 import generate_european_references
@@ -1022,6 +1023,75 @@ class ReportWriteTests(unittest.TestCase):
     def assert_report_unchanged(self):
         self.assertEqual(self.path.read_bytes(), self.previous)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_fd_comparison_preserves_report_when_inputs_change(self):
+        dump = json.dump
+        for changed_file in (
+            "calibration/fd_accuracy.json",
+            "cases/fd_local_vol.json",
+            "references/fd_local_vol.json",
+            "updated",
+        ):
+            with self.subTest(file=changed_file), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for directory in ("cases", "references"):
+                    (root / directory).mkdir()
+                    for family in ("fd_bsm", "fd_local_vol"):
+                        relative = Path(directory) / f"{family}.json"
+                        (root / relative).write_bytes(
+                            (run.HERE / relative).read_bytes()
+                        )
+                report = root / "calibration/fd_accuracy.json"
+                report.parent.mkdir()
+                report.write_bytes(self.previous)
+                baseline, updated = root / "baseline", root / "updated"
+                baseline.write_bytes(b"baseline")
+                updated.write_bytes(b"updated")
+                changed = root / changed_file
+                edited = b'{"concurrent_update": true}\n'
+                measurement = {
+                    "status": "passed",
+                    "backends": {
+                        name: {
+                            "timing": {"median_ns": 100},
+                            "accuracy": {"absolute_error": error},
+                        }
+                        for name, error in zip(run.BACKENDS, (0.01, 0.001))
+                    },
+                }
+
+                def stage(document, stream, *, path=changed, content=edited, **kwargs):
+                    dump(document, stream, **kwargs)
+                    path.write_bytes(content)
+
+                expected = (
+                    "native executables changed"
+                    if changed == updated
+                    else "input changed"
+                )
+                with (
+                    patch.object(compare_fd_accuracy, "HERE", root),
+                    patch("os.sched_getaffinity", return_value={0}),
+                    patch("os.sched_setaffinity"),
+                    patch("run.command", return_value="{}"),
+                    patch("run.measure", return_value=measurement),
+                    patch("run.json.dump", side_effect=stage),
+                    patch("builtins.print"),
+                    self.assertRaisesRegex(RuntimeError, expected),
+                ):
+                    compare_fd_accuracy.main(
+                        [
+                            "--baseline-executable",
+                            str(baseline),
+                            "--updated-executable",
+                            str(updated),
+                        ]
+                    )
+                self.assertEqual(changed.read_bytes(), edited)
+                self.assertEqual(
+                    report.read_bytes(), edited if changed == report else self.previous
+                )
+                self.assertEqual(list(report.parent.iterdir()), [report])
 
     def write_shared_american_evidence(self, root):
         write_report(
