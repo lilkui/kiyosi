@@ -211,6 +211,14 @@ fn bjerksund_call(
     let beta = 1.0 + excess;
     let b_inf = strike + strike / excess;
     let b_zero = strike.max(rate / dividend * strike);
+    if !b_inf.is_finite() || !b_zero.is_finite() {
+        // The no-dividend European call bounds the American value from above.
+        // Its premium over the dividend-paying European call is at most S*q*T.
+        let log_premium_bound = spot.ln() + dividend.ln() + time.ln();
+        if log_premium_bound <= european_value.ln() + (0.25 * f64::EPSILON).ln() {
+            return Ok(european_value);
+        }
+    }
     let split_ratio = 0.5 * (5.0_f64.sqrt() - 1.0);
     let split_time = split_ratio * time;
     let inner_driver = boundary_driver(time - split_time);

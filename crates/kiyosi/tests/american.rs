@@ -86,7 +86,7 @@ fn american_construction_and_replacement_validate_without_mutating() {
 #[test]
 fn american_approximation_preserves_the_near_zero_exercise_premium_limit() -> Result<()> {
     let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
-    for tiny_rate in [1e-17, 1e-20] {
+    for tiny_rate in [1e-17, 1e-20, 1e-308] {
         for (direction, rate, dividend) in [
             (OptionType::Call, 0.05, tiny_rate),
             (OptionType::Put, tiny_rate, 0.05),
