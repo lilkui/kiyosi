@@ -104,6 +104,43 @@ fn arithmetic_strike_batches_replay_scalar_prices() -> Result<()> {
 }
 
 #[test]
+fn arithmetic_call_strike_order_and_delta_hold_across_moneyness() -> Result<()> {
+    let start = date(1, 1);
+    let option = ArithmeticAveragePriceOption::new(
+        OptionType::Call,
+        79.122_95,
+        start,
+        start,
+        start.add_days(365)?,
+        None,
+    )?;
+    let market = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let engine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
+        sampling: MonteCarloSettings {
+            path_count: 4096,
+            seed: Some(11),
+            max_active_workers: 1,
+            ..Default::default()
+        },
+        step_count: 16,
+    })?;
+    let prices = engine.price_strikes(&option, &market, &[79.12, 79.13])?;
+    assert!(prices[0] > prices[1], "{prices:?}");
+    let request = GreeksRequest::new([Greek::Delta]);
+    let delta = engine
+        .price_with_greeks(&option, &market, request)?
+        .require(Greek::Delta)?;
+    let numerical = numerical_greeks(&engine, &option, &market, request, Default::default())?
+        .require(Greek::Delta)?;
+    assert!((delta - numerical).abs() < 1e-4, "{delta} vs {numerical}");
+    Ok(())
+}
+
+#[test]
 fn arithmetic_strike_batch_reuses_dated_average_cashflows() -> Result<()> {
     let start = date(1, 1);
     let expiry = start.add_days(360)?;

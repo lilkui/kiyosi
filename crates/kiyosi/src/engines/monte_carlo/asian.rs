@@ -16,8 +16,8 @@ const STRIKE_PATH_BLOCKS: usize = 16;
 /// Geometric averages and single fixings sample their exact distribution in one
 /// dimension. Arithmetic averages use trapezoidal integration with the first
 /// interval integrated conditionally; forward starts sample a separate lead interval.
-/// Near the money, a geometric call payoff on the same integration grid reduces
-/// sampling variance for arithmetic call prices and spot Greeks.
+/// On suitable grids and market scales, a geometric call payoff on the same
+/// grid reduces sampling variance for arithmetic call prices and spot Greeks.
 /// Sampling, exact path counts, thread caps and reproducibility follow
 /// [`crate::MonteCarloVanillaEngine`]. Shared and distinct engines support concurrent
 /// calls with request-owned buffers and shared workers. See [`Self::price`].
@@ -1101,11 +1101,7 @@ impl ArithmeticParameters {
             width,
         } = distribution?;
         let log_strike = self.strike.ln();
-        // Restrict the control to ordinary prices where the two average payoffs
-        // are closely related and the signed residual stays well scaled.
-        if !log_strike.is_finite() || (log_forward - log_strike).abs() > 2.0 * width {
-            return None;
-        }
+        // Use the same control across strikes and spot bumps to avoid price jumps.
         let expected = self.geometric_values(log_forward, log_strike, width, request);
         Some(GeometricControl {
             log_strike,
