@@ -7,9 +7,9 @@ import time
 from run import (
     HERE,
     accuracy,
+    check_executable_fingerprints,
     command,
     executable_fingerprints,
-    executable_fingerprints_changed,
     load_entries,
     match_build_evidence,
     native,
@@ -144,16 +144,12 @@ def main():
         "selection_rule": "Select the smallest tested path count that passes the ensemble, timing-seed and repeatability checks. Barrier pricing uses one interval.",
     }
 
-    def check_executables():
-        if executable_fingerprints_changed(executables, fingerprints):
-            raise RuntimeError(
-                "native executables changed during Monte Carlo calibration"
-            )
-
     write_report(
         HERE / "calibration/monte_carlo.json",
         document,
-        before_publish=check_executables,
+        before_publish=lambda: check_executable_fingerprints(
+            executables, fingerprints, "Monte Carlo calibration"
+        ),
     )
 
 

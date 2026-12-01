@@ -83,6 +83,12 @@ class CommandTests(unittest.TestCase):
             root = Path(directory)
             lock = root / "build/american_reference.lock"
             lock.parent.mkdir()
+            (root / "build/quantlib_bench").write_bytes(b"QuantLib")
+            rust = root / "build/rust"
+            rust.write_bytes(b"Kiyosi")
+            manifest = root / "cases/numerical.json"
+            manifest.parent.mkdir()
+            manifest.write_bytes(b"{}")
             flags = fcntl.LOCK_EX | fcntl.LOCK_NB
 
             def check_lock():
@@ -93,9 +99,9 @@ class CommandTests(unittest.TestCase):
                 check_lock()
                 return 10, {}
 
-            def publish(path, report):
+            def publish(path, report, *, before_publish):
                 check_lock()
-                write_report(path, report)
+                write_report(path, report, before_publish=before_publish)
 
             with (
                 patch.object(calibrate_numerical, "HERE", root),
@@ -107,7 +113,7 @@ class CommandTests(unittest.TestCase):
                 patch.object(
                     calibrate_numerical,
                     "prebuilt_rust_executable",
-                    return_value=Path("rust"),
+                    return_value=rust,
                 ),
                 patch.object(
                     calibrate_numerical, "write_report", side_effect=publish
@@ -938,10 +944,12 @@ class ReportWriteTests(unittest.TestCase):
             "id": "crr-bsm-american-put",
             "inputs": {**calibrate_numerical.AMERICAN_PROBE_INPUTS, "strike": 101},
         }
+        root = self.path.parent
+        write_report(
+            root / "cases/numerical.json", {"schema_version": 1, "cases": [case]}
+        )
         with (
-            patch.object(
-                calibrate_numerical, "load_entries", return_value={case["id"]: case}
-            ),
+            patch.object(calibrate_numerical, "HERE", root),
             patch.object(calibrate_numerical, "american_reference") as probe,
             self.assertRaisesRegex(ValueError, "reference inputs differ"),
         ):
@@ -1880,19 +1888,30 @@ class ReportWriteTests(unittest.TestCase):
                     self.assertEqual(references.read_bytes(), previous_references)
                 self.assertEqual(set(root.rglob("*.json")), expected_files)
 
-    def test_numerical_calibration_publishes_prices_and_evidence_together(self):
-        root = self.path.parent
-        output = root / "references/numerical.json"
-        output.parent.mkdir()
-        output.write_bytes(self.previous)
-        expected_files = {self.path, output}
+    def numerical_calibration_fixture(self, root, case_id="crr-bsm-american-put"):
         case = {
-            "id": "crr-bsm-american-put",
+            "id": case_id,
             "family": "crr_vanilla",
             "inputs": calibrate_numerical.AMERICAN_PROBE_INPUTS,
             "profiles": {backend: {"step_count": 512} for backend in run.BACKENDS},
             "error_budget": 0.01,
         }
+        manifest = root / "cases/numerical.json"
+        write_report(manifest, {"schema_version": 1, "cases": [case]})
+        output = root / calibrate_numerical.NUMERICAL_REFERENCE
+        output.parent.mkdir()
+        output.write_bytes(self.previous)
+        rust = root / "build/rust"
+        rust.parent.mkdir()
+        rust.write_bytes(b"Kiyosi")
+        quantlib = rust.with_name("quantlib_bench")
+        quantlib.write_bytes(b"QuantLib")
+        return case, manifest, output, rust, quantlib
+
+    def test_numerical_calibration_publishes_prices_and_evidence_together(self):
+        root = self.path.parent
+        case, manifest, output, rust, _ = self.numerical_calibration_fixture(root)
+        expected_files = {self.path, manifest, output}
         evidence = {"quantlib_first_order_time_extrapolation": 10.0}
         replace = Path.replace
 
@@ -1904,16 +1923,13 @@ class ReportWriteTests(unittest.TestCase):
         with (
             patch.object(calibrate_numerical, "HERE", root),
             patch.object(
-                calibrate_numerical, "load_entries", return_value={case["id"]: case}
-            ),
-            patch.object(
                 calibrate_numerical, "american_reference", return_value=(10.0, evidence)
             ),
             patch.object(calibrate_numerical, "command", return_value=""),
             patch.object(
                 calibrate_numerical,
                 "prebuilt_rust_executable",
-                return_value=Path("rust"),
+                return_value=rust,
             ),
             patch.object(calibrate_numerical, "native", return_value={"price": 10.0}),
             patch("builtins.print"),
@@ -1940,24 +1956,10 @@ class ReportWriteTests(unittest.TestCase):
 
     def test_failed_numerical_calibration_preserves_existing_bundle(self):
         root = self.path.parent
-        case = {
-            "id": "fixture",
-            "family": "crr_vanilla",
-            "inputs": calibrate_numerical.AMERICAN_PROBE_INPUTS,
-            "profiles": {
-                backend: {"step_count": 512} for backend in ("kiyosi", "quantlib")
-            },
-            "error_budget": 0.01,
-        }
-        output = root / "references/numerical.json"
-        output.parent.mkdir()
-        output.write_bytes(self.previous)
+        _, _, output, rust, _ = self.numerical_calibration_fixture(root, "fixture")
 
         with (
             patch.object(calibrate_numerical, "HERE", root),
-            patch.object(
-                calibrate_numerical, "load_entries", return_value={"fixture": case}
-            ),
             patch.object(
                 calibrate_numerical, "american_reference", return_value=(10, {})
             ),
@@ -1965,7 +1967,7 @@ class ReportWriteTests(unittest.TestCase):
             patch.object(
                 calibrate_numerical,
                 "prebuilt_rust_executable",
-                return_value=Path("rust"),
+                return_value=rust,
             ),
             patch.object(calibrate_numerical, "native", return_value={"price": 11}),
             self.assertRaisesRegex(RuntimeError, "fixture/kiyosi.*budget"),
@@ -1973,6 +1975,55 @@ class ReportWriteTests(unittest.TestCase):
             calibrate_numerical.main()
 
         self.assertEqual(output.read_bytes(), self.previous)
+
+    def test_numerical_calibration_preserves_concurrent_edits_and_rejects_rebuilds(
+        self,
+    ):
+        dump = json.dump
+        for changed in ("manifest", "output", "kiyosi", "quantlib"):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _, manifest, output, rust, quantlib = (
+                    self.numerical_calibration_fixture(root)
+                )
+                target = {
+                    "manifest": manifest,
+                    "output": output,
+                    "kiyosi": rust,
+                    "quantlib": quantlib,
+                }[changed]
+                edited = b"concurrent edit or rebuild"
+
+                def stage(report, stream, *, target=target, edited=edited, **kwargs):
+                    dump(report, stream, **kwargs)
+                    replacement = target.with_name("replacement")
+                    replacement.write_bytes(edited)
+                    replacement.replace(target)
+
+                message = (
+                    "numerical calibration input changed"
+                    if target in (manifest, output)
+                    else "native executables changed"
+                )
+                with (
+                    patch.multiple(
+                        calibrate_numerical,
+                        HERE=root,
+                        american_reference=lambda _: (10.0, {}),
+                        command=lambda *_: "",
+                        prebuilt_rust_executable=lambda rust=rust: rust,
+                        native=lambda *_: {"price": 10.0},
+                    ),
+                    patch("run.json.dump", side_effect=stage),
+                    patch("builtins.print"),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    calibrate_numerical.main()
+                self.assertEqual(target.read_bytes(), edited)
+                self.assertEqual(
+                    output.read_bytes(), edited if target == output else self.previous
+                )
+                self.assertEqual(list(output.parent.iterdir()), [output])
 
 
 class ReportTests(unittest.TestCase):

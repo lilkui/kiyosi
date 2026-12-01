@@ -177,6 +177,12 @@ def executable_fingerprints_changed(executables, original):
         return True
 
 
+def check_executable_fingerprints(executables, original, operation):
+    """Reject evidence collected while an executable changed."""
+    if executable_fingerprints_changed(executables, original):
+        raise RuntimeError(f"native executables changed during {operation}")
+
+
 def build_evidence_path(executable):
     return executable.with_name(f"{executable.name}.build.json")
 

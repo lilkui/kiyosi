@@ -7,9 +7,9 @@ from run import (
     HERE,
     NATIVE_TIMEOUT_SECONDS,
     accuracy,
+    check_executable_fingerprints,
     command,
     executable_fingerprints,
-    executable_fingerprints_changed,
     load_entries,
     native,
     prebuilt_rust_executable,
@@ -71,10 +71,6 @@ def main():
             }
         )
 
-    def check_executables():
-        if executable_fingerprints_changed(executables, fingerprints):
-            raise RuntimeError("native executables changed during barrier calibration")
-
     write_report(
         HERE / "calibration/barriers.json",
         {
@@ -83,7 +79,9 @@ def main():
             "cases": rows,
             "protocol": "Native public price requests after construction; QuantLib forced recalculate+NPV; 3 warmups, iterations=1; full 15-pair timing verified separately through test_barriers.py.",
         },
-        before_publish=check_executables,
+        before_publish=lambda: check_executable_fingerprints(
+            executables, fingerprints, "barrier calibration"
+        ),
     )
 
 

@@ -15,11 +15,14 @@ from run import (
     HERE,
     ROOT,
     build_rust,
+    check_executable_fingerprints,
     command,
+    executable_fingerprints,
     load_entries,
     lock_reference_probe,
     native,
     prebuilt_rust_executable,
+    read_if_present,
     validate_reference_inputs,
     write_report,
 )
@@ -111,8 +114,11 @@ def american_reference(output):
     ]
     command(compiler)
     reference_binary, _ = build_rust("quantlib_bench_references")
+    probes = {"quantlib": output, "kiyosi": reference_binary}
+    fingerprints = executable_fingerprints(probes)
     ql = [json.loads(line) for line in command([str(output)]).splitlines()]
     rust = [json.loads(line) for line in command([str(reference_binary)]).splitlines()]
+    check_executable_fingerprints(probes, fingerprints, "American reference pricing")
     ql_extrapolated = 2 * ql[-1]["price"] - ql[-2]["price"]
     rust_extrapolated = 2 * rust[4]["price"] - rust[3]["price"]
     evidence = {
@@ -161,7 +167,11 @@ def main():
 
 
 def calibrate(executable):
-    cases = load_entries(HERE / "cases/numerical.json")
+    case_path = HERE / "cases/numerical.json"
+    output = HERE / NUMERICAL_REFERENCE
+    case_contents = case_path.read_bytes()
+    previous = read_if_present(output)
+    cases = load_entries(case_path, contents=case_contents)
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             validate_reference_inputs(
@@ -180,6 +190,7 @@ def calibrate(executable):
         "kiyosi": prebuilt_rust_executable(),
         "quantlib": HERE / "build/quantlib_bench",
     }
+    fingerprints = executable_fingerprints(binaries)
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             value, uncertainty = american_value, 5e-5
@@ -280,9 +291,17 @@ def calibrate(executable):
             case["id"],
             {key: entry["absolute_error"] for key, entry in row["backends"].items()},
         )
+
+    def check_inputs():
+        check_executable_fingerprints(binaries, fingerprints, "numerical calibration")
+        for path, original in ((case_path, case_contents), (output, previous)):
+            if read_if_present(path) != original:
+                raise RuntimeError(f"numerical calibration input changed: {path}")
+
     write_report(
-        HERE / NUMERICAL_REFERENCE,
+        output,
         {"schema_version": 1, "cases": references, "calibration": calibration},
+        before_publish=check_inputs,
     )
 
 

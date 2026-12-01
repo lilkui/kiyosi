@@ -122,12 +122,12 @@ def main():
         evidence["cases"].append(row)
         print(case["id"], flush=True)
 
-    def check_executables():
-        if run.executable_fingerprints_changed(executables, fingerprints):
-            raise RuntimeError("native executables changed during BSM FD calibration")
-
     run.write_report(
-        HERE / "calibration/fd_bsm.json", evidence, before_publish=check_executables
+        HERE / "calibration/fd_bsm.json",
+        evidence,
+        before_publish=lambda: run.check_executable_fingerprints(
+            executables, fingerprints, "BSM FD calibration"
+        ),
     )
 
 
