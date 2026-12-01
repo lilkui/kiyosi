@@ -17,6 +17,56 @@ fn dates() -> (Timestamp, Timestamp) {
 }
 
 #[test]
+fn automatic_heston_quotes_remain_accurate_across_the_carry_grid_cutoff() -> kiyosi::Result<()> {
+    let (start, earlier) = dates();
+    let end = start.add_days(1_460)?;
+    let option = EuropeanOption::new(OptionType::Put, 140.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let strikes = [139.0, 140.0, 141.0];
+    // QuantLib 1.44 analytic Heston with Gatheral integration and tolerance 1e-10.
+    for (variance, reference) in [
+        (0.003_599_999_64, 2.260_257_199_664_989),
+        (0.003_600_000_36, 2.260_257_569_884_191),
+    ] {
+        let market = PricingContext::new(
+            HestonParameters::new(kiyosi::HestonParameterInputs {
+                risk_free_rate: 0.10.into(),
+                dividend_yield: 0.01.into(),
+                initial_variance: variance,
+                long_run_variance: variance,
+                mean_reversion_speed: 1.5,
+                vol_of_vol: 0.6,
+                correlation: -0.65,
+            })?,
+            100.0,
+            start,
+        )?;
+        let quotes = [
+            ("scalar", engine.price(&option, &market)?),
+            (
+                "strikes",
+                engine.price_strikes(&option, &market, &strikes)?[1],
+            ),
+            (
+                "surface",
+                engine.price_surface(&option, &market, &[earlier, end], &strikes)?[1][1],
+            ),
+            (
+                "saved",
+                engine.solve(&option, &market, 99.0..=101.0)?.price(100.0)?,
+            ),
+        ];
+        for (kind, quote) in quotes {
+            assert!(
+                (quote - reference).abs() < 0.003,
+                "{kind}, variance {variance}: {quote} vs {reference}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_grid_recovers_a_negative_call_quote_in_a_strike_batch() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let option = EuropeanOption::new(OptionType::Call, 130.0, start, start.add_days(90)?)?;

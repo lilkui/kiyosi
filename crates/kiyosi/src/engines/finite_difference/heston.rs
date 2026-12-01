@@ -27,6 +27,7 @@ use american_surface::AmericanSurface;
 
 const EUROPEAN_STARTUP_STEPS: i32 = 24;
 const NARROW_EUROPEAN_VARIANCE: f64 = 0.06 * 0.06;
+const NARROW_CARRY_GRID_WIDTH: f64 = 0.12;
 const CORRELATED_EUROPEAN_VARIANCE_STEPS: i32 = 400;
 const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
@@ -49,9 +50,19 @@ fn drift_dominated_grid(
         && settings.asset_upper_boundary.is_none()
         && settings.variance_upper_boundary.is_none()
         && width > 0.0
-        && width <= 0.12
         && model.vol_of_vol() * time >= 4.0 * width
         && violates_feller_condition(model)
+}
+
+fn carry_grid_shift(
+    context: &PricingContext,
+    expiry: Timestamp,
+    width: f64,
+) -> Result<Option<f64>> {
+    let carry = context.forward_carry(expiry)?;
+    // On wider grids, removal matters when carry transports spot farther
+    // than the expected diffusion width.
+    Ok((width <= NARROW_CARRY_GRID_WIDTH || carry.abs() >= width).then_some(carry))
 }
 
 fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) -> Result<u64> {
@@ -368,6 +379,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         let valuation = context.valuation_time();
         let first = strikes[0];
         let rest = &strikes[1..];
+        let payoff = Payoff::vanilla(template.option_type(), first, false);
         let contract = |expiry, strike| {
             template.replace(VanillaOptionChanges {
                 expiry_time: Some(expiry),
@@ -391,6 +403,23 @@ impl FiniteDifferenceHestonVanillaEngine {
             } else {
                 short
             };
+        if self.settings.asset_upper_boundary.is_none()
+            && self.settings.variance_upper_boundary.is_none()
+            && model.risk_free_curve() != model.dividend_curve()
+        {
+            for (index, &expiry) in remaining[independent..].iter().enumerate().rev() {
+                crate::cancellation::check()?;
+                let time = valuation.years_until(expiry);
+                let width = integrated_variance(model, time).sqrt();
+                if drift_dominated_grid(payoff, self.settings, model, time, width)
+                    && carry_grid_shift(context, expiry, width)?.is_some()
+                {
+                    // Carry removal shifts strikes by a different factor at each maturity.
+                    independent += index + 1;
+                    break;
+                }
+            }
+        }
         if model.correlation().abs() >= 1.0 {
             let wing = if model.correlation() < 0.0 {
                 strike_range[1]
@@ -421,7 +450,7 @@ impl FiniteDifferenceHestonVanillaEngine {
                 surface.extend(price_strikes(
                     &option,
                     context,
-                    Payoff::vanilla(option.option_type(), first, false),
+                    payoff,
                     self.settings,
                     strikes,
                     &budget,
@@ -446,13 +475,13 @@ impl FiniteDifferenceHestonVanillaEngine {
                 .map(|&expiry| valuation.years_until(expiry))
                 .collect::<Vec<_>>();
             let option = contract(end, first)?;
-            let payoff = Payoff::vanilla(option.option_type(), first, false);
             match prepare_batch(
                 &option,
                 context,
                 payoff,
                 self.settings,
                 context.spot_price().min(strike_range[0]),
+                None,
                 rest,
                 &times,
                 None,
@@ -1012,6 +1041,7 @@ fn fixed_boundary_prices(
                 template,
                 settings,
                 low,
+                None,
                 rest,
                 &[],
                 None,
@@ -1050,13 +1080,14 @@ fn prepare(
     minimum_spot: f64,
     budget: Option<&RollbackWork>,
 ) -> Result<HestonState> {
-    let solve = |market, grid_payoff| {
+    let solve = |market, grid_payoff, concentrated_scale| {
         prepare_batch(
             option,
             market,
             grid_payoff,
             settings,
             minimum_spot,
+            concentrated_scale,
             &[],
             &[],
             None,
@@ -1068,10 +1099,14 @@ fn prepare(
     let time = context.valuation_time().years_until(expiry);
     let model = context.model_parameters().as_heston()?;
     let width = integrated_variance(model, time).sqrt();
-    if drift_dominated_grid(payoff, settings, model, time, width)
-        && model.risk_free_curve() != model.dividend_curve()
-    {
-        let carry = context.forward_carry(expiry)?;
+    let concentrated_scale = (0.01 * width).max(f64::EPSILON);
+    let drift_dominated = drift_dominated_grid(payoff, settings, model, time, width);
+    let shift = if drift_dominated && model.risk_free_curve() != model.dividend_curve() {
+        carry_grid_shift(context, expiry, width)?
+    } else {
+        None
+    };
+    if let Some(carry) = shift {
         let strike = scaled_cash(payoff.strike, -carry);
         let scale = strike.max(context.spot_price());
         let original_strike = payoff.strike / scale;
@@ -1087,7 +1122,11 @@ fn prepare(
                 model_parameters: Some(adjusted_model.into()),
                 ..Default::default()
             })?;
-            let mut state = solve(&adjusted_context, Payoff { strike, ..payoff })?;
+            let mut state = solve(
+                &adjusted_context,
+                Payoff { strike, ..payoff },
+                Some(concentrated_scale),
+            )?;
             if let HestonState::Grid { payoff, .. } = &mut state {
                 // Query-time bounds and parity use the original contract.
                 payoff.strike = original_strike;
@@ -1095,7 +1134,11 @@ fn prepare(
             return Ok(state);
         }
     }
-    solve(context, payoff)
+    solve(
+        context,
+        payoff,
+        (drift_dominated && width <= NARROW_CARRY_GRID_WIDTH).then_some(concentrated_scale),
+    )
 }
 
 fn adjoint_work(assets: u64, rows: u64, steps: u64, expiries: u64, strikes: u64) -> u64 {
@@ -1119,6 +1162,7 @@ fn prepare_batch(
     mut payoff: Payoff,
     settings: HestonFiniteDifferenceSettings,
     minimum_spot: f64,
+    concentrated_scale: Option<f64>,
     additional_strikes: &[f64],
     expiries: &[f64],
     exercise_surface: Option<&mut AmericanSurface>,
@@ -1318,19 +1362,14 @@ fn prepare_batch(
     if width > 0.0 && width < 0.04 && carry.abs() > 4.0 * width {
         asset.resolve_drift_band(anchor, carry, width)?;
     } else {
-        let front_time = expiries.first().copied().unwrap_or(time);
         let front_width = expiries
             .first()
             .map_or(width, |&first| integrated_variance(model, first).sqrt());
-        let near_zero =
-            !adjoint && drift_dominated_grid(payoff, settings, model, front_time, front_width);
-        let asset_scale = if near_zero {
-            (0.01 * front_width).max(f64::EPSILON)
-        } else if front_width < 0.04 {
+        let asset_scale = concentrated_scale.unwrap_or(if front_width < 0.04 {
             (0.3 * front_width).max(f64::EPSILON)
         } else {
             0.06
-        };
+        });
         let mut levels = if adjoint {
             // Project each terminal kink onto the same mesh. Clustering every
             // strike can leave most of the diffusion region under-resolved.
@@ -1343,7 +1382,7 @@ fn prepare_batch(
             }
             levels
         };
-        if near_zero {
+        if concentrated_scale.is_some() {
             // Spot transport is drift dominated on the lowest variance rows.
             levels.push(context.spot_price() / scale);
             levels
