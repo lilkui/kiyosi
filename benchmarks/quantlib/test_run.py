@@ -1020,6 +1020,55 @@ class ReportWriteTests(unittest.TestCase):
             },
         )
 
+    def test_american_reference_checks_both_time_refinements(self):
+        root = self.path.parent
+        quantlib = root / "quantlib-probe"
+        rust = root / "rust-probe"
+        quantlib.write_bytes(b"QuantLib probe")
+        rust.write_bytes(b"Kiyosi probe")
+
+        def time_prices(change):
+            return [6.66 - 2 * change, 6.66 - change]
+
+        for unconverged in ("quantlib", "kiyosi", None):
+            with self.subTest(unconverged=unconverged):
+                ql_prices = [6.4] * 3 + time_prices(
+                    0.1 if unconverged == "quantlib" else 2e-5
+                )
+                rust_prices = [6.4] * 3 + time_prices(
+                    0.1 if unconverged == "kiyosi" else 2e-5
+                )
+                rust_prices += [rust_prices[-1]] * 2
+                prices_by_probe = {str(quantlib): ql_prices, str(rust): rust_prices}
+
+                def command(argv, *, prices_by_probe=prices_by_probe):
+                    if argv[-1] == "--version":
+                        return "1.44"
+                    prices = prices_by_probe.get(argv[0], [])
+                    return "\n".join(json.dumps({"price": value}) for value in prices)
+
+                with patch.multiple(
+                    calibrate_numerical,
+                    ROOT=root,
+                    HERE=root,
+                    command=command,
+                    build_rust=lambda *_: (rust, []),
+                ):
+                    if unconverged is None:
+                        value, evidence = calibrate_numerical.american_reference(
+                            quantlib
+                        )
+                        self.assertAlmostEqual(value, 6.66)
+                        for backend in run.BACKENDS:
+                            self.assertAlmostEqual(
+                                evidence[f"{backend}_last_time_delta"], 2e-5
+                            )
+                    else:
+                        with self.assertRaisesRegex(
+                            ValueError, f"{unconverged}_last_time_delta"
+                        ):
+                            calibrate_numerical.american_reference(quantlib)
+
     def test_fixed_american_reference_rejects_changed_calibration_inputs(self):
         case = {
             "id": "crr-bsm-american-put",

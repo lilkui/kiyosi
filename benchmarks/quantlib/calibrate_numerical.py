@@ -30,6 +30,7 @@ from run import (
 )
 
 NUMERICAL_REFERENCE = "references/numerical.json"
+AMERICAN_REFERENCE_UNCERTAINTY = 5e-5
 # Both native American reference probes price this fixed scenario.
 AMERICAN_PROBE_INPUTS = {
     "spot": 100,
@@ -141,6 +142,8 @@ def american_reference(output):
         "independent_extrapolation_difference": abs(
             ql_extrapolated - rust_extrapolated
         ),
+        "quantlib_last_time_delta": abs(ql[-1]["price"] - ql[-2]["price"]),
+        "kiyosi_last_time_delta": abs(rust[4]["price"] - rust[3]["price"]),
         "quantlib_last_space_delta": abs(ql[2]["price"] - ql[1]["price"]),
         "kiyosi_last_space_delta": abs(rust[2]["price"] - rust[1]["price"]),
         "kiyosi_domain_span": max(
@@ -148,15 +151,17 @@ def american_reference(output):
         ),
         "uncertainty_policy": "5e-5 conservative numerical uncertainty; covers independent extrapolation difference, last temporal changes, spatial changes and domain span; not a rigorous error bound",
     }
-    for key in (
-        "independent_extrapolation_difference",
-        "quantlib_last_space_delta",
-        "kiyosi_last_space_delta",
-        "kiyosi_domain_span",
+    for key, tolerance in (
+        ("independent_extrapolation_difference", 1e-5),
+        ("quantlib_last_time_delta", AMERICAN_REFERENCE_UNCERTAINTY),
+        ("kiyosi_last_time_delta", AMERICAN_REFERENCE_UNCERTAINTY),
+        ("quantlib_last_space_delta", 1e-5),
+        ("kiyosi_last_space_delta", 1e-5),
+        ("kiyosi_domain_span", 1e-5),
     ):
-        if not evidence[key] < 1e-5:
+        if not evidence[key] < tolerance:
             raise ValueError(
-                f"American reference {key} exceeds tolerance: {evidence[key]}"
+                f"American reference {key} exceeds tolerance {tolerance}: {evidence[key]}"
             )
     return ql_extrapolated, evidence
 
@@ -195,7 +200,7 @@ def calibrate(executable):
     fingerprints = executable_fingerprints(binaries)
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
-            value, uncertainty = american_value, 5e-5
+            value, uncertainty = american_value, AMERICAN_REFERENCE_UNCERTAINTY
             provenance = {
                 "method": "QuantLib 1.44 FD first-order time extrapolation, independently checked against Rust FD with separate space/time/domain refinements",
                 "source": "benchmarks/quantlib/calibration/american_reference.cpp",

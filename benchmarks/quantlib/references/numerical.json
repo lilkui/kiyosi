@@ -233,6 +233,8 @@
           "quantlib_first_order_time_extrapolation": 6.660684545893456,
           "kiyosi_first_order_time_extrapolation": 6.660685646717562,
           "independent_extrapolation_difference": 1.1008241065368907e-06,
+          "quantlib_last_time_delta": 1.7012452552478408e-05,
+          "kiyosi_last_time_delta": 1.6278642929634657e-05,
           "quantlib_last_space_delta": 6.096209003381148e-06,
           "kiyosi_last_space_delta": 2.2353724178358902e-06,
           "kiyosi_domain_span": 1.3886505279003813e-07,
