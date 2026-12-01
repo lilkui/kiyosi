@@ -8,9 +8,10 @@ import os
 import shlex
 from decimal import Decimal, localcontext
 
+from generate_barrier_references import reference as barrier_price
 from generate_digitals_asian_references import price as digital_price
-from generate_european_references import normal_cdf, validated_price
 from generate_european_references import price as vanilla_price
+from generate_european_references import validated_price
 from run import (
     HERE,
     ROOT,
@@ -62,41 +63,38 @@ def load_american_evidence(root, case, *, contents=None):
 def analytic(inputs, precision):
     """Evaluate binary and down-out reflection formulas independently in Decimal."""
     if "payoff" in inputs:
-        case = {
+        digital = {
             "family": "digital_bsm",
             "inputs": inputs | {"payout": inputs["payoff"]},
         }
-        return digital_price(case, precision)
+        return digital_price(digital, precision)
     if "barrier" not in inputs:
         return vanilla_price(inputs, precision)
+    numeric = {
+        name: Decimal(str(inputs[name]))
+        for name in ("spot", "strike", "rate", "dividend", "volatility", "barrier")
+    }
+    if (
+        inputs["barrier_type"] != "down_out"
+        or inputs["option"] != "call"
+        or numeric["barrier"] >= min(numeric["spot"], numeric["strike"])
+    ):
+        raise ValueError(
+            "reflection reference requires a down-and-out call with barrier below spot and strike"
+        )
+    barrier = {
+        "family": "single_barrier_bsm",
+        "inputs": inputs
+        | numeric
+        | {"direction": "down", "activation": "out", "rebate": 0},
+    }
+    elapsed_days = (
+        datetime.date.fromisoformat(inputs["expiry"])
+        - datetime.date.fromisoformat(inputs["valuation"])
+    ).days
     with localcontext() as context:
         context.prec = precision
-        s, k, r, q, sigma = (
-            Decimal(str(inputs[name]))
-            for name in ("spot", "strike", "rate", "dividend", "volatility")
-        )
-        days = (
-            datetime.date.fromisoformat(inputs["expiry"])
-            - datetime.date.fromisoformat(inputs["valuation"])
-        ).days
-        t = Decimal(days) / 365
-        width = sigma * t.sqrt()
-        # H < K down-and-out call, zero rebate: vanilla minus reflected knock-in.
-        h = Decimal(str(inputs["barrier"]))
-        if (
-            inputs["barrier_type"] != "down_out"
-            or inputs["option"] != "call"
-            or h >= min(k, s)
-        ):
-            raise ValueError(
-                "reflection reference requires a down-and-out call with barrier below spot and strike"
-            )
-        mu = (r - q - sigma * sigma / 2) / (sigma * sigma)
-        y = (h * h / (s * k)).ln() / width + (mu + 1) * width
-        reflected = s * (-q * t).exp() * (h / s) ** (2 * (mu + 1)) * normal_cdf(
-            y
-        ) - k * (-r * t).exp() * (h / s) ** (2 * mu) * normal_cdf(y - width)
-        return vanilla_price(inputs, precision) - reflected
+        return barrier_price(barrier, elapsed_days=elapsed_days)
 
 
 def american_reference(output):
@@ -207,7 +205,9 @@ def calibrate(executable):
                 "evidence": american_evidence,
             }
         else:
-            coarse, fine = (analytic(case["inputs"], digits) for digits in (50, 80))
+            barrier = "barrier" in case["inputs"]
+            precisions = [110, 130] if barrier else [50, 80]
+            coarse, fine = (analytic(case["inputs"], digits) for digits in precisions)
             uncertainty = 1e-13
             value = validated_price(case["id"], coarse, fine, uncertainty)
             precision_difference = abs(fine - coarse)
@@ -216,10 +216,18 @@ def calibrate(executable):
                     f"{case['id']}: Decimal reference failed the precision check"
                 )
             provenance = {
-                "method": "Independent Decimal BSM closed form; Gaussian power-series CDF; binary formula or down-out call reflection formula as applicable",
-                "source": "benchmarks/quantlib/calibrate_numerical.py",
+                "method": (
+                    "Independent Decimal BSM absorbing-density reference with bounded Gaussian tails"
+                    if barrier
+                    else "Independent Decimal BSM closed form with Gaussian power-series CDF"
+                ),
+                "source": (
+                    "benchmarks/quantlib/generate_barrier_references.py"
+                    if barrier
+                    else "benchmarks/quantlib/calibrate_numerical.py"
+                ),
                 "evidence": {
-                    "precision_digits": [50, 80],
+                    "precision_digits": precisions,
                     "decimal_value": str(fine),
                     "precision_difference": str(precision_difference),
                 },

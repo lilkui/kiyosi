@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -44,6 +45,27 @@ RUNNER = Path(__file__).with_name("run.py")
 
 
 class CommandTests(unittest.TestCase):
+    def test_down_out_reference_converges_for_low_volatility(self):
+        case = run.load_entries(run.HERE / "cases/numerical.json")[
+            "crr-bsm-down-out-call"
+        ]
+        case["inputs"].update(strike=140, rate=0, dividend=0, volatility=0.02)
+        for precision in (110, 130):
+            with self.subTest(precision=precision):
+                # The corresponding vanilla call is worth less than 1e-60.
+                price = calibrate_numerical.analytic(case["inputs"], precision)
+                self.assertGreaterEqual(price, Decimal(0))
+                self.assertLess(price, Decimal("1e-60"))
+
+    def test_down_out_reference_uses_elapsed_time_and_skips_zero_rebate(self):
+        case = run.load_entries(run.HERE / "cases/numerical.json")[
+            "crr-bsm-down-out-call"
+        ]
+        case["inputs"].update(expiry="2025-07-02", rate=-0.01, dividend=-0.03)
+        # QuantLib 1.44 AnalyticBarrierEngine with Actual/365 Fixed.
+        price = calibrate_numerical.analytic(case["inputs"], 110)
+        self.assertAlmostEqual(float(price), 6.200589977038045, delta=1e-12)
+
     def test_calibration_and_runner_share_reference_budget_limits(self):
         case = {
             "id": "fd-quote",

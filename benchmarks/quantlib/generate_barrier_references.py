@@ -23,17 +23,23 @@ def normal(x):
     return normal_cdf(x, absolute_tolerance=D("1e-90"))
 
 
-def reference(case, images=8):
+def reference(case, images=8, *, elapsed_days=None):
     p = {
         key: D(str(value)) if isinstance(value, (float, int)) else value
         for key, value in case["inputs"].items()
     }
     s, r, q, sigma = (p[k] for k in ("spot", "rate", "dividend", "volatility"))
-    # All committed scenarios have exactly one Actual/365 Fixed year.
-    if p["valuation"] != "2025-01-01" or p["expiry"] != "2026-01-01":
-        raise ValueError(
-            f"{case['id']}: barrier reference requires the one-year fixture dates"
-        )
+    if elapsed_days is None:
+        if p["valuation"] != "2025-01-01" or p["expiry"] != "2026-01-01":
+            raise ValueError(
+                f"{case['id']}: barrier reference requires the one-year fixture dates"
+            )
+        elapsed_days = 365
+    if elapsed_days <= 0:
+        raise ValueError("barrier reference requires positive time to expiry")
+    # Normalize to a unit interval using integrated rates and volatility.
+    time = D(elapsed_days) / 365
+    r, q, sigma = r * time, q * time, sigma * time.sqrt()
     variance = sigma * sigma
     drift = r - q - variance / 2
     discount = (-r).exp()
@@ -115,7 +121,7 @@ def reference(case, images=8):
     value = discount * (
         terminal(full) - survived if p["activation"] == "in" else survived
     )
-    if family == "single_barrier_bsm":
+    if family == "single_barrier_bsm" and p["rebate"] != 0:
         value += p["rebate"] * (
             discount * survive(0, None, None)
             if p["activation"] == "in"
