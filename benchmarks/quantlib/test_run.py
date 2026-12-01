@@ -934,7 +934,6 @@ class ReportWriteTests(unittest.TestCase):
         replace = Path.replace
         for script, output_name in (
             (calibrate_fd, "calibration/fd_bsm.json"),
-            (calibrate_heston, "heston_calibration.json"),
             (calibrate_heston, "cases/heston.json"),
         ):
             with self.subTest(output=output_name), tempfile.TemporaryDirectory() as tmp:
@@ -946,7 +945,7 @@ class ReportWriteTests(unittest.TestCase):
                 rust.parent.mkdir()
                 for name in ("rust-bench", "quantlib_bench", "heston_reference"):
                     rust.with_name(name).write_text(name)
-                previous_entries = set(output.parent.iterdir())
+                previous_entries = set(root.rglob("*"))
 
                 def fail_one_replace(source, destination, failing_path=output):
                     if destination == failing_path:
@@ -965,12 +964,60 @@ class ReportWriteTests(unittest.TestCase):
                     script.main()
 
                 self.assertEqual(output.read_bytes(), self.previous)
-                self.assertEqual(set(output.parent.iterdir()), previous_entries)
+                self.assertEqual(set(root.rglob("*")), previous_entries)
 
-    def test_heston_calibration_preserves_outputs_when_an_executable_changes(self):
+    def test_heston_calibration_publishes_cases_and_evidence_together(self):
+        root = self.path.parent
+        case_id = "heston-fd-european-call"
+        case = run.load_entries(run.HERE / "cases/heston.json")[case_id]
+        reference = run.load_entries(run.HERE / "references/heston.json")[case_id]
+        cases = root / "cases/heston.json"
+        write_report(cases, {"schema_version": 1, "cases": [case]})
+        write_report(
+            root / "references/heston.json",
+            {"schema_version": 1, "cases": [reference]},
+        )
+        rust = root / "build/rust-bench"
+        rust.parent.mkdir()
+        for name in ("rust-bench", "quantlib_bench", "heston_reference"):
+            rust.with_name(name).write_text(name)
+        price = reference["value"]
+        mesh = {
+            "price": price,
+            "asset_domain": [25.0, 450.0],
+            "variance_domain": [0, 0.6],
+        }
+        previous_entries = set(root.rglob("*"))
+
+        with (
+            patch.object(calibrate_heston, "HERE", root),
+            patch.object(run, "prebuilt_rust_executable", return_value=rust),
+            patch.object(run, "native", return_value={"price": price}),
+            patch.object(run, "command", return_value=json.dumps(mesh)),
+            patch("builtins.print"),
+        ):
+            calibrate_heston.main()
+
+        document = json.loads(cases.read_text())
+        published_case = run.load_entries(cases)[case_id]
+        self.assertEqual(
+            published_case["domains"]["quantlib"]["asset"], mesh["asset_domain"]
+        )
+        self.assertEqual(
+            published_case["domains"]["quantlib"]["variance"], mesh["variance_domain"]
+        )
+        record = next(
+            row
+            for row in document["calibration"]["records"]
+            if row["backend"] == "quantlib" and row["variant"] == "committed"
+        )
+        self.assertEqual(record["id"], case_id)
+        self.assertEqual(record["automatic_mesh"], mesh)
+        self.assertEqual(set(root.rglob("*")), previous_entries)
+
+    def test_heston_calibration_preserves_cases_when_an_executable_changes(self):
         root = self.path.parent
         cases = root / "cases/heston.json"
-        report = root / "heston_calibration.json"
         references = root / "references/heston.json"
         case = {
             "id": "heston",
@@ -979,9 +1026,15 @@ class ReportWriteTests(unittest.TestCase):
             "error_budget": 0.1,
         }
         reference = {"id": case["id"], "value": 7.0, "uncertainty": 0.0}
-        write_report(cases, {"schema_version": 1, "cases": [case]})
+        write_report(
+            cases,
+            {
+                "schema_version": 1,
+                "cases": [case],
+                "calibration": {"records": [{"prior": True}]},
+            },
+        )
         write_report(references, {"schema_version": 1, "cases": [reference]})
-        report.write_bytes(self.previous)
         previous_cases = cases.read_bytes()
         rust = root / "build/rust-bench"
         rust.parent.mkdir()
@@ -990,7 +1043,8 @@ class ReportWriteTests(unittest.TestCase):
                 for executable in ("rust-bench", "quantlib_bench", "heston_reference"):
                     rust.with_name(executable).write_text(executable)
 
-                def price(*_, target=rust.with_name(name)):
+                def price(*_, rebuilt_name=name):
+                    target = rust.with_name(rebuilt_name)
                     replacement = target.with_name("rebuilt-adapter")
                     replacement.write_text("rebuilt")
                     replacement.replace(target)
@@ -1005,7 +1059,6 @@ class ReportWriteTests(unittest.TestCase):
                 ):
                     calibrate_heston.main()
 
-                self.assertEqual(report.read_bytes(), self.previous)
                 self.assertEqual(cases.read_bytes(), previous_cases)
 
     def test_american_calibration_preserves_outputs_when_an_adapter_changes(self):

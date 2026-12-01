@@ -76,7 +76,7 @@ KIYOSI_QUANTLIB_LIVE=1 python3 -m unittest discover -s benchmarks/quantlib -p 't
 
 原生适配器分别为 [quantlib.cpp](quantlib.cpp) 和 [quantlib_bench](rust/src/bin/quantlib_bench/main.rs)。[Rust benchmark 包](rust/Cargo.toml)不发布，包含适配器和离线校准程序 [quantlib_bench_references](rust/src/bin/quantlib_bench_references.rs)，两者只使用 Kiyosi 的公开 Rust API。
 
-场景输入、误差预算与后端参数配置位于 `cases/*.json`；参考值、不确定度与来源信息位于 `references/*.json`；离线收敛证据位于 `calibration/*.json` 和 `heston_calibration.json`。修改场景时，请遵循[参考值与校准流程](methodology.md#维护)。
+场景输入、误差预算与后端参数配置位于 `cases/*.json`；参考值、不确定度与来源信息位于 `references/*.json`；离线收敛证据位于 `calibration/*.json` 和 `cases/heston.json` 的 `calibration` 字段。修改场景时，请遵循[参考值与校准流程](methodology.md#维护)。
 
 比较 FD 调用策略与求解器精度时，基线程序须为 release 构建、支持 `upper=automatic`，且普通欧式与连续单障碍的均匀网格终端收益按节点取值：
 

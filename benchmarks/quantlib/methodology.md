@@ -91,7 +91,7 @@ Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶
 | `numerical.json` | `calibrate_numerical.py` | 参考值、共用的美式有限差分证据和原生校准结果均记录在 `references/numerical.json` 中 |
 | `fd_bsm.json` | `generate_fd_references.py` | `calibrate_fd.py` |
 | `fd_local_vol.json` | `generate_local_vol_references.py` | `calibrate_local_vol.py` |
-| `heston.json` | `generate_heston_references.py` | `calibrate_heston.py` 写入 `heston_calibration.json` |
+| `heston.json` | `generate_heston_references.py` | `calibrate_heston.py` 将网格边界和校准记录一并写入 `cases/heston.json` |
 | `monte_carlo.json` | `generate_mc_references.py` | `calibrate_monte_carlo.py` |
 | `american_monte_carlo.json` | `calibrate_american_monte_carlo.py`，复用共用的美式有限差分证据 | 同一文件的 `calibration` 字段 |
 

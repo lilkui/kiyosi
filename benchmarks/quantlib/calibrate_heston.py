@@ -1,8 +1,8 @@
 """Collect fixed-profile native Heston calibration outside ordinary timing.
 
 Run generate_heston_references.py first and run.py to build both adapters.
-Results include independent Rust integration/grid/domain refinements; QuantLib
-reference refinements and automatic mesh bounds live in references/heston.json.
+The script stores integration and grid refinements with the benchmark domains
+in cases/heston.json. Independent QuantLib references live in references/heston.json.
 """
 
 import copy
@@ -161,12 +161,12 @@ def main():
     if run.executable_fingerprints_changed(artifacts, fingerprints):
         raise RuntimeError("native executables changed during Heston calibration")
     run.write_report(
-        HERE / "heston_calibration.json",
-        {"schema_version": 1, "quantlib_version": "1.44", "records": records},
-    )
-    run.write_report(
         HERE / "cases/heston.json",
-        {"schema_version": 1, "cases": list(cases.values())},
+        {
+            "schema_version": 1,
+            "cases": list(cases.values()),
+            "calibration": {"quantlib_version": "1.44", "records": records},
+        },
     )
 
 

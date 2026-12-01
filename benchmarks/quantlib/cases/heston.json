@@ -165,5 +165,456 @@
         }
       }
     }
-  ]
+  ],
+  "calibration": {
+    "quantlib_version": "1.44",
+    "records": [
+      {
+        "id": "heston-analytic-call",
+        "backend": "kiyosi",
+        "variant": "committed",
+        "profile": {
+          "absolute_tolerance": 1e-09,
+          "relative_tolerance": 1e-09,
+          "max_evaluations": 10000
+        },
+        "accuracy": {
+          "price": 9.011278407541715,
+          "absolute_error": 2.3092638912203256e-14,
+          "error_including_reference_uncertainty": 1.0023092638912203e-11,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-analytic-call",
+        "backend": "kiyosi",
+        "variant": "tight_integration",
+        "profile": {
+          "absolute_tolerance": 1e-11,
+          "relative_tolerance": 1e-11,
+          "max_evaluations": 10000
+        },
+        "accuracy": {
+          "price": 9.011278407541717,
+          "absolute_error": 2.1316282072803006e-14,
+          "error_including_reference_uncertainty": 1.0021316282072802e-11,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-analytic-call",
+        "backend": "quantlib",
+        "variant": "committed",
+        "profile": {
+          "relative_tolerance": 1e-09,
+          "max_evaluations": 10000
+        },
+        "accuracy": {
+          "price": 9.011278407541758,
+          "absolute_error": 1.9539925233402755e-14,
+          "error_including_reference_uncertainty": 1.0019539925233402e-11,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-analytic-call",
+        "backend": "quantlib",
+        "variant": "tight_integration",
+        "profile": {
+          "relative_tolerance": 1e-11,
+          "max_evaluations": 10000
+        },
+        "accuracy": {
+          "price": 9.01127840754174,
+          "absolute_error": 1.7763568394002505e-15,
+          "error_including_reference_uncertainty": 1.00017763568394e-11,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "kiyosi",
+        "variant": "committed",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 50,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 9.010708634850657,
+          "absolute_error": 0.0005697726910813827,
+          "error_including_reference_uncertainty": 0.0005697727010813827,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "kiyosi",
+        "variant": "asset_refinement",
+        "profile": {
+          "asset_steps": 400,
+          "variance_steps": 50,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 9.011148386072161,
+          "absolute_error": 0.00013002146957674654,
+          "error_including_reference_uncertainty": 0.00013002147957674653,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "kiyosi",
+        "variant": "variance_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 9.010718071369753,
+          "absolute_error": 0.0005603361719845878,
+          "error_including_reference_uncertainty": 0.0005603361819845878,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "kiyosi",
+        "variant": "time_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 50,
+          "time_steps": 400,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 9.010704777501937,
+          "absolute_error": 0.000573630039800932,
+          "error_including_reference_uncertainty": 0.0005736300498009319,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "kiyosi",
+        "variant": "asset_domain",
+        "profile": {
+          "asset_steps": 253,
+          "variance_steps": 50,
+          "time_steps": 200,
+          "asset_upper": 800,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 9.010888212137287,
+          "absolute_error": 0.00039019540445117684,
+          "error_including_reference_uncertainty": 0.00039019541445117686,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "kiyosi",
+        "variant": "variance_domain",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 1.2
+        },
+        "accuracy": {
+          "price": 9.010713007136617,
+          "absolute_error": 0.0005654004051205419,
+          "error_including_reference_uncertainty": 0.0005654004151205419,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "quantlib",
+        "variant": "committed",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 9.012182974121952,
+          "absolute_error": 0.0009045665802140945,
+          "error_including_reference_uncertainty": 0.0009045665902140945,
+          "passed": true
+        },
+        "automatic_mesh": {
+          "price": 9.012182974121952,
+          "asset_domain": [
+            24.29755175524076,
+            399.4005418011683
+          ],
+          "variance_domain": [
+            0,
+            0.2430081440062407
+          ],
+          "quantlib_version": "1.44"
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "quantlib",
+        "variant": "asset_refinement",
+        "profile": {
+          "asset_steps": 400,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 9.011355185769386,
+          "absolute_error": 7.677822764762254e-05,
+          "error_including_reference_uncertainty": 7.677823764762254e-05,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "quantlib",
+        "variant": "variance_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 200,
+          "time_steps": 200,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 9.012342685991458,
+          "absolute_error": 0.00106427844971968,
+          "error_including_reference_uncertainty": 0.00106427845971968,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-european-call",
+        "backend": "quantlib",
+        "variant": "time_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 400,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 9.012151621621086,
+          "absolute_error": 0.0008732140793483723,
+          "error_including_reference_uncertainty": 0.0008732140893483722,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "kiyosi",
+        "variant": "committed",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 50,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 6.449496776249538,
+          "absolute_error": 0.0010582306245900952,
+          "error_including_reference_uncertainty": 0.0011865479978263593,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "kiyosi",
+        "variant": "asset_refinement",
+        "profile": {
+          "asset_steps": 400,
+          "variance_steps": 50,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 6.4498283162353465,
+          "absolute_error": 0.0007266906387819461,
+          "error_including_reference_uncertainty": 0.0008550080120182102,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "kiyosi",
+        "variant": "variance_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 6.450116889128561,
+          "absolute_error": 0.00043811774556701266,
+          "error_including_reference_uncertainty": 0.0005664351188032768,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "kiyosi",
+        "variant": "time_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 50,
+          "time_steps": 400,
+          "asset_upper": 400,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 6.44936283896673,
+          "absolute_error": 0.0011921679073987335,
+          "error_including_reference_uncertainty": 0.0013204852806349976,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "kiyosi",
+        "variant": "asset_domain",
+        "profile": {
+          "asset_steps": 253,
+          "variance_steps": 50,
+          "time_steps": 200,
+          "asset_upper": 800,
+          "variance_upper": 0.6
+        },
+        "accuracy": {
+          "price": 6.449630674078685,
+          "absolute_error": 0.000924332795443128,
+          "error_including_reference_uncertainty": 0.001052650168679392,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "kiyosi",
+        "variant": "variance_domain",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "asset_upper": 400,
+          "variance_upper": 1.2
+        },
+        "accuracy": {
+          "price": 6.450059610590326,
+          "absolute_error": 0.0004953962838021297,
+          "error_including_reference_uncertainty": 0.0006237136570383939,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "quantlib",
+        "variant": "committed",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 6.447012441351575,
+          "absolute_error": 0.003542565522553609,
+          "error_including_reference_uncertainty": 0.003670882895789873,
+          "passed": true
+        },
+        "automatic_mesh": {
+          "price": 6.447012441351575,
+          "asset_domain": [
+            24.29755175524076,
+            399.4005418011683
+          ],
+          "variance_domain": [
+            0,
+            0.2430081440062407
+          ],
+          "quantlib_version": "1.44"
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "quantlib",
+        "variant": "asset_refinement",
+        "profile": {
+          "asset_steps": 400,
+          "variance_steps": 100,
+          "time_steps": 200,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 6.4475871462577325,
+          "absolute_error": 0.0029678606163958676,
+          "error_including_reference_uncertainty": 0.0030961779896321318,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "quantlib",
+        "variant": "variance_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 200,
+          "time_steps": 200,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 6.447370720306085,
+          "absolute_error": 0.0031842865680431487,
+          "error_including_reference_uncertainty": 0.003312603941279413,
+          "passed": true
+        }
+      },
+      {
+        "id": "heston-fd-american-put",
+        "backend": "quantlib",
+        "variant": "time_refinement",
+        "profile": {
+          "asset_steps": 200,
+          "variance_steps": 100,
+          "time_steps": 400,
+          "damping_steps": 0,
+          "scheme": "hundsdorfer"
+        },
+        "accuracy": {
+          "price": 6.448045505746166,
+          "absolute_error": 0.0025095011279621104,
+          "error_including_reference_uncertainty": 0.0026378185011983746,
+          "passed": true
+        }
+      }
+    ]
+  }
 }
