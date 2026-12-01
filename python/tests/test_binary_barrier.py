@@ -115,7 +115,7 @@ def test_representation_domain_validation_and_failure_state(subtests):
                     ),
                 )
         for fields, expected_error in (
-            ({"strike": 0, "barrier_level": 0}, InvalidInputError),
+            ({"strike": 0}, InvalidInputError),
             ({"barrier_level": 0}, InvalidInputError),
             ({"expiry_time": datetime(2024, 1, 1)}, InvalidInputError),
             ({"observation_schedule": []}, InvalidInputError),
@@ -149,15 +149,14 @@ def test_representation_domain_validation_and_failure_state(subtests):
         with pytest.raises(AttributeError):
             option.strike = 0
     for payout in (0, -1, math.inf, math.nan):
-        assert_rejection(
-            InvalidInputError, lambda payout=payout: make_touch(payout=payout)
-        )
-        assert_rejection(
-            InvalidInputError,
-            lambda payout=payout: ins.BinaryBarrierOption(
-                payoff_type="cash", **make_terms(strike=0), payout=payout
-            ),
-        )
+        with subtests.test(payout=payout):
+            assert_rejection(InvalidInputError, make_touch, payout=payout)
+            assert_rejection(
+                InvalidInputError,
+                ins.BinaryBarrierOption,
+                **make_terms(payoff_type="cash"),
+                payout=payout,
+            )
     for field in (
         "barrier_level",
         "payout",
@@ -195,19 +194,14 @@ def test_scheduled_boundaries_history_and_owned_dates():
             UnsupportedOperationError,
             lambda option=option: engine.price(option, make_context()),
         )
-        assert_rejection(
-            InvalidInputError,
-            lambda option=option: engine.price(
-                option.replace(
-                    touch_state="touched",
-                ),
-                make_context(120, fixing),
-            ),
-        )
+        touched = option.replace(touch_state="touched")
+        at_fixing = make_context(120, fixing)
+        with pytest.raises(InvalidInputError, match="^touch predates monitoring$"):
+            engine.price(touched, at_fixing)
         expected = 10 * math.exp(-0.04 * 364 / 365) if one else 0
         assert engine.price(
             option,
-            make_context(120, fixing),
+            at_fixing,
         ) == pytest.approx(expected, rel=0, abs=1e-12)
         noon = datetime(2025, 1, 2, 12)
         assert_rejection(

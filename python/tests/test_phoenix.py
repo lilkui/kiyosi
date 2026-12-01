@@ -240,16 +240,13 @@ def test_core_validation_order_errors_and_history():
         unknown,
         market(valuation=MIDDLE),
     )
-    assert_rejection(
-        InvalidInputError,
-        lambda: engine.price(contract(barrier_state="knocked_in"), market(100, START)),
-    )
-    assert_rejection(
-        InvalidInputError,
-        engine.price,
-        contract(barrier_state="knocked_out"),
-        market(),
-    )
+    at_start = market()
+    knocked_in = contract(barrier_state="knocked_in")
+    with pytest.raises(InvalidInputError, match="^knock-in predates monitoring$"):
+        engine.price(knocked_in, at_start)
+    knocked_out = contract(barrier_state="knocked_out")
+    with pytest.raises(InvalidInputError, match="^knock-out predates observations$"):
+        engine.price(knocked_out, at_start)
     with pytest.raises(InvalidInputError):
         contract(
             expiry_time=datetime(2025, 4, 5),

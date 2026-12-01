@@ -179,6 +179,7 @@ fn arithmetic_strike_batch_reuses_dated_average_cashflows() -> Result<()> {
                 Some(300.0),
             )?;
             let prices = engine.price_strikes(&option, &market, &strikes)?;
+            assert_eq!(prices.len(), strikes.len(), "strike quote count");
             for (&strike, &price) in strikes.iter().zip(&prices) {
                 let adjusted = option.replace(AveragePriceOptionChanges {
                     strike: Some(strike),
@@ -1350,6 +1351,7 @@ fn arithmetic_asian_affine_prices_integrate_interleaved_rate_knots() -> Result<(
     assert!((estimate.price() - expected(80.0)).abs() < 1e-11);
     let strikes = [85.0, 80.0];
     let prices = engine.price_strikes(&option, &context, &strikes)?;
+    assert_eq!(prices.len(), strikes.len(), "strike quote count");
     for (price, strike) in prices.into_iter().zip(strikes) {
         assert!((price - expected(strike)).abs() < 1e-11);
     }

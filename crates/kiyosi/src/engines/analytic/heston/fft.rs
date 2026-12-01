@@ -273,6 +273,7 @@ mod tests {
             ));
             let actual = price_strikes(&option, &market, &model, &strikes, settings, &work)?
                 .expect("ordinary Heston inputs use the transform for this strip");
+            assert_eq!(actual.len(), strikes.len(), "transform quote count");
             assert!(actual[30].is_none());
             assert!(price_strikes(&option, &market, &model, &[100.0], settings, &work)?.is_none());
             assert_eq!(

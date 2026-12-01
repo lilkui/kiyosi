@@ -1662,9 +1662,10 @@ fn deterministic_american_batches_reuse_exercise_curves_within_work_limits() -> 
         reference > 5.0,
         "the curve creates an intermediate exercise gain"
     );
+    let prices = engine.price_strikes(&option, &context, &strikes)?;
+    assert_eq!(prices.len(), strikes.len(), "strike quote count");
     assert!(
-        engine
-            .price_strikes(&option, &context, &strikes)?
+        prices
             .iter()
             .all(|price| price.to_bits() == reference.to_bits())
     );

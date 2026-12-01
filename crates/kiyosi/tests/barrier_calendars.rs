@@ -247,7 +247,8 @@ fn reusable_barrier_schedule_only_scans_an_overridden_calendar() -> Result<()> {
         calendar: Some(calendar),
         ..Default::default()
     })?;
-    assert_ne!(original.strike(), changed.strike());
+    assert_eq!(original.strike(), 100.0);
+    assert_eq!(changed.strike(), 105.0);
     assert!(std::ptr::eq(
         changed.observation_schedule().unwrap().times(),
         schedule.times()

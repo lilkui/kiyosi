@@ -69,14 +69,19 @@ def test_history_replacement_preserves_terms_and_rejects_binary_knock_in(
             )
             assert replaced == make_fixed(kind, barrier_state=state)
             assert replaced.replace(barrier_state=None) == note
-    for state in ("knocked_in", "knocked_out"):
-        with subtests.test(kind=kind.__name__, state=state):
-            assert_rejection(
-                InvalidInputError,
-                lambda state=state: engine.price(
-                    note.replace(barrier_state=state), market(100, START)
-                ),
-            )
+    at_start = market()
+    if kind is BinarySnowballOption:
+        with pytest.raises(
+            InvalidInputError, match="^knock-in state requires a knock-in barrier$"
+        ):
+            note.replace(barrier_state="knocked_in")
+    else:
+        knocked_in = note.replace(barrier_state="knocked_in")
+        with pytest.raises(InvalidInputError, match="^knock-in predates monitoring$"):
+            engine.price(knocked_in, at_start)
+    knocked_out = note.replace(barrier_state="knocked_out")
+    with pytest.raises(InvalidInputError, match="^knock-out predates observations$"):
+        engine.price(knocked_out, at_start)
     assert note == make_fixed(kind)
 
 
@@ -367,13 +372,6 @@ def test_native_representations_validation_timing_and_ownership():
         assert_rejection(
             InvalidInputError, make_fixed, kind, expiry_time=datetime(2024, 12, 31)
         )
-        assert_rejection(
-            InvalidInputError,
-            make_fixed,
-            kind,
-            autocall_observations=[],
-            maturity_coupon_rate=math.nan,
-        )
         assert_rejection(ValueError, note.replace, barrier_state="unknown")
         with pytest.raises(TypeError):
             note.replace(
@@ -382,24 +380,10 @@ def test_native_representations_validation_timing_and_ownership():
         assert note.barrier_state is None
         assert_rejection(
             InvalidInputError,
-            lambda note=note: engine.price(
-                note.replace(barrier_state="knocked_out"), market(100, START)
-            ),
-        )
-        assert_rejection(
-            InvalidInputError,
             engine.price,
             note,
             market(100, datetime(2025, 4, 2)),
         )
-    binary = make_fixed(BinarySnowballOption)
-    assert_rejection(
-        InvalidInputError,
-        lambda: engine.price(
-            binary.replace(barrier_state="knocked_in"), market(100, START)
-        ),
-    )
-    assert binary.barrier_state is None
     for value in (True, "0.02"):
         with pytest.raises(TypeError):
             make_fixed(TernarySnowballOption, minimum_coupon_rate=value)
@@ -414,7 +398,6 @@ def test_native_representations_validation_timing_and_ownership():
         InvalidInputError,
         make_fixed,
         TernarySnowballOption,
-        autocall_observations=[],
         knock_in_level=0,
     )
     daily = make_fixed(
@@ -445,7 +428,7 @@ def test_native_representations_validation_timing_and_ownership():
     assert_rejection(
         UnsupportedOperationError,
         engine.price,
-        binary,
+        make_fixed(BinarySnowballOption),
         market(rate=curve),
     )
 

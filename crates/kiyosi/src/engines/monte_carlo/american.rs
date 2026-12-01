@@ -1943,6 +1943,11 @@ fn checkpoint_replay_preserves_pseudorandom_and_sobol_paths() -> Result<()> {
                 let end = (begin + BLOCK_SIZE).min(samples);
                 let count = full.block_coordinate_count(begin, end);
                 let (expected, _) = full.generate(block_index, count)?;
+                assert_eq!(
+                    expected.len(),
+                    intervals * count,
+                    "exercise path coordinate count"
+                );
                 if sequence.is_none() {
                     let mut draws = NormalDraws {
                         generator: Pcg32::new(1729, block_index as u64),

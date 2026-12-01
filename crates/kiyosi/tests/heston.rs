@@ -155,11 +155,10 @@ fn short_dated_heston_call_recovers_intrinsic_from_negligible_put() -> Result<()
     // The matching put is worth less than 1.15e-10 by a moment bound.
     assert!(engine.price(&put, &market)?.abs() <= 1.15e-10);
     assert!((engine.price(&call, &market)? - 35.0 * discount).abs() <= 1e-8);
-    for (quote, strike) in engine
-        .price_strikes(&call, &market, &[60.0, 65.0, 60.0])?
-        .into_iter()
-        .zip([60.0, 65.0, 60.0])
-    {
+    let strikes = [60.0, 65.0, 60.0];
+    let quotes = engine.price_strikes(&call, &market, &strikes)?;
+    assert_eq!(quotes.len(), strikes.len(), "strike quote count");
+    for (quote, strike) in quotes.into_iter().zip(strikes) {
         assert!((quote - (100.0 - strike) * discount).abs() <= 1e-8);
     }
     Ok(())
@@ -276,12 +275,10 @@ fn analytic_heston_bounds_combined_adaptive_work() -> Result<()> {
     let strikes: Vec<_> = (0..65_536)
         .map(|index| 99.0 + f64::from(index) / 65_536.0)
         .collect();
-    assert!(
-        engine
-            .price_strikes(&template, &market, &strikes[..16])?
-            .iter()
-            .all(|price| *price > 0.0)
-    );
+    let small_batch = &strikes[..16];
+    let prices = engine.price_strikes(&template, &market, small_batch)?;
+    assert_eq!(prices.len(), small_batch.len(), "strike quote count");
+    assert!(prices.iter().all(|price| *price > 0.0));
     assert!(matches!(
         engine.price_strikes(&template, &market, &strikes),
         Err(Error::InvalidInput(message)) if message.contains("Fourier work budget")
@@ -490,6 +487,7 @@ fn heston_prices_exponential_terminal_variance_without_integration() -> Result<(
     ] {
         let template = option(direction);
         let strip = engine.price_strikes(&template, &market, &strikes)?;
+        assert_eq!(strip.len(), strikes.len(), "strike quote count");
         for ((strike, expected), price) in strikes.into_iter().zip(reference).zip(strip) {
             let contract = EuropeanOption::new(direction, strike, dates().0, dates().1)?;
             assert_eq!(engine.price(&contract, &market)?.to_bits(), price.to_bits());

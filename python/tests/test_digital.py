@@ -219,12 +219,8 @@ def test_constructor_domains_and_native_representation_errors(base_terms, subtes
     # All representation checks precede the core's payout-first domain validation.
     with pytest.raises(TypeError):
         CashOrNothingOption(**dict(base_terms, strike=True), payout=0)
-    assert_rejection(
-        InvalidInputError,
-        CashOrNothingOption,
-        **dict(base_terms, strike=0),
-        payout=0,
-    )
+    with pytest.raises(InvalidInputError, match="^payout must be finite and positive$"):
+        CashOrNothingOption(**dict(base_terms, strike=0), payout=0)
     valid = CashOrNothingOption(
         **dict(base_terms, strike=Fraction(201, 2)), payout=Fraction(3, 2)
     )

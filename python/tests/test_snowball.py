@@ -197,16 +197,13 @@ def test_domain_validation_timing_and_failure_state():
         unknown,
         market(valuation=datetime(2025, 1, 2)),
     )
-    assert_rejection(
-        InvalidInputError,
-        lambda: engine.price(contract(barrier_state="knocked_in"), market(100, START)),
-    )
-    assert_rejection(
-        InvalidInputError,
-        lambda: engine.price(
-            unknown.replace(barrier_state="knocked_out"), market(100, START)
-        ),
-    )
+    at_start = market()
+    knocked_in = contract(barrier_state="knocked_in")
+    with pytest.raises(InvalidInputError, match="^knock-in predates monitoring$"):
+        engine.price(knocked_in, at_start)
+    knocked_out = unknown.replace(barrier_state="knocked_out")
+    with pytest.raises(InvalidInputError, match="^knock-out predates observations$"):
+        engine.price(knocked_out, at_start)
     # Calendar compatibility is checked before valuation-dependent history.
     with pytest.raises(InvalidInputError):
         contract(

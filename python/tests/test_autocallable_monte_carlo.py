@@ -384,8 +384,18 @@ def test_shared_grid_flag_selects_shared_portfolio_pricing():
     engine = MC(path_count=16384, seed=42, max_active_workers=1)
     actual = engine.price_many(iter(notes), context, shared_grid=True)
     assert type(actual) is tuple
-    assert actual[0] == actual[2]
-    assert actual != engine.price_many(notes, context)
+    first_shared, second_shared = engine.price_many(
+        (first, second), context, shared_grid=True
+    )
+    assert actual == (second_shared, first_shared, second_shared)
+    first_scalar = engine.price(first, context)
+    second_scalar = engine.price(second, context)
+    assert engine.price_many(notes, context) == (
+        second_scalar,
+        first_scalar,
+        second_scalar,
+    )
+    assert first_shared != first_scalar
     assert engine.price_many([], context, shared_grid=True) == ()
     with pytest.raises(TypeError):
         engine.price_many(notes, context, shared_grid=1)

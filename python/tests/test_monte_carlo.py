@@ -8,6 +8,7 @@ import textwrap
 from datetime import datetime, timedelta
 from fractions import Fraction
 from functools import partial
+from pathlib import Path
 
 import pytest
 import QuantLib as ql
@@ -36,7 +37,10 @@ def contract(direction="call", strike=100):
     )
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="uses Linux process forking")
+@pytest.mark.skipif(
+    sys.platform != "linux" or not Path("/proc/self/task").is_dir(),
+    reason="requires Linux process forking and procfs thread IDs",
+)
 def test_forked_child_rejects_parallel_pool_and_can_price_serially():
     result = subprocess.run(
         [
@@ -46,6 +50,7 @@ def test_forked_child_rejects_parallel_pool_and_can_price_serially():
             textwrap.dedent("""
             import multiprocessing as mp
             from datetime import datetime
+            from pathlib import Path
             from kiyosi import UnsupportedOperationError
             from kiyosi.instruments import EuropeanOption
             from kiyosi.market import BlackScholesMertonParameters, PricingContext
@@ -76,21 +81,28 @@ def test_forked_child_rejects_parallel_pool_and_can_price_serially():
                 ).price(option, context)
 
             run_child(check_before_pool_use)
+            tasks = Path("/proc/self/task")
+            before = set(tasks.iterdir())
             expected = parallel.price(option, context)
+            if not set(tasks.iterdir()).difference(before):
+                raise SystemExit(77)
             try:
                 configure_monte_carlo_pool(max_workers=1)
-            except UnsupportedOperationError:
-                pass
+            except UnsupportedOperationError as exc:
+                assert str(exc) == "configure the Monte Carlo pool before its first parallel request"
             else:
-                raise SystemExit(77)
+                raise AssertionError("initialized pool accepted a different worker cap")
 
             def check_child():
                 for call in (lambda: parallel.price(option, context),
                              lambda: configure_monte_carlo_pool(max_workers=2)):
                     try:
                         call()
-                    except UnsupportedOperationError:
-                        pass
+                    except UnsupportedOperationError as exc:
+                        assert str(exc) == (
+                            "parallel Monte Carlo is unavailable in a forked child after pool use; "
+                            "start a fresh process or use a serial engine"
+                        )
                     else:
                         raise AssertionError("inherited pool accepted")
                 assert parallel.replace(max_active_workers=1).price(option, context) == expected
@@ -104,7 +116,7 @@ def test_forked_child_rejects_parallel_pool_and_can_price_serially():
         check=False,
     )
     if result.returncode == 77:
-        pytest.skip("native runtime has only one available CPU")
+        pytest.skip("pricing did not start any native worker threads")
     assert result.returncode == 0, result.stdout + result.stderr
 
 

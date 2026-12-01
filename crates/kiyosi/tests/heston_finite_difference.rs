@@ -37,6 +37,11 @@ fn heston_surface_recovers_failed_wing_quotes_within_the_request_budget() -> kiy
         let reference =
             AnalyticHestonEuropeanEngine::default().price_strikes(&contract, &market, &strikes)?;
         assert_eq!(row.len(), strikes.len());
+        assert_eq!(
+            reference.len(),
+            strikes.len(),
+            "analytic quote count at {expiry:?}"
+        );
         for (&actual, expected) in row.iter().zip(reference) {
             assert!((actual - expected).abs() < 0.005, "{actual} vs {expected}");
         }
@@ -251,18 +256,16 @@ fn short_dated_heston_grid_recovers_in_the_money_call_by_parity() -> kiyosi::Res
     };
     check(engine.price(&option, &market)?, 100.0, 70.0, expiry);
     let strikes = [70.0, 69.0];
-    for (&strike, price) in strikes
-        .iter()
-        .zip(engine.price_strikes(&option, &market, &strikes)?)
-    {
+    let prices = engine.price_strikes(&option, &market, &strikes)?;
+    assert_eq!(prices.len(), strikes.len(), "strike quote count");
+    for (&strike, price) in strikes.iter().zip(prices) {
         check(price, 100.0, strike, expiry);
     }
-    for (date, row) in [expiry, next].into_iter().zip(engine.price_surface(
-        &option,
-        &market,
-        &[expiry, next],
-        &strikes,
-    )?) {
+    let expiries = [expiry, next];
+    let rows = engine.price_surface(&option, &market, &expiries, &strikes)?;
+    assert_eq!(rows.len(), expiries.len(), "expiry row count");
+    for (date, row) in expiries.into_iter().zip(rows) {
+        assert_eq!(row.len(), strikes.len(), "strike quote count at {date:?}");
         for (&strike, price) in strikes.iter().zip(row) {
             check(price, 100.0, strike, date);
         }
@@ -288,14 +291,19 @@ fn heston_european_prices_impossible_payoffs_at_perfect_correlation() -> kiyosi:
     let saved = engine.solve(&option, &market, 99.0..=101.0)?;
     assert!(saved.price(100.0)?.abs() < 1e-14);
     let strikes = [150.0, 160.0];
-    assert!(
-        engine
-            .price_strikes(&option, &market, &strikes)?
-            .iter()
-            .all(|price| price.abs() < 1e-14)
-    );
-    let rows = engine.price_surface(&option, &market, &[end, next], &strikes)?;
-    assert!(rows.iter().flatten().all(|price| price.abs() < 1e-14));
+    let prices = engine.price_strikes(&option, &market, &strikes)?;
+    assert_eq!(prices.len(), strikes.len(), "strike quote count");
+    assert!(prices.iter().all(|price| price.abs() < 1e-14));
+    let expiries = [end, next];
+    let rows = engine.price_surface(&option, &market, &expiries, &strikes)?;
+    assert_eq!(rows.len(), expiries.len(), "expiry row count");
+    for (expiry, row) in expiries.into_iter().zip(rows) {
+        assert_eq!(row.len(), strikes.len(), "strike quote count at {expiry:?}");
+        assert!(
+            row.iter().all(|price| price.abs() < 1e-14),
+            "{expiry:?}: {row:?}"
+        );
+    }
     Ok(())
 }
 
@@ -554,7 +562,7 @@ fn saved_heston_batch_reuses_recovery_quotes_and_budgets_distinct_spots() -> kiy
     let spots: Vec<_> = (0..=1000)
         .map(|index| 110.0 + f64::from(index) * 0.001)
         .collect();
-    assert!(saved.price_many(&spots)?.iter().all(|quote| *quote == 0.0));
+    assert_eq!(saved.price_many(&spots)?, vec![0.0; spots.len()]);
     let mut mix = spots;
     mix.insert(1, 100.0);
     mix.extend(std::iter::repeat_n(100.0, 1000));
@@ -1013,7 +1021,9 @@ fn absorbing_heston_american_batches_bound_distinct_exercise_searches() -> kiyos
     let option = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
     let engine = FiniteDifferenceHestonVanillaEngine::default();
     let strikes = vec![105.0; 50_001];
-    for price in engine.price_strikes(&option, &context, &strikes)? {
+    let prices = engine.price_strikes(&option, &context, &strikes)?;
+    assert_eq!(prices.len(), strikes.len(), "strike quote count");
+    for price in prices {
         // The largest risk-free factor is 1.05 at an interior exercise date.
         assert!((price - (1.05 * 105.0 - 100.0)).abs() < 1e-12);
     }
@@ -1052,6 +1062,7 @@ fn automatic_heston_strike_batch_ignores_template_strike() -> kiyosi::Result<()>
     let strikes = [110.0, 90.0, 110.0];
     let expected = engine.price_strikes(&template, &market, &strikes)?;
     let actual = engine.price_strikes(&large, &market, &strikes)?;
+    assert_eq!(actual.len(), strikes.len(), "strike quote count");
     assert_eq!(actual, expected);
     for (price, strike) in actual.into_iter().zip(strikes) {
         let contract = EuropeanOption::new(OptionType::Put, strike, start, end)?;
@@ -1106,12 +1117,23 @@ fn european_heston_surface_resolves_startup_grid_cutoff() -> kiyosi::Result<()> 
     let template = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
     let engine = FiniteDifferenceHestonVanillaEngine::default();
     let analytic = AnalyticHestonEuropeanEngine::default();
-    let rows = engine.price_surface(&template, &market, &expiries, &[100.0])?;
+    let strikes = [100.0];
+    let rows = engine.price_surface(&template, &market, &expiries, &strikes)?;
+    assert_eq!(rows.len(), expiries.len(), "expiry row count");
     assert_eq!(rows[0], rows[3]);
-    for (&expiry, row) in expiries[..2].iter().zip(&rows) {
+    for ((expiry, row), tolerance) in expiries
+        .into_iter()
+        .zip(&rows)
+        .zip([1e-8, 1e-8, 0.005, 1e-8])
+    {
+        assert_eq!(row.len(), strikes.len(), "strike quote count at {expiry:?}");
         let call = EuropeanOption::new(OptionType::Call, 100.0, start, expiry)?;
         let expected = analytic.price(&call, &market)?;
-        assert!((row[0] - expected).abs() < 1e-8, "{} vs {expected}", row[0]);
+        assert!(
+            (row[0] - expected).abs() < tolerance,
+            "{expiry:?}: {} vs {expected}",
+            row[0]
+        );
     }
     assert!(rows[0][0] < rows[1][0]);
     Ok(())

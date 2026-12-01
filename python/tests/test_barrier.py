@@ -79,8 +79,9 @@ def test_construction_representation_and_replacement_failures_preserve_owner(sub
             BarrierOption(**make_terms(**{field: True}))
     for values, expected_error in (
         ({"barrier_level": 0}, InvalidInputError),
-        ({"barrier_level": float("nan"), "strike": -1}, InvalidInputError),
+        ({"barrier_level": float("nan")}, InvalidInputError),
         ({"strike": 0}, InvalidInputError),
+        ({"strike": -1}, InvalidInputError),
         ({"rebate": -1}, InvalidInputError),
         ({"rebate": float("inf")}, InvalidInputError),
         ({"expiry_time": datetime(2024, 1, 1)}, InvalidInputError),
@@ -127,15 +128,10 @@ def test_scheduled_fixing_occurs_only_at_midnight_and_history_is_strict():
         UnsupportedOperationError,
         lambda: engine.price(option, make_context()),
     )
-    assert_rejection(
-        InvalidInputError,
-        lambda: engine.price(
-            option.replace(
-                touch_state="touched",
-            ),
-            make_context(time=fixing),
-        ),
-    )
+    touched = option.replace(touch_state="touched")
+    at_fixing = make_context(time=fixing)
+    with pytest.raises(InvalidInputError, match="^touch predates monitoring$"):
+        engine.price(touched, at_fixing)
     assert engine.price(
         option,
         make_context(120, fixing),

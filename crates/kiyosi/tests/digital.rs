@@ -451,8 +451,8 @@ fn constructors_and_replacements_validate_before_returning_owned_values() {
     let asset = DigitalOption::asset_or_nothing(OptionType::Put, 100.0, start, end).unwrap();
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert!(matches!(
-            DigitalOption::cash_or_nothing(OptionType::Call, 0.0, bad, end, start).unwrap_err(),
-            Error::InvalidInput(_)
+            DigitalOption::cash_or_nothing(OptionType::Call, 100.0, bad, start, end),
+            Err(Error::InvalidInput(message)) if message == "payout must be finite and positive"
         ));
         assert!(matches!(
             DigitalOption::asset_or_nothing(OptionType::Call, bad, start, end).unwrap_err(),

@@ -485,12 +485,11 @@ def test_node_curves_and_early_at_hit_curve_horizon(early):
     option = contract(settlement_timing="at_hit", **fields)
     assert engine.price(option, context) == pytest.approx(touched, rel=0, abs=3e-5)
     if early:
-        assert_rejection(
-            InvalidInputError,
-            lambda fields=fields, context=context: engine.price(
-                contract(**fields), context
-            ),
-        )
+        at_expiry = contract(**fields)
+        with pytest.raises(
+            InvalidInputError, match="^timestamp is outside curve coverage$"
+        ):
+            engine.price(at_expiry, context)
     else:
         no = contract("knock_out", **fields)
         assert engine.price(no, context) == pytest.approx(

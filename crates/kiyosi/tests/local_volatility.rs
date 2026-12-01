@@ -1331,6 +1331,7 @@ fn american_local_surface_budgets_only_started_rollbacks() -> Result<()> {
     let rows = engine.price_surface(&put, &snapshot, &expiries, &strikes)?;
     assert_eq!(rows.len(), expiries.len());
     for (expiry, row) in expiries.into_iter().zip(rows) {
+        assert_eq!(row.len(), strikes.len(), "strike quote count at {expiry:?}");
         let option = AmericanOption::new(OptionType::Put, 100.0, start, expiry)?;
         assert_eq!(row, engine.price_strikes(&option, &snapshot, &strikes)?);
     }
