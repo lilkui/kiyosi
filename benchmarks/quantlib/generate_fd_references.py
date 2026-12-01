@@ -10,7 +10,7 @@ from generate_barrier_references import reference as barrier_price
 from generate_digitals_asian_references import price as digital_price
 from generate_european_references import price as vanilla_price
 from generate_european_references import validated_price
-from run import write_report
+from run import check_file_snapshots, read_if_present, write_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -46,10 +46,22 @@ def analytic(case, precision):
 
 def main():
     """Retain precision refinement and independent American FD evidence."""
+    manifest = HERE / "cases/fd_bsm.json"
+    destination = HERE / "references/fd_bsm.json"
+    snapshots = {
+        manifest: manifest.read_bytes(),
+        destination: read_if_present(destination),
+    }
+    cases = json.loads(snapshots[manifest])["cases"]
+    evidence_path = HERE / NUMERICAL_REFERENCE
+    if any(case["inputs"].get("exercise") == "american" for case in cases):
+        snapshots[evidence_path] = evidence_path.read_bytes()
     rows = []
-    for case in json.loads((HERE / "cases/fd_bsm.json").read_text())["cases"]:
+    for case in cases:
         if case["inputs"].get("exercise") == "american":
-            evidence = load_american_evidence(HERE, case)
+            evidence = load_american_evidence(
+                HERE, case, contents=snapshots[evidence_path]
+            )
             rows.append(
                 {
                     "id": case["id"],
@@ -85,7 +97,11 @@ def main():
                     },
                 }
             )
-    write_report(HERE / "references/fd_bsm.json", {"schema_version": 1, "cases": rows})
+    write_report(
+        destination,
+        {"schema_version": 1, "cases": rows},
+        before_publish=lambda: check_file_snapshots(snapshots, "FD reference"),
+    )
 
 
 if __name__ == "__main__":

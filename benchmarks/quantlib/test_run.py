@@ -21,6 +21,7 @@ import calibrate_heston
 import calibrate_local_vol
 import calibrate_monte_carlo
 import calibrate_numerical
+import generate_barrier_references
 import generate_fd_references
 import generate_heston_references
 import generate_mc_references
@@ -1063,6 +1064,9 @@ class ReportWriteTests(unittest.TestCase):
 
     def test_partial_reference_write_preserves_existing_fixture(self):
         root = self.path.parent
+        manifest = root / "cases/monte_carlo.json"
+        case = run.load_entries(run.HERE / "cases/monte_carlo.json")["mc-european-call"]
+        write_report(manifest, {"schema_version": 1, "cases": [case]})
         output = root / "references/monte_carlo.json"
         output.parent.mkdir()
         output.write_bytes(self.previous)
@@ -1074,7 +1078,6 @@ class ReportWriteTests(unittest.TestCase):
 
         with (
             patch.object(generate_mc_references, "HERE", root),
-            patch.object(generate_mc_references, "load_entries", return_value={}),
             patch("run.json.dump", side_effect=partial_write),
             self.assertRaisesRegex(OSError, "partial reference write"),
         ):
@@ -1104,6 +1107,99 @@ class ReportWriteTests(unittest.TestCase):
                 ):
                     generator.main()
                 self.assertEqual(output.read_bytes(), self.previous)
+
+    def test_reference_generators_preserve_concurrent_edits(self):
+        edit = b'{"schema_version": 1, "cases": []}\n'
+        for generator, file, case_id, pricing_function in (
+            (
+                generate_barrier_references,
+                "barriers.json",
+                "barrier-down-out-call-rebate",
+                "reference",
+            ),
+            (
+                generate_fd_references,
+                "fd_bsm.json",
+                "fd-bsm-european-call",
+                "analytic",
+            ),
+            (
+                generate_mc_references,
+                "monte_carlo.json",
+                "mc-european-call",
+                "price",
+            ),
+        ):
+            case = run.load_entries(run.HERE / "cases" / file)[case_id]
+            for changed in ("manifest", "destination"):
+                with (
+                    self.subTest(generator=generator.__name__, changed=changed),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    manifest = root / "cases" / file
+                    output = root / "references" / file
+                    write_report(manifest, {"schema_version": 1, "cases": [case]})
+                    original = manifest.read_bytes()
+                    output.parent.mkdir()
+                    output.write_bytes(self.previous)
+                    target = manifest if changed == "manifest" else output
+                    price = getattr(generator, pricing_function)
+
+                    def edit_during_pricing(*args, target=target, price=price, **kwargs):
+                        target.write_bytes(edit)
+                        return price(*args, **kwargs)
+
+                    with (
+                        patch.object(generator, "HERE", root),
+                        patch.object(
+                            generator, pricing_function, side_effect=edit_during_pricing
+                        ),
+                        self.assertRaisesRegex(RuntimeError, "reference input changed"),
+                    ):
+                        generator.main()
+
+                    self.assertEqual(
+                        manifest.read_bytes(),
+                        edit if changed == "manifest" else original,
+                    )
+                    self.assertEqual(
+                        output.read_bytes(),
+                        edit if changed == "destination" else self.previous,
+                    )
+
+    def test_fd_generator_preserves_references_when_american_evidence_changes(self):
+        root = self.path.parent
+        manifest = root / "cases/fd_bsm.json"
+        manifest.parent.mkdir()
+        manifest.write_bytes((run.HERE / "cases/fd_bsm.json").read_bytes())
+        evidence = root / calibrate_numerical.NUMERICAL_REFERENCE
+        evidence.parent.mkdir()
+        evidence.write_bytes(
+            (run.HERE / calibrate_numerical.NUMERICAL_REFERENCE).read_bytes()
+        )
+        output = root / "references/fd_bsm.json"
+        output.write_bytes(self.previous)
+        load_evidence = generate_fd_references.load_american_evidence
+        edit = evidence.read_bytes() + b"\n"
+
+        def edit_during_pricing(*args, **kwargs):
+            evidence.write_bytes(edit)
+            return load_evidence(*args, **kwargs)
+
+        with (
+            patch.object(generate_fd_references, "HERE", root),
+            patch.object(
+                generate_fd_references,
+                "load_american_evidence",
+                side_effect=edit_during_pricing,
+            ),
+            self.assertRaisesRegex(RuntimeError, "reference input changed"),
+        ):
+            generate_fd_references.main()
+
+        self.assertEqual(evidence.read_bytes(), edit)
+        self.assertEqual(output.read_bytes(), self.previous)
 
     def test_failed_calibration_replace_preserves_destination(self):
         replace = Path.replace
