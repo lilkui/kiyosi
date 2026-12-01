@@ -127,6 +127,36 @@ class CoverageTests(unittest.TestCase):
                         generate_european_references.main()
                     self.assertEqual(reference.read_text(), "previous reference")
 
+    def test_reference_uncertainty_covers_refinement_and_float_rounding(self):
+        validate = generate_european_references.validated_price
+        coarse = Decimal("1.0000000000000002")
+        fine = Decimal("1.0000000000000001")
+        self.assertEqual(validate("rounding", coarse, fine, 2e-16), 1.0)
+        with self.assertRaisesRegex(ValueError, "float conversion"):
+            validate("rounding", coarse, fine, 1.5e-16)
+
+    def test_european_generator_preserves_reference_when_float_rounding_exceeds_budget(
+        self,
+    ):
+        case_id = "european-bsm-atm-call"
+        case = load_entries(HERE / "cases/european.json")[case_id]
+        case["inputs"].update(spot=10**9, strike=10**9)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cases").mkdir()
+            (root / "references").mkdir()
+            (root / "cases/european.json").write_text(
+                json.dumps({"schema_version": 1, "cases": [case]})
+            )
+            reference = root / "references/european.json"
+            reference.write_text("previous reference")
+            with (
+                patch.object(generate_european_references, "HERE", root),
+                self.assertRaisesRegex(ValueError, f"{case_id}: float conversion"),
+            ):
+                generate_european_references.main()
+            self.assertEqual(reference.read_text(), "previous reference")
+
     def test_bundled_references_record_matching_case_inputs(self):
         cases = load_entries(HERE / "cases")
         references = load_entries(HERE / "references")

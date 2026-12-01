@@ -5,6 +5,7 @@ import datetime
 import json
 import math
 from decimal import Decimal, localcontext
+from fractions import Fraction
 from pathlib import Path
 
 from run import write_report
@@ -65,11 +66,18 @@ def price(inputs, precision):
 def validated_price(
     identifier, coarse, fine, uncertainty, *, refinement="precision disagreement"
 ):
-    """Return a finite reference only when its precision check passes."""
+    """Return a float reference within the refinement and rounding budget."""
     if not fine.is_finite() or fine < 0 or not math.isfinite(value := float(fine)):
         raise ValueError(f"{identifier}: invalid reference price {fine}")
-    if not coarse.is_finite() or abs(fine - coarse) > Decimal(str(uncertainty)):
+    budget = Fraction(str(uncertainty))
+    exact = Fraction(fine)
+    difference = abs(exact - Fraction(coarse)) if coarse.is_finite() else None
+    if difference is None or difference > budget:
         raise ValueError(f"{identifier}: {refinement} exceeds reference uncertainty")
+    if difference + abs(Fraction(value) - exact) > budget:
+        raise ValueError(
+            f"{identifier}: float conversion and {refinement} exceed reference uncertainty"
+        )
     return value
 
 
