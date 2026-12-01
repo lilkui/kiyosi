@@ -492,9 +492,11 @@ pub(super) fn monitoring_query_work(
         return times.len() - times.partition_point(|&time| time <= start);
     }
     let model = context.model_parameters();
-    let intervals = [model.risk_free_curve(), model.dividend_curve()]
-        .map(|curve| super::Curve::interval_count(curve, start, end));
-    usize::try_from(intervals[0] + intervals[1]).unwrap_or(usize::MAX)
+    // Continuous touch checks can use exact factors at the original quote dates.
+    [model.risk_free_curve(), model.dividend_curve()]
+        .into_iter()
+        .map(|curve| 1 + curve.nodes_after(start).partition_point(|&node| node < end))
+        .sum()
 }
 
 pub(super) fn probes(

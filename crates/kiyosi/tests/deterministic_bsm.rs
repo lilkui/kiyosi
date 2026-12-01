@@ -587,6 +587,55 @@ fn deterministic_european_expiry_uses_exact_payoff() -> Result<()> {
 }
 
 #[test]
+fn deterministic_american_skips_redundant_flat_curve_quotes() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let quote = Date::new(2525, 1, 1)?.start_of_day();
+    let expiry = quote.add_days(365)?;
+    let curve = RateTermStructure::new(
+        start,
+        vec![quote, quote.add_micros(1)?, expiry],
+        vec![1.0; 3],
+    )?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(curve, 0.0, 0.0)?,
+        90.0,
+        start,
+    )?;
+    let put = AmericanOption::new(OptionType::Put, 100.0, start, expiry)?;
+    let uncovered = put.replace(VanillaOptionChanges {
+        expiry_time: Some(expiry.add_days(1)?),
+        ..Default::default()
+    })?;
+    let fd = FiniteDifferenceVanillaEngine::default();
+    let crr = CoxRossRubinsteinVanillaEngine::default();
+    for engine in [
+        &BjerksundStenslandVanillaEngine as &dyn PricingEngine<AmericanOption>,
+        &crr,
+        &fd,
+        &MonteCarloVanillaEngine::default(),
+        &QuadratureVanillaEngine::default(),
+    ] {
+        assert!((engine.price(&put, &context)? - 10.0).abs() < 1e-12);
+        assert!(matches!(
+            engine.price(&uncovered, &context),
+            Err(Error::InvalidInput(message)) if message.contains("outside curve coverage")
+        ));
+    }
+    let quotes = crr.price_many(
+        &[kiyosi::engines::BinomialVanilla::American(&put)],
+        &context,
+    )?;
+    assert!((quotes[0] - 10.0).abs() < 1e-12);
+    let saved = fd.solve(&put, &context, 85.0..=95.0)?;
+    assert!((saved.price(92.0)? - 8.0).abs() < 1e-12);
+    assert_eq!(
+        kiyosi::binding_support::finite_difference_solution_query_work(&saved),
+        1
+    );
+    Ok(())
+}
+
+#[test]
 fn deterministic_american_exercise_preserves_quoted_payoff() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let fixing = start.add_days(365)?;

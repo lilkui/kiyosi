@@ -343,7 +343,7 @@ fn european_quadrature_counts_panels_across_sections() -> Result<()> {
 }
 
 #[test]
-fn american_quadrature_bounds_market_replay_across_strikes() -> Result<()> {
+fn american_quadrature_batch_skips_flat_quote_dates() -> Result<()> {
     let (start, end) = dates();
     let mut times = (1..=8192)
         .map(|hour| start.add_micros(hour * 3_600_000_000))
@@ -365,10 +365,11 @@ fn american_quadrature_bounds_market_replay_across_strikes() -> Result<()> {
     expected[1] = 0.0;
     assert_eq!(engine.price_strikes(&put, &context, &repeated)?, expected);
     let distinct: Vec<_> = (1..=125_000).map(f64::from).collect();
-    assert!(matches!(
-        engine.price_strikes(&put, &context, &distinct),
-        Err(Error::InvalidInput(message)) if message.contains("node and cell visits")
-    ));
+    let prices = engine.price_strikes(&put, &context, &distinct)?;
+    assert_eq!(prices.len(), distinct.len());
+    for (&price, strike) in prices.iter().zip(distinct) {
+        assert!((price - (strike - 100.0).max(0.0)).abs() < 1e-9);
+    }
     Ok(())
 }
 

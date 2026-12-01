@@ -143,7 +143,7 @@ fn binomial_batch_quotes_repeated_terms_once_and_preserves_input_order() -> Resu
 }
 
 #[test]
-fn deterministic_binomial_batch_rejects_excessive_exercise_work_before_replay() -> Result<()> {
+fn deterministic_binomial_batch_skips_flat_quote_dates() -> Result<()> {
     let (start, end) = dates();
     let put = AmericanOption::new(OptionType::Put, 110.0, start, end)?;
     let times = (1..16_384)
@@ -164,10 +164,11 @@ fn deterministic_binomial_batch_rejects_excessive_exercise_work_before_replay() 
         .map(|strike| AmericanOption::new(OptionType::Put, f64::from(strike), start, end))
         .collect::<Result<Vec<_>>>()?;
     let options: Vec<_> = puts.iter().map(BinomialVanilla::American).collect();
-    assert!(matches!(
-        engine.price_many(&options, &snapshot),
-        Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
-    ));
+    let prices = engine.price_many(&options, &snapshot)?;
+    assert_eq!(prices.len(), puts.len());
+    for (&price, put) in prices.iter().zip(&puts) {
+        assert!((price - (put.strike() - 100.0)).abs() < 1e-9);
+    }
     Ok(())
 }
 

@@ -216,7 +216,7 @@ impl AmericanExerciseMarket {
         let risk = Curve::new(model.risk_free_curve(), start, expiry)?;
         let dividend = Curve::new(model.dividend_curve(), start, expiry)?;
         let times = context
-            .curve_checkpoints(start, expiry)
+            .rate_checkpoints(start, expiry)
             .map(|time| crate::cancellation::check().map(|()| time))
             .collect::<Result<_>>()?;
         Ok(Self {

@@ -515,10 +515,27 @@ impl PricingContext {
         start: Timestamp,
         end: Timestamp,
     ) -> impl Iterator<Item = Timestamp> + '_ {
+        self.checkpoints(start, end, RateTermStructure::nodes_after)
+    }
+
+    pub(crate) fn rate_checkpoints(
+        &self,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> impl Iterator<Item = Timestamp> + '_ {
+        self.checkpoints(start, end, RateTermStructure::rate_change_nodes_after)
+    }
+
+    fn checkpoints(
+        &self,
+        start: Timestamp,
+        end: Timestamp,
+        nodes_after: impl Fn(&RateTermStructure, Timestamp) -> &[Timestamp],
+    ) -> impl Iterator<Item = Timestamp> + '_ {
         let model = self.model_parameters();
         let [mut risk, mut dividend] =
             [model.risk_free_curve(), model.dividend_curve()].map(|curve| {
-                let nodes = curve.nodes_after(start);
+                let nodes = nodes_after(curve, start);
                 let last = nodes.partition_point(|&time| time < end);
                 let coverage_end = curve
                     .max_time()

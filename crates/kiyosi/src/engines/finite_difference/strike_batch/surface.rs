@@ -200,7 +200,7 @@ pub(super) fn strike_rollback_work(
             0
         };
     let knots = [model.risk_free_curve(), model.dividend_curve()]
-        .map(|curve| Curve::rollback_interval_count(curve, valuation, expiry) - 1);
+        .map(|curve| Curve::interval_count(curve, valuation, expiry) - 1);
     let variance_knots = if diffusion::uses_business_time(context) {
         let variance_time = model
             .variance_time_convention()

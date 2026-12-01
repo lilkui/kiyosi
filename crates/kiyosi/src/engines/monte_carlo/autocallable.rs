@@ -332,7 +332,7 @@ impl MonteCarloAutocallableEngine {
             .into_iter()
             .map(|curve| {
                 curve
-                    .nodes_after(valuation)
+                    .rate_change_nodes_after(valuation)
                     .partition_point(|&node| node <= expiry) as u64
             })
             .sum();

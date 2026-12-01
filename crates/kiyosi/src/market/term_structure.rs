@@ -640,17 +640,26 @@ impl RateTermStructure {
         &self.nodes[self.nodes.partition_point(|&node| node <= time)..]
     }
 
+    pub(crate) fn rate_change_nodes_after(&self, time: Timestamp) -> &[Timestamp] {
+        if self.exact_flat_rate().is_some() {
+            &[]
+        } else {
+            self.nodes_after(time)
+        }
+    }
+
     pub(crate) fn validate_horizon(&self, valuation: Timestamp, end: Timestamp) -> Result<()> {
         self.validate_time(end)?;
+        crate::cancellation::check()?;
         let mut previous = 0.0;
         let mut previous_time = valuation;
         for (index, &node) in self
-            .nodes_after(valuation)
+            .rate_change_nodes_after(valuation)
             .iter()
             .take_while(|&&node| node <= end)
             .enumerate()
         {
-            if index % 1024 == 0 {
+            if index % 1024 == 1023 {
                 crate::cancellation::check()?;
             }
             let time = valuation.years_until(node);

@@ -93,7 +93,7 @@ fn american_strike_batch_caps_combined_exercise_work() -> Result<()> {
 }
 
 #[test]
-fn zero_volatility_strike_batch_caps_deterministic_exercise_work() -> Result<()> {
+fn zero_volatility_strike_batch_skips_flat_quote_dates() -> Result<()> {
     let put = option(OptionType::Put, 100.0);
     let start = put.effective_time();
     let times = (1..16_384)
@@ -105,10 +105,11 @@ fn zero_volatility_strike_batch_caps_deterministic_exercise_work() -> Result<()>
     let context = PricingContext::new(model, 100.0, start)?;
     let engine = MonteCarloVanillaEngine::default();
     let strikes: Vec<_> = (100..64_100).map(f64::from).collect();
-    assert!(matches!(
-        engine.price_strikes(&put, &context, &strikes),
-        Err(Error::InvalidInput(message)) if message.contains("deterministic exercise interval visits")
-    ));
+    let prices = engine.price_strikes(&put, &context, &strikes)?;
+    assert_eq!(prices.len(), strikes.len());
+    for (&price, strike) in prices.iter().zip(strikes) {
+        assert!((price - (strike - 100.0)).abs() < 1e-9);
+    }
     let strikes = [110.0, 90.0, 110.0, 104.0];
     let prices = engine.price_strikes(&put, &context, &strikes)?;
     let expected = strikes.map(|strike| (strike - 100.0).max(0.0));

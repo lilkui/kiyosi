@@ -421,7 +421,7 @@ impl CoxRossRubinsteinVanillaEngine {
 }
 
 #[test]
-fn deterministic_binomial_batch_charges_reused_exercise_intervals() -> Result<()> {
+fn deterministic_binomial_batch_charges_each_live_quote_once_for_flat_rates() -> Result<()> {
     use crate::{BlackScholesMertonParameters, Date, Error, OptionType, RateTermStructure};
 
     let start = Date::new(2025, 1, 1)?.start_of_day();
@@ -437,7 +437,7 @@ fn deterministic_binomial_batch_charges_reused_exercise_intervals() -> Result<()
     let terminal = AmericanOption::new(OptionType::Put, 102.0, start, start)?;
     let engine = CoxRossRubinsteinVanillaEngine::default();
     let budget = RollbackWork::default();
-    budget.charge(999_999_996)?;
+    budget.charge(999_999_998)?;
     let live = BinomialVanilla::American(&live);
     assert_eq!(
         engine.price_deterministic_many(

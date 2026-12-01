@@ -38,6 +38,41 @@ const KINDS: [BarrierType; 4] = [
 ];
 
 #[test]
+fn barrier_quadrature_skips_redundant_flat_curve_quotes() -> Result<()> {
+    let start = day(1, 1);
+    let quote = Date::new(2525, 1, 1)?.start_of_day();
+    let expiry = quote.add_days(365)?;
+    let curve = RateTermStructure::new(
+        start,
+        vec![quote, quote.add_micros(1)?, expiry],
+        vec![1.0; 3],
+    )?;
+    let market = |rate| {
+        PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, 0.01)?,
+            100.0,
+            start,
+        )
+    };
+    let quoted = market(curve)?;
+    let flat = market(RateTermStructure::bounded_flat(0.0, start, expiry)?)?;
+    let mut terms = terms(BarrierType::DownAndOut, OptionType::Call);
+    terms.expiry_time = expiry;
+    let engine = QuadratureBarrierEngine::default();
+    let option = BarrierOption::new(terms.clone())?;
+    assert_eq!(
+        engine.price(&option, &quoted)?.to_bits(),
+        engine.price(&option, &flat)?.to_bits()
+    );
+    terms.expiry_time = expiry.add_days(1)?;
+    assert!(matches!(
+        engine.price(&BarrierOption::new(terms)?, &quoted),
+        Err(Error::InvalidInput(message)) if message.contains("outside curve coverage")
+    ));
+    Ok(())
+}
+
+#[test]
 fn scheduled_quadrature_keeps_rare_knock_in_values_nonnegative() -> Result<()> {
     let start = day(1, 1);
     let end = start.add_days(30)?;

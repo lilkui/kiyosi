@@ -667,7 +667,9 @@ fn saved_deterministic_american_uses_dense_exercise_intervals() -> Result<()> {
         .map(|day| start.add_days(day))
         .collect::<Result<Vec<_>>>()?;
     let end = start.add_days(1200)?;
-    let curve = RateTermStructure::new(start, times, vec![1.0; 1200])?;
+    let mut factors = vec![1.0; 1200];
+    factors[0] = 1.01;
+    let curve = RateTermStructure::new(start, times, factors)?;
     let context = PricingContext::new(
         BlackScholesMertonParameters::new(curve, 0.0, 0.0)?,
         100.0,
@@ -765,7 +767,9 @@ fn saved_absorbing_heston_american_reports_its_exercise_intervals() -> Result<()
     let times = (1..=1200)
         .map(|day| start.add_days(day))
         .collect::<Result<Vec<_>>>()?;
-    let curve = RateTermStructure::new(start, times, vec![1.0; 1200])?;
+    let mut factors = vec![1.0; 1200];
+    factors[0] = 0.99;
+    let curve = RateTermStructure::new(start, times, factors)?;
     let model = HestonParameters::new(HestonParameterInputs {
         risk_free_rate: curve.into(),
         dividend_yield: 0.0.into(),

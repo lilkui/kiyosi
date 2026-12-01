@@ -514,10 +514,11 @@ def test_large_market_operations_release_gil_and_propagate_signals(case):
                 elif case == "heston_saved":
                     count = 86_400
                     end = start_time + timedelta(days=1)
+                    # Each quote changes the forward rate and requires an exercise check.
                     curve = RateTermStructure(
                         reference_time=start_time,
                         times=(start_time + timedelta(seconds=i) for i in range(1, count + 1)),
-                        factors=[1.0] * count,
+                        factors=[1.0, 0.999] * (count // 2),
                     )
                     model = HestonParameters(
                         risk_free_rate=curve, dividend_yield=0, initial_variance=0,

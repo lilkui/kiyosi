@@ -707,7 +707,7 @@ impl MonteCarloVanillaEngine {
     ///
     /// Propagates input, market, sampling and cancellation errors. Returns
     /// [`Error::InvalidInput`] for excessive batch workspace or combined
-    /// sampling and exercise work, including deterministic exercise interval visits.
+    /// simulated path and exercise work.
     /// A failed request returns no partial prices.
     ///
     /// # Panics
@@ -762,14 +762,7 @@ impl MonteCarloVanillaEngine {
                 .collect();
         }
         if crate::engines::deterministic::enabled(context) {
-            let expiry = option.expiry_time();
-            let intervals = AmericanExerciseMarket::estimate_intervals(context, expiry);
-            if intervals.saturating_mul(strikes.len() as u64) > WORK_BUDGET as u64 {
-                return Err(Error::InvalidInput(
-                    "American Monte Carlo exceeds one billion deterministic exercise interval visits; reduce strikes or curve knots".into(),
-                ));
-            }
-            let market = AmericanExerciseMarket::new(context, expiry)?;
+            let market = AmericanExerciseMarket::new(context, option.expiry_time())?;
             return strikes
                 .iter()
                 .map(|&strike| {

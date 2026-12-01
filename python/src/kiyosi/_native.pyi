@@ -4189,8 +4189,7 @@ class MonteCarloVanillaEngine(
         -----
         The request uses one seed and fits a separate exercise rule for each
         distinct strike. Call with_resolved_seed() first to replay an unseeded engine.
-        Combined sampling and exercise work is capped at one billion updates,
-        including deterministic exercise interval visits.
+        Combined simulated path and exercise work is capped at one billion updates.
         The strike batch has a separate 1 GiB workspace limit.
 
         Raises
