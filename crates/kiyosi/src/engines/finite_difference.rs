@@ -1,4 +1,6 @@
-use super::{Payoff, RollbackWork, curve::Curve, validate_rollback_work as validate_work};
+use super::{
+    Payoff, RollbackWork, StrikeGroups, curve::Curve, validate_rollback_work as validate_work,
+};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{scaled_cash as scaled, weighted_cdf};
 use crate::{
@@ -274,6 +276,24 @@ fn surface_axes(
         end,
         strike_range,
     }))
+}
+
+fn quote_surface_strikes(
+    strikes: &[f64],
+    quote: impl FnOnce(&[f64]) -> Result<Vec<Vec<f64>>>,
+) -> Result<Vec<Vec<f64>>> {
+    if strikes.len() <= 1 {
+        return quote(strikes);
+    }
+    let groups = StrikeGroups::new(strikes)?;
+    let unique = groups.unique()?;
+    if unique.len() == strikes.len() {
+        return quote(strikes);
+    }
+    quote(&unique)?
+        .into_iter()
+        .map(|row| groups.restore(row))
+        .collect()
 }
 
 fn assemble_surface_rows<'a>(
@@ -1893,6 +1913,17 @@ impl PricingEngine<DigitalOption> for FiniteDifferenceDigitalEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_prices_each_strike_once_and_restores_every_row() -> Result<()> {
+        let strikes = [110.0, 90.0, 110.0, 100.0];
+        let rows = quote_surface_strikes(&strikes, |unique| {
+            assert_eq!(unique, [90.0, 100.0, 110.0]);
+            Ok(vec![vec![3.0, 2.0, 1.0], vec![6.0, 5.0, 4.0]])
+        })?;
+        assert_eq!(rows, [[1.0, 3.0, 1.0, 2.0], [4.0, 6.0, 4.0, 5.0]]);
+        Ok(())
+    }
 
     #[test]
     fn strike_batch_size_checks_workspace_before_allocating() -> Result<()> {

@@ -7,7 +7,7 @@ use super::{
 use crate::engines::finite_difference::{
     Curve, SurfaceAxes,
     edge_weights::{BYTES_PER_STEP, EdgeWeights},
-    surface_axes, unstable,
+    quote_surface_strikes, surface_axes, unstable,
 };
 use crate::{Error, ModelParameters, Timestamp, engines::FiniteDifferenceSettings};
 
@@ -20,12 +20,7 @@ impl FiniteDifferenceVanillaEngine {
         strikes: &[f64],
     ) -> Result<Vec<Vec<f64>>> {
         local_volatility::validate_model(context)?;
-        let valuation = context.valuation_time();
-        let Some(SurfaceAxes {
-            ordered,
-            end,
-            strike_range: limits,
-        }) = surface_axes(
+        let Some(axes) = surface_axes(
             template,
             context,
             expiries,
@@ -35,6 +30,24 @@ impl FiniteDifferenceVanillaEngine {
         else {
             return Ok(vec![Vec::new(); expiries.len()]);
         };
+        quote_surface_strikes(strikes, |strikes| {
+            self.european_surface_rows(template, context, expiries, strikes, axes)
+        })
+    }
+
+    fn european_surface_rows(
+        &self,
+        template: &EuropeanOption,
+        context: &PricingContext,
+        expiries: &[Timestamp],
+        strikes: &[f64],
+        SurfaceAxes {
+            ordered,
+            end,
+            strike_range: limits,
+        }: SurfaceAxes,
+    ) -> Result<Vec<Vec<f64>>> {
+        let valuation = context.valuation_time();
         let anchor = context.spot_price();
         let live = ordered.partition_point(|&expiry| expiry == valuation);
         let active = &ordered[live..];

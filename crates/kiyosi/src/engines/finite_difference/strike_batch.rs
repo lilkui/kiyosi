@@ -50,6 +50,7 @@ pub trait VanillaBatchEngine<I = EuropeanOption>: PricingEngine<I> {
     /// Preserves input order and duplicate dates and strikes. The template supplies
     /// direction and effective time. Expiries must be at or after valuation and
     /// the effective time. American valuation must be at or after the effective time.
+    /// Each distinct strike is quoted once per expiry.
     /// Compatible expiries share grids or rollback work. Check convergence over
     /// the requested surface.
     ///

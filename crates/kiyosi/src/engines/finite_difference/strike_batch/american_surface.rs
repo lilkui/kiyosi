@@ -1,4 +1,4 @@
-use super::super::{RollbackWork, SurfaceAxes, surface_axes};
+use super::super::{RollbackWork, StrikeGroups, SurfaceAxes, surface_axes};
 use super::{
     AmericanExerciseMarket, AmericanOption, FiniteDifferenceScheme, FiniteDifferenceVanillaEngine,
     Payoff, PricingContext, Result, SpatialGrid, VanillaOptionChanges, american, deterministic,
@@ -32,18 +32,8 @@ impl FiniteDifferenceVanillaEngine {
                 ..Default::default()
             })
         };
-        let mut unique = strikes.to_vec();
-        unique.sort_unstable_by(f64::total_cmp);
-        unique.dedup_by(|a, b| a.to_bits() == b.to_bits());
-        let columns = strikes
-            .iter()
-            .map(|strike| {
-                crate::cancellation::check()?;
-                unique
-                    .binary_search_by(|candidate| candidate.total_cmp(strike))
-                    .map_err(|_| super::super::unstable())
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let groups = StrikeGroups::new(strikes)?;
+        let unique = groups.unique()?;
         let budget = RollbackWork::default();
         let local = local_volatility::local_model(context);
         let settings = self.settings;
@@ -192,13 +182,7 @@ impl FiniteDifferenceVanillaEngine {
                 let index = ordered
                     .binary_search(expiry)
                     .map_err(|_| super::super::unstable())?;
-                columns
-                    .iter()
-                    .map(|&column| {
-                        crate::cancellation::check()?;
-                        Ok(rows[index][column])
-                    })
-                    .collect()
+                groups.restore(rows[index].iter().copied())
             })
             .collect()
     }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use super::super::strike_batch::validate_scalar_strikes_work;
-use super::super::{SurfaceAxes, surface_axes};
+use super::super::{SurfaceAxes, quote_surface_strikes, surface_axes};
 use super::{
     AmericanOption, FiniteDifferenceHestonVanillaEngine, Payoff, PricingContext, Result,
     RollbackWork, SpatialGrid, Spline, Timestamp, WORKSPACE_BUDGET, deterministic_surface_work,
@@ -31,7 +31,7 @@ impl FiniteDifferenceHestonVanillaEngine {
             return Ok(vec![Vec::new(); expiries.len()]);
         };
 
-        super::quote_surface_strikes(strikes, |strikes| {
+        quote_surface_strikes(strikes, |strikes| {
             self.american_surface_rows(template, context, expiries, strikes, &ordered, end)
         })
     }

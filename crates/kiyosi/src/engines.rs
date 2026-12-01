@@ -84,7 +84,7 @@ impl<'a> StrikeGroups<'a> {
         Ok(unique)
     }
 
-    fn restore(&self, quotes: Vec<f64>) -> Result<Vec<f64>> {
+    fn restore(&self, quotes: impl IntoIterator<Item = f64>) -> Result<Vec<f64>> {
         let mut prices = Vec::new();
         prices
             .try_reserve_exact(self.strikes.len())

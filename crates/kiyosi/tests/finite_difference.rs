@@ -1427,6 +1427,23 @@ fn bsm_european_surface_matches_analytic_across_dated_rates() -> Result<()> {
 }
 
 #[test]
+fn european_surface_duplicates_preserve_the_distinct_strike_quotes() -> Result<()> {
+    let (start, end) = dates();
+    let template = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let context = market(100.0, 0.05, 0.02, 0.2);
+    let engine = FiniteDifferenceVanillaEngine::default();
+    let expiries = [end, start.add_days(180)?, end];
+    let distinct = engine.price_surface(&template, &context, &expiries, &[105.0, 95.0])?;
+    let repeated =
+        engine.price_surface(&template, &context, &expiries, &[105.0, 95.0, 105.0, 95.0])?;
+    assert_eq!(
+        repeated,
+        distinct.iter().map(|row| row.repeat(2)).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
 fn european_surface_preserves_bsm_continuation_at_explicit_boundary() -> Result<()> {
     let (start, end) = dates();
     let template = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
