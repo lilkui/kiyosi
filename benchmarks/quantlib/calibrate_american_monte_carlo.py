@@ -5,6 +5,7 @@ import json
 import statistics
 import time
 
+from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
 from run import (
     HERE,
     accuracy,
@@ -25,8 +26,9 @@ def main():
     started = time.monotonic()
     case = load_entries(HERE / "cases/american_monte_carlo.json")["mc-american-put"]
     reference = load_entries(HERE / "references/american_monte_carlo.json")[case["id"]]
-    american = json.loads((HERE / "calibration/american.json").read_text())
+    american = load_american_evidence(HERE)
     reference["value"] = american["quantlib_first_order_time_extrapolation"]
+    reference["provenance"]["source"] = NUMERICAL_REFERENCE
     reference["provenance"]["evidence"] = american
     quantlib = HERE / "build/quantlib_bench"
     evidence = read_build_evidence(quantlib)
@@ -157,7 +159,7 @@ def main():
                     "uncertainty": reference["uncertainty"],
                     "provenance": {
                         "method": reference["provenance"]["method"],
-                        "source": "references/american_monte_carlo.json (mc-american-put); calibration/american.json",
+                        "source": f"references/american_monte_carlo.json (mc-american-put); {NUMERICAL_REFERENCE}",
                     },
                 },
             ],

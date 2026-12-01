@@ -49,7 +49,7 @@ BSM 普通欧式自动网格以扣除确定性持有成本后的行权价加密�
 
 `compare_fd_accuracy.py` 分别验证调用策略、显式网格核心算法及主配置的影响。主配置与显式对照相同时，只测量显式网格在两个构建之间的差异。比较采用用例误差预算与参考不确定度，要求欧式自动网格调用及 BSM/局部波动率欧式看涨、下敲出看涨的显式网格误差下降，延迟增幅不超过 5%。运行方式见 [README](README.md)，默认报告 `calibration/fd_accuracy.json` 记录构建、采样协议与原始样本。
 
-BSM 用例的误差预算为 `0.003`。欧式参考值复用独立 Decimal 公式；美式看跌期权共用 [calibration/american.json](calibration/american.json) 中 Rust 与 QuantLib 在时间、空间和求解域上的收敛结果，经验不确定度为 `5e-5`。QuantLib 的向上资产不触碰与向上现金单触碰需要更多时间步来消除终端边界误差，仅加密空间网格无法修复该误差。精确参数配置以及独立的空间、时间和求解域检查记录在 `cases/fd_bsm.json` 和 `calibration/fd_bsm.json` 中。
+BSM 用例的误差预算为 `0.003`。欧式参考值复用独立 Decimal 公式；美式看跌期权共用 [references/numerical.json](references/numerical.json) 中 Rust 与 QuantLib 在时间、空间和求解域上的收敛结果，经验不确定度为 `5e-5`。QuantLib 的向上资产不触碰与向上现金单触碰需要更多时间步来消除终端边界误差，仅加密空间网格无法修复该误差。精确参数配置以及独立的空间、时间和求解域检查记录在 `cases/fd_bsm.json` 和 `calibration/fd_bsm.json` 中。
 
 局部波动率用例的误差预算为 `0.005`。给定的波动率曲面在时间与现货维度上做线性插值，对现货端点做截断，并要求日期在覆盖范围内。QuantLib 将按时间行组织的输入转置后填入 `FixedLocalVolSurface`，并启用 `localVol=true`。其 `mesher_vol` 仅控制自动网格尺寸；微分算子的波动率不来自隐含波动率或 Dupire 转换。
 
@@ -88,7 +88,7 @@ Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶
 | `european.json` | `generate_european_references.py` | 参考值文件内含 Decimal 精度收敛结果 |
 | `digitals_asian.json` | `generate_digitals_asian_references.py` | 参考值文件内含精度证据；原生检查见 `test_digitals_asian.py` |
 | `barriers.json` | `generate_barrier_references.py` | `calibrate_barriers.py` |
-| `numerical.json` | `calibrate_numerical.py` | 同一脚本；同时刷新共用的 `calibration/american.json` |
+| `numerical.json` | `calibrate_numerical.py` | 参考值、共用的美式有限差分证据和原生校准结果均记录在 `references/numerical.json` 中 |
 | `fd_bsm.json` | `generate_fd_references.py` | `calibrate_fd.py` |
 | `fd_local_vol.json` | `generate_local_vol_references.py` | `calibrate_local_vol.py` |
 | `heston.json` | `generate_heston_references.py` | `calibrate_heston.py` 写入 `heston_calibration.json` |

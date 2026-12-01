@@ -23,6 +23,14 @@ from run import (
     write_report,
 )
 
+NUMERICAL_REFERENCE = "references/numerical.json"
+
+
+def load_american_evidence(root):
+    """Read the shared American finite-difference evidence from the reference bundle."""
+    reference = load_entries(root / NUMERICAL_REFERENCE)["crr-bsm-american-put"]
+    return reference["provenance"]["evidence"]
+
 
 def analytic(inputs, precision):
     """Evaluate binary and down-out reflection formulas independently in Decimal."""
@@ -153,7 +161,7 @@ def calibrate(executable):
             value, uncertainty = american_value, 5e-5
             provenance = {
                 "method": "QuantLib 1.44 FD first-order time extrapolation, independently checked against Rust FD with separate space/time/domain refinements",
-                "source": "benchmarks/quantlib/calibration/american.json",
+                "source": "benchmarks/quantlib/calibration/american_reference.cpp",
                 "evidence": american_evidence,
             }
         else:
@@ -175,9 +183,6 @@ def calibrate(executable):
             "uncertainty": uncertainty,
             "provenance": provenance,
         }
-        reference["provenance"]["native_calibration"] = (
-            "benchmarks/quantlib/calibration/numerical.json"
-        )
         references.append(reference)
         row = {
             "id": case["id"],
@@ -244,11 +249,10 @@ def calibrate(executable):
             case["id"],
             {key: entry["absolute_error"] for key, entry in row["backends"].items()},
         )
-    write_report(HERE / "calibration/american.json", american_evidence)
     write_report(
-        HERE / "references/numerical.json", {"schema_version": 1, "cases": references}
+        HERE / NUMERICAL_REFERENCE,
+        {"schema_version": 1, "cases": references, "calibration": calibration},
     )
-    write_report(HERE / "calibration/numerical.json", calibration)
 
 
 if __name__ == "__main__":

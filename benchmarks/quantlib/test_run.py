@@ -78,7 +78,7 @@ class CommandTests(unittest.TestCase):
             ):
                 calibrate_numerical.main()
 
-            self.assertEqual(writer.call_count, 3)
+            self.assertEqual(writer.call_count, 1)
             with lock.open("a") as contender:
                 fcntl.flock(contender, flags)
 
@@ -832,6 +832,22 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.previous)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def write_shared_american_evidence(self, root):
+        write_report(
+            root / "references/numerical.json",
+            {
+                "schema_version": 1,
+                "cases": [
+                    {
+                        "id": "crr-bsm-american-put",
+                        "provenance": {
+                            "evidence": {"quantlib_first_order_time_extrapolation": 7.0}
+                        },
+                    }
+                ],
+            },
+        )
+
     def test_partial_report_write_preserves_existing_report(self):
         def partial_write(_report, stream, **_kwargs):
             stream.write('{"status":')
@@ -1012,11 +1028,9 @@ class ReportWriteTests(unittest.TestCase):
         )
         references = root / "references/american_monte_carlo.json"
         write_report(references, {"schema_version": 1, "cases": [reference]})
-        write_report(
-            root / "calibration/american.json",
-            {"quantlib_first_order_time_extrapolation": 7.0},
-        )
+        self.write_shared_american_evidence(root)
         report = root / "calibration/american_monte_carlo.json"
+        report.parent.mkdir()
         report.write_bytes(self.previous)
         previous_references = references.read_bytes()
         quantlib = root / "build/quantlib_bench"
@@ -1081,10 +1095,8 @@ class ReportWriteTests(unittest.TestCase):
         previous = {"schema_version": 1, "cases": [reference]}
         write_report(cases, {"schema_version": 1, "cases": [case]})
         write_report(references, previous)
-        write_report(
-            root / "calibration/american.json",
-            {"quantlib_first_order_time_extrapolation": 7.0},
-        )
+        self.write_shared_american_evidence(root)
+        report.parent.mkdir()
         report.write_bytes(self.previous)
         previous_references = references.read_bytes()
 
@@ -1149,7 +1161,64 @@ class ReportWriteTests(unittest.TestCase):
                     self.assertEqual(report.read_bytes(), self.previous)
                     self.assertEqual(references.read_bytes(), previous_references)
 
-    def test_failed_numerical_calibration_preserves_all_outputs(self):
+    def test_numerical_calibration_publishes_prices_and_evidence_together(self):
+        root = self.path.parent
+        output = root / "references/numerical.json"
+        output.parent.mkdir()
+        output.write_bytes(self.previous)
+        expected_files = {self.path, output}
+        case = {
+            "id": "crr-bsm-american-put",
+            "family": "crr_vanilla",
+            "inputs": {"exercise": "american"},
+            "profiles": {backend: {"step_count": 512} for backend in run.BACKENDS},
+            "error_budget": 0.01,
+        }
+        evidence = {"quantlib_first_order_time_extrapolation": 10.0}
+        replace = Path.replace
+
+        def fail_publication(temporary, destination):
+            if destination == output:
+                raise PermissionError("publication failed")
+            return replace(temporary, destination)
+
+        with (
+            patch.object(calibrate_numerical, "HERE", root),
+            patch.object(
+                calibrate_numerical, "load_entries", return_value={case["id"]: case}
+            ),
+            patch.object(
+                calibrate_numerical, "american_reference", return_value=(10.0, evidence)
+            ),
+            patch.object(calibrate_numerical, "command", return_value=""),
+            patch.object(
+                calibrate_numerical,
+                "prebuilt_rust_executable",
+                return_value=Path("rust"),
+            ),
+            patch.object(calibrate_numerical, "native", return_value={"price": 10.0}),
+            patch("builtins.print"),
+        ):
+            with (
+                patch.object(
+                    Path, "replace", autospec=True, side_effect=fail_publication
+                ),
+                self.assertRaisesRegex(PermissionError, "publication failed"),
+            ):
+                calibrate_numerical.main()
+            self.assertEqual(output.read_bytes(), self.previous)
+            self.assertEqual(set(root.rglob("*.json")), expected_files)
+            calibrate_numerical.main()
+
+        self.assertEqual(set(root.rglob("*.json")), expected_files)
+        reference = run.load_entries(output)[case["id"]]
+        self.assertEqual(reference["value"], 10.0)
+        self.assertEqual(reference["provenance"]["evidence"], evidence)
+        (calibration,) = json.loads(output.read_text())["calibration"]["cases"]
+        self.assertEqual(calibration["id"], case["id"])
+        self.assertEqual(calibration["reference"], reference["value"])
+
+    def test_failed_numerical_calibration_preserves_existing_bundle(self):
         root = self.path.parent
         case = {
             "id": "fixture",
@@ -1160,14 +1229,9 @@ class ReportWriteTests(unittest.TestCase):
             },
             "error_budget": 0.01,
         }
-        outputs = [
-            root / "calibration/american.json",
-            root / "calibration/numerical.json",
-            root / "references/numerical.json",
-        ]
-        for output in outputs:
-            output.parent.mkdir(exist_ok=True)
-            output.write_bytes(self.previous)
+        output = root / "references/numerical.json"
+        output.parent.mkdir()
+        output.write_bytes(self.previous)
 
         with (
             patch.object(calibrate_numerical, "HERE", root),
@@ -1188,8 +1252,7 @@ class ReportWriteTests(unittest.TestCase):
         ):
             calibrate_numerical.main()
 
-        for output in outputs:
-            self.assertEqual(output.read_bytes(), self.previous, output)
+        self.assertEqual(output.read_bytes(), self.previous)
 
 
 class ReportTests(unittest.TestCase):

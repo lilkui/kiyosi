@@ -29,7 +29,7 @@
       "uncertainty": 5e-05,
       "provenance": {
         "method": "Independent Rust/QuantLib FD space, time and domain refinement with first-order time extrapolation",
-        "source": "calibration/american.json; calibration/american_reference.cpp; benchmarks/quantlib/rust/src/bin/quantlib_bench_references.rs",
+        "source": "references/numerical.json; calibration/american_reference.cpp; benchmarks/quantlib/rust/src/bin/quantlib_bench_references.rs",
         "evidence": {
           "scenario": {
             "spot": 100,

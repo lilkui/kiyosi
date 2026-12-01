@@ -5,6 +5,7 @@ import json
 from decimal import localcontext
 from pathlib import Path
 
+from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
 from generate_barrier_references import reference as barrier_price
 from generate_digitals_asian_references import price as digital_price
 from generate_european_references import price as vanilla_price
@@ -47,7 +48,7 @@ def main():
     rows = []
     for case in json.loads((HERE / "cases/fd_bsm.json").read_text())["cases"]:
         if case["inputs"].get("exercise") == "american":
-            evidence = json.loads((HERE / "calibration/american.json").read_text())
+            evidence = load_american_evidence(HERE)
             rows.append(
                 {
                     "id": case["id"],
@@ -55,7 +56,7 @@ def main():
                     "uncertainty": 5e-5,
                     "provenance": {
                         "method": "Independent Rust/QuantLib FD space, time and domain refinement with first-order time extrapolation",
-                        "source": f"calibration/american.json; calibration/american_reference.cpp; {evidence['kiyosi_source']}",
+                        "source": f"{NUMERICAL_REFERENCE}; calibration/american_reference.cpp; {evidence['kiyosi_source']}",
                         "evidence": evidence,
                     },
                 }

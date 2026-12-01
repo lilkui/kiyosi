@@ -7,7 +7,7 @@
       "uncertainty": 5e-05,
       "provenance": {
         "method": "Independent Kiyosi and QuantLib finite differences; separate time/space/domain refinements; first-order temporal extrapolation",
-        "source": "calibration/american.json",
+        "source": "references/numerical.json",
         "evidence": {
           "scenario": {
             "spot": 100,
@@ -433,7 +433,7 @@
       "uncertainty": 5e-05,
       "provenance": {
         "method": "Independent Kiyosi and QuantLib finite differences; separate time/space/domain refinements; first-order temporal extrapolation",
-        "source": "references/american_monte_carlo.json (mc-american-put); calibration/american.json"
+        "source": "references/american_monte_carlo.json (mc-american-put); references/numerical.json"
       }
     }
   ]
