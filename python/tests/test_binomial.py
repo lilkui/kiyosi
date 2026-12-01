@@ -242,7 +242,7 @@ def test_flat_rate_applicability_validation_order_and_failures(kind):
     assert engine.price(option, market(rate=flat)) == engine.price(option, market())
     for sigma, rate, dividend in (
         (1e-200, 0.05, 0.02),
-        (50, 0.05, 0.02),
+        (1e200, 0.05, 0.02),
         (0.2, -1000, -1000),
     ):
         assert_rejection(

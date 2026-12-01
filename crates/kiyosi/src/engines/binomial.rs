@@ -567,28 +567,44 @@ fn binomial_log_weights(steps: usize, p: f64) -> Result<(Vec<f64>, f64)> {
     Ok((weights, normalization))
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::float_cmp,
-    reason = "Exact probability endpoints select degenerate trees and bounded node counts fit f64."
-)]
 fn european_levels(
     values: &[f64],
     p: f64,
     log_discount: f64,
     level: usize,
 ) -> Result<(f64, [f64; 3])> {
-    let steps = values.len() - 1;
+    terminal_levels(values.len() - 1, p, log_discount, level, |index| {
+        values[index].ln()
+    })
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::float_cmp,
+    reason = "Exact probability endpoints select degenerate trees and bounded node counts fit f64."
+)]
+fn terminal_levels(
+    steps: usize,
+    p: f64,
+    log_discount: f64,
+    level: usize,
+    log_payoff: impl Fn(usize) -> f64,
+) -> Result<(f64, [f64; 3])> {
     if p == 0.0 || p == 1.0 {
         let first = if p == 1.0 { steps - level } else { 0 };
+        let discounted = |index, remaining| {
+            let payoff = log_payoff(index);
+            if payoff == f64::NEG_INFINITY {
+                0.0
+            } else {
+                (payoff + remaining as f64 * log_discount).exp()
+            }
+        };
         return Ok((
-            scaled(
-                values[if p == 1.0 { steps } else { 0 }],
-                steps as f64 * log_discount,
-            ),
+            discounted(if p == 1.0 { steps } else { 0 }, steps),
             std::array::from_fn(|node| {
                 if node <= level {
-                    scaled(values[first + node], (steps - level) as f64 * log_discount)
+                    discounted(first + node, steps - level)
                 } else {
                     0.0
                 }
@@ -619,7 +635,7 @@ fn european_levels(
                     * (0.5 / if from_lower { 1.0 - p } else { p }))
                 .ln();
             }
-            values[first + offset].ln() + weights[index] + log_ratio
+            log_payoff(first + offset) + weights[index] + log_ratio
         };
         let maximum = (0..=steps).try_fold(f64::NEG_INFINITY, |maximum, i| -> Result<f64> {
             if i % 256 == 0 {
@@ -826,41 +842,72 @@ fn native(
         if let Some(budget) = budget {
             budget.charge(visits)?;
         }
-        if let Some((price, second)) = terminal {
-            let first = if tail_level == 2 {
-                [
-                    discount.rollback(second[0], second[1], p),
-                    discount.rollback(second[1], second[2], p),
-                ]
-            } else {
-                [second[0], second[1]]
-            };
-            let price = if payoff.is_american() {
-                price.max(exercise(spot))
-            } else {
-                price
-            };
-            return tree_result(
-                price,
-                first,
-                second,
-                spot,
-                [up, down, up * up],
-                request,
-                steps,
-            );
-        }
+        let (price, second) = if let Some(terminal) = terminal {
+            terminal
+        } else {
+            if let Some(budget) = budget {
+                budget.charge(steps as u64 + 1)?;
+            }
+            let log_spot = spot.ln();
+            let log_strike = payoff.strike.ln();
+            let log_moneyness = log_ratio(spot, payoff.strike);
+            let cash = payoff.payout().map(f64::ln);
+            let log_payoffs = (0..=steps)
+                .map(|node| {
+                    if node % 256 == 0 {
+                        crate::cancellation::check()?;
+                    }
+                    let growth = (2.0 * node as f64 - steps as f64) * width;
+                    let distance = payoff.sign * (log_moneyness + growth);
+                    let log_asset = log_spot + growth;
+                    // Weight the terminal payoff before exponentiating any remote node.
+                    Ok(if distance <= 0.0 {
+                        f64::NEG_INFINITY
+                    } else if payoff.is_digital() {
+                        cash.unwrap_or(log_asset)
+                    } else {
+                        let paying_leg = if payoff.sign > 0.0 {
+                            log_asset
+                        } else {
+                            log_strike
+                        };
+                        paying_leg + (-(-distance).exp_m1()).ln()
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            terminal_levels(steps, p, discount.log_factor, tail_level, |node| {
+                log_payoffs[node]
+            })?
+        };
+        let first = if tail_level == 2 {
+            [
+                discount.rollback(second[0], second[1], p),
+                discount.rollback(second[1], second[2], p),
+            ]
+        } else {
+            [second[0], second[1]]
+        };
+        let price = if payoff.is_american() {
+            price.max(exercise(spot))
+        } else {
+            price
+        };
+        return tree_result(
+            price,
+            first,
+            second,
+            spot,
+            [up, down, up * up],
+            request,
+            steps,
+        );
     }
     let up_squared = up * up;
     let mut node_spot = spot * down.powi(settings.step_count);
     if !up_squared.is_finite() || !node_spot.is_normal() {
         return Err(unstable());
     }
-    if let Some(budget) = budget.filter(|_| no_early_exercise) {
-        budget.charge(steps as u64 + 1)?;
-    }
     let mut values = Vec::with_capacity(steps + 1);
-    let log_moneyness = log_ratio(spot, payoff.strike);
     for node in 0..=steps {
         if node % 256 == 0 {
             crate::cancellation::check()?;
@@ -868,75 +915,44 @@ fn native(
         if !node_spot.is_finite() {
             return Err(unstable());
         }
-        let distance = log_moneyness + (2.0 * node as f64 - steps as f64) * width;
-        values.push(if payoff.is_digital() {
-            if payoff.sign * distance > 0.0 {
-                payoff.payout().unwrap_or(node_spot)
-            } else {
-                0.0
-            }
-        } else if no_early_exercise && distance.abs() < 0.5 {
-            // Rounded asset steps can swamp small payoffs near the strike.
-            payoff.strike * (payoff.sign * distance.exp_m1()).max(0.0)
-        } else {
-            exercise(node_spot)
-        });
+        values.push(exercise(node_spot));
         node_spot *= up_squared;
     }
     let mut first = [0.0; 2];
     let mut second = [0.0; 3];
-    // The log-space sum can price rare large payoffs whose discounted values overflow.
-    if no_early_exercise {
-        let (price, nodes) = european_levels(&values, p, discount.log_factor, tail_level)?;
-        second = nodes;
-        first = if tail_level == 2 {
-            [
-                discount.rollback(nodes[0], nodes[1], p),
-                discount.rollback(nodes[1], nodes[2], p),
-            ]
-        } else {
-            [nodes[0], nodes[1]]
-        };
-        values[0] = price.max(if payoff.is_american() {
-            exercise(spot)
-        } else {
-            0.0
-        });
-    } else {
-        if let Some(budget) = budget {
-            budget.charge(rollback_nodes(steps))?;
+    if let Some(budget) = budget {
+        budget.charge(rollback_nodes(steps))?;
+    }
+    node_spot = spot * down.powi(settings.step_count - 1);
+    for level in (0..steps).rev() {
+        crate::cancellation::check()?;
+        if level + 1 == 1 {
+            first.copy_from_slice(&values[..2]);
         }
-        node_spot = spot * down.powi(settings.step_count - 1);
-        for level in (0..steps).rev() {
-            crate::cancellation::check()?;
-            if level + 1 == 1 {
-                first.copy_from_slice(&values[..2]);
+        if level + 1 == 2 {
+            second.copy_from_slice(&values[..3]);
+        }
+        if level < steps - 1 {
+            node_spot *= up;
+        }
+        if level == 0 {
+            let continuation = discount.rollback(values[0], values[1], p);
+            if exercise(spot) > 0.0 && exercise(spot) > continuation {
+                let mut result = PricingResult::new(exercise(spot))?;
+                result.set(request, Greek::Delta, payoff.sign)?;
+                result.set(request, Greek::Gamma, 0.0)?;
+                return Ok(result);
             }
-            if level + 1 == 2 {
-                second.copy_from_slice(&values[..3]);
+        }
+        let mut asset = node_spot;
+        for index in 0..=level {
+            let continuation = discount.rollback(values[index], values[index + 1], p);
+            let value = continuation.max(exercise(asset));
+            if !value.is_finite() {
+                return Err(unstable());
             }
-            if level < steps - 1 {
-                node_spot *= up;
-            }
-            if level == 0 {
-                let continuation = discount.rollback(values[0], values[1], p);
-                if exercise(spot) > 0.0 && exercise(spot) > continuation {
-                    let mut result = PricingResult::new(exercise(spot))?;
-                    result.set(request, Greek::Delta, payoff.sign)?;
-                    result.set(request, Greek::Gamma, 0.0)?;
-                    return Ok(result);
-                }
-            }
-            let mut asset = node_spot;
-            for index in 0..=level {
-                let continuation = discount.rollback(values[index], values[index + 1], p);
-                let value = continuation.max(exercise(asset));
-                if !value.is_finite() {
-                    return Err(unstable());
-                }
-                values[index] = value;
-                asset *= up_squared;
-            }
+            values[index] = value;
+            asset *= up_squared;
         }
     }
     tree_result(

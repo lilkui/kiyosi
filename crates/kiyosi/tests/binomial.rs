@@ -75,6 +75,33 @@ fn european_tree_preserves_tiny_terminal_price_moves() -> Result<()> {
 }
 
 #[test]
+fn european_tree_prices_a_wide_million_step_lattice() -> Result<()> {
+    let (start, _) = dates();
+    let end = start.add_days(3650)?;
+    let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 1_000_000,
+        ..Default::default()
+    })?;
+    let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let price = engine.price(&call, &market(100.0, 0.03, 0.01, 0.25))?;
+    assert!((price - 34.252_783_892_515_69).abs() < 2e-5, "{price}");
+    Ok(())
+}
+
+#[test]
+fn cash_digital_tree_prices_a_wide_million_step_lattice() -> Result<()> {
+    let (start, end) = dates();
+    let engine = CoxRossRubinsteinDigitalEngine::new(BinomialSettings {
+        step_count: 1_000_000,
+    })?;
+    let call = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end)?;
+    let price = engine.price(&call, &market(100.0, 0.03, 0.01, 0.8))?;
+    // An even lattice puts a strictly nonpaying node at the strike.
+    assert!((price - 3.433_729_695_668_817).abs() < 0.004, "{price}");
+    Ok(())
+}
+
+#[test]
 fn vanilla_batch_rejects_an_excessive_contract_count() -> Result<()> {
     let (start, end) = dates();
     let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
@@ -1124,7 +1151,7 @@ fn settings_flat_curve_validation_and_unstable_trees_preserve_inputs() {
     }
     for (sigma, rate, dividend) in [
         (1e-200, 0.05, 0.02),
-        (50.0, 0.05, 0.02),
+        (1e200, 0.05, 0.02),
         (0.2, -1000.0, -1000.0),
     ] {
         let bad = market(100.0, rate, dividend, sigma);
