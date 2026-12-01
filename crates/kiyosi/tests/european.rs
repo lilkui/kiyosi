@@ -444,6 +444,38 @@ fn analytic_european_supports_nonflat_curve_knots_that_collapse_on_a_grid() -> R
 }
 
 #[test]
+fn numerical_time_greeks_ignore_redundant_flat_curve_nodes() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let valuation = start.add_days(1)?;
+    let end = valuation.add_days(365)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let curve = RateTermStructure::new(start, vec![valuation.add_micros(1)?, end], vec![1.0, 1.0])?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(curve, 0.05, 0.2)?,
+        150.0,
+        valuation,
+    )?;
+    let request = GreeksRequest::new([Greek::Theta, Greek::Charm, Greek::Color]);
+    let expected = AnalyticEuropeanEngine.price_with_greeks(&option, &context, request)?;
+    let actual = kiyosi::numerical_greeks(
+        &AnalyticEuropeanEngine,
+        &option,
+        &context,
+        request,
+        Default::default(),
+    )?;
+    for greek in [Greek::Theta, Greek::Charm, Greek::Color] {
+        let expected = expected.require(greek)?;
+        let actual = actual.require(greek)?;
+        assert!(
+            (actual - expected).abs() < 2e-6,
+            "{greek:?}: {actual} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn short_dated_rate_greeks_survive_discount_overflow() -> Result<()> {
     use kiyosi::{Greek, GreeksRequest};
 

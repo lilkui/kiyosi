@@ -259,7 +259,7 @@ pub(crate) fn time_stencil(
         if let Some(last) = curve.max_time() {
             upper = upper.min(last);
         }
-        let nodes = curve.nodes();
+        let nodes = curve.rate_change_nodes();
         let split = nodes.partition_point(|&node| node <= time);
         lower = lower.max(nodes[..split].last().copied().unwrap_or(lower));
         upper = upper.min(nodes.get(split).copied().unwrap_or(upper));
