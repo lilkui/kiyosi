@@ -73,13 +73,16 @@ impl Contract<'_> {
             crate::engines::deterministic::touch_value_at_expiry(self, context)
         }
     }
-    fn expiry_fixing_price(&self, context: &PricingContext) -> Result<f64> {
-        let model = context.natural_bsm_parameters()?;
+    pub(crate) fn expiry_fixing_price(&self, context: &PricingContext) -> Result<f64> {
+        let model = context.bsm_parameters()?;
         let valuation = context.valuation_time();
         let expiry = self.monitoring.expiry_time();
         let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
         let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
-        let root = valuation.years_until(expiry).sqrt();
+        let root = model
+            .variance_time_convention()
+            .year_fraction(valuation, expiry)?
+            .sqrt();
         let sigma = model.volatility();
         let asset = self.payout.is_none();
         let barrier = self.monitoring.barrier_level();

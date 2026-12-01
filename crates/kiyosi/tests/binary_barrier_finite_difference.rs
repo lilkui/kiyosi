@@ -192,6 +192,39 @@ fn continuous_binary_matrix_matches_analytics_and_touch_settlements_converge() {
 }
 
 #[test]
+fn short_scheduled_binary_knock_out_matches_the_plain_digital() -> Result<()> {
+    let start = start();
+    let expiry = start.add_days(1)?;
+    let mut terms = BinaryBarrierTerms::new(
+        OptionType::Call,
+        100.0,
+        start,
+        expiry,
+        99.99,
+        BarrierType::DownAndOut,
+    );
+    terms.observation_schedule = Some(fixture_schedule(vec![expiry], terms.calendar.as_ref()));
+    let option = BinaryBarrierOption::cash(terms, 10.0)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.005)?,
+        100.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceBinaryBarrierEngine::default();
+    assert_eq!(
+        engine.greek_method(&option, &context)?,
+        GreekMethod::Numerical
+    );
+    let saved = engine.solve(&option, &context, 99.9..=100.1)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, expiry)?;
+    let expected = AnalyticDigitalEngine.price(&digital, &context)?;
+    for actual in [engine.price(&option, &context)?, saved.price(100.0)?] {
+        assert!((actual - expected).abs() < 1e-12, "{actual} != {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_single_expiry_observation_matches_digital_portfolios() {
     for (inside, outside, level) in [
         (BarrierType::UpAndIn, BarrierType::UpAndOut, 120.125),

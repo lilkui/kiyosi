@@ -1595,6 +1595,8 @@ engine_settings!(
     /// Prices a binary barrier or single touch with BSM or local volatility.
     ///
     /// Continuous barriers are exact grid edges; scheduled observations project event cells.
+    /// With automatic asset bounds and a non-explicit scheme, a sole remaining BSM
+    /// fixing at expiry uses exact terminal probabilities.
     /// Prior at-hit payments have no remaining value; resolved cash flows use exact discounts.
     /// Accepts flat or nonconstant rate curves. Local volatility requires surface coverage only
     /// through the remaining stochastic horizon, including the last at-hit observation.
@@ -1612,7 +1614,8 @@ engine_settings!(
     ///
     /// # Greeks
     ///
-    /// Returns spline spot Greeks and completes other sensitivities on the central domain.
+    /// Returns spline spot Greeks on grids and completes other sensitivities on the
+    /// central domain. Exact terminal probability prices use numerical sensitivities.
     ///
     /// Stencils crossing observations or barriers leave affected measures absent.
     /// Expiry Greeks follow terminal payoffs. Before expiry at positive BSM volatility,

@@ -22,6 +22,9 @@ macro_rules! binary_pricing {
                 option: &$option,
                 context: &PricingContext,
             ) -> Result<crate::GreekMethod> {
+                if uses_exact_expiry_fixing(&option.contract(), context, self.settings) {
+                    return Ok(crate::GreekMethod::Numerical);
+                }
                 local_volatility::greek_method(option, context)
             }
 
@@ -77,6 +80,22 @@ binary_pricing!(FiniteDifferenceBinaryBarrierEngine, BinaryBarrierOption);
 binary_pricing!(FiniteDifferenceBinaryBarrierEngine, TouchOption);
 binary_pricing!(FiniteDifferenceDoubleTouchEngine, DoubleTouchOption);
 
+fn uses_exact_expiry_fixing(
+    contract: &Contract<'_>,
+    context: &PricingContext,
+    settings: FiniteDifferenceSettings,
+) -> bool {
+    settings.asset_upper_boundary.is_none()
+        && settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler
+        && contract.upper_barrier.is_none()
+        && context.bsm_parameters().is_ok()
+        && contract.monitoring.touch_state() != Some(crate::BarrierTouchState::Touched)
+        && contract
+            .monitoring
+            .future_observation_times(context.valuation_time())
+            == [contract.monitoring.expiry_time()]
+}
+
 fn native(
     contract: &Contract<'_>,
     context: &PricingContext,
@@ -104,6 +123,7 @@ fn native(
         context,
         request,
         shifts,
+        uses_exact_expiry_fixing(contract, context, settings),
         uses_local_diffusion(context).then_some(digital),
         |context, request, shifts| {
             let (grid, upper) = diffusion::with_diffusion!(context, |diffusion| solve_grid(
@@ -125,6 +145,7 @@ fn evaluate_contract(
     context: &PricingContext,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
+    exact_expiry_fixing: bool,
     digital_continuation: Option<
         impl FnOnce(&DigitalOption, GreeksRequest) -> Result<PricingResult>,
     >,
@@ -167,6 +188,9 @@ fn evaluate_contract(
                 AnalyticDigitalEngine
                     .price(digital, diffusion::analytic_context(context)?.as_ref())?,
             )
+        }
+        Settlement::Pending if exact_expiry_fixing => {
+            PricingResult::new(contract.expiry_fixing_price(context)?)
         }
         Settlement::Pending => evaluate_after_prefix(
             context,
@@ -604,6 +628,7 @@ saved_binary!(DoubleTouchOption);
 struct BinaryState {
     grid: Option<BinaryGrid>,
     digital: Option<super::VanillaState>,
+    exact_expiry_fixing: bool,
 }
 impl<I: BinaryInstrument> super::solution::Backend<I> for BinaryState {
     fn query_work(&self, option: &I, context: &PricingContext) -> usize {
@@ -623,6 +648,7 @@ impl<I: BinaryInstrument> super::solution::Backend<I> for BinaryState {
             context,
             request,
             shifts,
+            self.exact_expiry_fixing,
             self.digital.as_ref().map(|saved| {
                 move |digital: &DigitalOption, request| {
                     super::solution::Backend::evaluate(saved, digital, context, request, shifts)
@@ -686,7 +712,8 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     } else {
         None
     };
-    let grid = if let Some(end) = pending {
+    let exact_expiry_fixing = uses_exact_expiry_fixing(&contract, context, settings);
+    let grid = if let Some(end) = pending.filter(|_| !exact_expiry_fixing) {
         if crate::engines::deterministic::enabled_until(context, contract.monitoring.expiry_time())?
         {
             None
@@ -707,7 +734,11 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     } else {
         None
     };
-    let state = BinaryState { grid, digital };
+    let state = BinaryState {
+        grid,
+        digital,
+        exact_expiry_fixing,
+    };
     super::solution::Backend::evaluate(
         &state,
         option,
