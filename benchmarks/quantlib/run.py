@@ -275,6 +275,30 @@ def load_reference_cases(manifest, destination):
     return load_entries(manifest, contents=snapshots[manifest]), snapshots
 
 
+def load_calibration_inputs(root, family, destination):
+    """Load cases and references from bytes retained for the publication check."""
+    manifest = root / "cases" / f"{family}.json"
+    reference = root / "references" / f"{family}.json"
+    snapshots = {path: path.read_bytes() for path in (manifest, reference)}
+    if destination not in snapshots:
+        snapshots[destination] = read_if_present(destination)
+    cases = load_entries(manifest, contents=snapshots[manifest])
+    references = load_entries(reference, contents=snapshots[reference])
+    return cases, references, snapshots
+
+
+def write_calibration_report(
+    destination, report, snapshots, executables, fingerprints, *, operation
+):
+    """Publish only while the captured inputs, executables and destination agree."""
+
+    def check_inputs():
+        check_executable_fingerprints(executables, fingerprints, operation)
+        check_file_snapshots(snapshots, operation)
+
+    write_report(destination, report, before_publish=check_inputs)
+
+
 def build_rust(binary="quantlib_bench", *, timeout=None):
     """Build a benchmark binary and return the executable reported by Cargo."""
     argv = [

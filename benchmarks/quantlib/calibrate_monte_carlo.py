@@ -7,17 +7,16 @@ import time
 from run import (
     HERE,
     accuracy,
-    check_executable_fingerprints,
     command,
     executable_fingerprints,
-    load_entries,
+    load_calibration_inputs,
     match_build_evidence,
     native,
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
     validate_references,
-    write_report,
+    write_calibration_report,
 )
 
 
@@ -47,8 +46,10 @@ def analytic_checks(cases, references, executables):
 
 def main():
     started = time.monotonic()
-    cases = load_entries(HERE / "cases/monte_carlo.json")
-    references = load_entries(HERE / "references/monte_carlo.json")
+    destination = HERE / "calibration/monte_carlo.json"
+    cases, references, snapshots = load_calibration_inputs(
+        HERE, "monte_carlo", destination
+    )
     quantlib = HERE / "build/quantlib_bench"
     evidence = read_build_evidence(quantlib)
     executables = {
@@ -144,12 +145,13 @@ def main():
         "selection_rule": "Select the smallest tested path count that passes the ensemble, timing-seed and repeatability checks. Barrier pricing uses one interval.",
     }
 
-    write_report(
-        HERE / "calibration/monte_carlo.json",
+    write_calibration_report(
+        destination,
         document,
-        before_publish=lambda: check_executable_fingerprints(
-            executables, fingerprints, "Monte Carlo calibration"
-        ),
+        snapshots,
+        executables,
+        fingerprints,
+        operation="Monte Carlo calibration",
     )
 
 

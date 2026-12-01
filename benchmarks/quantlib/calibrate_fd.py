@@ -73,8 +73,8 @@ def domain_probes(case):
 
 def main():
     """Check declared budgets against independent references and refined grids."""
-    cases = run.load_entries(HERE / "cases/fd_bsm.json")
-    references = run.load_entries(HERE / "references/fd_bsm.json")
+    destination = HERE / "calibration/fd_bsm.json"
+    cases, references, snapshots = run.load_calibration_inputs(HERE, "fd_bsm", destination)
     run.validate_references(cases, references)
     executables = {
         "kiyosi": run.prebuilt_rust_executable(),
@@ -122,12 +122,13 @@ def main():
         evidence["cases"].append(row)
         print(case["id"], flush=True)
 
-    run.write_report(
-        HERE / "calibration/fd_bsm.json",
+    run.write_calibration_report(
+        destination,
         evidence,
-        before_publish=lambda: run.check_executable_fingerprints(
-            executables, fingerprints, "BSM FD calibration"
-        ),
+        snapshots,
+        executables,
+        fingerprints,
+        operation="BSM FD calibration",
     )
 
 

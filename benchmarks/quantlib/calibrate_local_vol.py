@@ -11,8 +11,10 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     """Check separately refined native profiles against independent references."""
-    cases = run.load_entries(HERE / "cases/fd_local_vol.json")
-    references = run.load_entries(HERE / "references/fd_local_vol.json")
+    destination = HERE / "calibration/fd_local_vol.json"
+    cases, references, snapshots = run.load_calibration_inputs(
+        HERE, "fd_local_vol", destination
+    )
     run.validate_references(cases, references)
     executables = {
         "kiyosi": run.prebuilt_rust_executable(),
@@ -147,12 +149,13 @@ def main():
         evidence["cases"].append(row)
         print(case["id"], flush=True)
 
-    run.write_report(
-        HERE / "calibration/fd_local_vol.json",
+    run.write_calibration_report(
+        destination,
         evidence,
-        before_publish=lambda: run.check_executable_fingerprints(
-            executables, fingerprints, "local-volatility FD calibration"
-        ),
+        snapshots,
+        executables,
+        fingerprints,
+        operation="local-volatility FD calibration",
     )
 
 

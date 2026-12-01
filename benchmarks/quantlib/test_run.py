@@ -1354,20 +1354,19 @@ class ReportWriteTests(unittest.TestCase):
 
     def test_failed_calibration_replace_preserves_destination(self):
         replace = Path.replace
-        for script, output_name in (
-            (calibrate_fd, "calibration/fd_bsm.json"),
-            (calibrate_heston, "cases/heston.json"),
+        for script, family, output_name in (
+            (calibrate_fd, "fd_bsm", "calibration/fd_bsm.json"),
+            (calibrate_heston, "heston", "cases/heston.json"),
         ):
             with self.subTest(output=output_name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 output = root / output_name
                 output.parent.mkdir(exist_ok=True)
                 output.write_bytes(self.previous)
-                if script is calibrate_heston:
-                    write_report(
-                        root / "references/heston.json",
-                        {"schema_version": 1, "cases": []},
-                    )
+                for directory in ("cases", "references"):
+                    path = root / directory / f"{family}.json"
+                    if path != output:
+                        write_report(path, {"schema_version": 1, "cases": []})
                 rust = root / "build/rust-bench"
                 rust.parent.mkdir()
                 for name in ("rust-bench", "quantlib_bench", "heston_reference"):
@@ -1393,12 +1392,12 @@ class ReportWriteTests(unittest.TestCase):
                 self.assertEqual(output.read_bytes(), self.previous)
                 self.assertEqual(set(root.rglob("*")), previous_entries)
 
-    def fd_calibration_fixture(self, root, script):
-        family, case_id = (
-            ("fd_bsm", "fd-bsm-european-call")
-            if script is calibrate_fd
-            else ("fd_local_vol", "fd-local-vol-asset-digital-put")
-        )
+    def calibration_fixture(self, root, script):
+        family, case_id = {
+            calibrate_fd: ("fd_bsm", "fd-bsm-european-call"),
+            calibrate_local_vol: ("fd_local_vol", "fd-local-vol-asset-digital-put"),
+            calibrate_monte_carlo: ("monte_carlo", "mc-european-call"),
+        }[script]
         case = run.load_entries(run.HERE / f"cases/{family}.json")[case_id]
         reference = run.load_entries(run.HERE / f"references/{family}.json")[case_id]
         write_report(
@@ -1416,6 +1415,84 @@ class ReportWriteTests(unittest.TestCase):
         rust.write_text("Kiyosi adapter")
         rust.with_name("quantlib_bench").write_text("QuantLib adapter")
         return case, reference, output, rust
+
+    def test_calibrations_preserve_concurrent_case_reference_and_report_edits(self):
+        local_report = json.loads(
+            (run.HERE / "calibration/fd_local_vol.json").read_text()
+        )
+        points = {
+            point["spot"]: point["expected"] for point in local_report["surface_points"]
+        }
+        dump = json.dump
+        sample = {
+            "rmse": 0.0,
+            "signed_bias": 0.0,
+            "sample_stddev": 0.0,
+            "max_absolute_error": 0.0,
+            "passed": True,
+        }
+        for script in (calibrate_fd, calibrate_local_vol, calibrate_monte_carlo):
+            adapter_module = (
+                calibrate_monte_carlo if script is calibrate_monte_carlo else run
+            )
+            for directory in ("cases", "references", "calibration"):
+                with (
+                    self.subTest(script=script.__name__, file=directory),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
+                    root = Path(tmp)
+                    _, reference, output, rust = self.calibration_fixture(
+                        root, script
+                    )
+                    changed = root / directory / output.name
+                    edited = json.loads(changed.read_bytes())
+                    edited["concurrent_update"] = True
+                    edited = json.dumps(edited).encode()
+
+                    def price(
+                        _executable,
+                        probe,
+                        backend,
+                        _iterations,
+                        *,
+                        value=reference["value"],
+                    ):
+                        if probe["id"] == "surface":
+                            return {"price": points[probe["inputs"]["query_spot"]]}
+                        return {
+                            "price": value
+                            + (probe["profiles"][backend].get("space") == 10)
+                        }
+
+                    def stage(
+                        report, stream, *, path=changed, document=edited, **kwargs
+                    ):
+                        dump(report, stream, **kwargs)
+                        path.write_bytes(document)
+
+                    with (
+                        patch.object(script, "HERE", root),
+                        patch.object(
+                            adapter_module,
+                            "prebuilt_rust_executable",
+                            return_value=rust,
+                        ),
+                        patch.object(adapter_module, "native", side_effect=price),
+                        patch.object(
+                            calibrate_monte_carlo, "command", return_value="{}"
+                        ),
+                        patch.object(
+                            calibrate_monte_carlo, "seed_ensemble", return_value=sample
+                        ),
+                        patch("run.json.dump", side_effect=stage),
+                        patch("builtins.print"),
+                        self.assertRaisesRegex(RuntimeError, "input changed"),
+                    ):
+                        script.main()
+                    self.assertEqual(changed.read_bytes(), edited)
+                    if changed != output:
+                        self.assertEqual(output.read_bytes(), self.previous)
+                    self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_fd_calibration_accuracy_failures_preserve_reports(self):
         local_report = json.loads(
@@ -1436,7 +1513,7 @@ class ReportWriteTests(unittest.TestCase):
                 self.subTest(script=script.__name__, check=failure),
                 tempfile.TemporaryDirectory() as tmp,
             ):
-                case, reference, output, rust = self.fd_calibration_fixture(
+                case, reference, output, rust = self.calibration_fixture(
                     Path(tmp), script
                 )
 
@@ -1496,7 +1573,7 @@ class ReportWriteTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmp,
             ):
                 root = Path(tmp)
-                case, reference, output, rust = self.fd_calibration_fixture(
+                case, reference, output, rust = self.calibration_fixture(
                     root, script
                 )
                 adapter = (
