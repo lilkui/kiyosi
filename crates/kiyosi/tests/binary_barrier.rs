@@ -27,6 +27,32 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn implied_volatility_checks_whether_expiry_can_activate_the_binary_payoff() -> Result<()> {
+    let engine = AnalyticBinaryBarrierEngine;
+    let mut terms = terms(BarrierType::UpAndIn);
+    terms.option_type = OptionType::Put;
+    terms.strike = terms.barrier_level;
+    terms.observation_schedule = Some(fixture_schedule(
+        vec![terms.effective_time, terms.expiry_time],
+        None,
+    ));
+    let context = market(120.0, terms.effective_time.add_days(1)?);
+    terms.touch_state = Some(BarrierTouchState::Untouched);
+    let untouched = BinaryBarrierOption::cash(terms.clone(), 10.0)?;
+    let settings = ImpliedVolatilitySettings::new(0.1, 0.3);
+    assert!(matches!(
+        implied_volatility(&engine, &untouched, &context, 0.0, settings),
+        Err(Error::UnsupportedOperation(_))
+    ));
+
+    terms.touch_state = Some(BarrierTouchState::Touched);
+    let touched = BinaryBarrierOption::cash(terms, 10.0)?;
+    let quote = engine.price(&touched, &context)?;
+    assert!((implied_volatility(&engine, &touched, &context, quote, settings)? - 0.2).abs() < 1e-7);
+    Ok(())
+}
+
+#[test]
 fn scheduled_cash_touch_payment_timings_match_at_zero_rates() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = start.add_days(365)?;

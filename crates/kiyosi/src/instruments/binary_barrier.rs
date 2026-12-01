@@ -559,7 +559,17 @@ impl Contract<'_> {
         if touched || finished {
             return self.digital.is_some() && knock_in == touched;
         }
-        knock_in || !self.payoff_requires_touch()
+        if knock_in {
+            self.digital.is_none_or(|digital| {
+                !self.monitoring.expiry_knock_in_payoff_is_impossible(
+                    context.valuation_time(),
+                    digital.option_type(),
+                    digital.strike(),
+                )
+            })
+        } else {
+            !self.payoff_requires_touch()
+        }
     }
     pub(crate) fn state(&self, context: &PricingContext) -> Result<(bool, bool, bool)> {
         self.monitoring.state(context, self.upper_barrier)

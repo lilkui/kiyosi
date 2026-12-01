@@ -24,6 +24,32 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn implied_volatility_rejects_an_impossible_expiry_knock_in() -> Result<()> {
+    let engine = AnalyticBarrierEngine;
+    let mut terms = terms(BarrierType::DownAndIn);
+    terms.barrier_level = 90.0;
+    terms.observation_schedule = Some(fixture_schedule(vec![terms.expiry_time], None));
+    let context = market(100.0, terms.effective_time);
+    let option = BarrierOption::new(terms.clone())?;
+    for lower in [0.0, 0.1] {
+        let settings = ImpliedVolatilitySettings::new(lower, 0.5);
+        assert!(matches!(
+            implied_volatility(&engine, &option, &context, 0.0, settings),
+            Err(Error::UnsupportedOperation(_))
+        ));
+    }
+
+    terms.rebate = 5.0;
+    let with_rebate = BarrierOption::new(terms)?;
+    let quote = engine.price(&with_rebate, &context)?;
+    let settings = ImpliedVolatilitySettings::new(0.1, 0.3);
+    assert!(
+        (implied_volatility(&engine, &with_rebate, &context, quote, settings)? - 0.2).abs() < 1e-7
+    );
+    Ok(())
+}
+
+#[test]
 fn unsupported_calendar_rate_bumps_preserve_available_barrier_greeks() -> Result<()> {
     let mut terms = terms(BarrierType::DownAndOut);
     terms.barrier_level = 85.0;

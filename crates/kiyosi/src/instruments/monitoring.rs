@@ -314,6 +314,20 @@ impl Monitoring {
                 option_type == OptionType::Put && strike <= self.barrier_level()
             }
     }
+    pub(crate) fn expiry_knock_in_payoff_is_impossible(
+        &self,
+        valuation: Timestamp,
+        option_type: OptionType,
+        strike: f64,
+    ) -> bool {
+        self.barrier_type().is_knock_in()
+            && self.future_observation_times(valuation) == [self.expiry_time()]
+            && if self.barrier_type().is_up() {
+                option_type == OptionType::Put && strike <= self.barrier_level()
+            } else {
+                option_type == OptionType::Call && strike >= self.barrier_level()
+            }
+    }
     pub(crate) fn payoff_discontinuity(
         &self,
         context: &PricingContext,
