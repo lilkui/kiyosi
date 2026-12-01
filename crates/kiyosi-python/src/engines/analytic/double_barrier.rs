@@ -2,6 +2,24 @@ use crate::instruments::double_barrier::DoubleBarrierOption;
 use crate::market::PricingContext;
 use pyo3::prelude::*;
 
+use super::ShortPricing;
+
+fn short(option: &kiyosi::DoubleBarrierOption, context: &kiyosi::PricingContext) -> ShortPricing {
+    if super::short_barrier(None, true, context) != ShortPricing::Scalar {
+        return ShortPricing::Never;
+    }
+    if option.touch_state() == Some(kiyosi::BarrierTouchState::Touched) {
+        ShortPricing::WholeCurves
+    } else if option.barrier_type() == kiyosi::DoubleBarrierType::KnockIn
+        && option.observation_schedule().is_none()
+        && option.rebate() == 0.0
+    {
+        ShortPricing::ScalarOnly
+    } else {
+        ShortPricing::Never
+    }
+}
+
 analytic_engine!(
     /// Flat-rate continuous double-barrier analytics.
     ///
@@ -15,7 +33,58 @@ analytic_engine!(
     AnalyticDoubleBarrierEngine,
     PyRef<'_, DoubleBarrierOption>,
     with_contract,
-    |option, context| option.0.touch_state() == Some(kiyosi::BarrierTouchState::Touched)
-        && matches!(context.model_parameters(), kiyosi::ModelParameters::BlackScholesMerton(model)
-            if model.volatility() > 0.0)
+    |option, context| short(&option.0, context)
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engines::{NativeGreeksRequest, ScalarRequest};
+    use kiyosi::{
+        BlackScholesMertonParameters, Date, DoubleBarrierOptionTerms, DoubleBarrierType, Greek,
+        GreeksRequest, OptionType,
+    };
+
+    #[test]
+    fn continuous_double_knock_in_scalar_price_dispatches_inline() -> kiyosi::Result<()> {
+        let start = Date::new(2025, 1, 1)?.start_of_day();
+        let end = start.add_days(365)?;
+        let terms = DoubleBarrierOptionTerms::new(
+            OptionType::Call,
+            100.0,
+            start,
+            end,
+            80.0,
+            120.0,
+            DoubleBarrierType::KnockIn,
+        );
+        let option = kiyosi::DoubleBarrierOption::new(terms.clone())?;
+        let market = |sigma| {
+            kiyosi::PricingContext::new(
+                BlackScholesMertonParameters::new(0.05, 0.02, sigma)?,
+                100.0,
+                start,
+            )
+        };
+        let context = market(0.2)?;
+        let policy = short(&option, &context);
+        assert!(policy.allows_inline(ScalarRequest::Price, &context));
+        assert!(!policy.allows_inline(
+            NativeGreeksRequest {
+                request: GreeksRequest::new([Greek::Delta]),
+                settings: Default::default(),
+            },
+            &context,
+        ));
+        let deterministic = market(0.0)?;
+        assert!(
+            !short(&option, &deterministic).allows_inline(ScalarRequest::Price, &deterministic)
+        );
+        let knock_out = kiyosi::DoubleBarrierOption::new(DoubleBarrierOptionTerms {
+            barrier_type: DoubleBarrierType::KnockOut,
+            ..terms
+        })?;
+        assert!(!short(&knock_out, &context).allows_inline(ScalarRequest::Price, &context));
+        Ok(())
+    }
+}
