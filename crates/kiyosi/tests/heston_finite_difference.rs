@@ -136,6 +136,29 @@ fn automatic_heston_scalar_refines_short_european_quotes() -> kiyosi::Result<()>
 }
 
 #[test]
+fn automatic_heston_refines_spot_grid_for_one_day_put() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let option = EuropeanOption::new(OptionType::Put, 180.0, start, start.add_days(1)?)?;
+    let model = context(0.3, -0.7).model_parameters().as_heston()?.replace(
+        kiyosi::HestonParameterChanges {
+            risk_free_rate: Some(0.03.into()),
+            dividend_yield: Some(0.01.into()),
+            ..Default::default()
+        },
+    )?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // QuantLib 1.44 analytic Heston, 144-point Gauss-Laguerre integration.
+    let expected = 79.987_945_775_926_62;
+    let scalar = engine.price(&option, &market)?;
+    let saved = engine.solve(&option, &market, 99.0..=101.0)?.price(100.0)?;
+    for price in [scalar, saved] {
+        assert!((price - expected).abs() < 1e-8, "{price} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_solution_refines_short_european_quotes() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let option = EuropeanOption::new(OptionType::Put, 115.0, start, start.add_days(7)?)?;

@@ -25,6 +25,7 @@ use american_surface::AmericanSurface;
 
 const EUROPEAN_STARTUP_STEPS: i32 = 24;
 const NARROW_EUROPEAN_VARIANCE: f64 = 0.06 * 0.06;
+const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
 
 fn absorbing_variance(model: &HestonParameters) -> bool {
@@ -52,9 +53,10 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// the first priced maturity is at most 0.06. Models that violate the Feller
 /// condition with absolute correlation of at least 0.98 also use at least 800
 /// asset intervals. For European scalar prices and saved spot solutions,
-/// automatic grids with fewer than 200 variance intervals can retry a
-/// discounted payoff-bound failure with 200 intervals. Narrow grids with
-/// absolute correlation below 0.9 can also retry other numerical failures.
+/// automatic grids can retry a discounted payoff-bound failure with at least
+/// 200 variance intervals and, for narrow distributions, 800 asset intervals.
+/// Narrow grids with absolute correlation below 0.9 can also retry other
+/// numerical failures with 200 variance intervals.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -534,7 +536,6 @@ fn with_grid_retry<T>(
     ) || payoff.is_american()
         || settings.asset_upper_boundary.is_some()
         || settings.variance_upper_boundary.is_some()
-        || settings.variance_step_count >= EUROPEAN_RETRY_VARIANCE_STEPS
     {
         return quote;
     }
@@ -548,10 +549,21 @@ fn with_grid_retry<T>(
     if model.vol_of_vol() == 0.0 || already_refined || !(narrow || payoff_bound_failure) {
         return quote;
     }
-    match quote_on_grid(HestonFiniteDifferenceSettings {
-        variance_step_count: EUROPEAN_RETRY_VARIANCE_STEPS,
+    let refined = HestonFiniteDifferenceSettings {
+        asset_step_count: if narrow && payoff_bound_failure {
+            settings.asset_step_count.max(EUROPEAN_RETRY_ASSET_STEPS)
+        } else {
+            settings.asset_step_count
+        },
+        variance_step_count: settings
+            .variance_step_count
+            .max(EUROPEAN_RETRY_VARIANCE_STEPS),
         ..settings
-    }) {
+    };
+    if refined == settings {
+        return quote;
+    }
+    match quote_on_grid(refined) {
         Err(
             crate::Error::InvalidInput(_)
             | crate::Error::ComputationFailure(_)
