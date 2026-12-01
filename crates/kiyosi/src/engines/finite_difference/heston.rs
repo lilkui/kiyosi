@@ -727,14 +727,21 @@ fn price_strikes(
         return Ok(Vec::new());
     }
     let expiry = option.expiry_time();
-    let live = context.valuation_time() < expiry;
-    let absorbing = absorbing_variance(model);
-    let active = live && !absorbing;
     for &strike in strikes {
         crate::cancellation::check()?;
         crate::error::finite(strike, true, "strike")?;
     }
-    if live && absorbing {
+    if context.valuation_time() == expiry {
+        let spot = context.spot_price();
+        return strikes
+            .iter()
+            .map(|&strike| {
+                crate::cancellation::check()?;
+                Ok(Payoff { strike, ..payoff }.value(spot))
+            })
+            .collect();
+    }
+    if absorbing_variance(model) {
         if payoff.is_american() {
             return super::strike_batch::deterministic_american_strikes(
                 context, expiry, payoff, strikes, budget,
@@ -749,7 +756,9 @@ fn price_strikes(
             .collect();
     }
     let price_grid = |strikes: &[f64]| {
-        grid_strike_prices(option, context, payoff, settings, strikes, active, budget)
+        crate::engines::quote_distinct_strikes(strikes, |unique| {
+            grid_strike_prices(option, context, payoff, settings, unique, budget)
+        })
     };
     if !payoff.is_american() {
         if let Some(bound) = EuropeanSpotBound::new(context, model, expiry)? {
@@ -781,7 +790,6 @@ fn grid_strike_prices(
     payoff: Payoff,
     settings: HestonFiniteDifferenceSettings,
     strikes: &[f64],
-    active: bool,
     budget: &RollbackWork,
 ) -> Result<Vec<f64>> {
     let spot = context.spot_price();
@@ -790,15 +798,10 @@ fn grid_strike_prices(
         strike: spot,
         ..payoff
     };
-    if let Some(upper) = settings
-        .asset_upper_boundary
-        .filter(|_| active && strikes.len() > 1)
-    {
-        return crate::engines::quote_distinct_strikes(strikes, |unique| {
-            fixed_boundary_prices(option, context, payoff, settings, upper, unique, budget)
-        });
+    if let Some(upper) = settings.asset_upper_boundary.filter(|_| strikes.len() > 1) {
+        return fixed_boundary_prices(option, context, payoff, settings, upper, strikes, budget);
     }
-    let mut share = settings.asset_upper_boundary.is_none() && strikes.len() > 1 && active;
+    let mut share = settings.asset_upper_boundary.is_none() && strikes.len() > 1;
     let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
     if share {
         for &strike in strikes {

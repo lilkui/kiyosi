@@ -912,6 +912,27 @@ fn heston_strike_batches_match_independent_prices_in_input_order() -> kiyosi::Re
 }
 
 #[test]
+fn heston_strike_batch_quotes_duplicate_fallback_strikes_once() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let market = context(0.3, -0.7).replace(kiyosi::PricingContextChanges {
+        spot_price: Some(1e-155),
+        ..Default::default()
+    })?;
+    let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_step_count: 1_000,
+        variance_step_count: 300,
+        time_step_count: 300,
+        ..Default::default()
+    })?;
+    // Normalizing spot by the strike produces a subnormal grid query.
+    let single = engine.price(&call, &market)?;
+    let batch = engine.price_strikes(&call, &market, &[100.0; 14])?;
+    assert_eq!(batch, vec![single; 14]);
+    Ok(())
+}
+
+#[test]
 fn heston_strike_batch_retries_quotes_rejected_by_its_shared_grid() -> kiyosi::Result<()> {
     let start = dates().0;
     let end = start.add_days(30)?;
