@@ -1,4 +1,11 @@
-use std::{any::Any, cell::Cell, fmt, ops::RangeInclusive, sync::Arc};
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fmt,
+    ops::RangeInclusive,
+    sync::Arc,
+};
 
 use super::{SpatialGrid, grid::Spline, local_volatility};
 use crate::{
@@ -10,24 +17,52 @@ use crate::{
 const MAX_BATCH_SPOTS: usize = 1 << 18;
 const MAX_BATCH_REPLAY_WORK: usize = 100_000_000;
 
-pub(super) struct QueryBudget(Cell<usize>);
+pub(super) struct QueryBudget {
+    remaining: Cell<usize>,
+    recovery_quotes: Option<RefCell<HashMap<u64, f64>>>,
+}
 
 impl Default for QueryBudget {
     fn default() -> Self {
-        Self(Cell::new(MAX_BATCH_REPLAY_WORK))
+        Self {
+            remaining: Cell::new(MAX_BATCH_REPLAY_WORK),
+            recovery_quotes: None,
+        }
     }
 }
 
 impl QueryBudget {
     pub(super) fn charge(&self, work: usize) -> Result<()> {
-        let remaining = self.0.get().checked_sub(work).ok_or_else(|| {
+        let remaining = self.remaining.get().checked_sub(work).ok_or_else(|| {
             Error::InvalidInput(
                 "finite-difference solution batch exceeds 100 million estimated replay visits"
                     .into(),
             )
         })?;
-        self.0.set(remaining);
+        self.remaining.set(remaining);
         Ok(())
+    }
+
+    pub(super) fn recover_price(
+        &self,
+        spot: f64,
+        work: usize,
+        quote: impl FnOnce() -> Result<f64>,
+    ) -> Result<f64> {
+        let key = spot.to_bits();
+        if let Some(price) = self
+            .recovery_quotes
+            .as_ref()
+            .and_then(|quotes| quotes.borrow().get(&key).copied())
+        {
+            return Ok(price);
+        }
+        self.charge(work)?;
+        let price = quote()?;
+        if let Some(quotes) = &self.recovery_quotes {
+            quotes.borrow_mut().insert(key, price);
+        }
+        Ok(price)
     }
 }
 
@@ -208,6 +243,7 @@ impl FiniteDifferenceSolution {
     }
 
     /// Evaluates spots in order, preserving duplicates; empty input is valid.
+    /// Repeated spots share any analytic Heston recovery quote within the batch.
     ///
     /// # Errors
     ///
@@ -392,7 +428,10 @@ impl FiniteDifferenceSolution {
         } else {
             1
         };
-        let budget = QueryBudget::default();
+        let budget = QueryBudget {
+            recovery_quotes: (self.value.extra_query_work() != 0).then(RefCell::default),
+            ..QueryBudget::default()
+        };
         budget.charge(
             spot_prices
                 .len()

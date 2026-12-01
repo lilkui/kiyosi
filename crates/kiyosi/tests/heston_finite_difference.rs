@@ -463,7 +463,7 @@ fn perfect_correlation_heston_grid_resolves_put_near_terminal_spot_floor() -> ki
 }
 
 #[test]
-fn saved_heston_batch_charges_only_queries_that_integrate() -> kiyosi::Result<()> {
+fn saved_heston_batch_reuses_recovery_quotes_and_budgets_distinct_spots() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let market = PricingContext::new(
         HestonParameters::new(kiyosi::HestonParameterInputs {
@@ -487,11 +487,24 @@ fn saved_heston_batch_charges_only_queries_that_integrate() -> kiyosi::Result<()
     assert!(saved.price_many(&spots)?.iter().all(|quote| *quote == 0.0));
     let mut mix = spots;
     mix.insert(1, 100.0);
+    mix.extend(std::iter::repeat_n(100.0, 1000));
     let results = saved.price_many_with_greeks(&mix, GreeksRequest::all(), None)?;
     assert_eq!(results.len(), mix.len());
     assert!((results[1].price() - 0.028_594_45).abs() < 1e-7);
+    assert_eq!(Some(&results[1]), results.last());
+    assert_eq!(results[4].price().to_bits(), 0.0_f64.to_bits());
+    let repeated = saved.price_many(&[100.0; 1001])?;
+    assert_eq!(repeated.len(), 1001);
+    assert!(
+        repeated
+            .iter()
+            .all(|quote| quote.to_bits() == results[1].price().to_bits())
+    );
+    let distinct: Vec<_> = (0..=1000)
+        .map(|index| 100.0 + f64::from(index) * 0.0001)
+        .collect();
     assert!(matches!(
-        saved.price_many(&[100.0; 1001]),
+        saved.price_many(&distinct),
         Err(kiyosi::Error::InvalidInput(message)) if message.contains("estimated replay visits")
     ));
     Ok(())

@@ -196,7 +196,8 @@ impl HestonFiniteDifferenceSettings {
 /// 0.04. On automatic domains, scalar European quotes and strike batches use
 /// Fourier integration when grid retries cannot recover a payoff-bound failure.
 /// Saved European solutions use Fourier integration for unusable grid quotes,
-/// including at interior spots. Spot batches charge each integration to their work limit.
+/// including at interior spots. Spot batches share recovery quotes for repeated
+/// spots and charge each integration to their work limit.
 /// Requested Greeks have [`crate::GreekStatus::Unsupported`];
 /// implied-parameter solvers return [`crate::Error::UnsupportedOperation`].
 ///
@@ -2064,8 +2065,11 @@ impl HestonState {
                     model.dividend_curve().log_factor(start, end)?,
                 ];
                 let integrate = |payoff| {
-                    budget.charge(HestonIntegrationSettings::default().max_evaluations)?;
-                    fourier_price(option, context, payoff)
+                    budget.recover_price(
+                        spot,
+                        HestonIntegrationSettings::default().max_evaluations,
+                        || fourier_price(option, context, payoff),
+                    )
                 };
                 if let Some(recovery) = recovery {
                     if recovery.band.is_some_and(|[low, high]| {
