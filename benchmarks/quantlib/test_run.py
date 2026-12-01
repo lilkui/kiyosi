@@ -1149,13 +1149,18 @@ class ReportWriteTests(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, failed_gate):
                             calibrate_american_monte_carlo.main()
                 if failed_gate is None:
+                    document = json.loads(report.read_text())
+                    self.assertEqual(document["selected_profiles"], case["profiles"])
+                    self.assertEqual(len(document["experiments"]), 9)
                     self.assertEqual(
-                        json.loads(report.read_text())["selected_profiles"],
-                        case["profiles"],
+                        document["experiments"][0]["seed_ensemble"]["samples"],
+                        [{"price": 7.0}] * 2,
                     )
-                    self.assertIn(
-                        "lsm_refinement",
-                        run.load_entries(references)[case["id"]]["provenance"],
+                    self.assertEqual(
+                        run.load_entries(references)[case["id"]]["provenance"][
+                            "lsm_refinement"
+                        ],
+                        {"source": "calibration/american_monte_carlo.json"},
                     )
                 else:
                     self.assertEqual(report.read_bytes(), self.previous)

@@ -130,17 +130,6 @@ def main():
     document["selection_rule"] = "Configured profiles pass both accuracy gates."
     reference["provenance"]["lsm_refinement"] = {
         "source": "calibration/american_monte_carlo.json",
-        "experiments": [
-            {
-                **{key: value for key, value in row.items() if key != "seed_ensemble"},
-                "metrics": {
-                    key: value
-                    for key, value in row["seed_ensemble"].items()
-                    if key != "samples"
-                },
-            }
-            for row in document["experiments"]
-        ],
     }
     if executable_fingerprints_changed(executables, fingerprints):
         raise RuntimeError(
