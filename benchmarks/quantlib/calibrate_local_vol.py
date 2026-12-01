@@ -146,11 +146,18 @@ def main():
             row["backends"][backend] = measurements
         evidence["cases"].append(row)
         print(case["id"], flush=True)
-    if run.executable_fingerprints_changed(executables, fingerprints):
-        raise RuntimeError(
-            "native executables changed during local-volatility FD calibration"
-        )
-    run.write_report(HERE / "calibration/fd_local_vol.json", evidence)
+
+    def check_executables():
+        if run.executable_fingerprints_changed(executables, fingerprints):
+            raise RuntimeError(
+                "native executables changed during local-volatility FD calibration"
+            )
+
+    run.write_report(
+        HERE / "calibration/fd_local_vol.json",
+        evidence,
+        before_publish=check_executables,
+    )
 
 
 if __name__ == "__main__":

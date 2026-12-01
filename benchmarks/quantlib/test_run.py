@@ -1151,19 +1151,26 @@ class ReportWriteTests(unittest.TestCase):
                     script.main()
                 self.assertEqual(output.read_bytes(), self.previous)
 
-    def test_fd_calibration_preserves_reports_when_adapters_change(self):
+    def test_fd_calibration_preserves_reports_when_adapters_change_during_pricing_or_staging(
+        self,
+    ):
         local_report = json.loads(
             (run.HERE / "calibration/fd_local_vol.json").read_text()
         )
         points = {
             point["spot"]: point["expected"] for point in local_report["surface_points"]
         }
-        for script, changed in (
-            (calibrate_fd, "quantlib"),
-            (calibrate_local_vol, "kiyosi"),
+        dump = json.dump
+        for script, changed, during_staging in (
+            (calibrate_fd, "quantlib", False),
+            (calibrate_fd, "kiyosi", True),
+            (calibrate_local_vol, "kiyosi", False),
+            (calibrate_local_vol, "quantlib", True),
         ):
             with (
-                self.subTest(script=script.__name__, backend=changed),
+                self.subTest(
+                    script=script.__name__, backend=changed, staging=during_staging
+                ),
                 tempfile.TemporaryDirectory() as tmp,
             ):
                 root = Path(tmp)
@@ -1174,6 +1181,11 @@ class ReportWriteTests(unittest.TestCase):
                     rust if changed == "kiyosi" else rust.with_name("quantlib_bench")
                 )
 
+                def rebuild(target=adapter):
+                    replacement = target.with_name("rebuilt")
+                    replacement.write_text("Rebuilt adapter")
+                    replacement.replace(target)
+
                 def native(
                     executable,
                     probe,
@@ -1183,26 +1195,38 @@ class ReportWriteTests(unittest.TestCase):
                     adapter=adapter,
                     case=case,
                     reference=reference,
+                    during_staging=during_staging,
+                    rebuild=rebuild,
                 ):
                     if probe["id"] == "surface":
                         return {"price": points[probe["inputs"]["query_spot"]]}
                     profile = probe["profiles"][backend]
-                    if executable == adapter and profile == case["profiles"][backend]:
-                        rebuilt = adapter.with_name("rebuilt")
-                        rebuilt.write_text("Rebuilt adapter")
-                        rebuilt.replace(adapter)
+                    if (
+                        not during_staging
+                        and executable == adapter
+                        and profile == case["profiles"][backend]
+                    ):
+                        rebuild()
                     return {"price": reference["value"] + (profile["space"] == 10)}
+
+                def stage(report, stream, *, rebuild=rebuild, **kwargs):
+                    dump(report, stream, **kwargs)
+                    rebuild()
 
                 with (
                     patch.object(script, "HERE", root),
                     patch("run.prebuilt_rust_executable", return_value=rust),
                     patch("run.native", side_effect=native),
+                    patch(
+                        "run.json.dump", side_effect=stage if during_staging else dump
+                    ),
                     patch("builtins.print"),
                     self.assertRaisesRegex(RuntimeError, "native executables changed"),
                 ):
                     script.main()
                 self.assertEqual(adapter.read_text(), "Rebuilt adapter")
                 self.assertEqual(output.read_bytes(), self.previous)
+                self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_heston_reference_generation_preserves_references_when_cases_change(self):
         root = self.path.parent
