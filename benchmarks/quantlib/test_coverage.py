@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import calibrate_local_vol
+import generate_european_references
 import generate_heston_references
 import generate_local_vol_references
 from benchmark_test_support import write_python_adapter
@@ -21,6 +22,42 @@ HERE = Path(__file__).resolve().parent
 
 
 class CoverageTests(unittest.TestCase):
+    def test_european_generator_preserves_reference_when_tail_precision_fails(self):
+        case = {
+            "id": "tail-call",
+            "inputs": {
+                "spot": 100,
+                "strike": 150,
+                "rate": 0,
+                "dividend": 0,
+                "volatility": 0.02,
+                "option": "call",
+                "valuation": "2025-01-01",
+                "expiry": "2026-01-01",
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cases").mkdir()
+            (root / "references").mkdir()
+            reference = root / "references/european.json"
+            reference.write_text("previous reference")
+            for strike, message in [
+                (150, "invalid reference price"),
+                (145, "precision disagreement"),
+            ]:
+                with self.subTest(strike=strike):
+                    case["inputs"]["strike"] = strike
+                    (root / "cases/european.json").write_text(
+                        json.dumps({"cases": [case]})
+                    )
+                    with (
+                        patch.object(generate_european_references, "HERE", root),
+                        self.assertRaisesRegex(ValueError, f"tail-call: {message}"),
+                    ):
+                        generate_european_references.main()
+                    self.assertEqual(reference.read_text(), "previous reference")
+
     def test_bundled_references_record_matching_case_inputs(self):
         cases = load_entries(HERE / "cases")
         references = load_entries(HERE / "references")

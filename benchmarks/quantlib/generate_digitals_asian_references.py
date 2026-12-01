@@ -6,7 +6,7 @@ import json
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from generate_european_references import normal_cdf
+from generate_european_references import normal_cdf, validated_price
 from run import write_report
 
 HERE = Path(__file__).resolve().parent
@@ -73,11 +73,12 @@ def main():
     references = []
     for case in cases:
         coarse, fine = price(case, 50), price(case, 80)
+        uncertainty = 1e-12
         references.append(
             {
                 "id": case["id"],
-                "value": float(fine),
-                "uncertainty": 1e-12,
+                "value": validated_price(case["id"], coarse, fine, uncertainty),
+                "uncertainty": uncertainty,
                 "provenance": {
                     "inputs": case["inputs"],
                     "method": "Independent Decimal BSM binary/continuous geometric formula or arithmetic two-moment lognormal fit",

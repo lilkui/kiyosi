@@ -3,6 +3,7 @@
 
 import datetime
 import json
+import math
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -61,6 +62,17 @@ def price(inputs, precision):
         )
 
 
+def validated_price(identifier, coarse, fine, uncertainty):
+    """Return a finite reference only when its precision check passes."""
+    if not fine.is_finite() or fine < 0 or not math.isfinite(value := float(fine)):
+        raise ValueError(f"{identifier}: invalid reference price {fine}")
+    if not coarse.is_finite() or abs(fine - coarse) > Decimal(str(uncertainty)):
+        raise ValueError(
+            f"{identifier}: precision disagreement exceeds reference uncertainty"
+        )
+    return value
+
+
 def main():
     """Write versioned reference evidence with a precision refinement check."""
     cases = json.loads((HERE / "cases/european.json").read_text())["cases"]
@@ -68,11 +80,12 @@ def main():
     for case in cases:
         coarse = price(case["inputs"], 50)
         fine = price(case["inputs"], 80)
+        uncertainty = 1e-13
         references.append(
             {
                 "id": case["id"],
-                "value": float(fine),
-                "uncertainty": 1e-13,
+                "value": validated_price(case["id"], coarse, fine, uncertainty),
+                "uncertainty": uncertainty,
                 "provenance": {
                     "inputs": case["inputs"],
                     "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
