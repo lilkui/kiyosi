@@ -77,7 +77,7 @@ Kiyosi 使用 PCG32/Box–Muller 与条件桥存续概率；QuantLib 使用 MT/�
 
 美式看跌期权使用共用的细化有限差分参考值。门限要求绝对误差加不确定度不超过 `0.15`，RMSE 与样本标准差不超过 `0.075`，有符号偏差绝对值不超过 `0.05`。
 
-Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶回退。QuantLib 使用独立的校准路径、二次单项式加内置收益基函数，并将校准种子偏移 10000。两者在每次定价请求时均重新拟合。QuantLib 的校准、方差与行权概率计算保留在计时范围内。路径数、行权网格与校准路径数的收敛结果记录在 `calibration/american_monte_carlo.json` 中；仅靠路径标准误无法约束回归与行权偏差。
+Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶回退。QuantLib 使用独立的校准路径、二次单项式加内置收益基函数，并将校准种子偏移 10000。两者在每次定价请求时均重新拟合。QuantLib 的校准、方差与行权概率计算保留在计时范围内。路径数、行权网格与校准路径数的收敛结果与参考价格一同存放在 `references/american_monte_carlo.json` 的 `calibration` 字段中。路径标准误无法约束回归与行权偏差。
 
 ## 维护
 
@@ -93,6 +93,6 @@ Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶
 | `fd_local_vol.json` | `generate_local_vol_references.py` | `calibrate_local_vol.py` |
 | `heston.json` | `generate_heston_references.py` | `calibrate_heston.py` 写入 `heston_calibration.json` |
 | `monte_carlo.json` | `generate_mc_references.py` | `calibrate_monte_carlo.py` |
-| `american_monte_carlo.json` | `calibrate_american_monte_carlo.py`，复用共用的美式有限差分证据 | 同一脚本 |
+| `american_monte_carlo.json` | `calibrate_american_monte_carlo.py`，复用共用的美式有限差分证据 | 同一文件的 `calibration` 字段 |
 
 请在仓库根目录下运行脚本，例如 `python3 benchmarks/quantlib/generate_fd_references.py`。刷新依赖美式有限差分结果的 FD/CRR/LSM 参考值前，需先刷新共用的美式有限差分证据。Python 美式 Heston 测试复用 `references/heston.json`；Heston 生成脚本的增量探针输出为 `build/heston-refinements.jsonl`。部分离线驱动程序会直接调用 `quantlib-config`，因此除配置运行时链接器外，还需将目标安装路径加入 `PATH`。

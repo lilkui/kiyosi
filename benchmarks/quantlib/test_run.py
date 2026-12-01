@@ -1027,11 +1027,15 @@ class ReportWriteTests(unittest.TestCase):
             {"schema_version": 1, "cases": [case]},
         )
         references = root / "references/american_monte_carlo.json"
-        write_report(references, {"schema_version": 1, "cases": [reference]})
+        write_report(
+            references,
+            {
+                "schema_version": 1,
+                "cases": [reference],
+                "calibration": {"experiments": []},
+            },
+        )
         self.write_shared_american_evidence(root)
-        report = root / "calibration/american_monte_carlo.json"
-        report.parent.mkdir()
-        report.write_bytes(self.previous)
         previous_references = references.read_bytes()
         quantlib = root / "build/quantlib_bench"
         quantlib.parent.mkdir()
@@ -1069,10 +1073,9 @@ class ReportWriteTests(unittest.TestCase):
         ):
             calibrate_american_monte_carlo.main()
 
-        self.assertEqual(report.read_bytes(), self.previous)
         self.assertEqual(references.read_bytes(), previous_references)
 
-    def test_american_calibration_requires_both_gates_for_selected_profiles(self):
+    def test_american_calibration_publishes_only_after_both_gates_and_replacement(self):
         root = self.path.parent
         reference = {
             "id": "mc-american-put",
@@ -1091,20 +1094,28 @@ class ReportWriteTests(unittest.TestCase):
         }
         cases = root / "cases/american_monte_carlo.json"
         references = root / "references/american_monte_carlo.json"
-        report = root / "calibration/american_monte_carlo.json"
-        previous = {"schema_version": 1, "cases": [reference]}
+        previous = {
+            "schema_version": 1,
+            "cases": [reference],
+            "calibration": {"experiments": []},
+        }
         write_report(cases, {"schema_version": 1, "cases": [case]})
         write_report(references, previous)
         self.write_shared_american_evidence(root)
-        report.parent.mkdir()
-        report.write_bytes(self.previous)
         previous_references = references.read_bytes()
+        expected_files = set(root.rglob("*.json"))
 
         def is_selected(experiment, backend):
             return experiment["profiles"][backend] == case["profiles"][backend]
 
-        for failed_gate in ("ensemble", "timing seed", None):
+        replace = Path.replace
+        for failed_gate in ("ensemble", "timing seed", "publication", None):
             with self.subTest(gate=failed_gate):
+
+                def publish(temporary, destination, gate=failed_gate):
+                    if gate == "publication" and destination == references:
+                        raise PermissionError("publication failed")
+                    return replace(temporary, destination)
 
                 def ensemble(
                     experiment, _reference, _executable, backend, gate=failed_gate
@@ -1141,30 +1152,37 @@ class ReportWriteTests(unittest.TestCase):
                         seed_ensemble=ensemble,
                         native=price,
                     ),
+                    patch.object(Path, "replace", autospec=True, side_effect=publish),
                     patch("builtins.print"),
                 ):
                     if failed_gate is None:
                         calibrate_american_monte_carlo.main()
+                    elif failed_gate == "publication":
+                        with self.assertRaisesRegex(
+                            PermissionError, "publication failed"
+                        ):
+                            calibrate_american_monte_carlo.main()
                     else:
                         with self.assertRaisesRegex(RuntimeError, failed_gate):
                             calibrate_american_monte_carlo.main()
                 if failed_gate is None:
-                    document = json.loads(report.read_text())
+                    bundle = json.loads(references.read_text())
+                    document = bundle["calibration"]
                     self.assertEqual(document["selected_profiles"], case["profiles"])
                     self.assertEqual(len(document["experiments"]), 9)
                     self.assertEqual(
                         document["experiments"][0]["seed_ensemble"]["samples"],
                         [{"price": 7.0}] * 2,
                     )
+                    refreshed = run.load_entries(references)[case["id"]]
+                    self.assertEqual(refreshed["value"], 7.0)
                     self.assertEqual(
-                        run.load_entries(references)[case["id"]]["provenance"][
-                            "lsm_refinement"
-                        ],
-                        {"source": "calibration/american_monte_carlo.json"},
+                        refreshed["provenance"]["lsm_refinement"],
+                        {"source": "references/american_monte_carlo.json#calibration"},
                     )
                 else:
-                    self.assertEqual(report.read_bytes(), self.previous)
                     self.assertEqual(references.read_bytes(), previous_references)
+                self.assertEqual(set(root.rglob("*.json")), expected_files)
 
     def test_numerical_calibration_publishes_prices_and_evidence_together(self):
         root = self.path.parent

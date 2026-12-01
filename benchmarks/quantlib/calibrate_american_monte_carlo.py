@@ -25,7 +25,8 @@ from run import (
 def main():
     started = time.monotonic()
     case = load_entries(HERE / "cases/american_monte_carlo.json")["mc-american-put"]
-    reference = load_entries(HERE / "references/american_monte_carlo.json")[case["id"]]
+    output = HERE / "references/american_monte_carlo.json"
+    reference = load_entries(output)[case["id"]]
     american = load_american_evidence(HERE)
     reference["value"] = american["quantlib_first_order_time_extrapolation"]
     reference["provenance"]["source"] = NUMERICAL_REFERENCE
@@ -38,14 +39,12 @@ def main():
     }
     fingerprints = executable_fingerprints(executables)
     document = {
-        "schema_version": 1,
         "protocol": "methodology.md#american-least-squares-monte-carlo; limits and seeds declared before outputs",
         "build_evidence": match_build_evidence(evidence, fingerprints),
         "libraries": {
             backend: json.loads(command([str(binary), "--info"]))
             for backend, binary in executables.items()
         },
-        "reference": {key: reference[key] for key in ("value", "uncertainty")},
         "error_budget": case["error_budget"],
         "mc_validation": case["mc_validation"],
         "experiments": [],
@@ -129,15 +128,14 @@ def main():
     document["selected_profiles"] = case["profiles"]
     document["selection_rule"] = "Configured profiles pass both accuracy gates."
     reference["provenance"]["lsm_refinement"] = {
-        "source": "calibration/american_monte_carlo.json",
+        "source": "references/american_monte_carlo.json#calibration",
     }
     if executable_fingerprints_changed(executables, fingerprints):
         raise RuntimeError(
             "native executables changed during American Monte Carlo calibration"
         )
-    write_report(HERE / "calibration/american_monte_carlo.json", document)
     write_report(
-        HERE / "references/american_monte_carlo.json",
+        output,
         {
             "schema_version": 1,
             "cases": [
@@ -152,6 +150,7 @@ def main():
                     },
                 },
             ],
+            "calibration": document,
         },
     )
 
