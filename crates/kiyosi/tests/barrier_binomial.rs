@@ -58,6 +58,33 @@ fn near_continuous_barriers_match_independent_prices_across_step_counts() -> Res
 }
 
 #[test]
+fn continuous_barrier_prices_stay_close_to_reference_across_tree_nodes() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let option = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Call,
+        100.0,
+        start,
+        start.add_days(365)?,
+        95.0,
+        BarrierType::DownAndOut,
+    ))?;
+    let model = BlackScholesMertonParameters::new(0.08, 0.0, 0.2)?;
+    let engine = CoxRossRubinsteinBarrierEngine::default();
+    // QuantLib 1.44 analytic prices on either side of two tree moves from the barrier.
+    let mut prices = [0.0; 2];
+    for (price, (spot, expected)) in prices.iter_mut().zip([
+        (97.404_935_232_259_04, 3.377_786_768_023_213_4),
+        (97.404_937_667_382_46, 3.377_790_036_143_842_7),
+    ]) {
+        let context = PricingContext::new(model.clone(), spot, start)?;
+        *price = engine.price(&option, &context)?;
+        assert!((*price - expected).abs() < 0.005, "{spot}: {price}");
+    }
+    assert!((prices[1] - prices[0]).abs() < 0.005);
+    Ok(())
+}
+
+#[test]
 fn barrier_rollback_budget_preserves_resolved_settlement() -> Result<()> {
     let option = BarrierOption::new(BarrierOptionTerms {
         rebate: 2.0,
@@ -110,6 +137,8 @@ fn reflected_tree_matches_rollback_with_every_node_observed() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
     let context = market(start, 100.0, -0.02, 0.2);
+    // Choose barriers reached by the original grid so both engines use the same steps.
+    let distance = (10.0 - 1e-9) * 0.2 * (1.0_f64 / (24.0 * 365.0)).sqrt();
     for step_count in [767, 768, 1024] {
         let end = start.add_micros(i64::from(step_count) * HOUR)?;
         let dates = (0..=i64::from(step_count))
@@ -125,6 +154,7 @@ fn reflected_tree_matches_rollback_with_every_node_observed() -> Result<()> {
                 }
                 let input = BarrierOptionTerms {
                     expiry_time: end,
+                    barrier_level: 100.0 * if is_up(kind) { distance } else { -distance }.exp(),
                     calendar: Some(TradingCalendar::all_days()),
                     rebate: 7.0,
                     rebate_timing: timing,

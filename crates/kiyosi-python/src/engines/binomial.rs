@@ -269,9 +269,9 @@ binomial_engine!(
     /// Defaults to 256 steps.
     /// Reflected trees and sparse schedules can exceed 16,000 steps when
     /// their rollback fits the work budget.
-    /// A continuous barrier within two tree moves can refine the time grid
-    /// for requests from 256 through 16,000 steps. Analytic pricing covers
-    /// near barriers when alignment exceeds the refinement budget.
+    /// For requests from 256 through 16,000 steps, the engine can refine
+    /// the time grid to align a node with a continuous barrier. It uses
+    /// analytic pricing when alignment exceeds the refinement budget.
     /// Delta and gamma use tree nodes or scalar differences on the analytic
     /// path. Other Greeks are absent.
     ///

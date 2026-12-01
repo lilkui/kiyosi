@@ -193,7 +193,7 @@
         "day_count": "Actual/365 Fixed",
         "rates": "continuously compounded",
         "workers": 1,
-        "algorithm": "CRR; unadjusted discrete tree approximates continuous monitoring",
+        "algorithm": "CRR; Kiyosi aligns a tree node with the barrier; QuantLib uses the configured grid",
         "rebate": 0,
         "monitoring": "continuous",
         "quantlib_boyle_lau": "disabled: maxTimeSteps == timeSteps",

@@ -13,10 +13,9 @@ const MAX_BARRIER_ALIGNMENT_STEPS: i32 = 20_000;
 /// Prices single-barrier vanilla contracts with a flat-rate CRR tree.
 ///
 /// Continuous monitoring checks every tree level. For requests from 256 through
-/// 16,000 steps, a barrier within two log-price moves can refine the time grid
-/// to align a node with the barrier. Analytic pricing covers near barriers
-/// when alignment exceeds the refinement budget. Scheduled fixings must align
-/// exactly with the configured time steps.
+/// 16,000 steps, the engine can refine the time grid to align a node with the
+/// barrier. It uses analytic pricing when alignment exceeds the refinement
+/// budget. Scheduled fixings must align exactly with the configured time steps.
 /// Values own their settings and shared instances support concurrent pricing.
 /// See [`Self::price`] for an example.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,7 +71,7 @@ impl CoxRossRubinsteinBarrierEngine {
         let deviation = context.bsm_parameters()?.volatility() * time.sqrt();
         let distance = crate::numerics::log_ratio(spot, barrier).abs();
         let jumps = distance / (deviation / f64::from(settings.step_count).sqrt());
-        if !(0.0 < jumps && jumps < 2.0) {
+        if !jumps.is_finite() || jumps <= 0.0 {
             return Ok(Some(settings));
         }
         // Boyle–Lau alignment. Round down so the aligned node reaches the barrier.
