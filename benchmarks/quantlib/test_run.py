@@ -1005,6 +1005,11 @@ class ReportWriteTests(unittest.TestCase):
                 output = root / output_name
                 output.parent.mkdir(exist_ok=True)
                 output.write_bytes(self.previous)
+                if script is calibrate_heston:
+                    write_report(
+                        root / "references/heston.json",
+                        {"schema_version": 1, "cases": []},
+                    )
                 rust = root / "build/rust-bench"
                 rust.parent.mkdir()
                 for name in ("rust-bench", "quantlib_bench", "heston_reference"):
@@ -1290,6 +1295,55 @@ class ReportWriteTests(unittest.TestCase):
                     calibrate_heston.main()
 
                 self.assertEqual(cases.read_bytes(), previous_cases)
+
+    def test_heston_calibration_preserves_edits_to_cases_and_references(self):
+        root = self.path.parent
+        cases = root / "cases/heston.json"
+        references = root / "references/heston.json"
+        case = {
+            "id": "heston",
+            "family": "heston_analytic",
+            "inputs": {"spot": 100},
+            "profiles": {"kiyosi": {}, "quantlib": {}},
+            "error_budget": 0.1,
+        }
+        reference = {
+            "id": case["id"],
+            "value": 7.0,
+            "uncertainty": 0.0,
+            "provenance": {"inputs": case["inputs"]},
+        }
+        rust = root / "build/rust-bench"
+        rust.parent.mkdir()
+        for name in ("rust-bench", "quantlib_bench", "heston_reference"):
+            rust.with_name(name).write_text(name)
+
+        for changed in (cases, references):
+            with self.subTest(input_file=changed.parent.name):
+                write_report(cases, {"schema_version": 1, "cases": [case]})
+                write_report(references, {"schema_version": 1, "cases": [reference]})
+                expected = {path: path.read_bytes() for path in (cases, references)}
+                edited = json.loads(expected[changed])
+                edited["cases"][0].update(
+                    {"error_budget": 0.2} if changed == cases else {"uncertainty": 0.01}
+                )
+
+                def price(*_, path=changed, document=edited):
+                    write_report(path, document)
+                    return {"price": 7.0}
+
+                with (
+                    patch.object(calibrate_heston, "HERE", root),
+                    patch.object(run, "prebuilt_rust_executable", return_value=rust),
+                    patch.object(run, "native", side_effect=price),
+                    patch("builtins.print"),
+                    self.assertRaisesRegex(RuntimeError, "Heston calibration input changed"),
+                ):
+                    calibrate_heston.main()
+
+                self.assertEqual(json.loads(changed.read_bytes()), edited)
+                unchanged = references if changed == cases else cases
+                self.assertEqual(unchanged.read_bytes(), expected[unchanged])
 
     def test_american_calibration_preserves_outputs_when_an_adapter_changes(self):
         root = self.path.parent

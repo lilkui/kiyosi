@@ -96,13 +96,15 @@ def protect_output_path(parser, option, output, *, tracked_output=None, **inputs
             )
 
 
-def write_report(path, report):
-    """Write the complete JSON report to a temporary file and publish it atomically."""
+def write_report(path, report, *, before_publish=None):
+    """Stage the JSON report, run any final check, and publish it atomically."""
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with atomic_text_writer(path) as output:
         json.dump(report, output, indent=2, allow_nan=False)
         output.write("\n")
+        if before_publish is not None:
+            before_publish()
 
 
 def command(argv, *, cwd=ROOT, timeout=None):

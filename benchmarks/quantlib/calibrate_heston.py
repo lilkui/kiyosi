@@ -37,8 +37,11 @@ def asset_lower(inputs):
 
 def main():
     """Persist every calibration price, setting and reference error."""
-    cases = run.load_entries(HERE / "cases/heston.json")
-    references = run.load_entries(HERE / "references/heston.json")
+    case_path = HERE / "cases/heston.json"
+    reference_path = HERE / "references/heston.json"
+    snapshots = {path: path.read_bytes() for path in (case_path, reference_path)}
+    cases = run.load_entries(case_path)
+    references = run.load_entries(reference_path)
     for identifier, case in cases.items():
         run.validate_reference_inputs(case, references[identifier])
     executables = {
@@ -165,15 +168,21 @@ def main():
                 print(json.dumps(record), flush=True)
                 if not check["passed"]:
                     raise RuntimeError(f"calibration failed: {record}")
-    if run.executable_fingerprints_changed(artifacts, fingerprints):
-        raise RuntimeError("native executables changed during Heston calibration")
+    def check_inputs():
+        if run.executable_fingerprints_changed(artifacts, fingerprints):
+            raise RuntimeError("native executables changed during Heston calibration")
+        for path, contents in snapshots.items():
+            if path.read_bytes() != contents:
+                raise RuntimeError(f"Heston calibration input changed: {path}")
+
     run.write_report(
-        HERE / "cases/heston.json",
+        case_path,
         {
             "schema_version": 1,
             "cases": list(cases.values()),
             "calibration": {"quantlib_version": "1.44", "records": records},
         },
+        before_publish=check_inputs,
     )
 
 
