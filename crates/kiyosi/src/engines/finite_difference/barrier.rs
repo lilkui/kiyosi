@@ -580,7 +580,7 @@ fn solve_grid<D: Diffusion>(
         let retry = u64::from(implicit_fallback);
         let mut steps = grid.rollback_steps(settings.scheme, &observations)? + retry;
         if knock_in {
-            steps += grid.rollback_steps(settings.scheme, &[])? + retry;
+            steps += grid.rollback_steps(settings.scheme, &observations)? + retry;
         }
         validate_work(space.count as u64, steps)?;
         let lanes = 1 + bumps.iter().filter(|bump| bump.is_some()).count() as u64;
@@ -724,11 +724,8 @@ fn solve_grid<D: Diffusion>(
                 }
             }
         }
-        let dates = if events && scheduled {
-            &observations[..]
-        } else {
-            &[]
-        };
+        // Parity needs the same time discretization for the vanilla and knock-out legs.
+        let dates = if scheduled { &observations[..] } else { &[] };
         let unshifted_edges = |current| edges(current, events, [0.0; 3], None);
         if bumps.iter().all(Option::is_none) {
             return step::march(
@@ -741,7 +738,11 @@ fn solve_grid<D: Diffusion>(
                 dates,
                 implicit_fallback,
                 unshifted_edges,
-                |values, current| observe(values, current, false),
+                |values, current| {
+                    if events {
+                        observe(values, current, false);
+                    }
+                },
             )
             .map(|values| (values, std::array::from_fn(|_| Vec::new())));
         }
@@ -765,6 +766,9 @@ fn solve_grid<D: Diffusion>(
                 std::array::from_fn(|i| (high[i] - low[i]) / (2.0 * bump))
             },
             |values, tangents, current| {
+                if !events {
+                    return;
+                }
                 observe(values, current, false);
                 for (lane, tangent) in tangents
                     .iter_mut()
