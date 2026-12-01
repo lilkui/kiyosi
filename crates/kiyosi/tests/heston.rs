@@ -116,6 +116,26 @@ fn short_dated_heston_wings_converge_with_negligible_initial_variance() -> Resul
 }
 
 #[test]
+fn negligible_short_heston_call_does_not_exhaust_strike_batch() -> Result<()> {
+    let (start, _) = dates();
+    let market = context(model().replace(HestonParameterChanges {
+        risk_free_rate: Some(0.03.into()),
+        dividend_yield: Some(0.01.into()),
+        initial_variance: Some(1e-7),
+        correlation: Some(-0.95),
+        ..Default::default()
+    })?);
+    let option = EuropeanOption::new(OptionType::Call, 130.0, start, start.add_days(1)?)?;
+    let engine = AnalyticHestonEuropeanEngine::default();
+    // QuantLib 1.44 adaptive integration gives less than 1e-14 for strike 130.
+    assert_eq!(engine.price(&option, &market)?, 0.0);
+    let quotes = engine.price_strikes(&option, &market, &[100.0, 130.0])?;
+    assert!((quotes[0] - 0.021_256_569).abs() < 1e-8, "{quotes:?}");
+    assert_eq!(quotes[1], 0.0);
+    Ok(())
+}
+
+#[test]
 fn short_dated_heston_call_recovers_intrinsic_from_negligible_put() -> Result<()> {
     let (start, _) = dates();
     let expiry = start.add_days(5)?;

@@ -465,8 +465,10 @@ fn negligible_wing(
     if !variance.is_finite() {
         return false;
     }
-    // Minimize the quadratic log bound over integer orders up to 64.
-    let mut upper = (0.5 * (distance / variance - 1.0)).round().clamp(1.0, 64.0);
+    // Minimize the quadratic log bound over integer orders up to 128.
+    let mut upper = (0.5 * (distance / variance - 1.0))
+        .round()
+        .clamp(1.0, 128.0);
     let target = tolerance.ln() - scale.ln() - 4.0_f64.ln();
     if upper * distance < -target {
         return false;
