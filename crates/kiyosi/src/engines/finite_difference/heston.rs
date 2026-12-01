@@ -27,7 +27,7 @@ use american_surface::AmericanSurface;
 
 const EUROPEAN_STARTUP_STEPS: i32 = 24;
 const NARROW_EUROPEAN_VARIANCE: f64 = 0.06 * 0.06;
-const NARROW_CARRY_GRID_WIDTH: f64 = 0.12;
+const NARROW_CARRY_GRID_WIDTH: f64 = 0.16;
 const CORRELATED_EUROPEAN_VARIANCE_STEPS: i32 = 400;
 const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
@@ -79,8 +79,8 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// European grids use at least 400 variance intervals if the model violates
 /// the Feller condition or the square root of expected integrated variance at
 /// the first priced maturity is at most 0.06. Models that violate the Feller
-/// condition with absolute correlation of at least 0.98 also use at least 800
-/// asset intervals. For European scalar prices and saved spot solutions,
+/// condition with correlation of at least 0.95 or at most -0.98 also use at
+/// least 800 asset intervals. For European scalar prices and saved spot solutions,
 /// automatic grids can retry a discounted payoff-bound failure with at least
 /// 200 variance intervals and, for narrow distributions or grids with at least
 /// 400 variance intervals, at least 800 asset intervals. If spatial refinement
@@ -140,7 +140,8 @@ impl HestonFiniteDifferenceSettings {
                     .variance_step_count
                     .max(CORRELATED_EUROPEAN_VARIANCE_STEPS);
             }
-            if reaches_zero && correlation >= 0.98 {
+            // Positive coupling concentrates low-variance paths near the lower spot wing.
+            if reaches_zero && (model.correlation() >= 0.95 || model.correlation() <= -0.98) {
                 self.asset_step_count = self.asset_step_count.max(800);
             }
         }

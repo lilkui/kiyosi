@@ -3298,7 +3298,7 @@ class FiniteDifferenceHestonVanillaEngine(
     0.9, European grids use at least 400 variance intervals if the model
     violates the Feller condition or the square root of expected integrated
     variance at the first priced maturity is at most 0.06. Models that violate
-    the Feller condition with absolute correlation of at least 0.98 also use
+    the Feller condition with correlation of at least 0.95 or at most -0.98 use
     at least 800 asset intervals. For European scalar prices and saved spot
     solutions, automatic grids can retry a discounted payoff-bound failure
     with at least 200 variance intervals and, for narrow distributions or grids

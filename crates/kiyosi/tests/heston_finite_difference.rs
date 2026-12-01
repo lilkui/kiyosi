@@ -17,6 +17,38 @@ fn dates() -> (Timestamp, Timestamp) {
 }
 
 #[test]
+fn automatic_heston_grids_resolve_a_strongly_correlated_put() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.02,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 0.2,
+        vol_of_vol: 1.0,
+        correlation: 0.95,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let option = EuropeanOption::new(OptionType::Put, 100.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let strikes = [95.0, 100.0, 105.0];
+    // QuantLib 1.44 analytic Heston with Gatheral integration and tolerance 1e-10.
+    let reference = 0.701_630_018_106_888_7;
+    let saved = engine.solve(&option, &market, 95.0..=105.0)?;
+    let prices = [
+        engine.price(&option, &market)?,
+        engine.price_strikes(&option, &market, &strikes)?[1],
+        engine.price_surface(&option, &market, &[end.add_days(-30)?, end], &strikes)?[1][1],
+        saved.price(100.0)?,
+    ];
+    assert!(
+        prices.iter().all(|price| (price - reference).abs() < 0.005),
+        "{prices:?} vs {reference}"
+    );
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_quotes_remain_accurate_across_the_carry_grid_cutoff() -> kiyosi::Result<()> {
     let (start, earlier) = dates();
     let end = start.add_days(1_460)?;
