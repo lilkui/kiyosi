@@ -46,17 +46,19 @@ def price(case, precision):
             forward = s * ((r - q - variance / 2) * t / 2 + log_variance / 2).exp()
         else:
             b = r - q
-            forward = s * ((b * t).exp() - 1) / (b * t)
-            second = (
-                2
-                * s
-                * s
-                / ((b + variance) * t * t)
-                * (
-                    (((2 * b + variance) * t).exp() - 1) / (2 * b + variance)
-                    - ((b * t).exp() - 1) / b
-                )
-            )
+            carry = b * t
+            growth = carry.exp() - 1
+            forward = s * growth / carry if b else s
+            gap = b + variance
+            if gap:
+                upper = 2 * b + variance
+                # The integral of exp(rate * u) from 0 to t is t at rate zero.
+                slow_integral = growth / b if b else t
+                fast_integral = ((upper * t).exp() - 1) / upper if upper else t
+                second = 2 * s * s / (gap * t * t) * (fast_integral - slow_integral)
+            else:
+                # Equal exponents turn the divided difference into a derivative.
+                second = 2 * s * s * ((carry - 1) * carry.exp() + 1) / (carry * carry)
             log_variance = (second / (forward * forward)).ln()
         width = log_variance.sqrt()
         d1 = ((forward / k).ln() + log_variance / 2) / width

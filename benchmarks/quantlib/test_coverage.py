@@ -6,12 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
 import calibrate_local_vol
 import calibrate_numerical
 import generate_barrier_references
+import generate_digitals_asian_references
 import generate_european_references
 import generate_heston_references
 import generate_local_vol_references
@@ -24,6 +26,29 @@ HERE = Path(__file__).resolve().parent
 
 
 class CoverageTests(unittest.TestCase):
+    def test_arithmetic_asian_references_price_singular_carry_limits(self):
+        case = load_entries(HERE / "cases/digitals_asian.json")[
+            "arithmetic-asian-bsm-call"
+        ]
+        # Independent prices integrate the double power series for the second moment
+        # over the triangle of ordered averaging times.
+        for label, dividend, expected in (
+            ("equal rates", "0.04", "4.430875304968756759058328809189025481712435"),
+            (
+                "zero second exponent",
+                "0.06",
+                "3.937094080852245814808437494267916111021054",
+            ),
+            ("equal exponents", "0.08", "3.482393757409920047424661973487458535907369"),
+        ):
+            with self.subTest(case=label):
+                scenario = case | {"inputs": case["inputs"] | {"dividend": dividend}}
+                for precision in (50, 80):
+                    price = generate_digitals_asian_references.price(
+                        scenario, precision
+                    )
+                    self.assertLess(abs(price - Decimal(expected)), Decimal("1e-40"))
+
     def test_reference_formulas_reject_unsupported_inputs(self):
         barrier = next(iter(load_entries(HERE / "cases/barriers.json").values()))
         barrier["inputs"]["expiry"] = "2025-07-01"
