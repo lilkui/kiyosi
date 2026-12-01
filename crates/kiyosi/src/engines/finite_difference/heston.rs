@@ -15,8 +15,9 @@ use crate::engines::rollback_pool;
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{checked_with_scale, discounted_product, log_ratio, scaled_cash};
 use crate::{
-    AmericanOption, EuropeanOption, GreeksRequest, HestonParameters, PricingContext, PricingEngine,
-    PricingResult, Result, Timestamp, VanillaOptionChanges, instruments::OptionContract,
+    AmericanOption, EuropeanOption, GreeksRequest, HestonParameterChanges, HestonParameters,
+    PricingContext, PricingContextChanges, PricingEngine, PricingResult, Result, Timestamp,
+    VanillaOptionChanges, instruments::OptionContract,
 };
 
 use super::edge_weights::{self, EdgeWeights};
@@ -35,6 +36,22 @@ fn absorbing_variance(model: &HestonParameters) -> bool {
 
 fn violates_feller_condition(model: &HestonParameters) -> bool {
     2.0 * model.mean_reversion_speed() * model.long_run_variance() < model.vol_of_vol().powi(2)
+}
+
+fn drift_dominated_grid(
+    payoff: Payoff,
+    settings: HestonFiniteDifferenceSettings,
+    model: &HestonParameters,
+    time: f64,
+    width: f64,
+) -> bool {
+    !payoff.is_american()
+        && settings.asset_upper_boundary.is_none()
+        && settings.variance_upper_boundary.is_none()
+        && width > 0.0
+        && width <= 0.12
+        && model.vol_of_vol() * time >= 4.0 * width
+        && violates_feller_condition(model)
 }
 
 fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) -> Result<u64> {
@@ -59,8 +76,8 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// failure by rolling back the opposite payoff and applying put-call parity.
 /// Narrow grids with absolute correlation below 0.9 can also retry other
 /// numerical failures with 200 variance intervals.
-/// Automatic European rollback grids concentrate spot nodes along the payoff's
-/// drift path for low-variance models with large volatility of volatility.
+/// Automatic European rollback grids remove deterministic carry and concentrate
+/// spot nodes near the payoff for low-variance models with large volatility of volatility.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -886,18 +903,52 @@ fn prepare(
     minimum_spot: f64,
     budget: Option<&RollbackWork>,
 ) -> Result<HestonState> {
-    prepare_batch(
-        option,
-        context,
-        payoff,
-        settings,
-        minimum_spot,
-        &[],
-        &[],
-        None,
-        budget,
-    )
-    .map(|(state, _)| state.expect("scalar preparation returns a saved state"))
+    let solve = |market, grid_payoff| {
+        prepare_batch(
+            option,
+            market,
+            grid_payoff,
+            settings,
+            minimum_spot,
+            &[],
+            &[],
+            None,
+            budget,
+        )
+        .map(|(state, _)| state.expect("scalar preparation returns a saved state"))
+    };
+    let expiry = option.expiry_time();
+    let time = context.valuation_time().years_until(expiry);
+    let model = context.model_parameters().as_heston()?;
+    let width = integrated_variance(model, time).sqrt();
+    if drift_dominated_grid(payoff, settings, model, time, width)
+        && model.risk_free_curve() != model.dividend_curve()
+    {
+        let carry = context.forward_carry(expiry)?;
+        let strike = scaled_cash(payoff.strike, -carry);
+        let scale = strike.max(context.spot_price());
+        let original_strike = payoff.strike / scale;
+        if strike.is_normal() && original_strike.is_finite() && original_strike > 0.0 {
+            // Shifting log spot by the accumulated carry removes drift on the
+            // zero-variance row. Discount at the dividend rate to absorb the
+            // corresponding change in payoff units.
+            let adjusted_model = model.replace(HestonParameterChanges {
+                risk_free_rate: Some(model.dividend_curve().clone().into()),
+                ..Default::default()
+            })?;
+            let adjusted_context = context.replace(PricingContextChanges {
+                model_parameters: Some(adjusted_model.into()),
+                ..Default::default()
+            })?;
+            let mut state = solve(&adjusted_context, Payoff { strike, ..payoff })?;
+            if let HestonState::Grid { payoff, .. } = &mut state {
+                // Query-time bounds and parity use the original contract.
+                payoff.strike = original_strike;
+            }
+            return Ok(state);
+        }
+    }
+    solve(context, payoff)
 }
 
 fn adjoint_work(assets: u64, rows: u64, steps: u64, expiries: u64, strikes: u64) -> u64 {
@@ -1138,13 +1189,8 @@ fn prepare_batch(
         let front_width = expiries
             .first()
             .map_or(width, |&first| integrated_variance(model, first).sqrt());
-        let near_zero = !adjoint
-            && !payoff.is_american()
-            && settings.asset_upper_boundary.is_none()
-            && settings.variance_upper_boundary.is_none()
-            && front_width <= 0.12
-            && model.vol_of_vol() * front_time >= 4.0 * front_width
-            && violates_feller_condition(model);
+        let near_zero =
+            !adjoint && drift_dominated_grid(payoff, settings, model, front_time, front_width);
         let asset_scale = if near_zero {
             (0.01 * front_width).max(f64::EPSILON)
         } else if front_width < 0.04 {

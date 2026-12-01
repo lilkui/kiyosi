@@ -50,8 +50,8 @@ use pyo3::{prelude::*, types::PyTuple};
 /// with at least 200 variance intervals and, for narrow distributions, 800 asset
 /// intervals. Narrow grids with absolute correlation below 0.9 can also retry
 /// other numerical failures with 200 variance intervals.
-/// Automatic European rollback grids concentrate spot nodes along the payoff's
-/// drift path for low-variance models with large volatility of volatility.
+/// Automatic European rollback grids remove deterministic carry and concentrate
+/// spot nodes near the payoff for low-variance models with large volatility of volatility.
 /// Check spatial and time
 /// refinement and domain enlargement separately. Non-finite or materially
 /// negative results raise ComputationFailureError. European grid prices outside

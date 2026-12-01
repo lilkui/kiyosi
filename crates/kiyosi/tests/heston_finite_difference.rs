@@ -434,6 +434,46 @@ fn automatic_heston_variance_domain_prices_tail_sensitive_calls() -> kiyosi::Res
 }
 
 #[test]
+fn automatic_heston_spot_grid_preserves_put_convexity_with_strong_carry() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let end = start.add_days(730)?;
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: (-0.02).into(),
+        dividend_yield: 0.08.into(),
+        initial_variance: 0.0001,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 0.05,
+        vol_of_vol: 0.6,
+        correlation: 0.9,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // QuantLib 1.44 analytic Heston, exp-sinh integration with tolerance 1e-9.
+    let references = [
+        0.206_315_665_303_341_33,
+        0.809_505_993_057_399_6,
+        1.765_046_961_133_791_1,
+    ];
+    let mut prices = [0.0; 3];
+    for (strike, price) in [81.0, 82.0, 83.0].into_iter().zip(&mut prices) {
+        let option = EuropeanOption::new(OptionType::Put, strike, start, end)?;
+        *price = engine.price(&option, &market)?;
+    }
+    assert!(
+        prices[0] + prices[2] >= 2.0 * prices[1],
+        "put butterfly has a negative price: {prices:?}"
+    );
+    for (price, reference) in prices.into_iter().zip(references) {
+        assert!((price - reference).abs() < 0.003, "{price} vs {reference}");
+    }
+    let option = EuropeanOption::new(OptionType::Put, 82.0, start, end)?;
+    let saved = engine.solve(&option, &market, 99.0..=101.0)?;
+    let price = saved.price(100.0)?;
+    assert!((price - references[1]).abs() < 0.003, "{price}");
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_variance_grid_resolves_a_low_variance_put_tail() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let end = start.add_days(5 * 365)?;
