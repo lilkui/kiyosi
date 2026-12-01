@@ -3,6 +3,7 @@ use super::{
     OptionType, PricingContext, PricingEngine, PricingResult, Result, StepDiscount,
     european_levels, flat_rates, parameters, prepare_implied, scaled, time_step, unstable,
 };
+use crate::engines::analytic::barrier::{monitoring_resolved, resolved_price};
 use crate::{AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOption, RebateTiming};
 use rustfft::{FftPlanner, num_complex::Complex64};
 use std::ops::Range;
@@ -123,7 +124,7 @@ impl CoxRossRubinsteinBarrierEngine {
                 request.has(g) && (g != Greek::Gamma || self.settings.step_count >= 2)
             }))
         };
-        if let Some(value) = crate::engines::analytic::barrier::resolved_price(option, context)? {
+        if let Some(value) = resolved_price(option, context)? {
             if option.volatility_affects_price(context)
                 && (request.has(Greek::Delta) || request.has(Greek::Gamma))
             {
@@ -1046,6 +1047,14 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
         context: &PricingContext,
         settings: ImpliedVolatilitySettings,
     ) -> Result<ImpliedVolatilitySettings> {
+        crate::instruments::monitoring::validate_life(option, context)?;
+        if monitoring_resolved(
+            option,
+            option.state(context)?,
+            option.payoff_requires_touch(),
+        ) {
+            return Ok(settings);
+        }
         prepare_implied(option, context, self.settings, settings)
     }
 }

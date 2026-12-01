@@ -765,6 +765,41 @@ fn resolved_states_expiry_and_original_fixing_times_match_analytic_settlement() 
 }
 
 #[test]
+fn implied_volatility_preserves_low_bounds_for_knocked_in_calls() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let valuation = start.add_days(1)?;
+    let option = BarrierOption::new(BarrierOptionTerms {
+        touch_state: Some(BarrierTouchState::Touched),
+        ..BarrierOptionTerms::new(
+            OptionType::Call,
+            100.0 * 0.08_f64.exp(),
+            start,
+            valuation.add_days(365)?,
+            95.0,
+            BarrierType::DownAndIn,
+        )
+    })?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.08, 0.0, 0.002)?,
+        100.0,
+        valuation,
+    )?;
+    let engine = CoxRossRubinsteinBarrierEngine::default();
+    let quote = engine.price(&option, &context)?;
+    for lower_bound in [0.0, 0.001] {
+        let recovered = implied_volatility(
+            &engine,
+            &option,
+            &context,
+            quote,
+            ImpliedVolatilitySettings::new(lower_bound, 0.1),
+        )?;
+        assert!((recovered - 0.002).abs() < 1e-9, "{recovered}");
+    }
+    Ok(())
+}
+
+#[test]
 fn solver_tree_bounds_scalar_sensitivities_and_fixed_cashflows() {
     let mut t = terms(BarrierType::DownAndOut, 10);
     t.barrier_level = 60.0;

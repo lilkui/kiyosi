@@ -18,6 +18,14 @@ use crate::{BarrierOption, RebateTiming};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnalyticBarrierEngine;
 
+pub(crate) fn monitoring_resolved(
+    option: &BarrierOption,
+    (_, touched, finished): (bool, bool, bool),
+    payoff_requires_touch: bool,
+) -> bool {
+    touched || finished || option.rebate() == 0.0 && payoff_requires_touch
+}
+
 pub(crate) fn resolved_price(
     option: &BarrierOption,
     context: &PricingContext,
@@ -33,9 +41,13 @@ pub(crate) fn resolved_price(
 pub(super) fn resolved_price_with_state(
     option: &BarrierOption,
     context: &PricingContext,
-    (prior, touched, finished): (bool, bool, bool),
+    state: (bool, bool, bool),
     payoff_requires_touch: bool,
 ) -> Result<Option<f64>> {
+    if !monitoring_resolved(option, state, payoff_requires_touch) {
+        return Ok(None);
+    }
+    let (prior, touched, finished) = state;
     let time = context.valuation_time();
     let knock_in = option.barrier_type().is_knock_in();
     let cash = || {
@@ -60,24 +72,20 @@ pub(super) fn resolved_price_with_state(
     if !touched && finished && knock_in {
         return cash().map(Some);
     }
-    let fixed = option.rebate() == 0.0 && payoff_requires_touch;
-    if fixed && !knock_in {
+    if !knock_in && option.rebate() == 0.0 && payoff_requires_touch {
         return Ok(Some(0.0));
     }
-    if touched || finished || fixed {
-        if crate::engines::deterministic::enabled_until(context, option.expiry_time())? {
-            return crate::engines::deterministic::vanilla(
-                option.vanilla(),
-                crate::engines::Payoff::vanilla(option.option_type(), option.strike(), false),
-                context,
-            )
-            .map(Some);
-        }
-        return AnalyticEuropeanEngine
-            .price(option.vanilla(), context)
-            .map(Some);
+    if crate::engines::deterministic::enabled_until(context, option.expiry_time())? {
+        return crate::engines::deterministic::vanilla(
+            option.vanilla(),
+            crate::engines::Payoff::vanilla(option.option_type(), option.strike(), false),
+            context,
+        )
+        .map(Some);
     }
-    Ok(None)
+    AnalyticEuropeanEngine
+        .price(option.vanilla(), context)
+        .map(Some)
 }
 impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
     fn validate_applicability(&self, context: &PricingContext) -> Result<()> {
