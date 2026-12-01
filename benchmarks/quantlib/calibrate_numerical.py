@@ -20,15 +20,34 @@ from run import (
     lock_reference_probe,
     native,
     prebuilt_rust_executable,
+    validate_reference_inputs,
     write_report,
 )
 
 NUMERICAL_REFERENCE = "references/numerical.json"
+# Both native American reference probes price this fixed scenario.
+AMERICAN_PROBE_INPUTS = {
+    "spot": 100,
+    "strike": 100,
+    "rate": 0.05,
+    "dividend": 0.02,
+    "volatility": 0.2,
+    "option": "put",
+    "exercise": "american",
+    "valuation": "2025-01-01",
+    "expiry": "2026-01-01",
+}
 
 
-def load_american_evidence(root):
+def load_american_evidence(root, case):
     """Read the shared American finite-difference evidence from the reference bundle."""
     reference = load_entries(root / NUMERICAL_REFERENCE)["crr-bsm-american-put"]
+    inputs = case["inputs"].copy()
+    if inputs.get("product") == "vanilla":
+        del inputs["product"]
+    if case["family"] == "mc_american_bsm":
+        inputs.setdefault("exercise", "american")
+    validate_reference_inputs({**case, "inputs": inputs}, reference)
     return reference["provenance"]["evidence"]
 
 
@@ -90,14 +109,8 @@ def american_reference(output):
     rust_extrapolated = 2 * rust[4]["price"] - rust[3]["price"]
     evidence = {
         "scenario": {
-            "spot": 100,
-            "strike": 100,
-            "rate": 0.05,
-            "dividend": 0.02,
-            "volatility": 0.2,
+            **AMERICAN_PROBE_INPUTS,
             "maturity_years": 1,
-            "option": "put",
-            "exercise": "american",
         },
         "quantlib_version": "1.44",
         "quantlib_build_command": compiler,
@@ -143,6 +156,11 @@ def main():
 
 def calibrate(executable):
     cases = load_entries(HERE / "cases/numerical.json")
+    for case in cases.values():
+        if case["inputs"].get("exercise") == "american":
+            validate_reference_inputs(
+                case, {"provenance": {"inputs": AMERICAN_PROBE_INPUTS}}
+            )
     american_value, american_evidence = american_reference(executable)
     references = []
     calibration = {
@@ -181,7 +199,7 @@ def calibrate(executable):
             "id": case["id"],
             "value": value,
             "uncertainty": uncertainty,
-            "provenance": provenance,
+            "provenance": {"inputs": case["inputs"], **provenance},
         }
         references.append(reference)
         row = {

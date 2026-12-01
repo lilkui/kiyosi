@@ -15,12 +15,20 @@ import generate_local_vol_references
 from benchmark_test_support import write_python_adapter
 from calibrate_fd import domain_probes
 from compare_fd_accuracy import main as compare_fd_accuracy
-from run import load_entries
+from run import load_entries, validate_reference_inputs
 
 HERE = Path(__file__).resolve().parent
 
 
 class CoverageTests(unittest.TestCase):
+    def test_bundled_references_record_matching_case_inputs(self):
+        cases = load_entries(HERE / "cases")
+        references = load_entries(HERE / "references")
+        self.assertEqual(cases.keys(), references.keys())
+        for identifier, case in cases.items():
+            with self.subTest(case=identifier):
+                validate_reference_inputs(case, references[identifier])
+
     def test_fd_report_cannot_replace_manifests(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -464,7 +472,10 @@ class CoverageTests(unittest.TestCase):
                                 "id": case["id"],
                                 "value": 0,
                                 "uncertainty": 0,
-                                "provenance": {"method": "command fixture"},
+                                "provenance": {
+                                    "inputs": case["inputs"],
+                                    "method": "command fixture",
+                                },
                             }
                             for case in cases
                             if case["id"] != missing_reference

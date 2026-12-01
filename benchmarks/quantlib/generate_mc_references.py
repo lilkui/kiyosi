@@ -24,6 +24,7 @@ def main():
                 "value": float(values[-1]),
                 "uncertainty": 1e-12,
                 "provenance": {
+                    "inputs": case["inputs"],
                     "method": "Independent Decimal BSM closed form / absorbing Brownian image-density integral",
                     "source": "generate_mc_references.py; generate_european_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
                     "evidence": {

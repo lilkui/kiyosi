@@ -294,6 +294,22 @@ class CommandTests(unittest.TestCase):
         )
         native.assert_not_called()
 
+    def test_measure_rejects_reference_without_recorded_inputs(self):
+        case = {"id": "fixture", "inputs": {"spot": 100}}
+        for provenance in (None, {"method": "fixture"}, {"inputs": []}):
+            with (
+                self.subTest(provenance=provenance),
+                patch.object(run, "native") as native,
+            ):
+                row = measure(case, {"provenance": provenance}, {}, None, {})
+                self.assertEqual(row["status"], "failed")
+                self.assertEqual(
+                    row["error"],
+                    "reference inputs missing or invalid for benchmark case fixture",
+                )
+                self.assertIsNone(row["ratio"])
+                native.assert_not_called()
+
     def test_native_launch_errors_are_reported_as_case_failures(self):
         case = {
             "id": "fixture",
@@ -302,7 +318,11 @@ class CommandTests(unittest.TestCase):
             "profiles": {"kiyosi": {}, "quantlib": {}},
             "error_budget": 0.01,
         }
-        reference = {"value": 10, "uncertainty": 0}
+        reference = {
+            "value": 10,
+            "uncertainty": 0,
+            "provenance": {"inputs": case["inputs"]},
+        }
         executables = {"kiyosi": Path("rust"), "quantlib": Path("cpp")}
         info = {backend: {"families": ["european_bsm"]} for backend in executables}
 
@@ -866,12 +886,30 @@ class ReportWriteTests(unittest.TestCase):
                     {
                         "id": "crr-bsm-american-put",
                         "provenance": {
-                            "evidence": {"quantlib_first_order_time_extrapolation": 7.0}
+                            "inputs": calibrate_numerical.AMERICAN_PROBE_INPUTS,
+                            "evidence": {
+                                "quantlib_first_order_time_extrapolation": 7.0
+                            },
                         },
                     }
                 ],
             },
         )
+
+    def test_fixed_american_reference_rejects_changed_calibration_inputs(self):
+        case = {
+            "id": "crr-bsm-american-put",
+            "inputs": {**calibrate_numerical.AMERICAN_PROBE_INPUTS, "strike": 101},
+        }
+        with (
+            patch.object(
+                calibrate_numerical, "load_entries", return_value={case["id"]: case}
+            ),
+            patch.object(calibrate_numerical, "american_reference") as probe,
+            self.assertRaisesRegex(ValueError, "reference inputs differ"),
+        ):
+            calibrate_numerical.calibrate(self.path)
+        probe.assert_not_called()
 
     def test_partial_report_write_preserves_existing_report(self):
         def partial_write(_report, stream, **_kwargs):
@@ -1072,10 +1110,16 @@ class ReportWriteTests(unittest.TestCase):
         case = {
             "id": "heston",
             "family": "heston_analytic",
+            "inputs": {"spot": 100},
             "profiles": {"kiyosi": {}, "quantlib": {}},
             "error_budget": 0.1,
         }
-        reference = {"id": case["id"], "value": 7.0, "uncertainty": 0.0}
+        reference = {
+            "id": case["id"],
+            "value": 7.0,
+            "uncertainty": 0.0,
+            "provenance": {"inputs": case["inputs"]},
+        }
         write_report(
             cases,
             {
@@ -1115,6 +1159,12 @@ class ReportWriteTests(unittest.TestCase):
         root = self.path.parent
         case = {
             "id": "mc-american-put",
+            "family": "mc_american_bsm",
+            "inputs": {
+                key: value
+                for key, value in calibrate_numerical.AMERICAN_PROBE_INPUTS.items()
+                if key != "exercise"
+            },
             "profiles": {"kiyosi": {}, "quantlib": {}},
             "error_budget": 0.1,
             "mc_validation": {},
@@ -1127,7 +1177,10 @@ class ReportWriteTests(unittest.TestCase):
         }
         write_report(
             root / "cases/american_monte_carlo.json",
-            {"schema_version": 1, "cases": [case]},
+            {
+                "schema_version": 1,
+                "cases": [case, {**case, "id": "mc-american-put-8-workers"}],
+            },
         )
         references = root / "references/american_monte_carlo.json"
         write_report(
@@ -1188,6 +1241,12 @@ class ReportWriteTests(unittest.TestCase):
         }
         case = {
             "id": reference["id"],
+            "family": "mc_american_bsm",
+            "inputs": {
+                key: value
+                for key, value in calibrate_numerical.AMERICAN_PROBE_INPUTS.items()
+                if key != "exercise"
+            },
             "profiles": {
                 backend: {"path_count": 32768, "step_count": 50}
                 for backend in run.BACKENDS
@@ -1202,7 +1261,13 @@ class ReportWriteTests(unittest.TestCase):
             "cases": [reference],
             "calibration": {"experiments": []},
         }
-        write_report(cases, {"schema_version": 1, "cases": [case]})
+        write_report(
+            cases,
+            {
+                "schema_version": 1,
+                "cases": [case, {**case, "id": "mc-american-put-8-workers"}],
+            },
+        )
         write_report(references, previous)
         self.write_shared_american_evidence(root)
         previous_references = references.read_bytes()
@@ -1279,6 +1344,10 @@ class ReportWriteTests(unittest.TestCase):
                     )
                     refreshed = run.load_entries(references)[case["id"]]
                     self.assertEqual(refreshed["value"], 7.0)
+                    for reference in bundle["cases"]:
+                        self.assertEqual(
+                            reference["provenance"]["inputs"], case["inputs"]
+                        )
                     self.assertEqual(
                         refreshed["provenance"]["lsm_refinement"],
                         {"source": "references/american_monte_carlo.json#calibration"},
@@ -1296,7 +1365,7 @@ class ReportWriteTests(unittest.TestCase):
         case = {
             "id": "crr-bsm-american-put",
             "family": "crr_vanilla",
-            "inputs": {"exercise": "american"},
+            "inputs": calibrate_numerical.AMERICAN_PROBE_INPUTS,
             "profiles": {backend: {"step_count": 512} for backend in run.BACKENDS},
             "error_budget": 0.01,
         }
@@ -1339,6 +1408,7 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(set(root.rglob("*.json")), expected_files)
         reference = run.load_entries(output)[case["id"]]
         self.assertEqual(reference["value"], 10.0)
+        self.assertEqual(reference["provenance"]["inputs"], case["inputs"])
         self.assertEqual(reference["provenance"]["evidence"], evidence)
         (calibration,) = json.loads(output.read_text())["calibration"]["cases"]
         self.assertEqual(calibration["id"], case["id"])
@@ -1349,7 +1419,7 @@ class ReportWriteTests(unittest.TestCase):
         case = {
             "id": "fixture",
             "family": "crr_vanilla",
-            "inputs": {"exercise": "american"},
+            "inputs": calibrate_numerical.AMERICAN_PROBE_INPUTS,
             "profiles": {
                 backend: {"step_count": 512} for backend in ("kiyosi", "quantlib")
             },
@@ -1456,7 +1526,10 @@ class ReportTests(unittest.TestCase):
                                 "id": "fixture",
                                 "value": reference,
                                 "uncertainty": 0.0001,
-                                "provenance": {"method": "fixture"},
+                                "provenance": {
+                                    "inputs": case["inputs"],
+                                    "method": "fixture",
+                                },
                             }
                         ],
                     }

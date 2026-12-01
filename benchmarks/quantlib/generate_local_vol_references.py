@@ -95,6 +95,7 @@ def generate(cases, selected, executable):
             "value": extrap_fine + p["space_refined"] - p["time_fine"],
             "uncertainty": uncertainty,
             "provenance": {
+                "inputs": case["inputs"],
                 "method": "QuantLib 1.44 external supplied local volatility; first-order time extrapolation plus independently refined space correction",
                 "source": "generate_local_vol_references.py; calibration/local_vol_reference.cpp",
                 "quantlib_version": "1.44",

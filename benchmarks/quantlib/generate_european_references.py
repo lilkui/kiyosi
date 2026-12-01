@@ -74,6 +74,7 @@ def main():
                 "value": float(fine),
                 "uncertainty": 1e-13,
                 "provenance": {
+                    "inputs": case["inputs"],
                     "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
                     "source": "benchmarks/quantlib/generate_european_references.py",
                     "version": 1,

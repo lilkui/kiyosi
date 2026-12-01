@@ -6,6 +6,20 @@
       "value": 9.714051476061748,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "option": "call",
+          "strike": 100,
+          "barrier": 80,
+          "direction": "down",
+          "activation": "out",
+          "rebate": 2
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -34,6 +48,20 @@
       "value": 1.426958670589122,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "option": "put",
+          "strike": 100,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "in",
+          "rebate": 2
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -62,6 +90,21 @@
       "value": 4.870260731348062,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "option": "call",
+          "strike": 100,
+          "barrier": 80,
+          "direction": "down",
+          "activation": "out",
+          "payoff": "cash",
+          "payout": 10
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -90,6 +133,20 @@
       "value": 2.9792024285796184,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "option": "put",
+          "strike": 100,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "in",
+          "payoff": "asset"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -118,6 +175,20 @@
       "value": 3.712146590481334,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "in",
+          "payoff": "cash",
+          "settlement": "hit",
+          "payout": 10
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -146,6 +217,20 @@
       "value": 3.6377560935653968,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "in",
+          "payoff": "cash",
+          "settlement": "expiry",
+          "payout": 10
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -174,6 +259,20 @@
       "value": 5.970138297957836,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "out",
+          "payoff": "cash",
+          "settlement": "expiry",
+          "payout": 10
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -202,6 +301,19 @@
       "value": 44.54575908577601,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "in",
+          "payoff": "asset",
+          "settlement": "hit"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -230,6 +342,19 @@
       "value": 44.32049450361823,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "in",
+          "payoff": "asset",
+          "settlement": "expiry"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -258,6 +383,19 @@
       "value": 54.684488871298576,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "barrier": 120,
+          "direction": "up",
+          "activation": "out",
+          "payoff": "asset",
+          "settlement": "expiry"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -286,6 +424,19 @@
       "value": 1.0838814592582688,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "lower": 80,
+          "upper": 120,
+          "strike": 100,
+          "option": "call",
+          "activation": "out"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -314,6 +465,19 @@
       "value": 4.817655480736535,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "lower": 80,
+          "upper": 120,
+          "strike": 100,
+          "option": "put",
+          "activation": "in"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -342,6 +506,18 @@
       "value": 5.993182088599993,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "lower": 80,
+          "upper": 120,
+          "payout": 10,
+          "activation": "in"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -370,6 +546,18 @@
       "value": 3.614712302923239,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.04,
+          "dividend": 0.01,
+          "volatility": 0.2,
+          "lower": 80,
+          "upper": 120,
+          "payout": 10,
+          "activation": "out"
+        },
         "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
         "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {

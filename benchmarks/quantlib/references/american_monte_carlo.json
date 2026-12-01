@@ -6,6 +6,16 @@
       "value": 6.660684545893456,
       "uncertainty": 5e-05,
       "provenance": {
+        "inputs": {
+          "option": "put",
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
         "method": "Independent Kiyosi and QuantLib finite differences; separate time/space/domain refinements; first-order temporal extrapolation",
         "source": "references/numerical.json",
         "evidence": {
@@ -125,6 +135,16 @@
       "value": 6.660684545893456,
       "uncertainty": 5e-05,
       "provenance": {
+        "inputs": {
+          "option": "put",
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
         "method": "Independent Kiyosi and QuantLib finite differences; separate time/space/domain refinements; first-order temporal extrapolation",
         "source": "references/american_monte_carlo.json (mc-american-put); references/numerical.json"
       }

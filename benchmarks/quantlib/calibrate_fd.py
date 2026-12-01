@@ -87,6 +87,8 @@ def main():
         "cases": [],
     }
     for case in cases.values():
+        reference = references[case["id"]]
+        run.validate_reference_inputs(case, reference)
         row = {"id": case["id"], "error_budget": case["error_budget"], "backends": {}}
         for backend, executable in executables.items():
             profile = case["profiles"][backend]
@@ -108,7 +110,7 @@ def main():
                 price = run.native(executable, probe, backend, 1)["price"]
                 measurements[name] = {
                     "profile": probe["profiles"][backend],
-                    **run.accuracy(price, references[case["id"]], case["error_budget"]),
+                    **run.accuracy(price, reference, case["error_budget"]),
                 }
             assert measurements["selected"]["passed"], (
                 case["id"],

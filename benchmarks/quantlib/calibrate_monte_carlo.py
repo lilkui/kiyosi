@@ -13,6 +13,7 @@ from run import (
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
+    validate_reference_inputs,
     verified_build_evidence,
     write_report,
 )
@@ -22,6 +23,8 @@ def analytic_checks(cases, references, executables):
     """Check independent references with both native analytic counterparts."""
     rows = []
     for case in cases.values():
+        reference = references[case["id"]]
+        validate_reference_inputs(case, reference)
         analytic = {
             **case,
             "family": "european_bsm"
@@ -31,7 +34,7 @@ def analytic_checks(cases, references, executables):
         }
         for backend, executable in executables.items():
             batch = native(executable, analytic, backend, 1)
-            check = accuracy(batch["price"], references[case["id"]], 1e-9)
+            check = accuracy(batch["price"], reference, 1e-9)
             if not check["passed"]:
                 raise ValueError(
                     f"analytic reference cross-check failed: {case['id']}/{backend}"

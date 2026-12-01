@@ -52,6 +52,7 @@ def main():
             assert abs(row[backend] - expected) < 1e-14
         evidence["surface_points"].append(row)
     for case in cases.values():
+        run.validate_reference_inputs(case, references[case["id"]])
         row = {"id": case["id"], "error_budget": case["error_budget"], "backends": {}}
         for backend, executable in executables.items():
             profile = case["profiles"][backend]

@@ -59,7 +59,12 @@ class MonteCarloReportTests(unittest.TestCase):
                     {
                         "schema_version": 1,
                         "cases": [
-                            {"id": "mc-fixture", "value": 10, "uncertainty": 1e-12}
+                            {
+                                "id": case["id"],
+                                "value": 10,
+                                "uncertainty": 1e-12,
+                                "provenance": {"inputs": case["inputs"]},
+                            }
                         ],
                     }
                 )

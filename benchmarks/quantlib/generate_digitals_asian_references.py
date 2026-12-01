@@ -79,6 +79,7 @@ def main():
                 "value": float(fine),
                 "uncertainty": 1e-12,
                 "provenance": {
+                    "inputs": case["inputs"],
                     "method": "Independent Decimal BSM binary/continuous geometric formula or arithmetic two-moment lognormal fit",
                     "source": "benchmarks/quantlib/generate_digitals_asian_references.py",
                     "version": 1,

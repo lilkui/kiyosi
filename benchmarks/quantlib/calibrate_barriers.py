@@ -11,6 +11,7 @@ from run import (
     load_entries,
     native,
     prebuilt_rust_executable,
+    validate_reference_inputs,
     write_report,
 )
 
@@ -30,6 +31,8 @@ def main():
     }
     rows = []
     for case in cases.values():
+        reference = references[case["id"]]
+        validate_reference_inputs(case, reference)
         evidence = {}
         for backend, executable in executables.items():
             refinements = []
@@ -44,7 +47,7 @@ def main():
                     profile["series"] = count
                 probe = case | {"profiles": {backend: profile}}
                 price = native(executable, probe, backend, 1)["price"]
-                check = accuracy(price, references[case["id"]], case["error_budget"])
+                check = accuracy(price, reference, case["error_budget"])
                 if not check["passed"]:
                     raise RuntimeError(
                         f"{case['id']}/{backend}: accuracy failed: {check}"

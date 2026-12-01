@@ -18,17 +18,22 @@ from run import (
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
+    validate_reference_inputs,
     write_report,
 )
 
 
 def main():
     started = time.monotonic()
-    case = load_entries(HERE / "cases/american_monte_carlo.json")["mc-american-put"]
+    cases = load_entries(HERE / "cases/american_monte_carlo.json")
+    case = cases["mc-american-put"]
+    parallel_case = cases["mc-american-put-8-workers"]
     output = HERE / "references/american_monte_carlo.json"
     reference = load_entries(output)[case["id"]]
-    american = load_american_evidence(HERE)
+    american = load_american_evidence(HERE, case)
+    validate_reference_inputs(parallel_case, {"provenance": {"inputs": case["inputs"]}})
     reference["value"] = american["quantlib_first_order_time_extrapolation"]
+    reference["provenance"]["inputs"] = case["inputs"]
     reference["provenance"]["source"] = NUMERICAL_REFERENCE
     reference["provenance"]["evidence"] = american
     quantlib = HERE / "build/quantlib_bench"
@@ -141,10 +146,11 @@ def main():
             "cases": [
                 reference,
                 {
-                    "id": "mc-american-put-8-workers",
+                    "id": parallel_case["id"],
                     "value": reference["value"],
                     "uncertainty": reference["uncertainty"],
                     "provenance": {
+                        "inputs": parallel_case["inputs"],
                         "method": reference["provenance"]["method"],
                         "source": f"references/american_monte_carlo.json (mc-american-put); {NUMERICAL_REFERENCE}",
                     },

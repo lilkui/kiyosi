@@ -48,13 +48,14 @@ def main():
     rows = []
     for case in json.loads((HERE / "cases/fd_bsm.json").read_text())["cases"]:
         if case["inputs"].get("exercise") == "american":
-            evidence = load_american_evidence(HERE)
+            evidence = load_american_evidence(HERE, case)
             rows.append(
                 {
                     "id": case["id"],
                     "value": evidence["quantlib_first_order_time_extrapolation"],
                     "uncertainty": 5e-5,
                     "provenance": {
+                        "inputs": case["inputs"],
                         "method": "Independent Rust/QuantLib FD space, time and domain refinement with first-order time extrapolation",
                         "source": f"{NUMERICAL_REFERENCE}; calibration/american_reference.cpp; {evidence['kiyosi_source']}",
                         "evidence": evidence,
@@ -69,6 +70,7 @@ def main():
                     "value": float(fine),
                     "uncertainty": 1e-12,
                     "provenance": {
+                        "inputs": case["inputs"],
                         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
                         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
                         "evidence": {

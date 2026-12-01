@@ -138,6 +138,7 @@ def main():
                 "value": float(refined),
                 "uncertainty": 1e-12,
                 "provenance": {
+                    "inputs": case["inputs"],
                     "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",
                     "source": "generate_barrier_references.py; methodology.md#barriers-and-touches",
                     "evidence": {

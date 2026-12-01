@@ -6,6 +6,16 @@
       "value": 9.227005508154047,
       "uncertainty": 1e-13,
       "provenance": {
+        "inputs": {
+          "option": "call",
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
         "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
         "source": "benchmarks/quantlib/generate_european_references.py",
         "version": 1,
@@ -25,6 +35,16 @@
       "value": 23.982520213145463,
       "uncertainty": 1e-13,
       "provenance": {
+        "inputs": {
+          "option": "call",
+          "valuation": "2025-01-01",
+          "expiry": "2027-01-01",
+          "spot": 115,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
         "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
         "source": "benchmarks/quantlib/generate_european_references.py",
         "version": 1,
@@ -44,6 +64,16 @@
       "value": 3.2623834038885056,
       "uncertainty": 1e-13,
       "provenance": {
+        "inputs": {
+          "option": "put",
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 110,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
         "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
         "source": "benchmarks/quantlib/generate_european_references.py",
         "version": 1,

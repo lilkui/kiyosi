@@ -504,11 +504,12 @@ def native(executable, case, backend, iterations, *, warmup=True):
 def validate_reference_inputs(case, reference):
     """Require recorded reference inputs to match the priced scenario."""
     provenance = reference.get("provenance")
-    if (
-        isinstance(provenance, dict)
-        and "inputs" in provenance
-        and provenance["inputs"] != case["inputs"]
-    ):
+    inputs = provenance.get("inputs") if isinstance(provenance, dict) else None
+    if not isinstance(inputs, dict):
+        raise TypeError(
+            f"reference inputs missing or invalid for benchmark case {case['id']}"
+        )
+    if inputs != case["inputs"]:
         raise ValueError(f"reference inputs differ from benchmark case {case['id']}")
 
 

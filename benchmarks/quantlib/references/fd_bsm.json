@@ -6,6 +6,18 @@
       "value": 9.227005508154047,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "vanilla",
+          "option": "call",
+          "strike": 100,
+          "exercise": "european"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -28,6 +40,18 @@
       "value": 6.660684545893456,
       "uncertainty": 5e-05,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "vanilla",
+          "option": "put",
+          "strike": 100,
+          "exercise": "american"
+        },
         "method": "Independent Rust/QuantLib FD space, time and domain refinement with first-order time extrapolation",
         "source": "references/numerical.json; calibration/american_reference.cpp; benchmarks/quantlib/rust/src/bin/quantlib_bench_references.rs",
         "evidence": {
@@ -144,6 +168,19 @@
       "value": 4.945810910532235,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "digital",
+          "option": "call",
+          "strike": 100,
+          "payout": "cash",
+          "cash": 10
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -166,6 +203,18 @@
       "value": 48.77338637675745,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "digital",
+          "option": "put",
+          "strike": 105,
+          "payout": "asset"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -188,6 +237,19 @@
       "value": 9.13330643649812,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "barrier",
+          "option": "call",
+          "strike": 100,
+          "barrier": 80,
+          "barrier_type": "down_out"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -210,6 +272,21 @@
       "value": 4.821800827386251,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "binary_barrier",
+          "option": "call",
+          "strike": 100,
+          "barrier": 80,
+          "barrier_type": "down_out",
+          "payout": "cash",
+          "cash": 10
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -232,6 +309,20 @@
       "value": 2.9495588691203687,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "binary_barrier",
+          "option": "put",
+          "strike": 100,
+          "barrier": 120,
+          "barrier_type": "up_in",
+          "payout": "asset"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -254,6 +345,20 @@
       "value": 7.1340884309641535,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "touch",
+          "barrier": 80,
+          "barrier_type": "down_out",
+          "payout": "cash",
+          "cash": 10,
+          "settlement": "at_expiry"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -276,6 +381,19 @@
       "value": 54.140369115687385,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "touch",
+          "barrier": 120,
+          "barrier_type": "up_out",
+          "payout": "asset",
+          "settlement": "at_expiry"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -298,6 +416,20 @@
       "value": 3.6939118206098467,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "touch",
+          "barrier": 120,
+          "barrier_type": "up_in",
+          "payout": "cash",
+          "cash": 10,
+          "settlement": "at_hit"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
@@ -320,6 +452,19 @@
       "value": 19.44921676456117,
       "uncertainty": 1e-12,
       "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "touch",
+          "barrier": 80,
+          "barrier_type": "down_in",
+          "payout": "asset",
+          "settlement": "at_hit"
+        },
         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",
         "evidence": {
