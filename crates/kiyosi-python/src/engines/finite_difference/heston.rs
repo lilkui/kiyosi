@@ -36,6 +36,11 @@ use pyo3::{prelude::*, types::PyTuple};
 /// including violations of the Feller condition, zero parameters, correlation
 /// endpoints and deterministic rate curves. European prices and batches skip the
 /// grid when a terminal spot bound fixes the payoff at perfect correlation.
+/// With automatic spatial bounds, European quotes close to the lower terminal
+/// spot bound use Fourier integration for perfectly positively correlated
+/// models that violate the Feller condition when the square root of integrated
+/// variance is at least 0.04. Saved spot batches budget for Fourier work in
+/// this region.
 /// Pricing rejects grids whose estimated
 /// workspace exceeds 1 GiB or whose spatial grid point count times the number
 /// of time intervals, including curve knots, exceeds one billion. American

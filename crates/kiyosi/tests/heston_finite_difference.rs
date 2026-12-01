@@ -328,6 +328,67 @@ fn saved_heston_solution_checks_its_upper_spot_endpoint() -> kiyosi::Result<()> 
 }
 
 #[test]
+fn perfect_correlation_heston_grid_resolves_put_near_terminal_spot_floor() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let market = PricingContext::new(
+        HestonParameters::new(kiyosi::HestonParameterInputs {
+            risk_free_rate: 0.03.into(),
+            dividend_yield: 0.01.into(),
+            initial_variance: 0.001,
+            long_run_variance: 0.04,
+            mean_reversion_speed: 1.5,
+            vol_of_vol: 0.8,
+            correlation: 1.0,
+        })?,
+        100.0,
+        start,
+    )?;
+    let option = EuropeanOption::new(OptionType::Put, 95.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let strikes = [95.0, 100.0, 110.0];
+    let surface = engine.price_surface(&option, &market, &[end, end.add_days(1)?], &strikes)?;
+    let quotes = [
+        engine.price(&option, &market)?,
+        engine.price_strikes(&option, &market, &strikes)?[0],
+        surface[0][0],
+        engine.solve(&option, &market, 99.9..=100.1)?.price(100.0)?,
+    ];
+    // QuantLib 1.44 at rho=0.999999 gives 0.02859547. The Kiyosi
+    // Fourier solution at rho=1 gives 0.02859445.
+    let expected = 0.028_595_47;
+    assert!(
+        quotes.iter().all(|&q| (q - expected).abs() < 2e-6),
+        "{quotes:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn short_perfect_correlation_heston_grid_keeps_near_floor_quotes() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let market = PricingContext::new(
+        HestonParameters::new(kiyosi::HestonParameterInputs {
+            risk_free_rate: 0.03.into(),
+            dividend_yield: 0.01.into(),
+            initial_variance: 0.04,
+            long_run_variance: 0.04,
+            mean_reversion_speed: 0.5,
+            vol_of_vol: 0.8,
+            correlation: 1.0,
+        })?,
+        100.0,
+        start,
+    )?;
+    let strike = 95.171_441_379_246_12;
+    let option = EuropeanOption::new(OptionType::Call, strike, start, start.add_days(1)?)?;
+    // High-budget Fourier integration gives a put value below 3e-18.
+    let expected = 100.0 * (-0.01_f64 / 365.0).exp() - strike * (-0.03_f64 / 365.0).exp();
+    let price = FiniteDifferenceHestonVanillaEngine::default().price(&option, &market)?;
+    assert!((price - expected).abs() < 1e-8, "{price} vs {expected}");
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_retries_payoff_bound_failures_beyond_short_tenors() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let end = start.add_days(180)?;

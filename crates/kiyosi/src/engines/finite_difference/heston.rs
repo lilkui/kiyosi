@@ -11,7 +11,7 @@ use crate::engines::analytic::heston::{integrated_variance, strike_outside_termi
 use crate::engines::deterministic::{
     self, AmericanExercise, AmericanExerciseMarket, ExerciseBoundaries,
 };
-use crate::engines::{StrikeGroups, rollback_pool};
+use crate::engines::{HestonIntegrationSettings, StrikeGroups, rollback_pool};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{checked_with_scale, discounted_product, log_ratio, scaled_cash};
 use crate::{
@@ -171,7 +171,11 @@ impl HestonFiniteDifferenceSettings {
 /// volatility of volatility, pricing uses the deterministic variance path in
 /// one dimension. Absorbing zero variance uses optimal
 /// deterministic exercise. European prices and batches skip the grid when a
-/// terminal spot bound fixes the payoff at perfect correlation.
+/// terminal spot bound fixes the payoff at perfect correlation. With automatic
+/// spatial bounds, European quotes close to the lower terminal spot bound use
+/// Fourier integration for perfectly positively correlated models that violate
+/// the Feller condition when the square root of integrated variance is at least
+/// 0.04. Saved spot batches that can reach this region budget for Fourier work.
 /// Requested Greeks have [`crate::GreekStatus::Unsupported`];
 /// implied-parameter solvers return [`crate::Error::UnsupportedOperation`].
 ///
@@ -385,9 +389,12 @@ impl FiniteDifferenceHestonVanillaEngine {
                 strike_range[0]
             };
             for (index, &expiry) in remaining[independent..].iter().enumerate().rev() {
-                if EuropeanSpotBound::new(context, model, expiry)?
-                    .is_some_and(|bound| bound.covers(bound.moneyness(wing)))
-                {
+                if EuropeanSpotBound::new(context, model, expiry, self.settings)?.is_some_and(
+                    |bound| {
+                        let moneyness = bound.moneyness(wing);
+                        bound.covers(moneyness) || bound.near_floor(moneyness)
+                    },
+                ) {
                     // Each expiry can have a different set of strikes that needs a grid.
                     independent += index + 1;
                     break;
@@ -570,6 +577,7 @@ struct EuropeanSpotBound<'a> {
     model: &'a HestonParameters,
     expiry: Timestamp,
     discounts: [f64; 2],
+    fourier_band: Option<[f64; 2]>,
 }
 
 impl<'a> EuropeanSpotBound<'a> {
@@ -577,6 +585,7 @@ impl<'a> EuropeanSpotBound<'a> {
         context: &'a PricingContext,
         model: &'a HestonParameters,
         expiry: Timestamp,
+        settings: HestonFiniteDifferenceSettings,
     ) -> Result<Option<Self>> {
         let start = context.valuation_time();
         if start >= expiry
@@ -594,6 +603,7 @@ impl<'a> EuropeanSpotBound<'a> {
             model,
             expiry,
             discounts: [risk, dividend],
+            fourier_band: Self::fourier_band(model, start.years_until(expiry), settings),
         }))
     }
 
@@ -612,7 +622,46 @@ impl<'a> EuropeanSpotBound<'a> {
         )
     }
 
-    fn price(&self, payoff: Payoff) -> Result<Option<f64>> {
+    fn fourier_band(
+        model: &HestonParameters,
+        time: f64,
+        settings: HestonFiniteDifferenceSettings,
+    ) -> Option<[f64; 2]> {
+        if model.correlation() < 1.0
+            || settings.asset_upper_boundary.is_some()
+            || settings.variance_upper_boundary.is_some()
+            || !violates_feller_condition(model)
+        {
+            return None;
+        }
+        let xi = model.vol_of_vol();
+        let kappa = model.mean_reversion_speed();
+        if kappa < 0.5 * xi {
+            return None;
+        }
+        // The lower support bound in log-forward units comes from subtracting V / xi
+        // from log spot. A nearly empty payoff band is sensitive to mesh diffusion.
+        let floor =
+            model.initial_variance() / xi + (kappa / xi) * (model.long_run_variance() * time);
+        let width = integrated_variance(model, time).sqrt();
+        let lower = (floor - 0.1 * width).max(0.0);
+        // Short, narrow grids already concentrate spot nodes. Their Fourier
+        // integrals can require a much larger budget when phase decay is slow.
+        (floor.is_finite() && width.is_finite() && width >= 0.04 && lower < floor)
+            .then_some([lower, floor])
+    }
+
+    fn near_floor(&self, moneyness: f64) -> bool {
+        self.fourier_band
+            .is_some_and(|[low, high]| (low..high).contains(&moneyness))
+    }
+
+    fn price(
+        &self,
+        option: &impl OptionContract,
+        payoff: Payoff,
+        budget: &RollbackWork,
+    ) -> Result<Option<f64>> {
         let moneyness = self.moneyness(payoff.strike);
         if self.covers(moneyness) {
             let [risk, dividend] = self.discounts;
@@ -624,6 +673,10 @@ impl<'a> EuropeanSpotBound<'a> {
                 moneyness,
             )
             .map(Some);
+        }
+        if self.near_floor(moneyness) {
+            budget.charge(HestonIntegrationSettings::default().max_evaluations as u64)?;
+            return fourier_price(option, self.context, payoff).map(Some);
         }
         Ok(None)
     }
@@ -657,16 +710,16 @@ fn price(
 ) -> Result<f64> {
     let model = context.model_parameters().as_heston()?;
     let expiry = option.expiry_time();
+    let scalar_budget = RollbackWork::default();
+    let budget = budget.unwrap_or(&scalar_budget);
     if !payoff.is_american() {
-        if let Some(bound) = EuropeanSpotBound::new(context, model, expiry)? {
+        if let Some(bound) = EuropeanSpotBound::new(context, model, expiry, settings)? {
             validate_life(option, context)?;
-            if let Some(price) = bound.price(payoff)? {
+            if let Some(price) = bound.price(option, payoff, budget)? {
                 return Ok(price);
             }
         }
     }
-    let scalar_budget = RollbackWork::default();
-    let budget = budget.unwrap_or(&scalar_budget);
     let price_on_grid = |settings, grid_payoff, parity| {
         prepare(
             option,
@@ -815,33 +868,32 @@ fn price_strikes(
             })
             .collect();
     }
-    let price_grid = |strikes: &[f64]| {
-        crate::engines::quote_distinct_strikes(strikes, |unique| {
-            grid_strike_prices(option, context, payoff, settings, unique, budget)
-        })
-    };
-    if !payoff.is_american() {
-        if let Some(bound) = EuropeanSpotBound::new(context, model, expiry)? {
-            let mut prices = vec![0.0; strikes.len()];
-            let mut pending = Vec::new();
-            let mut positions = Vec::new();
-            for (index, &strike) in strikes.iter().enumerate() {
-                crate::cancellation::check()?;
-                if let Some(price) = bound.price(Payoff { strike, ..payoff })? {
-                    prices[index] = price;
-                } else {
-                    pending.push(strike);
-                    positions.push(index);
+    crate::engines::quote_distinct_strikes(strikes, |unique| {
+        let price_grid =
+            |strikes| grid_strike_prices(option, context, payoff, settings, strikes, budget);
+        if !payoff.is_american() {
+            if let Some(bound) = EuropeanSpotBound::new(context, model, expiry, settings)? {
+                let mut prices = vec![0.0; unique.len()];
+                let mut pending = Vec::new();
+                let mut positions = Vec::new();
+                for (index, &strike) in unique.iter().enumerate() {
+                    crate::cancellation::check()?;
+                    if let Some(price) = bound.price(option, Payoff { strike, ..payoff }, budget)? {
+                        prices[index] = price;
+                    } else {
+                        pending.push(strike);
+                        positions.push(index);
+                    }
                 }
+                for (index, price) in positions.into_iter().zip(price_grid(&pending)?) {
+                    crate::cancellation::check()?;
+                    prices[index] = price;
+                }
+                return Ok(prices);
             }
-            for (index, price) in positions.into_iter().zip(price_grid(&pending)?) {
-                crate::cancellation::check()?;
-                prices[index] = price;
-            }
-            return Ok(prices);
         }
-    }
-    price_grid(strikes)
+        price_grid(unique)
+    })
 }
 
 fn grid_strike_prices(
@@ -1417,6 +1469,7 @@ fn prepare_batch(
             spline,
             parity: false,
             upper_quote: None,
+            fourier_band: None,
         }),
         prices,
     ))
@@ -1916,6 +1969,7 @@ enum HestonState {
         spline: Spline,
         parity: bool,
         upper_quote: Option<(f64, f64)>,
+        fourier_band: Option<[f64; 2]>,
     },
 }
 impl HestonState {
@@ -1939,6 +1993,7 @@ impl HestonState {
                 spline,
                 parity,
                 upper_quote,
+                fourier_band,
             } => {
                 if let Some((_, price)) =
                     upper_quote.filter(|(upper, _)| spot.to_bits() == upper.to_bits())
@@ -1955,6 +2010,21 @@ impl HestonState {
                     model.risk_free_curve().log_factor(start, end)?,
                     model.dividend_curve().log_factor(start, end)?,
                 ];
+                if let Some([low, high]) = fourier_band {
+                    let original = Payoff {
+                        strike: payoff.strike * scale,
+                        sign: if *parity { -payoff.sign } else { payoff.sign },
+                        ..*payoff
+                    };
+                    let moneyness = context.log_forward_moneyness(
+                        end,
+                        original.strike,
+                        discounts[1] - discounts[0],
+                    );
+                    if (*low..*high).contains(&moneyness) {
+                        return fourier_price(option, context, original);
+                    }
+                }
                 let bounds_for = |payoff| {
                     european_payoff_bounds(
                         payoff,
@@ -2061,10 +2131,13 @@ fn grid_price(
 
 impl<I: OptionContract> super::solution::Backend<I> for HestonState {
     fn query_work(&self, _: &I, _: &PricingContext) -> usize {
-        if let Self::Exercise(exercise) = self {
-            exercise.interval_count()
-        } else {
-            0
+        match self {
+            Self::Exercise(exercise) => exercise.interval_count(),
+            Self::Grid {
+                fourier_band: Some(_),
+                ..
+            } => HestonIntegrationSettings::default().max_evaluations,
+            _ => 0,
         }
     }
 
@@ -2087,13 +2160,25 @@ macro_rules! heston_solution {
                 context: &PricingContext,
                 range: std::ops::RangeInclusive<f64>,
             ) -> Result<super::FiniteDifferenceSolution> {
-                context.model_parameters().as_heston()?;
+                let model = context.model_parameters().as_heston()?;
                 super::solution::validate_range(&range)?;
                 crate::cancellation::check()?;
                 let anchor = super::solution::at_spot(context, *range.end())?;
                 let low = super::solution::at_spot(context, *range.start())?;
                 let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
                 let budget = RollbackWork::default();
+                let mut band = None;
+                if !$american {
+                    if let Some(bound) =
+                        EuropeanSpotBound::new(context, model, option.expiry_time(), self.settings)?
+                    {
+                        let [risk, dividend] = bound.discounts;
+                        let moneyness = |spot| log_ratio(spot, payoff.strike) + (dividend - risk);
+                        band = bound.fourier_band.filter(|&[low, high]| {
+                            moneyness(*range.end()) >= low && moneyness(*range.start()) < high
+                        });
+                    }
+                }
                 let prepare_grid = |settings, grid_payoff, parity| {
                     let mut state = prepare(
                         option,
@@ -2104,6 +2189,9 @@ macro_rules! heston_solution {
                         Some(&budget),
                     )?
                     .with_parity(parity);
+                    if let HestonState::Grid { fourier_band, .. } = &mut state {
+                        *fourier_band = band;
+                    }
                     state.price(option, &low)?;
                     if !$american {
                         let spot = context.spot_price();
