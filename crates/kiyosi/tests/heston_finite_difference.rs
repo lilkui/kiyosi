@@ -329,6 +329,32 @@ fn automatic_heston_variance_domain_covers_rare_large_variance() -> kiyosi::Resu
 }
 
 #[test]
+fn automatic_heston_spot_grid_resolves_low_variance_call() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.01,
+        long_run_variance: 0.01,
+        mean_reversion_speed: 1.2,
+        vol_of_vol: 0.8,
+        correlation: -0.7,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let option = EuropeanOption::new(OptionType::Call, 105.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // QuantLib 1.44 analytic Heston, 144-point Gauss-Laguerre integration.
+    let expected = 1.171_431_360_598_844_5;
+    for price in [
+        engine.price(&option, &market)?,
+        engine.solve(&option, &market, 99.0..=101.0)?.price(100.0)?,
+    ] {
+        assert!((price - expected).abs() < 0.005, "{price} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_variance_domain_prices_tail_sensitive_calls() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let model = HestonParameters::new(kiyosi::HestonParameterInputs {

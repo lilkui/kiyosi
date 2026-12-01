@@ -57,6 +57,8 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// 200 variance intervals and, for narrow distributions, 800 asset intervals.
 /// Narrow grids with absolute correlation below 0.9 can also retry other
 /// numerical failures with 200 variance intervals.
+/// Automatic European rollback grids concentrate spot nodes along the payoff's
+/// drift path for low-variance models with large volatility of volatility.
 /// Pricing limits estimated workspace and rollback work. Successful pricing
 /// does not guarantee a particular accuracy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1102,15 +1104,25 @@ fn prepare_batch(
     if width > 0.0 && width < 0.04 && carry.abs() > 4.0 * width {
         asset.resolve_drift_band(anchor, carry, width)?;
     } else {
+        let front_time = expiries.first().copied().unwrap_or(time);
         let front_width = expiries
             .first()
             .map_or(width, |&first| integrated_variance(model, first).sqrt());
-        let asset_scale = if front_width < 0.04 {
+        let near_zero = !adjoint
+            && !payoff.is_american()
+            && settings.asset_upper_boundary.is_none()
+            && settings.variance_upper_boundary.is_none()
+            && front_width <= 0.12
+            && model.vol_of_vol() * front_time >= 4.0 * front_width
+            && violates_feller_condition(model);
+        let asset_scale = if near_zero {
+            (0.01 * front_width).max(f64::EPSILON)
+        } else if front_width < 0.04 {
             (0.3 * front_width).max(f64::EPSILON)
         } else {
             0.06
         };
-        let levels = if adjoint {
+        let mut levels = if adjoint {
             // Project each terminal kink onto the same mesh. Clustering every
             // strike can leave most of the diffusion region under-resolved.
             vec![context.spot_price() / scale]
@@ -1122,6 +1134,12 @@ fn prepare_batch(
             }
             levels
         };
+        if near_zero {
+            // Spot transport is drift dominated on the lowest variance rows.
+            levels.push(context.spot_price() / scale);
+            levels
+                .extend([0.25, 0.5, 0.75, 1.0].map(|fraction| anchor * (-fraction * carry).exp()));
+        }
         concentrate(&mut asset, levels, asset_scale)?;
     }
     let mut valuation_row = 0;
