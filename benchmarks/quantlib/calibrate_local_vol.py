@@ -49,10 +49,15 @@ def main():
         row = {"spot": spot, "date": "2025-07-02", "expected": expected}
         for backend, executable in executables.items():
             row[backend] = run.native(executable, probe, backend, 1)["price"]
-            assert abs(row[backend] - expected) < 1e-14
+            if abs(row[backend] - expected) >= 1e-14:
+                raise RuntimeError(
+                    f"local-volatility surface point differs for {backend} at "
+                    f"spot {spot}: {row[backend]} vs {expected}"
+                )
         evidence["surface_points"].append(row)
     for case in cases.values():
-        run.validate_reference_inputs(case, references[case["id"]])
+        reference = references[case["id"]]
+        run.validate_reference_inputs(case, reference)
         row = {"id": case["id"], "error_budget": case["error_budget"], "backends": {}}
         for backend, executable in executables.items():
             profile = case["profiles"][backend]
@@ -115,21 +120,28 @@ def main():
                 probe = copy.deepcopy(case)
                 probe["profiles"][backend].update(changes)
                 price = run.native(executable, probe, backend, 1)["price"]
-                if name.startswith(("reference_space_", "reference_domain_")):
-                    assert (
-                        abs(price - references[case["id"]]["value"])
-                        <= references[case["id"]]["uncertainty"]
-                    ), (case["id"], name, price)
+                if (
+                    name.startswith(("reference_space_", "reference_domain_"))
+                    and abs(price - reference["value"]) > reference["uncertainty"]
+                ):
+                    raise RuntimeError(
+                        f"refined FD quote exceeds reference uncertainty for "
+                        f"{case['id']}/{backend}/{name}: {price} vs {reference['value']}"
+                    )
                 measurements[name] = {
                     "profile": probe["profiles"][backend],
-                    **run.accuracy(price, references[case["id"]], case["error_budget"]),
+                    **run.accuracy(price, reference, case["error_budget"]),
                 }
-            assert measurements["selected"]["passed"], (
-                case["id"],
-                backend,
-                measurements,
-            )
-            assert not measurements["coarse_rejected"]["passed"], (case["id"], backend)
+            if not measurements["selected"]["passed"]:
+                raise RuntimeError(
+                    f"selected FD profile exceeds the error budget for "
+                    f"{case['id']}/{backend}: {measurements['selected']}"
+                )
+            if measurements["coarse_rejected"]["passed"]:
+                raise RuntimeError(
+                    f"coarse FD profile unexpectedly meets the error budget for "
+                    f"{case['id']}/{backend}"
+                )
             row["backends"][backend] = measurements
         evidence["cases"].append(row)
         print(case["id"], flush=True)

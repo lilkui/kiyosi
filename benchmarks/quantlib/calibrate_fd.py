@@ -112,11 +112,11 @@ def main():
                     "profile": probe["profiles"][backend],
                     **run.accuracy(price, reference, case["error_budget"]),
                 }
-            assert measurements["selected"]["passed"], (
-                case["id"],
-                backend,
-                measurements,
-            )
+            if not measurements["selected"]["passed"]:
+                raise RuntimeError(
+                    f"selected FD profile exceeds the error budget for "
+                    f"{case['id']}/{backend}: {measurements['selected']}"
+                )
             row["backends"][backend] = measurements
         evidence["cases"].append(row)
         print(case["id"], flush=True)

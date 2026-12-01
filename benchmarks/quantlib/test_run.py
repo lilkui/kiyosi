@@ -17,6 +17,7 @@ from unittest.mock import patch
 import calibrate_american_monte_carlo
 import calibrate_fd
 import calibrate_heston
+import calibrate_local_vol
 import calibrate_numerical
 import generate_mc_references
 import run
@@ -1028,6 +1029,86 @@ class ReportWriteTests(unittest.TestCase):
 
                 self.assertEqual(output.read_bytes(), self.previous)
                 self.assertEqual(set(root.rglob("*")), previous_entries)
+
+    def fd_calibration_fixture(self, root, family, case_id):
+        case = run.load_entries(run.HERE / f"cases/{family}.json")[case_id]
+        reference = run.load_entries(run.HERE / f"references/{family}.json")[case_id]
+        write_report(
+            root / f"cases/{family}.json", {"schema_version": 1, "cases": [case]}
+        )
+        write_report(
+            root / f"references/{family}.json",
+            {"schema_version": 1, "cases": [reference]},
+        )
+        output = root / f"calibration/{family}.json"
+        output.parent.mkdir()
+        output.write_bytes(self.previous)
+        rust = root / "build/rust-bench"
+        rust.parent.mkdir()
+        rust.write_text("Kiyosi adapter")
+        rust.with_name("quantlib_bench").write_text("QuantLib adapter")
+        return case, reference, output, rust
+
+    def test_fd_calibration_accuracy_failures_preserve_reports(self):
+        local_report = json.loads(
+            (run.HERE / "calibration/fd_local_vol.json").read_text()
+        )
+        points = {
+            point["spot"]: point["expected"] for point in local_report["surface_points"]
+        }
+        checks = (
+            (calibrate_fd, "selected", "selected FD profile exceeds"),
+            (calibrate_local_vol, "selected", "selected FD profile exceeds"),
+            (calibrate_local_vol, "surface", "surface point differs"),
+            (calibrate_local_vol, "refined", "refined FD quote exceeds"),
+            (calibrate_local_vol, "coarse", "coarse FD profile unexpectedly meets"),
+        )
+        for script, failure, message in checks:
+            with (
+                self.subTest(script=script.__name__, check=failure),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                family, case_id = (
+                    ("fd_bsm", "fd-bsm-european-call")
+                    if script is calibrate_fd
+                    else ("fd_local_vol", "fd-local-vol-asset-digital-put")
+                )
+                case, reference, output, rust = self.fd_calibration_fixture(
+                    Path(tmp), family, case_id
+                )
+
+                def native(
+                    _executable,
+                    probe,
+                    backend,
+                    _iterations,
+                    *,
+                    failure=failure,
+                    case=case,
+                    reference=reference,
+                ):
+                    if probe["id"] == "surface":
+                        price = points[probe["inputs"]["query_spot"]]
+                        return {"price": price + (failure == "surface")}
+                    profile = probe["profiles"][backend]
+                    wrong_price = (
+                        profile["space"] == 10
+                        and failure != "coarse"
+                        or profile == case["profiles"][backend]
+                        and failure == "selected"
+                        or profile["space"] == 12800
+                        and failure == "refined"
+                    )
+                    return {"price": reference["value"] + wrong_price}
+
+                with (
+                    patch.object(script, "HERE", Path(tmp)),
+                    patch("run.prebuilt_rust_executable", return_value=rust),
+                    patch("run.native", side_effect=native),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    script.main()
+                self.assertEqual(output.read_bytes(), self.previous)
 
     def test_heston_calibration_publishes_cases_and_evidence_together(self):
         root = self.path.parent
