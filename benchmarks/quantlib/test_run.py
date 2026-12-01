@@ -1167,6 +1167,7 @@ class ReportWriteTests(unittest.TestCase):
         root = self.path.parent
         case_id = "heston-fd-european-call"
         case = run.load_entries(run.HERE / "cases/heston.json")[case_id]
+        case["profiles"]["quantlib"]["damping_steps"] = 1
         reference = run.load_entries(run.HERE / "references/heston.json")[case_id]
         cases = root / "cases/heston.json"
         write_report(cases, {"schema_version": 1, "cases": [case]})
@@ -1190,11 +1191,12 @@ class ReportWriteTests(unittest.TestCase):
             patch.object(calibrate_heston, "HERE", root),
             patch.object(run, "prebuilt_rust_executable", return_value=rust),
             patch.object(run, "native", return_value={"price": price}),
-            patch.object(run, "command", return_value=json.dumps(mesh)),
+            patch.object(run, "command", return_value=json.dumps(mesh)) as probe,
             patch("builtins.print"),
         ):
             calibrate_heston.main()
 
+        self.assertIn("damping_steps=1", probe.call_args.args[0])
         document = json.loads(cases.read_text())
         published_case = run.load_entries(cases)[case_id]
         self.assertEqual(

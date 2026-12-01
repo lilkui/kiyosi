@@ -33,7 +33,10 @@ int main(int argc, char** argv) {
             ext::shared_ptr<Exercise> schedule;
             if (exercise == "american") schedule = ext::make_shared<AmericanExercise>(start, end);
             else schedule = ext::make_shared<EuropeanExercise>(end);
-            auto engine = ext::make_shared<FdHestonVanillaEngine>(model, t, x, v, 0, FdmSchemeDesc::Hundsdorfer());
+            const Size damping = request.values.count("damping_steps")
+                ? bench::heston_count(request, "damping_steps", true)
+                : 0;
+            auto engine = ext::make_shared<FdHestonVanillaEngine>(model, t, x, v, damping, FdmSchemeDesc::Hundsdorfer());
             VanillaOption option(ext::make_shared<PlainVanillaPayoff>(exercise == "american" ? Option::Put : Option::Call, 100), schedule);
             request.finish();
             option.setPricingEngine(engine);

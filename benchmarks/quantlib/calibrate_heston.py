@@ -132,7 +132,12 @@ def main():
                         else "european",
                         **{
                             key: profile[key]
-                            for key in ("time_steps", "asset_steps", "variance_steps")
+                            for key in (
+                                "time_steps",
+                                "asset_steps",
+                                "variance_steps",
+                                "damping_steps",
+                            )
                         },
                     }
                     probe = json.loads(
