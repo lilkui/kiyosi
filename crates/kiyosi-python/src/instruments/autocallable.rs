@@ -533,8 +533,6 @@ macro_rules! phoenix_observation {
         pub(crate) struct $name(pub kiyosi::$name);
         #[pymethods]
         impl $name {
-            #[classattr]
-            const _STATE_FIELDS: &'static [&'static str] = &["time", stringify!($level)];
             #[new]
             #[pyo3(signature = (time, $level))]
             fn new(time: &Bound<'_, PyAny>, $level: &Bound<'_, PyAny>) -> PyResult<Self> {
