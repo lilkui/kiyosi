@@ -31,7 +31,10 @@ def reference(case, images=8):
     }
     s, r, q, sigma = (p[k] for k in ("spot", "rate", "dividend", "volatility"))
     # All committed scenarios have exactly one Actual/365 Fixed year.
-    assert p["valuation"] == "2025-01-01" and p["expiry"] == "2026-01-01"
+    if p["valuation"] != "2025-01-01" or p["expiry"] != "2026-01-01":
+        raise ValueError(
+            f"{case['id']}: barrier reference requires the one-year fixture dates"
+        )
     variance = sigma * sigma
     drift = r - q - variance / 2
     discount = (-r).exp()

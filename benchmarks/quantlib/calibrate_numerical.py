@@ -74,9 +74,15 @@ def analytic(inputs, precision):
         t = Decimal(days) / 365
         width = sigma * t.sqrt()
         # H < K down-and-out call, zero rebate: vanilla minus reflected knock-in.
-        assert inputs["barrier_type"] == "down_out" and inputs["option"] == "call"
         h = Decimal(str(inputs["barrier"]))
-        assert h < k and h < s
+        if (
+            inputs["barrier_type"] != "down_out"
+            or inputs["option"] != "call"
+            or h >= min(k, s)
+        ):
+            raise ValueError(
+                "reflection reference requires a down-and-out call with barrier below spot and strike"
+            )
         mu = (r - q - sigma * sigma / 2) / (sigma * sigma)
         y = (h * h / (s * k)).ln() / width + (mu + 1) * width
         reflected = s * (-q * t).exp() * (h / s) ** (2 * (mu + 1)) * normal_cdf(
@@ -132,18 +138,16 @@ def american_reference(output):
         ),
         "uncertainty_policy": "5e-5 conservative numerical uncertainty; covers independent extrapolation difference, last temporal changes, spatial changes and domain span; not a rigorous error bound",
     }
-    assert (
-        max(
-            evidence[key]
-            for key in (
-                "independent_extrapolation_difference",
-                "quantlib_last_space_delta",
-                "kiyosi_last_space_delta",
-                "kiyosi_domain_span",
+    for key in (
+        "independent_extrapolation_difference",
+        "quantlib_last_space_delta",
+        "kiyosi_last_space_delta",
+        "kiyosi_domain_span",
+    ):
+        if not evidence[key] < 1e-5:
+            raise ValueError(
+                f"American reference {key} exceeds tolerance: {evidence[key]}"
             )
-        )
-        < 1e-5
-    )
     return ql_extrapolated, evidence
 
 
@@ -194,7 +198,14 @@ def calibrate(executable):
                     "precision_difference": str(abs(fine - coarse)),
                 },
             }
-            assert abs(fine - coarse) < Decimal("1e-45")
+            if (
+                not fine.is_finite()
+                or not coarse.is_finite()
+                or abs(fine - coarse) >= Decimal("1e-45")
+            ):
+                raise ValueError(
+                    f"{case['id']}: Decimal reference failed the precision check"
+                )
         reference = {
             "id": case["id"],
             "value": value,

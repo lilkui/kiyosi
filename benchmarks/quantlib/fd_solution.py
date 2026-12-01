@@ -134,19 +134,18 @@ def measure(name, engine, instrument, snapshot, counts, repeats):
             max(abs(saved - ref), abs(fresh - ref))
             for saved, fresh, ref in zip(prices, expected, independent, strict=True)
         )
-        assert reference_error <= 0.005, (
-            name,
-            count,
-            "independent accuracy budget exceeded",
-            reference_error,
-        )
-        assert error <= 0.005, (
-            name,
-            count,
-            "saved/scalar accuracy budget exceeded",
-            error,
-        )
-        assert prices == tuple(solution.price(spot) for spot in spots)
+        if not reference_error <= 0.005:
+            raise ValueError(
+                f"{name}, {count} spots: independent accuracy budget exceeded ({reference_error})"
+            )
+        if not error <= 0.005:
+            raise ValueError(
+                f"{name}, {count} spots: saved/scalar accuracy budget exceeded ({error})"
+            )
+        if prices != tuple(solution.price(spot) for spot in spots):
+            raise ValueError(
+                f"{name}, {count} spots: saved batch and scalar quotes differ"
+            )
         scalar_ns = median_ns(
             lambda contexts=contexts: tuple(
                 engine.price(instrument, value) for value in contexts

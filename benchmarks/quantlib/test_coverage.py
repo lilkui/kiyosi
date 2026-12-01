@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import calibrate_local_vol
+import calibrate_numerical
 import generate_barrier_references
 import generate_european_references
 import generate_heston_references
@@ -23,6 +24,18 @@ HERE = Path(__file__).resolve().parent
 
 
 class CoverageTests(unittest.TestCase):
+    def test_reference_formulas_reject_unsupported_inputs(self):
+        barrier = next(iter(load_entries(HERE / "cases/barriers.json").values()))
+        barrier["inputs"]["expiry"] = "2025-07-01"
+        with self.assertRaisesRegex(ValueError, "one-year fixture dates"):
+            generate_barrier_references.reference(barrier)
+
+        inputs = load_entries(HERE / "cases/numerical.json")["crr-bsm-down-out-call"][
+            "inputs"
+        ]
+        with self.assertRaisesRegex(ValueError, "barrier below spot and strike"):
+            calibrate_numerical.analytic({**inputs, "barrier": inputs["strike"]}, 50)
+
     def test_double_knockout_reference_with_empty_paying_range_is_zero(self):
         case = next(
             case
