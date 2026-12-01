@@ -34,7 +34,7 @@ use pyo3::{prelude::*, types::PyTuple};
 /// scheme on nonuniform grids, with Ikonen-Toivanen splitting for American
 /// exercise. Supports HestonParameters and EuropeanOption/AmericanOption,
 /// including violations of the Feller condition, zero parameters, correlation
-/// endpoints and deterministic rate curves. Scalar European pricing skips the
+/// endpoints and deterministic rate curves. European prices and batches skip the
 /// grid when a terminal spot bound fixes the payoff at perfect correlation.
 /// Pricing rejects grids whose estimated
 /// workspace exceeds 1 GiB or whose spatial grid point count times the number
@@ -222,7 +222,8 @@ engine_methods!(
         /// Notes
         /// -----
         /// European surfaces can share a forward grid spanning the longest maturity.
-        /// If that grid fails numerically, pricing retries those expiries separately.
+        /// Pricing handles expiries separately when a terminal spot bound fixes a
+        /// shared payoff or the shared grid fails numerically.
         /// Compatible American surfaces share rollback across tenors or factored
         /// operators in expiry tiles. Check mesh and domain convergence across
         /// the surface. The combined rollback work limit applies across the

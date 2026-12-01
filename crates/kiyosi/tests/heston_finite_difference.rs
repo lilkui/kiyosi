@@ -80,6 +80,78 @@ fn heston_european_prices_impossible_payoffs_at_perfect_correlation() -> kiyosi:
 }
 
 #[test]
+fn certain_heston_european_batches_skip_unused_grid_work() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let next = end.add_days(10)?;
+    let market = context(0.3, -1.0);
+    let option = EuropeanOption::new(OptionType::Call, 150.0, start, end)?;
+    for settings in [
+        HestonFiniteDifferenceSettings {
+            asset_upper_boundary: Some(120.0),
+            ..Default::default()
+        },
+        HestonFiniteDifferenceSettings {
+            time_step_count: 30_000,
+            ..Default::default()
+        },
+    ] {
+        let engine = FiniteDifferenceHestonVanillaEngine::new(settings)?;
+        assert_eq!(
+            engine.price_strikes(&option, &market, &[150.0; 2])?,
+            [0.0; 2]
+        );
+        assert_eq!(
+            engine.price_surface(&option, &market, &[end, next], &[150.0, 160.0])?,
+            [[0.0; 2]; 2],
+        );
+    }
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_upper_boundary: Some(95.0),
+        ..Default::default()
+    })?;
+    let put = EuropeanOption::new(OptionType::Put, 60.0, start, end)?;
+    assert_eq!(
+        engine.price_surface(&put, &context(0.3, 1.0), &[end, next], &[70.0, 60.0])?,
+        [[0.0; 2]; 2],
+    );
+    Ok(())
+}
+
+#[test]
+fn mixed_heston_european_batches_preserve_exact_and_grid_quotes() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let next = end.add_days(10)?;
+    let market = context(0.3, -1.0);
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_upper_boundary: Some(145.0),
+        ..Default::default()
+    })?;
+    let strikes = [160.0, 105.0, 150.0, 100.0, 160.0];
+    let expected = |expiry| -> kiyosi::Result<[f64; 5]> {
+        let option = EuropeanOption::new(OptionType::Call, 100.0, start, expiry)?;
+        let grid = engine.price_strikes(&option, &market, &[105.0, 100.0])?;
+        assert!(grid[1] > grid[0] && grid[0] > 0.0);
+        Ok([0.0, grid[0], 0.0, grid[1], 0.0])
+    };
+    let end_row = expected(end)?;
+    assert_eq!(engine.price_strikes(&option, &market, &strikes)?, end_row);
+    assert_eq!(
+        engine.price_surface(&option, &market, &[next, end, next], &strikes)?,
+        [expected(next)?, end_row, expected(next)?],
+    );
+    let outside = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+        asset_upper_boundary: Some(102.0),
+        ..Default::default()
+    })?;
+    assert!(matches!(
+        outside.price_strikes(&option, &market, &[150.0, 105.0]),
+        Err(Error::InvalidInput(message)) if message.contains("asset boundary")
+    ));
+    Ok(())
+}
+
+#[test]
 fn certain_heston_european_payoffs_skip_grid_work() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let market = context(0.3, -1.0);

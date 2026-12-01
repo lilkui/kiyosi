@@ -130,7 +130,7 @@ impl HestonFiniteDifferenceSettings {
 /// the Feller condition, zero parameters and correlation endpoints. With zero
 /// volatility of volatility, pricing uses the deterministic variance path in
 /// one dimension. Absorbing zero variance uses optimal
-/// deterministic exercise. Scalar European pricing skips the grid when a
+/// deterministic exercise. European prices and batches skip the grid when a
 /// terminal spot bound fixes the payoff at perfect correlation.
 /// Requested Greeks have [`crate::GreekStatus::Unsupported`];
 /// implied-parameter solvers return [`crate::Error::UnsupportedOperation`].
@@ -172,8 +172,9 @@ impl HestonFiniteDifferenceSettings {
 /// # Batch pricing
 ///
 /// Use [`crate::engines::VanillaBatchEngine`] for strikes or strike–expiry surfaces. European
-/// surfaces can share a forward grid spanning the longest maturity. If that grid fails
-/// numerically, pricing retries the affected expiries separately within the same work limit.
+/// surfaces can share a forward grid spanning the longest maturity. Pricing handles expiries
+/// separately when a terminal spot bound fixes any shared payoff or the shared grid fails
+/// numerically. The same work limit applies across the request.
 /// Compatible American
 /// surfaces share rollback across tenors or factored operators in expiry tiles.
 /// Check mesh and domain convergence across the surface, including short tenors.
@@ -313,12 +314,31 @@ impl FiniteDifferenceHestonVanillaEngine {
         let shared_upper = 2.0 * (strike_range[1] / context.spot_price());
         let unrepresentable_grid =
             self.settings.asset_upper_boundary.is_none() && !shared_upper.is_finite();
-        let independent =
+        let mut independent =
             if absorbing_variance(model) || unrepresentable_grid || remaining.len() - short < 2 {
                 remaining.len()
             } else {
                 short
             };
+        if model.correlation().abs() >= 1.0 {
+            let wing = if model.correlation() < 0.0 {
+                strike_range[1]
+            } else {
+                strike_range[0]
+            };
+            for (index, &expiry) in remaining[independent..].iter().enumerate().rev() {
+                if EuropeanSpotBound::new(context, model, expiry)?
+                    .is_some_and(|bound| bound.covers(bound.moneyness(wing)))
+                {
+                    // Each expiry can have a different set of strikes that needs a grid.
+                    independent += index + 1;
+                    break;
+                }
+            }
+        }
+        if remaining.len() - independent < 2 {
+            independent = remaining.len();
+        }
         let budget = RollbackWork::default();
         let mut surface = Vec::new();
         let extend_independent = |surface: &mut Vec<f64>, expiries: &[Timestamp]| -> Result<()> {
@@ -469,6 +489,70 @@ fn variance_nodes(count: i32, upper: f64, initial: f64, scale: f64) -> Result<Ve
     Ok(nodes)
 }
 
+struct EuropeanSpotBound<'a> {
+    context: &'a PricingContext,
+    model: &'a HestonParameters,
+    expiry: Timestamp,
+    discounts: [f64; 2],
+}
+
+impl<'a> EuropeanSpotBound<'a> {
+    fn new(
+        context: &'a PricingContext,
+        model: &'a HestonParameters,
+        expiry: Timestamp,
+    ) -> Result<Option<Self>> {
+        let start = context.valuation_time();
+        if start >= expiry
+            || model.correlation().abs() < 1.0
+            || model.vol_of_vol() == 0.0
+            || absorbing_variance(model)
+        {
+            return Ok(None);
+        }
+        crate::cancellation::check()?;
+        let risk = model.risk_free_curve().log_factor(start, expiry)?;
+        let dividend = model.dividend_curve().log_factor(start, expiry)?;
+        Ok(Some(Self {
+            context,
+            model,
+            expiry,
+            discounts: [risk, dividend],
+        }))
+    }
+
+    fn moneyness(&self, strike: f64) -> f64 {
+        let [risk, dividend] = self.discounts;
+        self.context
+            .log_forward_moneyness(self.expiry, strike, dividend - risk)
+    }
+
+    fn covers(&self, moneyness: f64) -> bool {
+        strike_outside_terminal_spot_bounds(
+            self.model,
+            self.context.valuation_time().years_until(self.expiry),
+            moneyness,
+            self.discounts,
+        )
+    }
+
+    fn price(&self, payoff: Payoff) -> Result<Option<f64>> {
+        let moneyness = self.moneyness(payoff.strike);
+        if self.covers(moneyness) {
+            let [risk, dividend] = self.discounts;
+            return deterministic::discounted_intrinsic(
+                payoff,
+                self.context.spot_price(),
+                dividend,
+                risk,
+                moneyness,
+            )
+            .map(Some);
+        }
+        Ok(None)
+    }
+}
+
 fn price(
     option: &impl OptionContract,
     context: &PricingContext,
@@ -477,33 +561,13 @@ fn price(
     budget: Option<&RollbackWork>,
 ) -> Result<f64> {
     let model = context.model_parameters().as_heston()?;
-    let start = context.valuation_time();
     let expiry = option.expiry_time();
-    if !payoff.is_american()
-        && start < expiry
-        && model.correlation().abs() >= 1.0
-        && model.vol_of_vol() > 0.0
-        && !absorbing_variance(model)
-    {
-        validate_life(option, context)?;
-        context.validate_curve_coverage(expiry)?;
-        crate::cancellation::check()?;
-        let risk = model.risk_free_curve().log_factor(start, expiry)?;
-        let dividend = model.dividend_curve().log_factor(start, expiry)?;
-        let moneyness = context.log_forward_moneyness(expiry, payoff.strike, dividend - risk);
-        if strike_outside_terminal_spot_bounds(
-            model,
-            start.years_until(expiry),
-            moneyness,
-            [risk, dividend],
-        ) {
-            return deterministic::discounted_intrinsic(
-                payoff,
-                context.spot_price(),
-                dividend,
-                risk,
-                moneyness,
-            );
+    if !payoff.is_american() {
+        if let Some(bound) = EuropeanSpotBound::new(context, model, expiry)? {
+            validate_life(option, context)?;
+            if let Some(price) = bound.price(payoff)? {
+                return Ok(price);
+            }
         }
     }
     let scalar_budget = RollbackWork::default();
@@ -585,29 +649,18 @@ fn price_strikes(
     validate_life(option, context)?;
     context.validate_curve_coverage(option.expiry_time())?;
     super::validate_finite_difference_strike_batch_size(strikes.len())?;
-    let spot = context.spot_price();
-    // The shared grid uses market spot as its reference strike.
-    let payoff = Payoff {
-        strike: spot,
-        ..payoff
-    };
-    let mut low = f64::INFINITY;
-    let mut high = 0.0_f64;
+    if strikes.is_empty() {
+        return Ok(Vec::new());
+    }
     let expiry = option.expiry_time();
     let live = context.valuation_time() < expiry;
     let absorbing = absorbing_variance(model);
     let active = live && !absorbing;
-    let mut share = settings.asset_upper_boundary.is_none() && strikes.len() > 1 && active;
     for &strike in strikes {
         crate::cancellation::check()?;
         crate::error::finite(strike, true, "strike")?;
-        let ratio = payoff.strike / strike;
-        let normalized = spot * ratio;
-        share &= normalized.is_normal() && ratio.is_normal() && ratio.recip().is_normal();
-        low = low.min(normalized);
-        high = high.max(normalized);
     }
-    if live && absorbing && !strikes.is_empty() {
+    if live && absorbing {
         if payoff.is_american() {
             return super::strike_batch::deterministic_american_strikes(
                 context, expiry, payoff, strikes, budget,
@@ -621,6 +674,48 @@ fn price_strikes(
             })
             .collect();
     }
+    let price_grid = |strikes: &[f64]| {
+        grid_strike_prices(option, context, payoff, settings, strikes, active, budget)
+    };
+    if !payoff.is_american() {
+        if let Some(bound) = EuropeanSpotBound::new(context, model, expiry)? {
+            let mut prices = vec![0.0; strikes.len()];
+            let mut pending = Vec::new();
+            let mut positions = Vec::new();
+            for (index, &strike) in strikes.iter().enumerate() {
+                crate::cancellation::check()?;
+                if let Some(price) = bound.price(Payoff { strike, ..payoff })? {
+                    prices[index] = price;
+                } else {
+                    pending.push(strike);
+                    positions.push(index);
+                }
+            }
+            for (index, price) in positions.into_iter().zip(price_grid(&pending)?) {
+                crate::cancellation::check()?;
+                prices[index] = price;
+            }
+            return Ok(prices);
+        }
+    }
+    price_grid(strikes)
+}
+
+fn grid_strike_prices(
+    option: &impl OptionContract,
+    context: &PricingContext,
+    payoff: Payoff,
+    settings: HestonFiniteDifferenceSettings,
+    strikes: &[f64],
+    active: bool,
+    budget: &RollbackWork,
+) -> Result<Vec<f64>> {
+    let spot = context.spot_price();
+    // The shared grid uses market spot as its reference strike.
+    let payoff = Payoff {
+        strike: spot,
+        ..payoff
+    };
     if let Some(upper) = settings
         .asset_upper_boundary
         .filter(|_| active && strikes.len() > 1)
@@ -628,6 +723,21 @@ fn price_strikes(
         return crate::engines::quote_distinct_strikes(strikes, |unique| {
             fixed_boundary_prices(option, context, payoff, settings, upper, unique, budget)
         });
+    }
+    let mut share = settings.asset_upper_boundary.is_none() && strikes.len() > 1 && active;
+    let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
+    if share {
+        for &strike in strikes {
+            crate::cancellation::check()?;
+            let ratio = spot / strike;
+            let normalized = spot * ratio;
+            if !normalized.is_normal() || !ratio.is_normal() || !ratio.recip().is_normal() {
+                share = false;
+                break;
+            }
+            low = low.min(normalized);
+            high = high.max(normalized);
+        }
     }
     let shared = if share {
         let anchor = super::solution::at_spot(context, high)?;
