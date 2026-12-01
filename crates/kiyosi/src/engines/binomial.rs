@@ -481,7 +481,8 @@ fn prepare_implied(
         let carry = (rate - dividend) * dt;
         let root = dt.sqrt();
         let valid = |volatility| tree_parameters(rate, carry, volatility * root, dt).is_ok();
-        if valid(settings.lower_bound) {
+        let lower = settings.lower_bound;
+        if valid(lower) {
             return Ok(settings);
         }
         // The solver checks zero separately; positive trials need distinct factors.
@@ -494,16 +495,43 @@ fn prepare_implied(
             };
             settings.lower_bound = settings.lower_bound.max(minimum);
         }
-        if settings.lower_bound > settings.upper_bound && valid(settings.upper_bound) {
-            settings.lower_bound = settings.upper_bound;
-        }
-        if settings.lower_bound > settings.upper_bound {
+        let ceiling = settings.lower_bound.min(settings.upper_bound);
+        let admissible_ceiling = if valid(ceiling) {
+            Some(ceiling)
+        } else if valid(settings.upper_bound) {
+            Some(settings.upper_bound)
+        } else {
+            None
+        };
+        if let Some(ceiling) = admissible_ceiling {
+            settings.lower_bound =
+                first_admissible_volatility(lower, ceiling, |volatility| Ok(valid(volatility)))?;
+        } else if settings.lower_bound > settings.upper_bound {
             return Err(Error::RootNotBracketed(
                 "volatility bounds exclude the tree domain".into(),
             ));
         }
     }
     Ok(settings)
+}
+
+fn first_admissible_volatility(
+    lower: f64,
+    ceiling: f64,
+    admissible: impl Fn(f64) -> Result<bool>,
+) -> Result<f64> {
+    // Nonnegative float bits are ordered. The lower endpoint is inadmissible.
+    let (mut low, mut high) = (lower.abs().to_bits(), ceiling.to_bits());
+    while high - low > 1 {
+        crate::cancellation::check()?;
+        let mid = low.midpoint(high);
+        if admissible(f64::from_bits(mid))? {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    Ok(f64::from_bits(high))
 }
 
 fn unstable() -> Error {

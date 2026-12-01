@@ -495,6 +495,29 @@ fn implied_volatility_keeps_the_only_admissible_endpoint() -> Result<()> {
 }
 
 #[test]
+fn implied_volatility_keeps_admissible_trials_below_machine_epsilon() -> Result<()> {
+    let (start, end) = dates();
+    let spot = 1e16;
+    let option = EuropeanOption::new(OptionType::Call, spot, start, end)?;
+    let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 1,
+        ..Default::default()
+    })?;
+    let expected = 1.6e-16;
+    let context = market(spot, 0.0, 0.0, expected);
+    let quote = engine.price(&option, &context)?;
+    assert!((quote - 0.8).abs() < 1e-12, "{quote}");
+    let settings = ImpliedVolatilitySettings {
+        price_tolerance: 1e-12,
+        parameter_tolerance: 1e-30,
+        ..ImpliedVolatilitySettings::new(1e-16, 2.1e-16)
+    };
+    let solved = implied_volatility(&engine, &option, &context, quote, settings)?;
+    assert!((solved - expected).abs() < 1e-28, "{solved}");
+    Ok(())
+}
+
+#[test]
 fn implied_volatility_rejects_a_price_jump_without_a_matching_quote() {
     let (start, end) = dates();
     let option = DigitalOption::cash_or_nothing(OptionType::Call, 110.0, 10.0, start, end).unwrap();

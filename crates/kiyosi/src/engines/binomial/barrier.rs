@@ -1,7 +1,8 @@
 use super::{
     BinomialSettings, Error, Greek, GreeksRequest, ImpliedVolatilitySettings, OptionContract,
     OptionType, PricingContext, PricingEngine, PricingResult, Result, StepDiscount,
-    european_levels, flat_rates, parameters, prepare_implied, scaled, time_step, unstable,
+    european_levels, first_admissible_volatility, flat_rates, parameters, prepare_implied, scaled,
+    time_step, unstable,
 };
 use crate::engines::analytic::barrier::{monitoring_resolved, resolved_price};
 use crate::{AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOption, RebateTiming};
@@ -1089,18 +1090,8 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
                 .as_ref()
                 .map_or(settings.upper_bound, |s| s.lower_bound);
             if admissible(ceiling)? {
-                let (mut low, mut high) =
-                    (settings.lower_bound.max(0.0).to_bits(), ceiling.to_bits());
-                while high - low > 1 {
-                    crate::cancellation::check()?;
-                    let mid = low.midpoint(high);
-                    if admissible(f64::from_bits(mid))? {
-                        high = mid;
-                    } else {
-                        low = mid;
-                    }
-                }
-                settings.lower_bound = f64::from_bits(high);
+                settings.lower_bound =
+                    first_admissible_volatility(settings.lower_bound, ceiling, admissible)?;
                 return Ok(settings);
             }
             return nominal;
