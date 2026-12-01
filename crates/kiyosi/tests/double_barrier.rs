@@ -46,6 +46,30 @@ fn double_barrier_preserves_rebates_when_the_vanilla_payoff_underflows() -> Resu
 }
 
 #[test]
+fn double_knock_in_keeps_vanilla_value_when_strike_is_adjacent_to_barrier() -> Result<()> {
+    let mut input = terms(OptionType::Call, DoubleBarrierType::KnockIn);
+    input.expiry_time = input.effective_time.add_days(1825)?;
+    input.strike = 110.0;
+    input.lower_barrier = 90.0;
+    input.upper_barrier = libm::nextafter(input.strike, f64::INFINITY);
+    let context = market(100.0, input.effective_time, 0.02, 0.15, -0.05);
+    let vanilla = EuropeanOption::new(
+        input.option_type,
+        input.strike,
+        input.effective_time,
+        input.expiry_time,
+    )?;
+    let expected = AnalyticEuropeanEngine.price(&vanilla, &context)?;
+    let knock_in =
+        AnalyticDoubleBarrierEngine.price(&DoubleBarrierOption::new(input)?, &context)?;
+    assert!(
+        (knock_in - expected).abs() < 1e-12,
+        "{knock_in} != {expected}"
+    );
+    Ok(())
+}
+
+#[test]
 fn narrow_double_knock_out_payoffs_match_high_precision_killed_density() -> Result<()> {
     // The benchmark reference integrates the absorbing image series using
     // 110-digit Decimal arithmetic and the exact binary64 contract inputs.

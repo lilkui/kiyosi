@@ -782,6 +782,13 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
     } else if knock_in {
         if option.payoff_requires_touch() {
             Some(AnalyticEuropeanEngine.price(option.vanilla(), context)?)
+        } else if let Ok(Some(surviving)) = density.narrow_knock_out(strike, call, discount) {
+            // Use parity only when both prices are representable and the subtraction is stable.
+            AnalyticEuropeanEngine
+                .price(option.vanilla(), context)
+                .ok()
+                .filter(|&vanilla| surviving <= 0.5 * vanilla)
+                .map(|vanilla| vanilla - surviving)
         } else {
             None
         }
