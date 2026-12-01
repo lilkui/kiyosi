@@ -40,6 +40,50 @@ RUNNER = Path(__file__).with_name("run.py")
 
 
 class CommandTests(unittest.TestCase):
+    def test_calibration_and_runner_share_reference_budget_limits(self):
+        case = {
+            "id": "fd-quote",
+            "family": "fd_bsm",
+            "inputs": {"spot": 100},
+            "error_budget": 0.003,
+        }
+        reference = {
+            "value": 8.0,
+            "uncertainty": 0.0003,
+            "provenance": {"inputs": case["inputs"]},
+        }
+        executables = {backend: Path(backend) for backend in run.BACKENDS}
+        info = {backend: {"families": ["fd_bsm"]} for backend in run.BACKENDS}
+        args = SimpleNamespace(price_only=True)
+
+        for label, changes, uncertainty, error in (
+            ("inclusive limit", {}, 0.0003, None),
+            ("excess uncertainty", {}, 0.0005, "reference uncertainty must be <= 10%"),
+            (
+                "invalid budget",
+                {"error_budget": True},
+                0,
+                "error_budget must be finite and positive",
+            ),
+        ):
+            with self.subTest(case=label):
+                request = case | changes
+                quote = reference | {"uncertainty": uncertainty}
+                cases = {case["id"]: request}
+                references = {case["id"]: quote}
+                with patch("run.native", return_value={"price": 8.0}) as native:
+                    result = run.measure(request, quote, executables, args, info)
+                    if error is None:
+                        run.validate_references(cases, references)
+                        self.assertEqual(result["status"], "passed")
+                        self.assertEqual(native.call_count, len(run.BACKENDS))
+                    else:
+                        with self.assertRaisesRegex(ValueError, error):
+                            run.validate_references(cases, references)
+                        self.assertEqual(result["status"], "failed")
+                        self.assertIn(error, result["error"])
+                        native.assert_not_called()
+
     def test_accuracy_checks_reject_invalid_reference_numbers(self):
         case = run.load_entries(run.HERE / "cases/monte_carlo.json")["mc-european-call"]
         valid_case = {**case, "id": "valid-reference"}

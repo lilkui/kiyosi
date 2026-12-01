@@ -23,6 +23,7 @@ from run import (
     native,
     prebuilt_rust_executable,
     read_if_present,
+    validate_reference,
     validate_reference_inputs,
     write_report,
 )
@@ -225,10 +226,11 @@ def calibrate(executable):
             "uncertainty": uncertainty,
             "provenance": {"inputs": case["inputs"], **provenance},
         }
+        budget = validate_reference(case, reference)
         references.append(reference)
         row = {
             "id": case["id"],
-            "budget": case["error_budget"],
+            "budget": budget,
             "reference": value,
             "reference_uncertainty": uncertainty,
             "backends": {},
@@ -236,7 +238,6 @@ def calibrate(executable):
         for backend, binary in binaries.items():
             selected = native(binary, case, backend, 1)
             error = abs(selected["price"] - value)
-            budget = case["error_budget"]
             passed = error + uncertainty <= budget
             if not passed:
                 raise RuntimeError(

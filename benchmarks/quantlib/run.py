@@ -543,12 +543,22 @@ def reference_values(reference):
     return value, uncertainty
 
 
+def validate_reference(case, reference):
+    """Validate a benchmark reference and return the case's error budget."""
+    validate_reference_inputs(case, reference)
+    budget = case["error_budget"]
+    if not finite_number(budget) or budget <= 0:
+        raise ValueError("error_budget must be finite and positive")
+    _, uncertainty = reference_values(reference)
+    if uncertainty > budget * 0.1:
+        raise ValueError("reference uncertainty must be <= 10% of case budget")
+    return budget
+
+
 def validate_references(cases, references):
     """Validate calibration references before pricing any of the cases."""
     for identifier, case in cases.items():
-        reference = references[identifier]
-        validate_reference_inputs(case, reference)
-        reference_values(reference)
+        validate_reference(case, references[identifier])
 
 
 def accuracy(price, reference, budget):
@@ -663,13 +673,7 @@ def measure(case, reference, executables, args, info):
         "status": "failed",
     }
     try:
-        validate_reference_inputs(case, reference)
-        budget = case["error_budget"]
-        if not finite_number(budget) or budget <= 0:
-            raise ValueError("error_budget must be finite and positive")
-        _, uncertainty = reference_values(reference)
-        if uncertainty > budget * 0.1:
-            raise ValueError("reference uncertainty must be <= 10% of case budget")
+        budget = validate_reference(case, reference)
         missing = [
             f"{backend}/{case['family']}"
             for backend in BACKENDS

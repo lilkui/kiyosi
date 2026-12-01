@@ -18,9 +18,8 @@ from run import (
     prebuilt_rust_executable,
     read_build_evidence,
     read_if_present,
-    reference_values,
     seed_ensemble,
-    validate_reference_inputs,
+    validate_reference,
     write_report,
 )
 
@@ -40,12 +39,12 @@ def main():
     american = load_american_evidence(
         HERE, case, contents=snapshots[numerical_reference]
     )
-    validate_reference_inputs(parallel_case, {"provenance": {"inputs": case["inputs"]}})
     reference["value"] = american["quantlib_first_order_time_extrapolation"]
     reference["provenance"]["inputs"] = case["inputs"]
     reference["provenance"]["source"] = NUMERICAL_REFERENCE
     reference["provenance"]["evidence"] = american
-    reference_values(reference)
+    validate_reference(case, reference)
+    validate_reference(parallel_case, reference)
     quantlib = HERE / "build/quantlib_bench"
     evidence = read_build_evidence(quantlib)
     executables = {
