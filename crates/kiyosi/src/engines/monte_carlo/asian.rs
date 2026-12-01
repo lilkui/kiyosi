@@ -14,8 +14,8 @@ const STRIKE_TILE: usize = 32;
 /// Geometric averages and single fixings sample their exact distribution in one
 /// dimension. Arithmetic averages use trapezoidal integration with the first
 /// interval integrated conditionally; forward starts sample a separate lead interval.
-/// Near the money, a geometric payoff on the same integration grid reduces
-/// sampling variance for arithmetic prices and spot Greeks.
+/// Near the money, a geometric call payoff on the same integration grid reduces
+/// sampling variance for arithmetic call prices and spot Greeks.
 /// Sampling, exact path counts, thread caps and reproducibility follow
 /// [`crate::MonteCarloVanillaEngine`]. Shared and distinct engines support concurrent
 /// calls with request-owned buffers and shared workers. See [`Self::price`].
@@ -330,8 +330,8 @@ impl MonteCarloAsianEngine {
             }
             for (value, &strike) in values.into_iter().zip(chunk) {
                 prices.push(match value {
-                    Some(price) if price >= 0.0 => crate::numerics::finite_price(price)?,
-                    _ => scalar(&engine, strike)?,
+                    Some(price) => checked(price)?,
+                    None => scalar(&engine, strike)?,
                 });
             }
         }
@@ -603,31 +603,23 @@ impl ArithmeticGrid {
     ) -> Result<([f64; 3], Option<f64>, u64)> {
         let distribution = self.payoff.geometric_distribution(&self.interval_drifts)?;
         let control = self.payoff.geometric_control(distribution, request);
-        let sample = |settings, control: Option<&GeometricControl>| {
+        let (mut means, error, seed) =
             super::path_means(settings, self.dimensions, statistics, |normals| {
                 let path = self.path(normals, control.is_some())?;
-                self.payoff
-                    .arithmetic(path, self.interval_drifts.is_empty(), request, control)
-            })
-        };
-        let (mut means, error, seed) = sample(settings, control.as_ref())?;
+                self.payoff.arithmetic(
+                    path,
+                    self.interval_drifts.is_empty(),
+                    request,
+                    control.as_ref(),
+                )
+            })?;
         if let Some(control) = control {
             for (mean, expected) in means.iter_mut().zip(control.expected) {
                 *mean += expected;
             }
         }
-        if means[0] < 0.0 {
-            // An unusually negative put residual can overwhelm the exact control mean.
-            sample(
-                MonteCarloSettings {
-                    seed: Some(seed),
-                    ..settings
-                },
-                None,
-            )
-        } else {
-            Ok((means, error, seed))
-        }
+        means[0] = checked(means[0])?;
+        Ok((means, error, seed))
     }
     #[expect(
         clippy::cast_sign_loss,
@@ -994,6 +986,11 @@ impl ArithmeticParameters {
         &self,
         interval_drifts: &[f64],
     ) -> Result<Option<GeometricControlDistribution>> {
+        // Arithmetic means dominate geometric means, so the call payoff
+        // difference is nonnegative on each path.
+        if self.sign < 0.0 {
+            return Ok(None);
+        }
         let n = f64::from(self.step_count);
         let first_weight = 1.0 - 0.5 / n;
         let log_asset_scale = self.spot.ln() + self.weight.ln();
@@ -1065,18 +1062,12 @@ impl ArithmeticParameters {
     ) -> [f64; 3] {
         let d1 = (log_forward - log_strike) / width + 0.5 * width;
         let d2 = d1 - width;
-        let log_asset =
-            log_forward + self.log_discount + crate::numerics::log_normal_cdf(self.sign * d1);
-        let log_cash =
-            log_strike + self.log_discount + crate::numerics::log_normal_cdf(self.sign * d2);
-        let price = if self.sign > 0.0 {
-            positive_difference(log_asset, log_cash)
-        } else {
-            positive_difference(log_cash, log_asset)
-        };
+        let log_asset = log_forward + self.log_discount + crate::numerics::log_normal_cdf(d1);
+        let log_cash = log_strike + self.log_discount + crate::numerics::log_normal_cdf(d2);
+        let price = positive_difference(log_asset, log_cash);
         let log_spot = self.spot.ln();
         let delta = if request.has(Greek::Delta) {
-            self.sign * (log_asset - log_spot).exp()
+            (log_asset - log_spot).exp()
         } else {
             0.0
         };

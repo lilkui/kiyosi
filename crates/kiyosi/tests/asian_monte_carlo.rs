@@ -1306,7 +1306,43 @@ fn arithmetic_asian_rejects_excessive_path_steps_before_sampling() -> Result<()>
 }
 
 #[test]
-fn arithmetic_control_reduces_sampling_error_for_calls_and_puts() -> Result<()> {
+fn small_arithmetic_put_runs_match_the_discrete_average_reference() -> Result<()> {
+    let start = date(1, 1);
+    let expiry = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 1.0)?,
+        100.0,
+        start,
+    )?;
+    let option =
+        ArithmeticAveragePriceOption::new(OptionType::Put, 45.0, start, start, expiry, None)?;
+    let runs = 2048_u32;
+    let mut total = 0.0;
+    for seed in 0..runs {
+        let engine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
+            sampling: MonteCarloSettings {
+                path_count: 8,
+                seed: Some(u64::from(seed)),
+                max_active_workers: 1,
+                ..Default::default()
+            },
+            step_count: 2,
+        })?;
+        let scalar = engine.price(&option, &context)?;
+        let batch = engine.price_strikes(&option, &context, &[option.strike()])?;
+        assert_eq!(scalar.to_bits(), batch[0].to_bits());
+        assert!(scalar >= 0.0);
+        total += scalar;
+    }
+    let mean = total / f64::from(runs);
+    // Independent Gaussian integration of max(45 - (S0 + 2 S0.5 + S1) / 4, 0).
+    let reference = 0.397_949;
+    assert!((mean - reference).abs() < 0.025, "{mean} vs {reference}");
+    Ok(())
+}
+
+#[test]
+fn arithmetic_prices_and_sampling_errors_agree_with_independent_references() -> Result<()> {
     let start = date(1, 1);
     let end = Date::new(2026, 1, 1)?.start_of_day();
     let context = PricingContext::new(
@@ -1314,19 +1350,23 @@ fn arithmetic_control_reduces_sampling_error_for_calls_and_puts() -> Result<()> 
         2.0,
         start,
     )?;
-    let engine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
-        sampling: MonteCarloSettings {
-            path_count: 4096,
-            seed: Some(42),
-            antithetic: true,
-            ..Default::default()
-        },
-        step_count: 128,
-    })?;
     // Vecer's continuous average call and the corresponding put from Asian parity.
     let call = 0.246_416;
     let parity = (-0.05_f64).exp() * (2.0 * 0.05_f64.exp_m1() / 0.05 - 2.0);
-    for (direction, reference) in [(OptionType::Call, call), (OptionType::Put, call - parity)] {
+    // Puts use more paths to achieve the same precision as calls with the control.
+    for (direction, reference, path_count) in [
+        (OptionType::Call, call, 4096),
+        (OptionType::Put, call - parity, 32_768),
+    ] {
+        let engine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
+            sampling: MonteCarloSettings {
+                path_count,
+                seed: Some(42),
+                antithetic: true,
+                ..Default::default()
+            },
+            step_count: 128,
+        })?;
         let option = ArithmeticAveragePriceOption::new(direction, 2.0, start, start, end, None)?;
         let estimate = engine.price_with_statistics(&option, &context)?;
         let error = estimate.standard_error().unwrap();

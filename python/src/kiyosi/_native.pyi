@@ -4799,8 +4799,8 @@ class MonteCarloAsianEngine(
     Geometric averages and single fixings sample exact
     distributions. Arithmetic averages use step_count trapezoidal intervals
     with the first interval integrated conditionally. Near the money,
-    a geometric payoff on the same integration grid reduces sampling
-    variance for arithmetic prices and spot Greeks. Geometric pricing
+    a geometric call payoff on the same integration grid reduces sampling
+    variance for arithmetic call prices and spot Greeks. Geometric pricing
     requires constant rates before expiry; arithmetic pricing accepts
     deterministic rate curves.
     """
