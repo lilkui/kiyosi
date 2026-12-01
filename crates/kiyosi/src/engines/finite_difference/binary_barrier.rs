@@ -2,7 +2,7 @@ use super::barrier::{evaluate_after_prefix, uses_local_diffusion};
 use super::{
     Curve, Diffusion, FiniteDifferenceBinaryBarrierEngine, FiniteDifferenceDoubleTouchEngine,
     FiniteDifferenceSettings, Greek, GreeksRequest, NumericalShiftSettings, Payoff, PricingContext,
-    PricingEngine, PricingResult, Result, SpatialGrid, TimeGrid, diffusion, diffusion_upper,
+    PricingEngine, PricingResult, Result, SpatialGrid, TimeGrid, barrier_upper, diffusion,
     local_volatility, payoff::boundary_value, scaled, step, unstable, validate_work,
 };
 use crate::Timestamp;
@@ -47,6 +47,7 @@ macro_rules! binary_pricing {
                     GreeksRequest::new([]),
                     Default::default(),
                 )?
+                .0
                 .price())
             }
             fn price_with_greeks_with_settings(
@@ -64,7 +65,6 @@ macro_rules! binary_pricing {
                     self.settings,
                     request,
                     shifts,
-                    || default_upper(&contract, context),
                     |context, settings, request| {
                         native(&contract, context, settings, request, shifts)
                     },
@@ -77,27 +77,13 @@ binary_pricing!(FiniteDifferenceBinaryBarrierEngine, BinaryBarrierOption);
 binary_pricing!(FiniteDifferenceBinaryBarrierEngine, TouchOption);
 binary_pricing!(FiniteDifferenceDoubleTouchEngine, DoubleTouchOption);
 
-fn default_upper(contract: &Contract<'_>, context: &PricingContext) -> f64 {
-    let relevant = context.spot_price().max(
-        contract
-            .digital
-            .map_or(contract.monitoring.barrier_level(), DigitalOption::strike),
-    );
-    (4.0 * relevant).max(
-        contract
-            .upper_barrier
-            .unwrap_or(contract.monitoring.barrier_level())
-            + relevant,
-    )
-}
-
 fn native(
     contract: &Contract<'_>,
     context: &PricingContext,
     settings: FiniteDifferenceSettings,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
-) -> Result<PricingResult> {
+) -> Result<(PricingResult, Option<f64>)> {
     let request = local_volatility::validate_request(context, request)?;
     validate_life(contract.monitoring, context)?;
     let digital = |digital: &DigitalOption, request| {
@@ -112,23 +98,26 @@ fn native(
         )?
         .0)
     };
-    evaluate_contract(
+    let mut asset_upper = None;
+    let result = evaluate_contract(
         contract,
         context,
         request,
         shifts,
         uses_local_diffusion(context).then_some(digital),
         |context, request, shifts| {
-            let grid = diffusion::with_diffusion!(context, |diffusion| solve_grid(
+            let (grid, upper) = diffusion::with_diffusion!(context, |diffusion| solve_grid(
                 contract,
                 context,
                 settings,
                 diffusion,
                 context.spot_price()
             ))?;
+            asset_upper = Some(upper);
             grid.evaluate(contract, context, request, shifts)
         },
-    )
+    )?;
+    Ok((result, asset_upper))
 }
 
 fn evaluate_contract(
@@ -218,7 +207,7 @@ fn solve_grid<D: Diffusion>(
     settings: FiniteDifferenceSettings,
     diffusion: D,
     minimum_spot: f64,
-) -> Result<BinaryGrid> {
+) -> Result<(BinaryGrid, f64)> {
     let option = contract.monitoring;
     let expiry = option.expiry_time();
     let upper_barrier = contract.upper_barrier;
@@ -255,23 +244,12 @@ fn solve_grid<D: Diffusion>(
     let strike = contract
         .digital
         .map_or(option.barrier_level(), DigitalOption::strike);
+    let far_barrier = upper_barrier.unwrap_or(option.barrier_level());
     let upper = fixed_upper
         .filter(|_| !local_in)
         .or(settings.asset_upper_boundary)
-        .unwrap_or_else(|| {
-            let upper = default_upper(contract, context);
-            if D::LOCAL {
-                upper.max(diffusion_upper(spot.max(strike), width))
-            } else {
-                upper
-            }
-        });
-    if (fixed_upper.is_none() || local_in)
-        && upper
-            <= spot
-                .max(strike)
-                .max(upper_barrier.unwrap_or(option.barrier_level()))
-    {
+        .unwrap_or_else(|| barrier_upper(spot, strike, far_barrier, width));
+    if (fixed_upper.is_none() || local_in) && upper <= spot.max(strike).max(far_barrier) {
         return Err(super::invalid_grid(
             "finite-difference upper bound must exceed spot and contract levels",
         ));
@@ -457,10 +435,11 @@ fn solve_grid<D: Diffusion>(
             *value = vanilla - *value;
         }
     }
-    Ok(BinaryGrid {
+    let grid = BinaryGrid {
         grid: super::solution::Grid::new(space, values),
         discount: [risk.log_factor(0.0, time), dividend.log_factor(0.0, time)],
-    })
+    };
+    Ok((grid, upper))
 }
 
 #[derive(PartialEq)]
@@ -713,13 +692,16 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
         } else {
             let (rolled, carry, _) = continuation_context(&anchor, end)?;
             let rolled = rolled.as_ref();
-            Some(diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
-                &contract,
-                rolled,
-                settings,
-                diffusion,
-                scaled(*range.start(), carry)
-            ))?)
+            Some(
+                diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
+                    &contract,
+                    rolled,
+                    settings,
+                    diffusion,
+                    scaled(*range.start(), carry)
+                ))?
+                .0,
+            )
         }
     } else {
         None

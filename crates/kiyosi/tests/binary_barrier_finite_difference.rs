@@ -21,6 +21,32 @@ fn market() -> PricingContext {
 }
 
 #[test]
+fn long_dated_down_and_out_binary_put_uses_a_diffusion_aware_upper_edge() -> Result<()> {
+    let start = start();
+    let option = BinaryBarrierOption::cash(
+        BinaryBarrierTerms::new(
+            OptionType::Put,
+            135.0,
+            start,
+            start.add_days(1825)?,
+            105.0,
+            BarrierType::DownAndOut,
+        ),
+        100.0,
+    )?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.02, 0.01, 0.47)?,
+        140.0,
+        start,
+    )?;
+    let expected = AnalyticBinaryBarrierEngine.price(&option, &context)?;
+    let engine = FiniteDifferenceBinaryBarrierEngine::default();
+    let actual = engine.price(&option, &context)?;
+    assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+    Ok(())
+}
+
+#[test]
 fn continuous_one_touch_resolves_low_volatility_near_the_edge() -> Result<()> {
     let start = start();
     let mut terms = TouchOptionTerms::new(start, start.add_days(7)?, 100.1, BarrierType::UpAndIn);

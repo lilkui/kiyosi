@@ -323,6 +323,11 @@ fn diffusion_upper(relevant: f64, width: f64) -> f64 {
     }
 }
 
+fn barrier_upper(spot: f64, strike: f64, barrier: f64, width: f64) -> f64 {
+    let relevant = spot.max(strike);
+    diffusion_upper(relevant, width).max(barrier + relevant)
+}
+
 fn diffusion_log_width(
     context: &PricingContext,
     horizon: Timestamp,
@@ -1409,25 +1414,26 @@ fn barrier_analysis(
     mut settings: FiniteDifferenceSettings,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
-    default_upper: impl FnOnce() -> f64,
-    native: impl Fn(&PricingContext, FiniteDifferenceSettings, GreeksRequest) -> Result<PricingResult>
+    native: impl Fn(
+        &PricingContext,
+        FiniteDifferenceSettings,
+        GreeksRequest,
+    ) -> Result<(PricingResult, Option<f64>)>
     + Sync,
 ) -> Result<PricingResult> {
     shifts.validate()?;
+    let (result, upper) = native(context, settings, request)?;
     if settings.asset_upper_boundary.is_none() && local_volatility::local_model(context).is_none() {
-        let upper = default_upper();
-        if upper.is_finite() {
-            settings.asset_upper_boundary = Some(upper);
-        }
+        settings.asset_upper_boundary = upper;
     }
     complete_greeks(
         option,
         context,
         request,
         shifts,
-        native(context, settings, request)?,
+        result,
         false,
-        |context, request| native(context, settings, request),
+        |context, request| Ok(native(context, settings, request)?.0),
     )
 }
 

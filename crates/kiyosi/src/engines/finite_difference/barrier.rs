@@ -3,7 +3,7 @@ use super::{
     Diffusion, FiniteDifferenceBarrierEngine, FiniteDifferenceDoubleBarrierEngine,
     FiniteDifferenceSettings, Greek, GreeksRequest, NumericalShiftSettings, OptionContract,
     OptionType, Payoff, PricingContext, PricingEngine, PricingResult, Result, SpatialGrid,
-    diffusion, diffusion_upper, grid::project_payoff, local_volatility, payoff::boundary_value,
+    barrier_upper, diffusion, grid::project_payoff, local_volatility, payoff::boundary_value,
     scaled, step, validate_work, validate_workspace,
 };
 use crate::engines::analytic::barrier::resolved_price;
@@ -95,6 +95,7 @@ impl PricingEngine<BarrierOption> for FiniteDifferenceBarrierEngine {
             GreeksRequest::new([]),
             Default::default(),
         )?
+        .0
         .price())
     }
     fn price_with_greeks_with_settings(
@@ -159,7 +160,6 @@ fn analysis(
         settings,
         request,
         shifts,
-        || default_upper(option, context),
         |context, settings, request| native_barrier(option, context, settings, request, shifts),
     )
 }
@@ -241,6 +241,7 @@ impl PricingEngine<DoubleBarrierOption> for FiniteDifferenceDoubleBarrierEngine 
             GreeksRequest::new([]),
             Default::default(),
         )?
+        .0
         .price())
     }
     fn price_with_greeks_with_settings(
@@ -253,12 +254,6 @@ impl PricingEngine<DoubleBarrierOption> for FiniteDifferenceDoubleBarrierEngine 
         <Self as PricingEngine<DoubleBarrierOption>>::validate_applicability(self, context)?;
         analysis(option, context, self.settings, request, shifts)
     }
-}
-
-fn default_upper(option: &impl Contract, context: &PricingContext) -> f64 {
-    let terms = option.monitoring();
-    let relevant = context.spot_price().max(terms.strike());
-    (4.0 * relevant).max(option.upper_barrier().unwrap_or(terms.barrier_level()) + relevant)
 }
 
 fn volatility_affects_price(option: &impl Contract, context: &PricingContext) -> bool {
@@ -277,19 +272,17 @@ fn native_barrier(
     settings: FiniteDifferenceSettings,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
-) -> Result<PricingResult> {
+) -> Result<(PricingResult, Option<f64>)> {
     let request = local_volatility::validate_request(context, request)?;
     let terms = option.monitoring();
     validate_life(terms, context)?;
     if crate::engines::deterministic::enabled_until(context, terms.expiry_time())? {
         if let Some(value) = option.resolved_price(context)? {
-            return PricingResult::new(value);
+            return Ok((PricingResult::new(value)?, None));
         }
-        return PricingResult::new(crate::engines::deterministic::barrier_value(
-            terms,
-            option.upper_barrier(),
-            context,
-        )?);
+        let value =
+            crate::engines::deterministic::barrier_value(terms, option.upper_barrier(), context)?;
+        return Ok((PricingResult::new(value)?, None));
     }
     let mut end = context.valuation_time();
     if uses_local_diffusion(context) {
@@ -309,13 +302,14 @@ fn native_barrier(
                 .0)
             })?
         {
-            return Ok(result);
+            return Ok((result, None));
         }
         end = prefix.end;
     } else if let Some(value) = option.resolved_price(context)? {
-        return PricingResult::new(value);
+        return Ok((PricingResult::new(value)?, None));
     }
-    evaluate_after_prefix(
+    let mut asset_upper = None;
+    let result = evaluate_after_prefix(
         context,
         end,
         request,
@@ -340,15 +334,17 @@ fn native_barrier(
                     bumps
                 ))
             };
-            let grid = match solve(bumps) {
+            let (grid, upper) = match solve(bumps) {
                 Err(crate::Error::ComputationFailure(_)) if bumps.iter().any(Option::is_some) => {
                     solve([None; 3])?
                 }
                 result => result?,
             };
+            asset_upper = Some(upper);
             grid.evaluate(option, context, request, shifts)
         },
-    )
+    )?;
+    Ok((result, asset_upper))
 }
 
 pub(super) fn uses_local_diffusion(context: &PricingContext) -> bool {
@@ -474,7 +470,7 @@ fn solve_grid<D: Diffusion>(
     volatility: D,
     minimum_spot: f64,
     mut bumps: [Option<f64>; 3],
-) -> Result<BarrierGrid> {
+) -> Result<(BarrierGrid, f64)> {
     let terms = option.monitoring();
     let upper_barrier = option.upper_barrier();
     let time = context.valuation_time().years_until(option.expiry_time());
@@ -490,27 +486,13 @@ fn solve_grid<D: Diffusion>(
     } else {
         upper_barrier.or(up.then_some(terms.barrier_level()))
     };
+    let spot = context.spot_price();
+    let far_barrier = upper_barrier.unwrap_or(terms.barrier_level());
     let upper = fixed_upper
         .filter(|_| !local_in)
         .or(settings.asset_upper_boundary)
-        .unwrap_or_else(|| {
-            let default = default_upper(option, context);
-            if D::LOCAL {
-                default.max(diffusion_upper(
-                    context.spot_price().max(terms.strike()),
-                    width,
-                ))
-            } else {
-                default
-            }
-        });
-    if (fixed_upper.is_none() || local_in)
-        && upper
-            <= context
-                .spot_price()
-                .max(terms.strike())
-                .max(upper_barrier.unwrap_or(terms.barrier_level()))
-    {
+        .unwrap_or_else(|| barrier_upper(spot, terms.strike(), far_barrier, width));
+    if (fixed_upper.is_none() || local_in) && upper <= spot.max(terms.strike()).max(far_barrier) {
         return Err(super::invalid_grid(
             "finite-difference upper bound must exceed spot and contract levels",
         ));
@@ -880,11 +862,12 @@ fn solve_grid<D: Diffusion>(
         }
     }
     let tangents = tangents.map(|values| (!values.is_empty()).then(|| space.spline(values)));
-    Ok(BarrierGrid {
+    let grid = BarrierGrid {
         grid: super::solution::Grid::new(space, values),
         tangents,
         discount: [risk.log_factor(0.0, time), dividend.log_factor(0.0, time)],
-    })
+    };
+    Ok((grid, upper))
 }
 
 #[derive(PartialEq)]
@@ -1099,14 +1082,17 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
         } else {
             let (rolled, carry, _) = continuation_context(&anchor, end)?;
             let rolled = rolled.as_ref();
-            Some(diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
-                option,
-                rolled,
-                settings,
-                diffusion,
-                scaled(*range.start(), carry),
-                [None; 3]
-            ))?)
+            Some(
+                diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
+                    option,
+                    rolled,
+                    settings,
+                    diffusion,
+                    scaled(*range.start(), carry),
+                    [None; 3]
+                ))?
+                .0,
+            )
         }
     } else {
         None

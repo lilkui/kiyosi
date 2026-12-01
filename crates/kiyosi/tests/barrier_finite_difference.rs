@@ -8,6 +8,34 @@ use kiyosi::engines::{
 use kiyosi::*;
 
 #[test]
+fn long_dated_down_and_out_put_uses_a_diffusion_aware_upper_edge() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let option = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Put,
+        135.0,
+        start,
+        start.add_days(1825)?,
+        105.0,
+        BarrierType::DownAndOut,
+    ))?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.02, 0.01, 0.47)?,
+        140.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceBarrierEngine::default();
+    // QuantLib 1.44 analytic barrier price.
+    let expected = 0.055_089_826_904_225_7;
+    let price = engine.price(&option, &context)?;
+    let result = engine.price_with_greeks(&option, &context, GreeksRequest::new([Greek::Rho]))?;
+    let saved = engine.solve(&option, &context, 139.0..=141.0)?;
+    for actual in [price, result.price(), saved.price(140.0)?] {
+        assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn continuous_upper_edge_uses_barrier_for_scalar_and_saved_prices() -> Result<()> {
     let option = BarrierOption::new(terms(BarrierType::UpAndOut, OptionType::Call))?;
     let context = market(100.0);
