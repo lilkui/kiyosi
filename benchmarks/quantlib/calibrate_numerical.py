@@ -39,9 +39,11 @@ AMERICAN_PROBE_INPUTS = {
 }
 
 
-def load_american_evidence(root, case):
+def load_american_evidence(root, case, *, contents=None):
     """Read the shared American finite-difference evidence from the reference bundle."""
-    reference = load_entries(root / NUMERICAL_REFERENCE)["crr-bsm-american-put"]
+    reference = load_entries(root / NUMERICAL_REFERENCE, contents=contents)[
+        "crr-bsm-american-put"
+    ]
     inputs = case["inputs"].copy()
     if inputs.get("product") == "vanilla":
         del inputs["product"]

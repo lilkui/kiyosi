@@ -1728,7 +1728,7 @@ class ReportWriteTests(unittest.TestCase):
 
         self.assertEqual(references.read_bytes(), previous_references)
 
-    def test_american_calibration_publishes_only_after_both_gates_and_replacement(self):
+    def test_american_calibration_preserves_edits_and_checks_gates(self):
         root = self.path.parent
         reference = {
             "id": "mc-american-put",
@@ -1774,8 +1774,25 @@ class ReportWriteTests(unittest.TestCase):
             return experiment["profiles"][backend] == case["profiles"][backend]
 
         replace = Path.replace
-        for failed_gate in ("ensemble", "timing seed", "publication", None):
+        dump = json.dump
+        inputs = {
+            "cases edited": cases,
+            "output edited": references,
+            "numerical reference edited": root
+            / calibrate_numerical.NUMERICAL_REFERENCE,
+        }
+        for failed_gate in ("ensemble", "timing seed", "publication", *inputs, None):
             with self.subTest(gate=failed_gate):
+                edited_path = inputs.get(failed_gate)
+                original = edited_path.read_bytes() if edited_path else None
+                edited = original + b"\n" if original is not None else None
+
+                def stage(
+                    document, stream, *, path=edited_path, contents=edited, **kwargs
+                ):
+                    if path is not None:
+                        path.write_bytes(contents)
+                    dump(document, stream, **kwargs)
 
                 def publish(temporary, destination, gate=failed_gate):
                     if gate == "publication" and destination == references:
@@ -1818,6 +1835,7 @@ class ReportWriteTests(unittest.TestCase):
                         native=price,
                     ),
                     patch.object(Path, "replace", autospec=True, side_effect=publish),
+                    patch("run.json.dump", side_effect=stage),
                     patch("builtins.print"),
                 ):
                     if failed_gate is None:
@@ -1825,6 +1843,12 @@ class ReportWriteTests(unittest.TestCase):
                     elif failed_gate == "publication":
                         with self.assertRaisesRegex(
                             PermissionError, "publication failed"
+                        ):
+                            calibrate_american_monte_carlo.main()
+                    elif edited_path is not None:
+                        with self.assertRaisesRegex(
+                            RuntimeError,
+                            "American Monte Carlo calibration input changed",
                         ):
                             calibrate_american_monte_carlo.main()
                     else:
@@ -1849,7 +1873,10 @@ class ReportWriteTests(unittest.TestCase):
                         refreshed["provenance"]["lsm_refinement"],
                         {"source": "references/american_monte_carlo.json#calibration"},
                     )
-                else:
+                elif edited_path is not None:
+                    self.assertEqual(edited_path.read_bytes(), edited)
+                    edited_path.write_bytes(original)
+                if failed_gate is not None:
                     self.assertEqual(references.read_bytes(), previous_references)
                 self.assertEqual(set(root.rglob("*.json")), expected_files)
 

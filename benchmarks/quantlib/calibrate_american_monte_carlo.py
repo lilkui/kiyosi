@@ -17,6 +17,7 @@ from run import (
     native,
     prebuilt_rust_executable,
     read_build_evidence,
+    read_if_present,
     reference_values,
     seed_ensemble,
     validate_reference_inputs,
@@ -26,12 +27,19 @@ from run import (
 
 def main():
     started = time.monotonic()
-    cases = load_entries(HERE / "cases/american_monte_carlo.json")
+    case_path = HERE / "cases/american_monte_carlo.json"
+    output = HERE / "references/american_monte_carlo.json"
+    numerical_reference = HERE / NUMERICAL_REFERENCE
+    snapshots = {
+        path: path.read_bytes() for path in (case_path, output, numerical_reference)
+    }
+    cases = load_entries(case_path, contents=snapshots[case_path])
     case = cases["mc-american-put"]
     parallel_case = cases["mc-american-put-8-workers"]
-    output = HERE / "references/american_monte_carlo.json"
-    reference = load_entries(output)[case["id"]]
-    american = load_american_evidence(HERE, case)
+    reference = load_entries(output, contents=snapshots[output])[case["id"]]
+    american = load_american_evidence(
+        HERE, case, contents=snapshots[numerical_reference]
+    )
     validate_reference_inputs(parallel_case, {"provenance": {"inputs": case["inputs"]}})
     reference["value"] = american["quantlib_first_order_time_extrapolation"]
     reference["provenance"]["inputs"] = case["inputs"]
@@ -137,10 +145,18 @@ def main():
     reference["provenance"]["lsm_refinement"] = {
         "source": "references/american_monte_carlo.json#calibration",
     }
-    if executable_fingerprints_changed(executables, fingerprints):
-        raise RuntimeError(
-            "native executables changed during American Monte Carlo calibration"
-        )
+
+    def check_inputs():
+        if executable_fingerprints_changed(executables, fingerprints):
+            raise RuntimeError(
+                "native executables changed during American Monte Carlo calibration"
+            )
+        for path, original in snapshots.items():
+            if read_if_present(path) != original:
+                raise RuntimeError(
+                    f"American Monte Carlo calibration input changed: {path}"
+                )
+
     write_report(
         output,
         {
@@ -160,6 +176,7 @@ def main():
             ],
             "calibration": document,
         },
+        before_publish=check_inputs,
     )
 
 
