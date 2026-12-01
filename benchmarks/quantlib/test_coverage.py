@@ -196,10 +196,12 @@ class CoverageTests(unittest.TestCase):
             fixture = root / "references/fd_local_vol.json"
             fixture.parent.mkdir()
             fixture.write_bytes(previous)
+            manifest = root / "cases/fd_local_vol.json"
+            manifest.parent.mkdir()
+            manifest.write_bytes((HERE / "cases/fd_local_vol.json").read_bytes())
             with (
                 patch.object(generate_local_vol_references, "HERE", root),
                 patch.object(sys, "argv", ["generate_local_vol_references.py"]),
-                patch("run.load_entries", return_value=cases),
                 patch("run.command", return_value="1.44"),
                 patch("run.native", side_effect=native),
                 self.assertRaises(KeyboardInterrupt),
@@ -252,6 +254,58 @@ class CoverageTests(unittest.TestCase):
                     second: 21,
                 },
             )
+
+    def test_local_vol_reference_generation_preserves_edits_during_refinement(self):
+        manifest = Path("cases/fd_local_vol.json")
+        references = Path("references/fd_local_vol.json")
+        cases = load_entries(HERE / manifest)
+        selected, other = list(cases)[:2]
+        originals = {
+            path: (HERE / path).read_bytes() for path in (manifest, references)
+        }
+        for changed in (manifest, references):
+            with (
+                self.subTest(changed=changed.parent.name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                for path, contents in originals.items():
+                    (root / path).parent.mkdir()
+                    (root / path).write_bytes(contents)
+                document = json.loads(originals[changed])
+                identifier = selected if changed == manifest else other
+                row = next(row for row in document["cases"] if row["id"] == identifier)
+                if changed == manifest:
+                    row["inputs"]["spot"] = 123
+                else:
+                    row["uncertainty"] *= 2
+                edited = json.dumps(document).encode()
+
+                def price(*_, path=root / changed, contents=edited):
+                    path.write_bytes(contents)
+                    return {"price": 11.0}
+
+                with (
+                    patch.object(generate_local_vol_references, "HERE", root),
+                    patch.object(
+                        sys,
+                        "argv",
+                        ["generate_local_vol_references.py", "--case", selected],
+                    ),
+                    patch("run.command", return_value="1.44"),
+                    patch("run.native", side_effect=price),
+                    patch("builtins.print"),
+                    self.assertRaisesRegex(
+                        RuntimeError,
+                        f"reference input changed: .*{changed.parent.name}",
+                    ),
+                ):
+                    generate_local_vol_references.main()
+                for path, contents in originals.items():
+                    self.assertEqual(
+                        (root / path).read_bytes(),
+                        edited if path == changed else contents,
+                    )
 
     def test_concurrent_heston_reference_generation_preserves_progress(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -309,10 +363,14 @@ class CoverageTests(unittest.TestCase):
             fixture = root / "references/fd_local_vol.json"
             fixture.parent.mkdir()
             fixture.write_bytes(previous)
+            manifest = root / "cases/fd_local_vol.json"
+            manifest.parent.mkdir()
+            manifest.write_text(
+                json.dumps({"schema_version": 1, "cases": [cases[first]]})
+            )
             with (
                 patch.object(generate_local_vol_references, "HERE", root),
                 patch.object(sys, "argv", ["generate_local_vol_references.py"]),
-                patch("run.load_entries", return_value={first: cases[first]}),
                 patch("run.command", return_value="1.44"),
                 patch(
                     "run.native", side_effect=({"price": p} for p in (1, 1, 2, 2, 2, 2))

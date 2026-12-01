@@ -11,6 +11,13 @@ import run
 HERE = Path(__file__).resolve().parent
 
 
+def read_if_present(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def main():
     """Refine time, space, and automatic-mesher domain choices separately."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -20,12 +27,38 @@ def main():
         help="regenerate selected IDs, preserving other evidence",
     )
     args = parser.parse_args()
-    cases = run.load_entries(HERE / "cases/fd_local_vol.json")
-    if args.case and set(args.case) - cases.keys():
-        parser.error("unknown reference case")
     executable = HERE / "build/local_vol_reference"
     with run.lock_reference_probe(executable, "local-volatility", on_busy=parser.error):
-        generate(cases, args.case, executable)
+        manifest = HERE / "cases/fd_local_vol.json"
+        destination = HERE / "references/fd_local_vol.json"
+        manifest_contents = manifest.read_bytes()
+        previous = read_if_present(destination)
+        cases = run.load_entries(manifest, contents=manifest_contents)
+        if args.case and set(args.case) - cases.keys():
+            parser.error("unknown reference case")
+        rows = {}
+        if args.case and previous is not None:
+            rows = run.load_entries(destination, contents=previous)
+        rows.update(generate(cases, args.case, executable))
+
+        def check_inputs():
+            for path, original in (
+                (manifest, manifest_contents),
+                (destination, previous),
+            ):
+                if read_if_present(path) != original:
+                    raise RuntimeError(
+                        f"local-volatility reference input changed: {path}"
+                    )
+
+        run.write_report(
+            destination,
+            {
+                "schema_version": 1,
+                "cases": [rows[key] for key in cases if key in rows],
+            },
+            before_publish=check_inputs,
+        )
 
 
 def generate(cases, selected, executable):
@@ -45,8 +78,7 @@ def generate(cases, selected, executable):
         *shlex.split(run.command([*config, "--libs"])),
     ]
     run.command(compile_command)
-    destination = HERE / "references/fd_local_vol.json"
-    rows = run.load_entries(destination) if selected and destination.exists() else {}
+    rows = {}
     for case in cases.values():
         if selected and case["id"] not in selected:
             continue
@@ -107,13 +139,7 @@ def generate(cases, selected, executable):
             },
         }
         rows[case["id"]] = row
-    run.write_report(
-        destination,
-        {
-            "schema_version": 1,
-            "cases": [rows[key] for key in cases if key in rows],
-        },
-    )
+    return rows
 
 
 if __name__ == "__main__":

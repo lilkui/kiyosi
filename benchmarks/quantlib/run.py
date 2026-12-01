@@ -209,13 +209,17 @@ def match_build_evidence(evidence, fingerprints):
     return evidence
 
 
-def load_entries(path):
-    """Load unique scenario/reference IDs from one file or sorted fragments."""
+def load_entries(path, *, contents=None):
+    """Load unique scenario/reference IDs from a file, fragments, or a file snapshot."""
     entries = {}
-    files = sorted(path.glob("*.json")) if path.is_dir() else [path]
+    files = (
+        sorted(path.glob("*.json")) if contents is None and path.is_dir() else [path]
+    )
     for file in files:
         document = json.loads(
-            file.read_text(), parse_constant=reject_constant, parse_float=finite_float
+            file.read_text() if contents is None else contents,
+            parse_constant=reject_constant,
+            parse_float=finite_float,
         )
         if (
             type(document["schema_version"]) is not int
