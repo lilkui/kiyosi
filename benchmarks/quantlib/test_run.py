@@ -21,6 +21,7 @@ import calibrate_heston
 import calibrate_local_vol
 import calibrate_monte_carlo
 import calibrate_numerical
+import generate_fd_references
 import generate_heston_references
 import generate_mc_references
 import run
@@ -1081,6 +1082,28 @@ class ReportWriteTests(unittest.TestCase):
 
         self.assertEqual(output.read_bytes(), self.previous)
         self.assertEqual(list(output.parent.iterdir()), [output])
+
+    def test_fd_and_mc_generators_reject_unconverged_prices(self):
+        root = self.path.parent
+        for generator, file, case_id in (
+            (generate_fd_references, "fd_bsm.json", "fd-bsm-european-call"),
+            (generate_mc_references, "monte_carlo.json", "mc-european-call"),
+        ):
+            with self.subTest(generator=generator.__name__):
+                case = run.load_entries(run.HERE / "cases" / file)[case_id]
+                case["inputs"].update(strike=130, rate=0, dividend=0, volatility=0.01)
+                write_report(
+                    root / "cases" / file, {"schema_version": 1, "cases": [case]}
+                )
+                output = root / "references" / file
+                output.parent.mkdir(exist_ok=True)
+                output.write_bytes(self.previous)
+                with (
+                    patch.object(generator, "HERE", root),
+                    self.assertRaisesRegex(ValueError, "precision disagreement"),
+                ):
+                    generator.main()
+                self.assertEqual(output.read_bytes(), self.previous)
 
     def test_failed_calibration_replace_preserves_destination(self):
         replace = Path.replace

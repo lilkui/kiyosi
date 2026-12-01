@@ -9,6 +9,7 @@ from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
 from generate_barrier_references import reference as barrier_price
 from generate_digitals_asian_references import price as digital_price
 from generate_european_references import price as vanilla_price
+from generate_european_references import validated_price
 from run import write_report
 
 HERE = Path(__file__).resolve().parent
@@ -64,11 +65,12 @@ def main():
             )
         else:
             coarse, fine = analytic(case, 90), analytic(case, 110)
+            uncertainty = 1e-12
             rows.append(
                 {
                     "id": case["id"],
-                    "value": float(fine),
-                    "uncertainty": 1e-12,
+                    "value": validated_price(case["id"], coarse, fine, uncertainty),
+                    "uncertainty": uncertainty,
                     "provenance": {
                         "inputs": case["inputs"],
                         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",

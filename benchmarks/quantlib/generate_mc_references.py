@@ -3,7 +3,7 @@
 from decimal import localcontext
 
 from generate_barrier_references import reference
-from generate_european_references import price
+from generate_european_references import price, validated_price
 from run import HERE, load_entries, write_report
 
 
@@ -18,11 +18,12 @@ def main():
                     values.append(price(case["inputs"], digits))
                 else:
                     values.append(reference({**case, "family": "single_barrier_bsm"}))
+        uncertainty = 1e-12
         rows.append(
             {
                 "id": case["id"],
-                "value": float(values[-1]),
-                "uncertainty": 1e-12,
+                "value": validated_price(case["id"], *values, uncertainty),
+                "uncertainty": uncertainty,
                 "provenance": {
                     "inputs": case["inputs"],
                     "method": "Independent Decimal BSM closed form / absorbing Brownian image-density integral",
