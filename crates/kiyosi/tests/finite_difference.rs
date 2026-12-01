@@ -57,6 +57,36 @@ fn dense_flat_quotes_use_the_scalar_rate_rollback_grid() -> Result<()> {
 }
 
 #[test]
+fn flat_rollback_ignores_collapsed_quote_dates_and_checks_coverage() -> Result<()> {
+    let (start, _) = dates();
+    let first_quote = Date::new(2525, 1, 1)?.start_of_day();
+    let expiry = first_quote.add_days(365)?;
+    let rates = RateTermStructure::new(
+        start,
+        vec![first_quote, first_quote.add_micros(1)?, expiry],
+        vec![1.0; 3],
+    )?;
+    let quoted = PricingContext::new(
+        BlackScholesMertonParameters::new(rates, 0.0, 0.01)?,
+        100.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceVanillaEngine::default();
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, expiry)?;
+    let scalar = market(100.0, 0.0, 0.0, 0.01);
+    assert_eq!(
+        engine.price(&option, &quoted)?.to_bits(),
+        engine.price(&option, &scalar)?.to_bits()
+    );
+    let uncovered = EuropeanOption::new(OptionType::Call, 100.0, start, expiry.add_days(1)?)?;
+    assert!(matches!(
+        engine.price(&uncovered, &quoted),
+        Err(Error::InvalidInput(message)) if message.contains("outside curve coverage")
+    ));
+    Ok(())
+}
+
+#[test]
 fn european_market_greeks_follow_analytic_risk_and_explicit_bumps() -> Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;

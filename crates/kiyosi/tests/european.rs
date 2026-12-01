@@ -410,11 +410,15 @@ fn european_replacements_validate_and_preserve_originals() {
 }
 
 #[test]
-fn analytic_european_supports_curve_knots_that_collapse_on_a_grid() -> Result<()> {
+fn analytic_european_supports_nonflat_curve_knots_that_collapse_on_a_grid() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let knot = Date::new(2500, 1, 1)?.start_of_day();
     let end = knot.add_days(1)?;
-    let curve = RateTermStructure::new(start, vec![knot, knot.add_micros(1)?, end], vec![1.0; 3])?;
+    let curve = RateTermStructure::new(
+        start,
+        vec![knot, knot.add_micros(1)?, end],
+        vec![1.0, 0.99, 1.0],
+    )?;
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
     for volatility in [0.0, 0.2] {
         let flat = PricingContext::new(

@@ -90,6 +90,7 @@ impl Curve {
         valuation: crate::Timestamp,
         expiry: crate::Timestamp,
     ) -> Result<Self> {
+        curve.validate_horizon(valuation, expiry)?;
         Self::build(
             curve,
             valuation,
@@ -107,6 +108,7 @@ impl Curve {
             return Self::new(curve, valuation, expiry);
         }
         // Quote dates with no rate change do not split rollback steps.
+        curve.validate_time(expiry)?;
         Self::build(curve, valuation, expiry, &[])
     }
 
@@ -116,7 +118,6 @@ impl Curve {
         expiry: crate::Timestamp,
         nodes: &[crate::Timestamp],
     ) -> Result<Self> {
-        curve.validate_horizon(valuation, expiry)?;
         crate::cancellation::check()?;
         let count = nodes.len() + 1;
         let mut segments = Vec::with_capacity(count);
