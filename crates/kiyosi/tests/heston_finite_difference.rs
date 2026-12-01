@@ -17,6 +17,34 @@ fn dates() -> (Timestamp, Timestamp) {
 }
 
 #[test]
+fn heston_surface_recovers_failed_wing_quotes_within_the_request_budget() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let market = context(0.6, 0.95);
+    let strikes = [40.0, 60.0, 80.0, 90.0, 100.0, 110.0, 120.0, 140.0, 180.0];
+    let expiries = [14, 30, 90, 180, 365]
+        .map(|days| start.add_days(days))
+        .into_iter()
+        .collect::<kiyosi::Result<Vec<_>>>()?;
+    let prices = FiniteDifferenceHestonVanillaEngine::default()
+        .price_surface(&option, &market, &expiries, &strikes)?;
+    assert_eq!(prices.len(), expiries.len());
+    for (row, expiry) in prices.iter().zip(expiries) {
+        let contract = option.replace(kiyosi::VanillaOptionChanges {
+            expiry_time: Some(expiry),
+            ..Default::default()
+        })?;
+        let reference =
+            AnalyticHestonEuropeanEngine::default().price_strikes(&contract, &market, &strikes)?;
+        assert_eq!(row.len(), strikes.len());
+        for (&actual, expected) in row.iter().zip(reference) {
+            assert!((actual - expected).abs() < 0.005, "{actual} vs {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_grids_resolve_a_strongly_correlated_put() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let model = HestonParameters::new(kiyosi::HestonParameterInputs {

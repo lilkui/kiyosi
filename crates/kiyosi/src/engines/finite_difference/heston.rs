@@ -489,7 +489,35 @@ impl FiniteDifferenceHestonVanillaEngine {
                 None,
                 Some(&budget),
             ) {
-                Ok((_, prices)) => surface.extend(prices),
+                Ok((_, prices)) => {
+                    for (&expiry, row) in shared.iter().zip(prices.chunks_exact(strikes.len())) {
+                        let missing = row
+                            .iter()
+                            .zip(strikes)
+                            .filter_map(|(price, &strike)| price.is_none().then_some(strike))
+                            .collect::<Vec<_>>();
+                        let mut recovered = if missing.is_empty() {
+                            Vec::new()
+                        } else {
+                            price_strikes(
+                                &contract(expiry, first)?,
+                                context,
+                                payoff,
+                                self.settings,
+                                &missing,
+                                &budget,
+                            )?
+                        }
+                        .into_iter();
+                        for chunk in row.chunks(1024) {
+                            crate::cancellation::check()?;
+                            for &price in chunk {
+                                surface
+                                    .push(price.or_else(|| recovered.next()).ok_or_else(unstable)?);
+                            }
+                        }
+                    }
+                }
                 Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_)) => {
                     extend_independent(&mut surface, shared)?;
                 }
@@ -1053,7 +1081,9 @@ fn fixed_boundary_prices(
                     if let Some(state) = state {
                         prices.push(state.price(option, context)?);
                     }
-                    prices.extend(values);
+                    for value in values {
+                        prices.push(value.ok_or_else(unstable)?);
+                    }
                     continue;
                 }
                 Err(error @ crate::Error::Io(_)) => return Err(error),
@@ -1169,7 +1199,7 @@ fn prepare_batch(
     expiries: &[f64],
     exercise_surface: Option<&mut AmericanSurface>,
     budget: Option<&RollbackWork>,
-) -> Result<(Option<HestonState>, Vec<f64>)> {
+) -> Result<(Option<HestonState>, Vec<Option<f64>>)> {
     // Live values, multiplier, ADI stage buffers, operator coefficients and factors.
     const BYTES_PER_GRID_POINT: u64 = 112;
     // Axis geometry, model coefficients, and terminal and intrinsic payoffs.
@@ -1241,8 +1271,9 @@ fn prepare_batch(
     let expiry_count = expiries.len().max(1) as u64;
     let grid_points = assets * rows;
     let batch_bytes = if adjoint {
-        // Terminal weights, hinge terms and their cumulative sums.
-        (assets * 80 + expiry_count * strikes_count * 16)
+        // Terminal weights, hinge sums, and optional plus final quotes.
+        let bytes_per_quote = size_of::<Option<f64>>() + size_of::<f64>();
+        (assets * 80 + expiry_count * strikes_count * bytes_per_quote as u64)
             .saturating_add(grid_points.saturating_mul(size_of::<f64>() as u64))
     } else {
         0
@@ -1518,7 +1549,7 @@ fn prepare_batch(
             parity: false,
             recovery: None,
         }),
-        prices,
+        prices.into_iter().map(Some).collect(),
     ))
 }
 
@@ -1770,7 +1801,7 @@ fn european_strike_weights(
     strikes: &[f64],
     expiries: &[f64],
     scale: f64,
-) -> Result<Vec<f64>> {
+) -> Result<Vec<Option<f64>>> {
     let nx = op.nx;
     let length = nx * op.rows;
     let end = times.times[times.times.len() - 1];
@@ -1879,6 +1910,7 @@ fn european_strike_weights(
                     strikes,
                     scale,
                     asset.asset(valuation_node % nx),
+                    !expiries.is_empty(),
                     &mut prices,
                 )?;
                 remaining = &remaining[1..];
@@ -1918,7 +1950,8 @@ fn european_weighted_prices(
     strikes: &[f64],
     scale: f64,
     spot: f64,
-    prices: &mut Vec<f64>,
+    recover_surface_quotes: bool,
+    prices: &mut Vec<Option<f64>>,
 ) -> Result<()> {
     let nx = asset.count + 1;
     let mut terminal = vec![0.0; nx];
@@ -1997,7 +2030,16 @@ fn european_weighted_prices(
         checked_quote(value.total())
     };
     for &strike in strikes {
-        prices.push(price(strike)?);
+        let quote = match price(strike) {
+            Ok(value) => Some(value),
+            Err(Error::ComputationFailure(_) | Error::NonConvergence(_))
+                if recover_surface_quotes =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        prices.push(quote);
     }
     Ok(())
 }
