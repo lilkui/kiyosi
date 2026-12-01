@@ -230,11 +230,11 @@ def check_file_snapshots(snapshots, operation):
             raise RuntimeError(f"{operation} input changed: {path}")
 
 
-def write_reference_report(destination, rows, snapshots):
+def write_reference_report(destination, rows, snapshots, *, operation="reference"):
     write_report(
         destination,
         {"schema_version": 1, "cases": rows},
-        before_publish=lambda: check_file_snapshots(snapshots, "reference"),
+        before_publish=lambda: check_file_snapshots(snapshots, operation),
     )
 
 

@@ -7,7 +7,6 @@ import shlex
 from pathlib import Path
 
 import run
-from run import read_if_present
 
 HERE = Path(__file__).resolve().parent
 
@@ -25,9 +24,8 @@ def main():
     with run.lock_reference_probe(executable, "local-volatility", on_busy=parser.error):
         manifest = HERE / "cases/fd_local_vol.json"
         destination = HERE / "references/fd_local_vol.json"
-        manifest_contents = manifest.read_bytes()
-        previous = read_if_present(destination)
-        cases = run.load_entries(manifest, contents=manifest_contents)
+        cases, snapshots = run.load_reference_cases(manifest, destination)
+        previous = snapshots[destination]
         if args.case and set(args.case) - cases.keys():
             parser.error("unknown reference case")
         rows = {}
@@ -35,19 +33,11 @@ def main():
             rows = run.load_entries(destination, contents=previous)
         rows.update(generate(cases, args.case, executable))
 
-        def check_inputs():
-            run.check_file_snapshots(
-                {manifest: manifest_contents, destination: previous},
-                "local-volatility reference",
-            )
-
-        run.write_report(
+        run.write_reference_report(
             destination,
-            {
-                "schema_version": 1,
-                "cases": [rows[key] for key in cases if key in rows],
-            },
-            before_publish=check_inputs,
+            [rows[key] for key in cases if key in rows],
+            snapshots,
+            operation="local-volatility reference",
         )
 
 

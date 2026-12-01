@@ -43,9 +43,7 @@ def generate(executable):
     }
     manifest = HERE / "cases/heston.json"
     destination = HERE / "references/heston.json"
-    snapshot = manifest.read_bytes()
-    previous = run.read_if_present(destination)
-    cases = run.load_entries(manifest, contents=snapshot)
+    cases, snapshots = run.load_reference_cases(manifest, destination)
     for case in cases.values():
         if case["inputs"] != {
             **expected,
@@ -197,15 +195,8 @@ def generate(executable):
         }
     )
 
-    def check_inputs():
-        run.check_file_snapshots(
-            {manifest: snapshot, destination: previous}, "Heston reference"
-        )
-
-    run.write_report(
-        destination,
-        {"schema_version": 1, "cases": references},
-        before_publish=check_inputs,
+    run.write_reference_report(
+        destination, references, snapshots, operation="Heston reference"
     )
 
 
