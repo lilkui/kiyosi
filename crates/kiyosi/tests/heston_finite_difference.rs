@@ -55,6 +55,57 @@ fn heston_european_grid_rejects_prices_below_discounted_intrinsic() -> kiyosi::R
 }
 
 #[test]
+fn short_dated_heston_grid_recovers_in_the_money_call_by_parity() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let expiry = start.add_days(3)?;
+    let next = expiry.add_days(1)?;
+    let option = EuropeanOption::new(OptionType::Call, 70.0, start, expiry)?;
+    let market = PricingContext::new(
+        HestonParameters::new(kiyosi::HestonParameterInputs {
+            risk_free_rate: 0.04.into(),
+            dividend_yield: 0.02.into(),
+            initial_variance: 0.0,
+            long_run_variance: 0.04,
+            mean_reversion_speed: 1.5,
+            vol_of_vol: 0.6,
+            correlation: -0.95,
+        })?,
+        100.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // The continuous Heston call at spot 100, strike 70 is 30.00657291088317.
+    let check = |price: f64, spot: f64, strike: f64, date| {
+        let years = start.years_until(date);
+        let intrinsic = spot * (-0.02 * years).exp() - strike * (-0.04 * years).exp();
+        assert!((price - intrinsic).abs() <= 2e-8, "{price} vs {intrinsic}");
+    };
+    check(engine.price(&option, &market)?, 100.0, 70.0, expiry);
+    let strikes = [70.0, 69.0];
+    for (&strike, price) in strikes
+        .iter()
+        .zip(engine.price_strikes(&option, &market, &strikes)?)
+    {
+        check(price, 100.0, strike, expiry);
+    }
+    for (date, row) in [expiry, next].into_iter().zip(engine.price_surface(
+        &option,
+        &market,
+        &[expiry, next],
+        &strikes,
+    )?) {
+        for (&strike, price) in strikes.iter().zip(row) {
+            check(price, 100.0, strike, date);
+        }
+    }
+    let saved = engine.solve(&option, &market, 99.0..=101.0)?;
+    for spot in [99.0, 100.0, 101.0] {
+        check(saved.price(spot)?, spot, 70.0, expiry);
+    }
+    Ok(())
+}
+
+#[test]
 fn heston_european_prices_impossible_payoffs_at_perfect_correlation() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let next = end.add_days(10)?;

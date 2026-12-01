@@ -55,6 +55,8 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// asset intervals. For European scalar prices and saved spot solutions,
 /// automatic grids can retry a discounted payoff-bound failure with at least
 /// 200 variance intervals and, for narrow distributions, 800 asset intervals.
+/// In-the-money quotes on narrow distributions can recover from a payoff-bound
+/// failure by rolling back the opposite payoff and applying put-call parity.
 /// Narrow grids with absolute correlation below 0.9 can also retry other
 /// numerical failures with 200 variance intervals.
 /// Automatic European rollback grids concentrate spot nodes along the payoff's
@@ -564,18 +566,26 @@ fn price(
     }
     let scalar_budget = RollbackWork::default();
     let budget = budget.unwrap_or(&scalar_budget);
-    let price_on_grid = |settings| {
+    let price_on_grid = |settings, grid_payoff, parity| {
         prepare(
             option,
             context,
-            payoff,
+            grid_payoff,
             settings,
             context.spot_price(),
             Some(budget),
         )?
+        .with_parity(parity)
         .price(option, context)
     };
-    with_grid_retry(expiry, context, payoff, settings, price_on_grid)
+    with_grid_retry(
+        expiry,
+        context,
+        payoff,
+        settings,
+        context.spot_price(),
+        price_on_grid,
+    )
 }
 
 fn with_grid_retry<T>(
@@ -583,9 +593,10 @@ fn with_grid_retry<T>(
     context: &PricingContext,
     payoff: Payoff,
     settings: HestonFiniteDifferenceSettings,
-    quote_on_grid: impl Fn(HestonFiniteDifferenceSettings) -> Result<T>,
+    least_favorable_spot: f64,
+    quote_on_grid: impl Fn(HestonFiniteDifferenceSettings, Payoff, bool) -> Result<T>,
 ) -> Result<T> {
-    let quote = quote_on_grid(settings);
+    let quote = quote_on_grid(settings, payoff, false);
     if !matches!(
         quote,
         Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_))
@@ -599,6 +610,35 @@ fn with_grid_retry<T>(
     let time = context.valuation_time().years_until(expiry);
     let narrow = integrated_variance(model, time) <= NARROW_EUROPEAN_VARIANCE;
     let payoff_bound_failure = matches!(quote, Err(crate::Error::NonConvergence(_)));
+    if narrow && payoff_bound_failure {
+        let [risk, dividend] = [model.risk_free_curve(), model.dividend_curve()]
+            .map(|curve| curve.log_factor(context.valuation_time(), expiry));
+        let in_the_money = if payoff.sign > 0.0 {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Less
+        };
+        if context.forward_spot_cmp(
+            expiry,
+            least_favorable_spot,
+            payoff.strike,
+            dividend? - risk?,
+        ) == Some(in_the_money)
+        {
+            let opposite = Payoff {
+                sign: -payoff.sign,
+                ..payoff
+            };
+            match quote_on_grid(settings, opposite, true) {
+                Err(
+                    crate::Error::InvalidInput(_)
+                    | crate::Error::ComputationFailure(_)
+                    | crate::Error::NonConvergence(_),
+                ) => {}
+                result => return result,
+            }
+        }
+    }
     // These grids already start with at least 400 variance intervals.
     let already_refined =
         model.correlation().abs() >= 0.9 && (narrow || violates_feller_condition(model));
@@ -619,7 +659,7 @@ fn with_grid_retry<T>(
     if refined == settings {
         return quote;
     }
-    match quote_on_grid(refined) {
+    match quote_on_grid(refined, payoff, false) {
         Err(
             crate::Error::InvalidInput(_)
             | crate::Error::ComputationFailure(_)
@@ -1255,6 +1295,7 @@ fn prepare_batch(
             asset,
             payoff: payoffs[0],
             spline,
+            parity: false,
         }),
         prices,
     ))
@@ -1752,9 +1793,17 @@ enum HestonState {
         asset: SpatialGrid,
         payoff: Payoff,
         spline: Spline,
+        parity: bool,
     },
 }
 impl HestonState {
+    fn with_parity(mut self, recover: bool) -> Self {
+        if let Self::Grid { parity, .. } = &mut self {
+            *parity = recover;
+        }
+        self
+    }
+
     fn price(&self, option: &impl OptionContract, context: &PricingContext) -> Result<f64> {
         let spot = context.spot_price();
         match self {
@@ -1766,6 +1815,7 @@ impl HestonState {
                 asset,
                 payoff,
                 spline,
+                parity,
             } => {
                 if payoff.is_american() {
                     return grid_price(asset, spline, *payoff, *scale, spot);
@@ -1777,21 +1827,37 @@ impl HestonState {
                     model.risk_free_curve().log_factor(start, end)?,
                     model.dividend_curve().log_factor(start, end)?,
                 ];
-                let (bounds, certain) = european_payoff_bounds(
-                    *payoff,
-                    *scale,
-                    spot / scale,
-                    discounts,
-                    model.as_heston()?,
-                    start.years_until(end),
-                )?;
-                if certain {
-                    return Ok(bounds[0]);
+                let bounds_for = |payoff| {
+                    european_payoff_bounds(
+                        payoff,
+                        *scale,
+                        spot / scale,
+                        discounts,
+                        model.as_heston()?,
+                        start.years_until(end),
+                    )
+                };
+                let (bounds, certain) = bounds_for(*payoff)?;
+                let value = if certain {
+                    bounds[0]
+                } else {
+                    checked_european_grid_price(
+                        grid_price(asset, spline, *payoff, *scale, spot)?,
+                        bounds,
+                    )?
+                };
+                if *parity {
+                    let (requested, _) = bounds_for(Payoff {
+                        sign: -payoff.sign,
+                        ..*payoff
+                    })?;
+                    checked_european_grid_price(
+                        crate::numerics::checked(value + requested[0])?,
+                        requested,
+                    )
+                } else {
+                    Ok(value)
                 }
-                checked_european_grid_price(
-                    grid_price(asset, spline, *payoff, *scale, spot)?,
-                    bounds,
-                )
             }
         }
     }
@@ -1900,15 +1966,16 @@ macro_rules! heston_solution {
                 let low = super::solution::at_spot(context, *range.start())?;
                 let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
                 let budget = RollbackWork::default();
-                let prepare_grid = |settings| {
+                let prepare_grid = |settings, grid_payoff, parity| {
                     let state = prepare(
                         option,
                         &anchor,
-                        payoff,
+                        grid_payoff,
                         settings,
                         *range.start(),
                         Some(&budget),
-                    )?;
+                    )?
+                    .with_parity(parity);
                     state.price(option, &low)?;
                     // A range boundary can pass the payoff bounds while the market quote fails.
                     let spot = context.spot_price();
@@ -1922,6 +1989,11 @@ macro_rules! heston_solution {
                     context,
                     payoff,
                     self.settings,
+                    if payoff.sign > 0.0 {
+                        *range.start()
+                    } else {
+                        *range.end()
+                    },
                     prepare_grid,
                 )?;
                 crate::cancellation::check()?;
