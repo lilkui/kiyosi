@@ -4,9 +4,10 @@ use super::{
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{scaled_cash as scaled, weighted_cdf};
 use crate::{
-    AmericanOption, DigitalOption, Error, EuropeanOption, Greek, GreeksRequest,
-    NumericalShiftSettings, OptionType, PricingContext, PricingEngine, PricingResult, Result,
-    Timestamp, engines::analytic::european::black_scholes_arguments, instruments::OptionContract,
+    AmericanOption, AnalyticDigitalEngine, DigitalOption, Error, EuropeanOption, Greek,
+    GreeksRequest, NumericalShiftSettings, OptionType, PricingContext, PricingEngine,
+    PricingResult, Result, Timestamp, engines::analytic::european::black_scholes_arguments,
+    instruments::OptionContract,
 };
 
 mod accumulator;
@@ -409,6 +410,12 @@ fn native(
             None,
         ));
     }
+    if let Some(diffusion) = narrow_digital_diffusion(payoff, context, expiry, settings)? {
+        return Ok((
+            AnalyticDigitalEngine::lognormal(payoff, context, expiry, diffusion, request)?,
+            None,
+        ));
+    }
     diffusion::with_diffusion!(context, Some(expiry), |diffusion| {
         if context.valuation_time() == expiry {
             return Ok((
@@ -431,6 +438,39 @@ fn native(
         let result = saved.european_market_greeks(context, expiry, request, shifts, result)?;
         Ok((result, Some(saved.grid.space.upper)))
     })
+}
+
+fn narrow_digital_diffusion(
+    payoff: Payoff,
+    context: &PricingContext,
+    expiry: Timestamp,
+    settings: FiniteDifferenceSettings,
+) -> Result<Option<(f64, f64)>> {
+    let start = context.valuation_time();
+    if !payoff.is_digital()
+        || start >= expiry
+        || settings.asset_upper_boundary.is_some()
+        || settings.scheme == FiniteDifferenceScheme::ExplicitEuler
+    {
+        return Ok(None);
+    }
+    let model = context.model_parameters();
+    let sigma = match model {
+        crate::ModelParameters::BlackScholesMerton(model) => model.volatility(),
+        crate::ModelParameters::LocalVolatility(model) => {
+            let Some(sigma) = model.surface().constant_volatility_between(start, expiry)? else {
+                return Ok(None);
+            };
+            sigma
+        }
+        crate::ModelParameters::Heston(_) => return Ok(None),
+    };
+    let root = model
+        .variance_time_convention()
+        .year_fraction(start, expiry)?
+        .sqrt();
+    // Near a discontinuous payoff, represented spot nodes can swamp a narrow transition.
+    Ok((root > 0.0 && sigma > 0.0 && sigma * root < 1e-9).then_some((sigma, root)))
 }
 
 struct TimeSlices {
@@ -528,12 +568,7 @@ fn solve_model<D: Diffusion>(
         if width > 0.0 && resolve_drift {
             space.resolve_drift_band(payoff.strike, carry, width)?;
         } else if narrow || concentrate || payoff.is_american() || !D::LOCAL {
-            let floor = if payoff.is_digital() {
-                1e-9
-            } else {
-                f64::EPSILON
-            };
-            let scale = (0.3 * width).max(floor);
+            let scale = (0.3 * width).max(f64::EPSILON);
             grid::concentrate(&mut space, vec![rollback_payoff.strike], scale)?;
         }
     }
@@ -793,6 +828,7 @@ struct VanillaState {
     payoff: Payoff,
     grid: Option<VanillaGrid>,
     exercise: Option<crate::engines::deterministic::AmericanExercise>,
+    exact_digital: Option<(f64, f64)>,
 }
 
 impl<I: OptionContract> solution::Backend<I> for VanillaState {
@@ -805,6 +841,15 @@ impl<I: OptionContract> solution::Backend<I> for VanillaState {
     ) -> Result<PricingResult> {
         if let Some(grid) = &self.grid {
             return grid.evaluate(context, request, shifts);
+        }
+        if let Some(diffusion) = self.exact_digital {
+            return AnalyticDigitalEngine::lognormal(
+                self.payoff,
+                context,
+                option.expiry_time(),
+                diffusion,
+                request,
+            );
         }
         if let Some(exercise) = &self.exercise {
             return PricingResult::new(exercise.price(context)?);
@@ -844,8 +889,8 @@ impl<I: OptionContract> solution::Backend<I> for VanillaState {
     }
 
     fn at_spot_discontinuity(&self, option: &I, context: &PricingContext, radius: f64) -> bool {
-        // A stored grid already establishes that variance remains before expiry.
-        if self.grid.is_some() {
+        // Both continuous evaluators establish that variance remains before expiry.
+        if self.grid.is_some() || self.exact_digital.is_some() {
             return false;
         }
         if let Some(exercise) = &self.exercise {
@@ -873,7 +918,13 @@ fn prepare_vanilla_state(
     validate_life(option, context)?;
     let expiry = option.expiry_time();
     let at_expiry = context.valuation_time() == expiry;
-    let grid = if at_expiry || crate::engines::deterministic::enabled_until(context, expiry)? {
+    let deterministic = at_expiry || crate::engines::deterministic::enabled_until(context, expiry)?;
+    let exact_digital = if deterministic {
+        None
+    } else {
+        narrow_digital_diffusion(payoff, context, expiry, settings)?
+    };
+    let grid = if deterministic || exact_digital.is_some() {
         None
     } else {
         Some(diffusion::with_diffusion!(
@@ -905,6 +956,7 @@ fn prepare_vanilla_state(
         payoff,
         grid,
         exercise,
+        exact_digital,
     };
     solution::Backend::evaluate(
         &state,
@@ -1841,6 +1893,8 @@ impl PricingEngine<DigitalOption> for FiniteDifferenceDigitalEngine {
     ///
     /// Accepts BSM or local volatility with flat or nonconstant rate curves.
     /// Time marching uses cell-averaged payoffs.
+    /// With automatic spatial bounds and a non-explicit scheme, very narrow
+    /// constant-volatility transitions use the lognormal digital formula.
     /// Automatic Rannacher grids with constant volatility shift the terminal strike
     /// by the deterministic carry and apply the corresponding discount after rollback.
     /// The grid uses log spot with an automatically selected positive lower boundary.

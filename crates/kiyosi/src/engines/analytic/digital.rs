@@ -1,10 +1,10 @@
 use std::f64::consts::PI;
 
-use crate::engines::analytic::european::black_scholes_arguments;
+use crate::engines::{Payoff, analytic::european::black_scholes_arguments};
 use crate::numerics::weighted_cdf;
 use crate::{
-    DigitalOption, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine, PricingResult,
-    Result,
+    DigitalOption, Greek, GreeksRequest, PricingContext, PricingEngine, PricingResult, Result,
+    Timestamp,
 };
 
 /// Prices European cash-or-nothing and asset-or-nothing contracts under BSM.
@@ -23,38 +23,44 @@ impl AnalyticDigitalEngine {
         let valuation = context.valuation_time();
         let expiry = option.expiry_time();
         crate::instruments::monitoring::validate_life(option, context)?;
-        let spot = context.spot_price();
-        let sign = if option.option_type() == OptionType::Call {
-            1.0
-        } else {
-            -1.0
-        };
+        let payoff = Payoff::digital(option);
         let time = valuation.years_until(expiry);
         if time == 0.0 {
-            return PricingResult::new(crate::engines::Payoff::digital(option).value(spot));
+            return PricingResult::new(payoff.value(context.spot_price()));
         }
         let model = context.natural_bsm_parameters()?;
         let sigma = model.volatility();
         if sigma == 0.0 {
             return PricingResult::new(crate::engines::deterministic::vanilla(
-                option,
-                crate::engines::Payoff::digital(option),
-                context,
+                option, payoff, context,
             )?);
         }
+        Self::lognormal(payoff, context, expiry, (sigma, time.sqrt()), request)
+    }
+
+    pub(in crate::engines) fn lognormal(
+        payoff: Payoff,
+        context: &PricingContext,
+        expiry: Timestamp,
+        (sigma, root): (f64, f64),
+        request: GreeksRequest,
+    ) -> Result<PricingResult> {
         context.validate_curve_coverage(expiry)?;
+        let model = context.model_parameters();
+        let valuation = context.valuation_time();
+        let spot = context.spot_price();
+        let sign = payoff.sign;
         let risk_log = model.risk_free_curve().log_factor(valuation, expiry)?;
         let dividend_log = model.dividend_curve().log_factor(valuation, expiry)?;
-        let root = time.sqrt();
         let width = sigma * root;
         let moneyness =
-            context.log_forward_moneyness(expiry, option.strike(), dividend_log - risk_log);
+            context.log_forward_moneyness(expiry, payoff.strike, dividend_log - risk_log);
         let (d1, d2) = black_scholes_arguments(moneyness, sigma, root);
-        let asset = option.payout().is_none();
-        let (amount, discount, d) = if asset {
-            (spot, dividend_log, d1)
-        } else {
-            (option.payout().unwrap_or(spot), risk_log, d2)
+        let payout = payoff.payout();
+        let asset = payout.is_none();
+        let (amount, discount, d) = match payout {
+            Some(amount) => (amount, risk_log, d2),
+            None => (spot, dividend_log, d1),
         };
         let mut result = PricingResult::new(weighted_cdf(amount, discount, sign * d))?;
         let log_width = sigma.ln() + root.ln();

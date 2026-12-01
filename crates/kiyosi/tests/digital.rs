@@ -1005,6 +1005,37 @@ fn automatic_grid_resolves_a_short_dated_digital() -> Result<()> {
 }
 
 #[test]
+fn narrow_digital_transition_preserves_tail_prices_in_scalar_and_saved_quotes() -> Result<()> {
+    use kiyosi::engines::FiniteDifferenceEngine;
+
+    let (start, _) = dates();
+    let end = start.add_micros(1)?;
+    let strike = 100.000_000_000_1;
+    let engine = FiniteDifferenceDigitalEngine::default();
+    let context = market(100.0, 0.0, 0.0, 1e-6);
+    let range = 100.0..=100.000_000_000_2;
+    let width = 1e-6 * start.years_until(end).sqrt();
+    let d2 = -((strike - 100.0_f64) / 100.0).ln_1p() / width - width / 2.0;
+    let probability = 0.5 * libm::erfc(-d2 * std::f64::consts::FRAC_1_SQRT_2);
+    for (option, expected) in [
+        (
+            DigitalOption::cash_or_nothing(OptionType::Call, strike, 10.0, start, end)?,
+            10.0 * probability,
+        ),
+        (
+            DigitalOption::asset_or_nothing(OptionType::Call, strike, start, end)?,
+            50.0 * libm::erfc(-(d2 + width) * std::f64::consts::FRAC_1_SQRT_2),
+        ),
+    ] {
+        let saved = engine.solve(&option, &context, range.clone())?;
+        for actual in [engine.price(&option, &context)?, saved.price(100.0)?] {
+            assert!((actual - expected).abs() < 1e-10, "{actual} vs {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_digital_vega_stays_stable_across_cell_width() -> Result<()> {
     let (start, end) = dates();
     let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 1.0, start, end)?;
