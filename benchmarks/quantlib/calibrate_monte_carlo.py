@@ -63,10 +63,18 @@ def main():
     }
     checks = analytic_checks(cases, references, executables)
     rows = []
+    selected_profiles = {}
     for case in cases.values():
+        selected = {}
         for backend, executable in executables.items():
-            profiles = [{"path_count": paths} for paths in (65536, 131072, 262144)]
-            if backend == "quantlib" and case["family"] == "mc_barrier_bsm":
+            quantlib_barrier = (
+                backend == "quantlib" and case["family"] == "mc_barrier_bsm"
+            )
+            one_step = {"step_count": 1} if quantlib_barrier else {}
+            profiles = [
+                {"path_count": paths, **one_step} for paths in (65536, 131072, 262144)
+            ]
+            if quantlib_barrier:
                 profiles.extend(
                     {"path_count": 262144, "step_count": steps} for steps in (2, 4, 8)
                 )
@@ -78,20 +86,27 @@ def main():
                 )
                 timing_batch = native(executable, experiment, backend, 1)
                 repeat = native(executable, experiment, backend, 1)
-                rows.append(
-                    {
-                        "id": case["id"],
-                        "backend": backend,
-                        "profile": experiment["profiles"][backend],
-                        "seed_ensemble": ensemble,
-                        "timing_seed_accuracy": accuracy(
-                            timing_batch["price"],
-                            references[case["id"]],
-                            case["error_budget"],
-                        ),
-                        "repeatable": timing_batch["price"] == repeat["price"],
-                    }
-                )
+                row = {
+                    "id": case["id"],
+                    "backend": backend,
+                    "profile": experiment["profiles"][backend],
+                    "seed_ensemble": ensemble,
+                    "timing_seed_accuracy": accuracy(
+                        timing_batch["price"],
+                        references[case["id"]],
+                        case["error_budget"],
+                    ),
+                    "repeatable": timing_batch["price"] == repeat["price"],
+                }
+                rows.append(row)
+                if (
+                    refinement.get("step_count", 1) == 1
+                    and ensemble["passed"]
+                    and row["timing_seed_accuracy"]["passed"]
+                    and row["repeatable"]
+                ):
+                    # Baseline trials are ordered by ascending path count.
+                    selected.setdefault(backend, row["profile"])
                 print(
                     case["id"],
                     backend,
@@ -108,6 +123,11 @@ def main():
                     ensemble["passed"],
                     flush=True,
                 )
+            if backend not in selected:
+                raise RuntimeError(
+                    f"no passing Monte Carlo profile: {case['id']}/{backend}"
+                )
+        selected_profiles[case["id"]] = selected
 
     document = {
         "schema_version": 1,
@@ -120,8 +140,8 @@ def main():
         "analytic_cross_checks": checks,
         "experiments": rows,
         "wall_seconds": time.monotonic() - started,
-        "selected_profiles": {case["id"]: case["profiles"] for case in cases.values()},
-        "selection_rule": "Select the smallest tested path count that passes the ensemble and timing-seed gates. Barrier pricing uses one interval.",
+        "selected_profiles": selected_profiles,
+        "selection_rule": "Select the smallest tested path count that passes the ensemble, timing-seed and repeatability checks. Barrier pricing uses one interval.",
     }
 
     def check_executables():

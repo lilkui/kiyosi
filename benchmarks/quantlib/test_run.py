@@ -1380,6 +1380,77 @@ class ReportWriteTests(unittest.TestCase):
                 unchanged = references if changed == cases else cases
                 self.assertEqual(unchanged.read_bytes(), expected[unchanged])
 
+    def test_monte_carlo_calibration_selects_the_smallest_passing_one_step_profiles(
+        self,
+    ):
+        root = self.path.parent
+        case_id = "mc-barrier-down-out-call"
+        for directory in ("cases", "references"):
+            entry = run.load_entries(run.HERE / directory / "monte_carlo.json")[case_id]
+            write_report(
+                root / directory / "monte_carlo.json",
+                {"schema_version": 1, "cases": [entry]},
+            )
+        reference = run.load_entries(root / "references/monte_carlo.json")[case_id]
+        price = reference["value"]
+        output = root / "calibration/monte_carlo.json"
+        rust = root / "build/rust-bench"
+        quantlib = rust.with_name("quantlib_bench")
+        rust.parent.mkdir()
+        for binary in (rust, quantlib):
+            binary.write_text(binary.name)
+        quotes = {}
+        fail_one_step = False
+
+        def simulate(case, _, __, backend):
+            profile = case["profiles"][backend]
+            passed = (
+                profile["path_count"] > 65536
+                if backend == "kiyosi"
+                else not fail_one_step or profile["step_count"] > 1
+            )
+            return {
+                "rmse": 0.0,
+                "signed_bias": 0.0,
+                "sample_stddev": 0.0,
+                "max_absolute_error": 0.0,
+                "passed": passed,
+            }
+
+        def native(_, case, backend, _iterations):
+            if case["family"] == "mc_barrier_bsm" and backend == "quantlib":
+                profile = case["profiles"][backend]
+                paths, steps = profile["path_count"], profile["step_count"]
+                if paths == 65536:
+                    return {"price": price + 1.0}
+                if paths == 131072:
+                    key = paths, steps
+                    quotes[key] = quotes.get(key, 0) + 1
+                    return {"price": price + 0.001 * (quotes[key] % 2)}
+            return {"price": price}
+
+        with (
+            patch.object(calibrate_monte_carlo, "HERE", root),
+            patch.object(
+                calibrate_monte_carlo, "prebuilt_rust_executable", return_value=rust
+            ),
+            patch.object(calibrate_monte_carlo, "command", return_value="{}"),
+            patch.object(calibrate_monte_carlo, "native", side_effect=native),
+            patch.object(calibrate_monte_carlo, "seed_ensemble", side_effect=simulate),
+            patch("builtins.print"),
+        ):
+            calibrate_monte_carlo.main()
+            previous = output.read_bytes()
+            selected = json.loads(previous)["selected_profiles"][case_id]
+            self.assertEqual(selected["kiyosi"]["path_count"], 131072)
+            self.assertEqual(selected["quantlib"]["path_count"], 262144)
+            self.assertEqual(selected["quantlib"]["step_count"], 1)
+
+            fail_one_step = True
+            with self.assertRaisesRegex(RuntimeError, "no passing Monte Carlo profile"):
+                calibrate_monte_carlo.main()
+            self.assertEqual(output.read_bytes(), previous)
+
     def test_monte_carlo_calibration_preserves_report_when_an_adapter_changes(self):
         root = self.path.parent
         case_id = "mc-european-call"
