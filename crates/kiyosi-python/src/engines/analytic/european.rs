@@ -1,6 +1,18 @@
+use crate::engines::ShortPricing;
 use crate::instruments::vanilla::EuropeanOption;
 use crate::market::PricingContext;
 use pyo3::prelude::*;
+
+fn short(context: &kiyosi::PricingContext) -> ShortPricing {
+    // Native Greeks use point lookups. Zero-volatility stencils can inspect curve knots.
+    if matches!(context.model_parameters(), kiyosi::ModelParameters::BlackScholesMerton(model)
+        if model.volatility() > 0.0)
+    {
+        ShortPricing::Bounded
+    } else {
+        ShortPricing::Scalar
+    }
+}
 
 analytic_engine!(
     /// Analytic European vanilla pricing with deterministic rate curves.
@@ -12,7 +24,7 @@ analytic_engine!(
     AnalyticEuropeanEngine,
     PyRef<'_, EuropeanOption>,
     with_contract,
-    |_option, _context| crate::engines::ShortPricing::Scalar,
+    |_option, context| short(context),
     [
         ///
         /// Notes
@@ -24,3 +36,44 @@ analytic_engine!(
         ///
     ]
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engines::{NativeGreeksRequest, NumericalGreeksRequest, ScalarRequest};
+    use kiyosi::{BlackScholesMertonParameters, Date, RateTermStructure};
+
+    #[test]
+    fn native_european_greeks_dispatch_inline_with_dense_curves() -> kiyosi::Result<()> {
+        let start = Date::new(2025, 1, 1)?.start_of_day();
+        let times = (1..=1025)
+            .map(|day| start.add_days(day))
+            .collect::<kiyosi::Result<Vec<_>>>()?;
+        let factors = vec![1.0; times.len()];
+        let curve = RateTermStructure::new(start, times, factors)?;
+        let context = |volatility| {
+            kiyosi::PricingContext::new(
+                BlackScholesMertonParameters::new(curve.clone(), 0.0, volatility)?,
+                100.0,
+                start,
+            )
+        };
+        let market = context(0.2)?;
+        let greeks = NativeGreeksRequest {
+            request: kiyosi::GreeksRequest::all(),
+            settings: Default::default(),
+        };
+        let solver = ScalarRequest::ImpliedVolatility {
+            observed_price: 10.0,
+            settings: kiyosi::ImpliedVolatilitySettings::new(0.1, 0.3),
+        };
+        let policy = short(&market);
+        assert!(policy.allows_inline(ScalarRequest::Price, &market));
+        assert!(policy.allows_inline(greeks, &market));
+        assert!(!policy.allows_inline(NumericalGreeksRequest(greeks), &market));
+        assert!(!policy.allows_inline(solver, &market));
+        let deterministic = context(0.0)?;
+        assert!(!short(&deterministic).allows_inline(greeks, &deterministic));
+        Ok(())
+    }
+}

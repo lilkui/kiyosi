@@ -178,6 +178,7 @@ const SHORT_CURVE_NODES: usize = 1024;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShortPricing {
     Never,
+    Bounded,
     WholeCurves,
     Scalar,
     ScalarOnly,
@@ -202,15 +203,17 @@ impl ShortPricing {
         if matches!(self, Self::Scalar | Self::ScalarOnly) && request.is_single_price() {
             return true;
         }
-        let model = context.model_parameters();
-        let curve_nodes = model
-            .risk_free_curve()
-            .nodes()
-            .len()
-            .max(model.dividend_curve().nodes().len());
-        request.is_short(
-            matches!(self, Self::WholeCurves | Self::Scalar) && curve_nodes <= SHORT_CURVE_NODES,
-        )
+        let short = match self {
+            Self::Bounded => true,
+            Self::WholeCurves | Self::Scalar => {
+                let model = context.model_parameters();
+                [model.risk_free_curve(), model.dividend_curve()]
+                    .iter()
+                    .all(|curve| curve.nodes().len() <= SHORT_CURVE_NODES)
+            }
+            Self::Never | Self::ScalarOnly => false,
+        };
+        request.is_short(short)
     }
 }
 
