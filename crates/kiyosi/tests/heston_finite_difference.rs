@@ -305,6 +305,29 @@ fn automatic_heston_solution_refines_short_european_quotes() -> kiyosi::Result<(
 }
 
 #[test]
+fn saved_heston_solution_checks_its_upper_spot_endpoint() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let market = PricingContext::new(
+        HestonParameters::new(kiyosi::HestonParameterInputs {
+            risk_free_rate: 0.03.into(),
+            dividend_yield: 0.01.into(),
+            initial_variance: 0.0,
+            long_run_variance: 0.04,
+            mean_reversion_speed: 1.5,
+            vol_of_vol: 0.3,
+            correlation: 0.8,
+        })?,
+        100.0,
+        start,
+    )?;
+    let option = EuropeanOption::new(OptionType::Put, 85.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let saved = engine.solve(&option, &market, 60.0..=160.0)?;
+    assert!((0.0..1e-8).contains(&saved.price(160.0)?));
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_retries_payoff_bound_failures_beyond_short_tenors() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let end = start.add_days(180)?;

@@ -15,7 +15,7 @@ use crate::engines::rollback_pool;
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{checked_with_scale, discounted_product, log_ratio, scaled_cash};
 use crate::{
-    AmericanOption, EuropeanOption, GreeksRequest, HestonParameterChanges, HestonParameters,
+    AmericanOption, Error, EuropeanOption, GreeksRequest, HestonParameterChanges, HestonParameters,
     PricingContext, PricingContextChanges, PricingEngine, PricingResult, Result, Timestamp,
     VanillaOptionChanges, instruments::OptionContract,
 };
@@ -581,6 +581,25 @@ impl<'a> EuropeanSpotBound<'a> {
         }
         Ok(None)
     }
+}
+
+fn fourier_price(
+    option: &impl OptionContract,
+    context: &PricingContext,
+    payoff: Payoff,
+) -> Result<f64> {
+    let kind = if payoff.sign > 0.0 {
+        crate::OptionType::Call
+    } else {
+        crate::OptionType::Put
+    };
+    let contract = EuropeanOption::new(
+        kind,
+        payoff.strike,
+        option.effective_time(),
+        option.expiry_time(),
+    )?;
+    crate::AnalyticHestonEuropeanEngine::default().price(&contract, context)
 }
 
 fn price(
@@ -1351,6 +1370,7 @@ fn prepare_batch(
             payoff: payoffs[0],
             spline,
             parity: false,
+            upper_quote: None,
         }),
         prices,
     ))
@@ -1849,6 +1869,7 @@ enum HestonState {
         payoff: Payoff,
         spline: Spline,
         parity: bool,
+        upper_quote: Option<(f64, f64)>,
     },
 }
 impl HestonState {
@@ -1871,7 +1892,13 @@ impl HestonState {
                 payoff,
                 spline,
                 parity,
+                upper_quote,
             } => {
+                if let Some((_, price)) =
+                    upper_quote.filter(|(upper, _)| spot.to_bits() == upper.to_bits())
+                {
+                    return Ok(price);
+                }
                 if payoff.is_american() {
                     return grid_price(asset, spline, *payoff, *scale, spot);
                 }
@@ -2022,7 +2049,7 @@ macro_rules! heston_solution {
                 let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
                 let budget = RollbackWork::default();
                 let prepare_grid = |settings, grid_payoff, parity| {
-                    let state = prepare(
+                    let mut state = prepare(
                         option,
                         &anchor,
                         grid_payoff,
@@ -2032,10 +2059,26 @@ macro_rules! heston_solution {
                     )?
                     .with_parity(parity);
                     state.price(option, &low)?;
-                    // A range boundary can pass the payoff bounds while the market quote fails.
-                    let spot = context.spot_price();
-                    if !$american && *range.start() < spot && spot <= *range.end() {
-                        state.price(option, context)?;
+                    if !$american {
+                        let spot = context.spot_price();
+                        if *range.start() < spot && spot < *range.end() {
+                            state.price(option, context)?;
+                        }
+                        match state.price(option, &anchor) {
+                            Err(Error::ComputationFailure(_) | Error::NonConvergence(_))
+                                if settings.asset_upper_boundary.is_none()
+                                    && settings.variance_upper_boundary.is_none() =>
+                            {
+                                // Validate the closed range without making future queries roll back.
+                                let price = fourier_price(option, &anchor, payoff)?;
+                                if let HestonState::Grid { upper_quote, .. } = &mut state {
+                                    *upper_quote = Some((anchor.spot_price(), price));
+                                }
+                            }
+                            result => {
+                                result?;
+                            }
+                        }
                     }
                     Ok(state)
                 };
