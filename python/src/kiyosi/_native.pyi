@@ -3247,6 +3247,11 @@ class FiniteDifferenceBinaryBarrierEngine(
     strike. Surface coverage follows remaining stochastic evolution; rate
     coverage follows required future discounting. Automatic local-volatility
     domains require convergence checks.
+
+    Non-explicit schemes concentrate spatial nodes when needed to resolve the
+    barrier or strike. With automatic asset bounds, these schemes use exact
+    terminal probabilities for a sole remaining BSM fixing at expiry or a
+    scheduled binary payoff that implies a touch at expiry.
     """
 
 class FiniteDifferenceHestonVanillaEngine(

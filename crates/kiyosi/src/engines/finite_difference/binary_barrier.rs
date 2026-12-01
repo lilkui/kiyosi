@@ -85,15 +85,16 @@ fn uses_exact_expiry_fixing(
     context: &PricingContext,
     settings: FiniteDifferenceSettings,
 ) -> bool {
+    let expiry = contract.monitoring.expiry_time();
+    let valuation = context.valuation_time();
     settings.asset_upper_boundary.is_none()
         && settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler
         && contract.upper_barrier.is_none()
         && context.bsm_parameters().is_ok()
+        && valuation < expiry
         && contract.monitoring.touch_state() != Some(crate::BarrierTouchState::Touched)
-        && contract
-            .monitoring
-            .future_observation_times(context.valuation_time())
-            == [contract.monitoring.expiry_time()]
+        && (contract.monitoring.future_observation_times(valuation) == [expiry]
+            || !contract.monitoring.continuous() && contract.payoff_requires_touch())
 }
 
 fn native(
@@ -294,7 +295,7 @@ fn solve_grid<D: Diffusion>(
         [lower, grid_upper],
         option.barrier_level(),
     )?;
-    if !scheduled && settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler {
+    if settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler {
         space.resolve_barriers(
             [Some(option.barrier_level()), upper_barrier],
             contract.digital.map(DigitalOption::strike),

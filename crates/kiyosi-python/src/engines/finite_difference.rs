@@ -357,6 +357,10 @@ fd_engine!(
     PyRef<'_, barrier::BarrierOption>,
 );
 fd_engine!(
+    /// Non-explicit schemes concentrate spatial nodes when needed to resolve the
+    /// barrier or strike. With automatic asset bounds, these schemes use exact
+    /// terminal probabilities for a sole remaining BSM fixing at expiry or a
+    /// scheduled binary payoff that implies a touch at expiry.
     FiniteDifferenceBinaryBarrierEngine,
     binary_barrier::BinaryInstrument<'_>,
     binary_barrier::with_binary,

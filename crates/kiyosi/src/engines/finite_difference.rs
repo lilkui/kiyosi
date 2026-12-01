@@ -1667,8 +1667,10 @@ engine_settings!(
     /// Prices a binary barrier or single touch with BSM or local volatility.
     ///
     /// Continuous barriers are exact grid edges; scheduled observations project event cells.
-    /// With automatic asset bounds and a non-explicit scheme, a sole remaining BSM
-    /// fixing at expiry uses exact terminal probabilities.
+    /// Non-explicit schemes concentrate spatial nodes when needed to resolve the barrier
+    /// or strike. With automatic asset bounds, these schemes use exact terminal
+    /// probabilities for a sole remaining BSM fixing at expiry or a scheduled
+    /// binary payoff that implies a touch at expiry.
     /// Prior at-hit payments have no remaining value; resolved cash flows use exact discounts.
     /// Accepts flat or nonconstant rate curves. Local volatility requires surface coverage only
     /// through the remaining stochastic horizon, including the last at-hit observation.

@@ -225,6 +225,83 @@ fn short_scheduled_binary_knock_out_matches_the_plain_digital() -> Result<()> {
 }
 
 #[test]
+fn short_two_fixing_binary_uses_the_exact_payoff_when_expiry_implies_touch() -> Result<()> {
+    let start = start();
+    let expiry = start.add_days(1)?;
+    let mut terms = BinaryBarrierTerms::new(
+        OptionType::Put,
+        100.0,
+        start,
+        expiry,
+        100.0,
+        BarrierType::DownAndIn,
+    );
+    terms.observation_schedule = Some(fixture_schedule(
+        vec![start.add_micros(43_200_000_000)?, expiry],
+        terms.calendar.as_ref(),
+    ));
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.02, 0.005)?,
+        100.01,
+        start,
+    )?;
+    let engine = FiniteDifferenceBinaryBarrierEngine::default();
+    let digital = DigitalOption::cash_or_nothing(OptionType::Put, 100.0, 10.0, start, expiry)?;
+    let expected = AnalyticDigitalEngine.price(&digital, &context)?;
+    for (kind, expected) in [
+        (BarrierType::DownAndIn, expected),
+        (BarrierType::DownAndOut, 0.0),
+    ] {
+        terms.barrier_type = kind;
+        let option = BinaryBarrierOption::cash(terms.clone(), 10.0)?;
+        let saved = engine.solve(&option, &context, 100.0..=100.02)?;
+        for actual in [engine.price(&option, &context)?, saved.price(100.01)?] {
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "{kind:?}: {actual} != {expected}"
+            );
+        }
+        assert_eq!(
+            engine.greek_method(&option, &context)?,
+            GreekMethod::Numerical
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn short_two_fixing_binary_resolves_distinct_strike_and_barrier() -> Result<()> {
+    let start = start();
+    let expiry = start.add_days(1)?;
+    let mut terms = BinaryBarrierTerms::new(
+        OptionType::Call,
+        100.02,
+        start,
+        expiry,
+        100.0,
+        BarrierType::DownAndOut,
+    );
+    terms.observation_schedule = Some(fixture_schedule(
+        vec![start.add_micros(43_200_000_000)?, expiry],
+        terms.calendar.as_ref(),
+    ));
+    let option = BinaryBarrierOption::cash(terms, 10.0)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.02, 0.005)?,
+        100.01,
+        start,
+    )?;
+    let engine = FiniteDifferenceBinaryBarrierEngine::default();
+    let saved = engine.solve(&option, &context, 100.0..=100.02)?;
+    // Integrate the terminal lognormal call probability over surviving first fixings.
+    let expected = 4.515_477_780_482_528;
+    for actual in [engine.price(&option, &context)?, saved.price(100.01)?] {
+        assert!((actual - expected).abs() < 0.005, "{actual} != {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_single_expiry_observation_matches_digital_portfolios() {
     for (inside, outside, level) in [
         (BarrierType::UpAndIn, BarrierType::UpAndOut, 120.125),
