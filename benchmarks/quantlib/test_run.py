@@ -2210,6 +2210,37 @@ class ReportWriteTests(unittest.TestCase):
 
         self.assertEqual(output.read_bytes(), self.previous)
 
+    def test_numerical_calibration_rejects_rounding_outside_uncertainty(self):
+        root = self.path.parent
+        case, manifest, output, rust, _ = self.numerical_calibration_fixture(root)
+        case["id"] = "scaled-european-call"
+        case["inputs"] = {
+            **case["inputs"],
+            "option": "call",
+            "exercise": "european",
+            "spot": 100_000,
+            "strike": 100_000,
+        }
+        write_report(manifest, {"schema_version": 1, "cases": [case]})
+
+        with (
+            patch.multiple(
+                calibrate_numerical,
+                HERE=root,
+                american_reference=lambda _: (10.0, {}),
+                command=lambda *_: "",
+                prebuilt_rust_executable=lambda: rust,
+            ),
+            patch.object(
+                calibrate_numerical, "native", return_value={"price": 9227.005508154047}
+            ),
+            patch("builtins.print"),
+            self.assertRaisesRegex(ValueError, "scaled-european-call: float conversion"),
+        ):
+            calibrate_numerical.main()
+
+        self.assertEqual(output.read_bytes(), self.previous)
+
     def test_numerical_calibration_preserves_concurrent_edits_and_rejects_rebuilds(
         self,
     ):

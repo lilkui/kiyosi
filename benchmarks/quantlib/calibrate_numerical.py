@@ -9,7 +9,7 @@ import shlex
 from decimal import Decimal, localcontext
 
 from generate_digitals_asian_references import price as digital_price
-from generate_european_references import normal_cdf
+from generate_european_references import normal_cdf, validated_price
 from generate_european_references import price as vanilla_price
 from run import (
     HERE,
@@ -203,24 +203,22 @@ def calibrate(executable):
             }
         else:
             coarse, fine = (analytic(case["inputs"], digits) for digits in (50, 80))
-            value, uncertainty = float(fine), 1e-13
+            uncertainty = 1e-13
+            value = validated_price(case["id"], coarse, fine, uncertainty)
+            precision_difference = abs(fine - coarse)
+            if precision_difference >= Decimal("1e-45"):
+                raise ValueError(
+                    f"{case['id']}: Decimal reference failed the precision check"
+                )
             provenance = {
                 "method": "Independent Decimal BSM closed form; Gaussian power-series CDF; binary formula or down-out call reflection formula as applicable",
                 "source": "benchmarks/quantlib/calibrate_numerical.py",
                 "evidence": {
                     "precision_digits": [50, 80],
                     "decimal_value": str(fine),
-                    "precision_difference": str(abs(fine - coarse)),
+                    "precision_difference": str(precision_difference),
                 },
             }
-            if (
-                not fine.is_finite()
-                or not coarse.is_finite()
-                or abs(fine - coarse) >= Decimal("1e-45")
-            ):
-                raise ValueError(
-                    f"{case['id']}: Decimal reference failed the precision check"
-                )
         reference = {
             "id": case["id"],
             "value": value,
