@@ -267,10 +267,11 @@ fn american_analysis_defaults_selection_solving_and_failure_state() {
         assert_eq!(result.require(greek).unwrap(), all.require(greek).unwrap());
         assert_eq!(result.values().iter().flatten().count(), 1);
     }
-    // Independent finite differences of the Bjerksund–Stensland 2002 approximation (spot h=0.01).
-    assert!((all.require(Greek::Delta).unwrap() - 0.562_171_802_046_119_7).abs() < 1e-7);
-    assert!((all.require(Greek::Gamma).unwrap() - 0.018_979_671_807_509_157).abs() < 1e-7);
-    assert!((all.require(Greek::Vega).unwrap() - 37.957_057_743_800_16).abs() < 1e-7);
+    // Independent integration of the Bjerksund–Stensland 2002 exercise policy and its bumps.
+    assert!((all.price() - 8.652_723_435_750_14).abs() < 1e-10);
+    assert!((all.require(Greek::Delta).unwrap() - 0.562_176_338_141_64).abs() < 1e-7);
+    assert!((all.require(Greek::Gamma).unwrap() - 0.018_980_284_508_53).abs() < 1e-7);
+    assert!((all.require(Greek::Vega).unwrap() - 37.958_269_346_169_97).abs() < 1e-7);
     assert!(
         (implied_volatility(
             &engine,
@@ -359,6 +360,23 @@ fn american_analysis_defaults_selection_solving_and_failure_state() {
             < 1e-6
     );
     assert_eq!(context, original);
+}
+
+#[test]
+fn american_approximation_rejects_reversed_exercise_boundaries() -> Result<()> {
+    let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
+    for (direction, rate, dividend) in [
+        (OptionType::Call, 0.0001, 0.1),
+        (OptionType::Put, 0.1, 0.0001),
+    ] {
+        let option = AmericanOption::new(direction, 100.0, start, end)?;
+        let context = market(100.0, rate, dividend, 0.05);
+        assert!(matches!(
+            BjerksundStenslandVanillaEngine.price(&option, &context),
+            Err(Error::UnsupportedOperation(message)) if message.contains("decrease")
+        ));
+    }
+    Ok(())
 }
 
 #[test]

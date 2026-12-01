@@ -189,7 +189,9 @@ fn bjerksund_call(
         return Ok(european_value);
     }
     let carry = rate - dividend;
-    if carry * time + 2.0 * volatility * time.sqrt() <= 0.0 {
+    let boundary_driver = |duration: f64| carry * duration + 2.0 * volatility * duration.sqrt();
+    let outer_driver = boundary_driver(time);
+    if outer_driver <= 0.0 {
         return Err(unsupported_boundary());
     }
     let variance = volatility * volatility;
@@ -211,13 +213,20 @@ fn bjerksund_call(
     let b_zero = strike.max(rate / dividend * strike);
     let split_ratio = 0.5 * (5.0_f64.sqrt() - 1.0);
     let split_time = split_ratio * time;
+    let inner_driver = boundary_driver(time - split_time);
     let scale = (strike / (b_inf - b_zero)) * (strike / b_zero);
-    let h1 = -(carry * split_time + 2.0 * volatility * split_time.sqrt()) * scale;
-    let h2 = -(carry * time + 2.0 * volatility * time.sqrt()) * scale;
+    let h1 = -inner_driver * scale;
+    let h2 = -outer_driver * scale;
     let inner = b_zero - (b_inf - b_zero) * h1.exp_m1();
     let outer = b_zero - (b_inf - b_zero) * h2.exp_m1();
     if inner <= strike || outer <= strike {
         return Err(unsupported_boundary());
+    }
+    // Compare the drivers before rounding or saturation can make the boundaries coincide.
+    if outer_driver <= inner_driver {
+        return Err(Error::UnsupportedOperation(
+            "Bjerksund-Stensland exercise boundaries must decrease over time".into(),
+        ));
     }
     if spot >= outer {
         return Ok(spot - strike);
@@ -294,7 +303,8 @@ impl PricingEngine<AmericanOption> for BjerksundStenslandVanillaEngine {
     ///
     /// Returns [`Error::UnsupportedOperation`] for nonconstant rate curves (before life
     /// validation), or, at positive volatility before expiry, negative transformed
-    /// interest rates (call: rate; put: dividend) or exercise boundaries at/below strike. Returns
+    /// interest rates (call: rate; put: dividend), exercise boundaries at or below
+    /// the strike, or boundaries out of decreasing order. Returns
     /// [`Error::InvalidInput`] outside the inclusive exercise window and
     /// [`Error::ComputationFailure`] for unstable exponents or non-finite results.
     /// European continuation pricing errors propagate.
@@ -310,7 +320,7 @@ impl PricingEngine<AmericanOption> for BjerksundStenslandVanillaEngine {
     /// let context = PricingContext::new(
     ///     BlackScholesMertonParameters::new(0.05, 0.03, 0.2)?, 100.0, start.into())?;
     /// let price = BjerksundStenslandVanillaEngine.price(&option, &context)?;
-    /// assert!((price - 6.932464292493037).abs() < 1e-11);
+    /// assert!((price - 6.95040044663925).abs() < 1e-11);
     /// # Ok(()) }
     /// ```
     ///
