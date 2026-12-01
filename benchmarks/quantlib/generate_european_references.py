@@ -62,14 +62,14 @@ def price(inputs, precision):
         )
 
 
-def validated_price(identifier, coarse, fine, uncertainty):
+def validated_price(
+    identifier, coarse, fine, uncertainty, *, refinement="precision disagreement"
+):
     """Return a finite reference only when its precision check passes."""
     if not fine.is_finite() or fine < 0 or not math.isfinite(value := float(fine)):
         raise ValueError(f"{identifier}: invalid reference price {fine}")
     if not coarse.is_finite() or abs(fine - coarse) > Decimal(str(uncertainty)):
-        raise ValueError(
-            f"{identifier}: precision disagreement exceeds reference uncertainty"
-        )
+        raise ValueError(f"{identifier}: {refinement} exceeds reference uncertainty")
     return value
 
 

@@ -11,7 +11,7 @@ from decimal import Decimal as D
 from decimal import localcontext
 from pathlib import Path
 
-from generate_european_references import normal_cdf
+from generate_european_references import normal_cdf, validated_price
 from run import write_report
 
 HERE = Path(__file__).resolve().parent
@@ -129,6 +129,8 @@ def main():
     cases = json.loads((HERE / "cases/barriers.json").read_text())["cases"]
     rows = []
     for case in cases:
+        identifier = case["id"]
+        uncertainty = 1e-12
         values = []
         for precision in (90, 110):
             with localcontext() as context:
@@ -137,11 +139,15 @@ def main():
         with localcontext() as context:
             context.prec = 110
             refined = reference(case, images=12)
+        validated_price(identifier, *values, uncertainty)
+        price = validated_price(
+            identifier, values[1], refined, uncertainty, refinement="image refinement"
+        )
         rows.append(
             {
-                "id": case["id"],
-                "value": float(refined),
-                "uncertainty": 1e-12,
+                "id": identifier,
+                "value": price,
+                "uncertainty": uncertainty,
                 "provenance": {
                     "inputs": case["inputs"],
                     "method": "Integrated absorbing Brownian image density; first-passage Laplace transform for at-hit payments",

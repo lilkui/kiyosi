@@ -73,6 +73,24 @@ class CoverageTests(unittest.TestCase):
                 case["inputs"].update(option=direction, strike=strike)
                 self.assertEqual(generate_barrier_references.reference(case), 0)
 
+    def test_barrier_generator_preserves_reference_when_image_refinement_fails(self):
+        case_id = "double-touch-out-cash-expiry"
+        case = load_entries(HERE / "cases/barriers.json")[case_id]
+        case["inputs"].update(lower=99, upper=101)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cases").mkdir()
+            (root / "references").mkdir()
+            (root / "cases/barriers.json").write_text(json.dumps({"cases": [case]}))
+            reference = root / "references/barriers.json"
+            reference.write_text("previous reference")
+            with (
+                patch.object(generate_barrier_references, "HERE", root),
+                self.assertRaisesRegex(ValueError, f"{case_id}: image refinement"),
+            ):
+                generate_barrier_references.main()
+            self.assertEqual(reference.read_text(), "previous reference")
+
     def test_european_generator_preserves_reference_when_tail_precision_fails(self):
         case = {
             "id": "tail-call",
