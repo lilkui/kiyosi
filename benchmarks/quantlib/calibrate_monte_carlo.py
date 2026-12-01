@@ -8,13 +8,15 @@ from run import (
     HERE,
     accuracy,
     command,
+    executable_fingerprints,
+    executable_fingerprints_changed,
     load_entries,
+    match_build_evidence,
     native,
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
     validate_reference_inputs,
-    verified_build_evidence,
     write_report,
 )
 
@@ -53,7 +55,8 @@ def main():
         "kiyosi": prebuilt_rust_executable(evidence, quantlib_executable=quantlib),
         "quantlib": quantlib,
     }
-    build_evidence = verified_build_evidence(evidence, executables)
+    fingerprints = executable_fingerprints(executables)
+    build_evidence = match_build_evidence(evidence, fingerprints)
     libraries = {
         backend: json.loads(command([str(binary), "--info"]))
         for backend, binary in executables.items()
@@ -120,7 +123,18 @@ def main():
         "selected_profiles": {case["id"]: case["profiles"] for case in cases.values()},
         "selection_rule": "Select the smallest tested path count that passes the ensemble and timing-seed gates. Barrier pricing uses one interval.",
     }
-    write_report(HERE / "calibration/monte_carlo.json", document)
+
+    def check_executables():
+        if executable_fingerprints_changed(executables, fingerprints):
+            raise RuntimeError(
+                "native executables changed during Monte Carlo calibration"
+            )
+
+    write_report(
+        HERE / "calibration/monte_carlo.json",
+        document,
+        before_publish=check_executables,
+    )
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ import calibrate_american_monte_carlo
 import calibrate_fd
 import calibrate_heston
 import calibrate_local_vol
+import calibrate_monte_carlo
 import calibrate_numerical
 import generate_mc_references
 import run
@@ -1344,6 +1345,71 @@ class ReportWriteTests(unittest.TestCase):
                 self.assertEqual(json.loads(changed.read_bytes()), edited)
                 unchanged = references if changed == cases else cases
                 self.assertEqual(unchanged.read_bytes(), expected[unchanged])
+
+    def test_monte_carlo_calibration_preserves_report_when_an_adapter_changes(self):
+        root = self.path.parent
+        case_id = "mc-european-call"
+        for directory in ("cases", "references"):
+            entry = run.load_entries(run.HERE / directory / "monte_carlo.json")[case_id]
+            write_report(
+                root / directory / "monte_carlo.json",
+                {"schema_version": 1, "cases": [entry]},
+            )
+        output = root / "calibration/monte_carlo.json"
+        output.parent.mkdir()
+        output.write_bytes(self.previous)
+        rust = root / "build/rust-bench"
+        quantlib = rust.with_name("quantlib_bench")
+        rust.parent.mkdir()
+        price = run.load_entries(root / "references/monte_carlo.json")[case_id]["value"]
+        sample = {
+            "rmse": 0.0,
+            "signed_bias": 0.0,
+            "sample_stddev": 0.0,
+            "max_absolute_error": 0.0,
+            "passed": True,
+        }
+        for backend, target in (("kiyosi", rust), ("quantlib", quantlib)):
+            with self.subTest(backend=backend):
+                for binary in (rust, quantlib):
+                    binary.write_text(binary.name)
+                evidence = {
+                    "executables": run.executable_fingerprints(
+                        {"kiyosi": rust, "quantlib": quantlib}
+                    )
+                }
+
+                def simulate(*_, binary=target):
+                    binary.write_text("rebuilt adapter")
+                    return sample
+
+                with (
+                    patch.object(calibrate_monte_carlo, "HERE", root),
+                    patch.object(
+                        calibrate_monte_carlo,
+                        "read_build_evidence",
+                        return_value=evidence,
+                    ),
+                    patch.object(
+                        calibrate_monte_carlo,
+                        "prebuilt_rust_executable",
+                        return_value=rust,
+                    ),
+                    patch.object(calibrate_monte_carlo, "command", return_value="{}"),
+                    patch.object(
+                        calibrate_monte_carlo, "native", return_value={"price": price}
+                    ),
+                    patch.object(
+                        calibrate_monte_carlo, "seed_ensemble", side_effect=simulate
+                    ),
+                    patch("builtins.print"),
+                    self.assertRaisesRegex(RuntimeError, "native executables changed"),
+                ):
+                    calibrate_monte_carlo.main()
+
+                self.assertEqual(target.read_text(), "rebuilt adapter")
+                self.assertEqual(output.read_bytes(), self.previous)
+                self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_american_calibration_preserves_outputs_when_an_adapter_changes(self):
         root = self.path.parent
