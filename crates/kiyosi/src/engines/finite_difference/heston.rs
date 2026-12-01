@@ -68,7 +68,9 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// asset intervals. For European scalar prices and saved spot solutions,
 /// automatic grids can retry a discounted payoff-bound failure with at least
 /// 200 variance intervals and, for narrow distributions or grids with at least
-/// 400 variance intervals, at least 800 asset intervals.
+/// 400 variance intervals, at least 800 asset intervals. If spatial refinement
+/// does not recover a payoff-bound failure, the engine tries twice the base
+/// time intervals within the rollback work budget.
 /// In-the-money quotes on narrow distributions can recover from a payoff-bound
 /// failure by rolling back the opposite payoff and applying put-call parity.
 /// Narrow grids with absolute correlation below 0.9 can also retry other
@@ -811,17 +813,24 @@ fn with_grid_retry<T>(
             .max(EUROPEAN_RETRY_VARIANCE_STEPS),
         ..initial
     };
-    if refined == initial {
-        return quote;
+    let finer_time = payoff_bound_failure.then(|| HestonFiniteDifferenceSettings {
+        time_step_count: initial.time_step_count.saturating_mul(2),
+        ..initial
+    });
+    for retry in std::iter::once(refined).chain(finer_time) {
+        if retry == initial {
+            continue;
+        }
+        match quote_on_grid(retry, payoff, false) {
+            Err(
+                crate::Error::InvalidInput(_)
+                | crate::Error::ComputationFailure(_)
+                | crate::Error::NonConvergence(_),
+            ) => {}
+            result => return result,
+        }
     }
-    match quote_on_grid(refined, payoff, false) {
-        Err(
-            crate::Error::InvalidInput(_)
-            | crate::Error::ComputationFailure(_)
-            | crate::Error::NonConvergence(_),
-        ) => quote,
-        refined => refined,
-    }
+    quote
 }
 
 fn price_strikes(

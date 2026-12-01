@@ -53,7 +53,9 @@ use pyo3::{prelude::*, types::PyTuple};
 /// at least 800 asset intervals. For European scalar prices and saved spot
 /// solutions, automatic grids can retry a discounted payoff-bound failure
 /// with at least 200 variance intervals and, for narrow distributions or grids
-/// with at least 400 variance intervals, at least 800 asset intervals.
+/// with at least 400 variance intervals, at least 800 asset intervals. If spatial
+/// refinement does not recover a payoff-bound failure, the engine tries twice
+/// the base time intervals within the rollback work budget.
 /// Narrow grids with absolute correlation below 0.9 can also retry
 /// other numerical failures with 200 variance intervals.
 /// Automatic European rollback grids remove deterministic carry and concentrate
