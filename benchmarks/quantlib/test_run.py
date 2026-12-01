@@ -269,6 +269,31 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(output.read_bytes(), original)
                     command.assert_not_called()
 
+    def test_measure_rejects_reference_with_different_recorded_inputs(self):
+        case = {
+            "id": "fixture",
+            "family": "european_bsm",
+            "inputs": {"spot": 100},
+            "profiles": {"kiyosi": {}, "quantlib": {}},
+            "error_budget": 0.01,
+        }
+        reference = {
+            "value": 10,
+            "uncertainty": 0,
+            "provenance": {"inputs": {"spot": 105}},
+        }
+        executables = {"kiyosi": Path("rust"), "quantlib": Path("cpp")}
+        info = {backend: {"families": ["european_bsm"]} for backend in executables}
+        with patch.object(run, "native", return_value={"price": 10}) as native:
+            row = measure(
+                case, reference, executables, SimpleNamespace(price_only=True), info
+            )
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(
+            row["error"], "reference inputs differ from benchmark case fixture"
+        )
+        native.assert_not_called()
+
     def test_native_launch_errors_are_reported_as_case_failures(self):
         case = {
             "id": "fixture",
@@ -1014,6 +1039,31 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(record["id"], case_id)
         self.assertEqual(record["automatic_mesh"], mesh)
         self.assertEqual(set(root.rglob("*")), previous_entries)
+
+    def test_heston_calibration_rejects_reference_for_different_inputs(self):
+        root = self.path.parent
+        cases = root / "cases/heston.json"
+        reference = root / "references/heston.json"
+        write_report(
+            cases,
+            {"schema_version": 1, "cases": [{"id": "heston", "inputs": {"spot": 100}}]},
+        )
+        write_report(
+            reference,
+            {
+                "schema_version": 1,
+                "cases": [{"id": "heston", "provenance": {"inputs": {"spot": 105}}}],
+            },
+        )
+        previous = cases.read_bytes()
+        with (
+            patch.object(calibrate_heston, "HERE", root),
+            patch.object(run, "prebuilt_rust_executable") as prepare,
+            self.assertRaisesRegex(ValueError, "reference inputs differ"),
+        ):
+            calibrate_heston.main()
+        self.assertEqual(cases.read_bytes(), previous)
+        prepare.assert_not_called()
 
     def test_heston_calibration_preserves_cases_when_an_executable_changes(self):
         root = self.path.parent

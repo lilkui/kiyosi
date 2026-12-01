@@ -39,6 +39,8 @@ def main():
     """Persist every calibration price, setting and reference error."""
     cases = run.load_entries(HERE / "cases/heston.json")
     references = run.load_entries(HERE / "references/heston.json")
+    for identifier, case in cases.items():
+        run.validate_reference_inputs(case, references[identifier])
     executables = {
         "kiyosi": run.prebuilt_rust_executable(),
         "quantlib": HERE / "build/quantlib_bench",

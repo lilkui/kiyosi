@@ -501,6 +501,17 @@ def native(executable, case, backend, iterations, *, warmup=True):
     return result
 
 
+def validate_reference_inputs(case, reference):
+    """Require recorded reference inputs to match the priced scenario."""
+    provenance = reference.get("provenance")
+    if (
+        isinstance(provenance, dict)
+        and "inputs" in provenance
+        and provenance["inputs"] != case["inputs"]
+    ):
+        raise ValueError(f"reference inputs differ from benchmark case {case['id']}")
+
+
 def accuracy(price, reference, budget):
     """Apply the same conservative absolute error budget to both libraries."""
     error = abs(price - reference["value"])
@@ -612,6 +623,7 @@ def measure(case, reference, executables, args, info):
         "status": "failed",
     }
     try:
+        validate_reference_inputs(case, reference)
         budget = case["error_budget"]
         if not finite_number(budget) or budget <= 0:
             raise ValueError("error_budget must be finite and positive")
