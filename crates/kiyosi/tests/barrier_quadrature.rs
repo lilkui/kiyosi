@@ -38,6 +38,39 @@ const KINDS: [BarrierType; 4] = [
 ];
 
 #[test]
+fn scheduled_quadrature_keeps_rare_knock_in_values_nonnegative() -> Result<()> {
+    let start = day(1, 1);
+    let end = start.add_days(30)?;
+    let calendar = TradingCalendar::all_days();
+    let mut terms = BarrierOptionTerms::new(
+        OptionType::Call,
+        70.0,
+        start,
+        end,
+        110.0,
+        BarrierType::UpAndIn,
+    );
+    terms.observation_schedule = Some(fixture_schedule(
+        (1..=30)
+            .map(|day| start.add_days(day))
+            .collect::<Result<_>>()?,
+        Some(&calendar),
+    ));
+    terms.calendar = Some(calendar);
+    let option = BarrierOption::new(terms)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.03, 0.0, 0.02)?,
+        100.0,
+        start,
+    )?;
+    let price = QuadratureBarrierEngine::default().price(&option, &context)?;
+    // The discounted asset payoff bounds the call. Summing each fixing's
+    // asset-weighted hit probability gives an upper bound of 3.02e-57.
+    assert!((0.0..=1e-12).contains(&price), "{price}");
+    Ok(())
+}
+
+#[test]
 fn fine_scheduled_barrier_grid_prices_within_the_rollback_budget() -> Result<()> {
     let start = day(1, 1);
     let mut terms = terms(BarrierType::DownAndOut, OptionType::Call);

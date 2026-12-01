@@ -462,6 +462,23 @@ fn event_layer(
             -rate * remaining
         },
     );
+    let fit = |values: &[f64]| {
+        let mut cells = interpolation.interpolate(values);
+        for (cell, ends) in cells.iter_mut().zip(values.windows(2)) {
+            let [a, b, c, d] = *cell;
+            // Negative Bézier control points can put a cubic below a zero payoff.
+            if a.min(a + b / 3.0)
+                .min(a + (2.0 * b + c) / 3.0)
+                .min(a + b + c + d)
+                < 0.0
+            {
+                let left = ends[0].max(0.0);
+                let right = ends[1].max(0.0);
+                *cell = [left, right - left, 0.0, 0.0];
+            }
+        }
+        cells
+    };
     let mut vanilla_curve = Vec::new();
     if knock_in || continuation.is_empty() {
         let vanilla = option.vanilla();
@@ -482,7 +499,7 @@ fn event_layer(
                 crate::AnalyticEuropeanEngine.price(vanilla, &shifted)
             })
             .collect::<Result<Vec<_>>>()?;
-        vanilla_curve = interpolation.interpolate(&values);
+        vanilla_curve = fit(&values);
     }
     let mut curve = if continuation.is_empty() {
         if knock_in {
@@ -491,7 +508,7 @@ fn event_layer(
             vanilla_curve.clone()
         }
     } else {
-        interpolation.interpolate(continuation)
+        fit(continuation)
     };
     let barrier = log_ratio(option.barrier_level(), option.strike());
     for (cell, polynomial) in curve.iter_mut().enumerate() {
