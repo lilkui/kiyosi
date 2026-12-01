@@ -551,6 +551,35 @@ fn default_heston_budget_prices_near_perfect_correlation_call() -> Result<()> {
 }
 
 #[test]
+fn default_heston_budget_prices_low_variance_put_near_perfect_negative_correlation() -> Result<()> {
+    let start = dates().0;
+    let put = EuropeanOption::new(OptionType::Put, 99.16, start, start.add_days(90)?)?;
+    let market = context(HestonParameters::new(HestonParameterInputs {
+        risk_free_rate: 0.03.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.000_005,
+        long_run_variance: 0.000_14,
+        mean_reversion_speed: 0.035,
+        vol_of_vol: 0.975,
+        correlation: -0.9999,
+    })?);
+    // QuantLib 1.44 Gatheral with adaptive Lobatto integration at 1e-13.
+    let expected = 0.000_531_561_496_056_218;
+    let actual = AnalyticHestonEuropeanEngine::default().price(&put, &market)?;
+    assert!((actual - expected).abs() < 1e-8, "{actual} != {expected}");
+
+    let limited = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        max_evaluations: 150_000,
+        ..Default::default()
+    })?;
+    assert!(matches!(
+        limited.price(&put, &market),
+        Err(Error::NonConvergence(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn default_heston_budget_prices_deep_out_of_money_call() -> Result<()> {
     let market = context(HestonParameters::new(HestonParameterInputs {
         risk_free_rate: 0.05.into(),

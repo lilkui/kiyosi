@@ -1778,7 +1778,7 @@ class AnalyticHestonEuropeanEngine(_PricingMethods[EuropeanOption]):
         Finite nonnegative relative tolerance; defaults to 1e-8.
     max_evaluations : int, optional
         Positive per-quote characteristic-function budget; defaults to
-        150,000.
+        1,000,000.
 
     Raises
     ------

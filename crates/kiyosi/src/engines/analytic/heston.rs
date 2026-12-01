@@ -50,7 +50,7 @@ pub struct HestonIntegrationSettings {
     /// Caps characteristic-function calculations per quote, including in strike batches.
     ///
     /// Counts both Heston and control-variate characteristic-function evaluations.
-    /// Defaults to 150,000. Exact payoffs and prices bounded below the absolute tolerance
+    /// Defaults to 1,000,000. Exact payoffs and prices bounded below the absolute tolerance
     /// can be returned without these evaluations.
     pub max_evaluations: usize,
 }
@@ -60,7 +60,7 @@ impl Default for HestonIntegrationSettings {
         Self {
             absolute_tolerance: 1e-8,
             relative_tolerance: 1e-8,
-            max_evaluations: 150_000,
+            max_evaluations: 1_000_000,
         }
     }
 }
@@ -156,7 +156,7 @@ impl AnalyticHestonEuropeanEngine {
     /// })?;
     /// let context = PricingContext::new(model, 100.0, start.into())?;
     /// let engine = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings::default())?;
-    /// assert_eq!(engine.settings().max_evaluations, 150_000);
+    /// assert_eq!(engine.settings().max_evaluations, 1_000_000);
     /// assert!(engine.price(&option, &context)? > 0.0);
     /// # Ok(()) }
     /// ```
