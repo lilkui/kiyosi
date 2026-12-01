@@ -30,11 +30,6 @@ const CORRELATED_EUROPEAN_VARIANCE_STEPS: i32 = 400;
 const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
 
-fn absorbing_variance(model: &HestonParameters) -> bool {
-    model.initial_variance() == 0.0
-        && (model.mean_reversion_speed() == 0.0 || model.long_run_variance() == 0.0)
-}
-
 fn violates_feller_condition(model: &HestonParameters) -> bool {
     2.0 * model.mean_reversion_speed() * model.long_run_variance() < model.vol_of_vol().powi(2)
 }
@@ -350,7 +345,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         let unrepresentable_grid =
             self.settings.asset_upper_boundary.is_none() && !shared_upper.is_finite();
         let mut independent =
-            if absorbing_variance(model) || unrepresentable_grid || remaining.len() - short < 2 {
+            if model.variance_stays_zero() || unrepresentable_grid || remaining.len() - short < 2 {
                 remaining.len()
             } else {
                 short
@@ -541,7 +536,7 @@ impl<'a> EuropeanSpotBound<'a> {
         if start >= expiry
             || model.correlation().abs() < 1.0
             || model.vol_of_vol() == 0.0
-            || absorbing_variance(model)
+            || model.variance_stays_zero()
         {
             return Ok(None);
         }
@@ -741,7 +736,7 @@ fn price_strikes(
             })
             .collect();
     }
-    if absorbing_variance(model) {
+    if model.variance_stays_zero() {
         if payoff.is_american() {
             return super::strike_batch::deterministic_american_strikes(
                 context, expiry, payoff, strikes, budget,
@@ -1018,7 +1013,7 @@ fn prepare_batch(
     if time == 0.0 {
         return Ok((Some(HestonState::Expiry(payoff)), Vec::new()));
     }
-    if absorbing_variance(model) {
+    if model.variance_stays_zero() {
         if payoff.is_american() {
             return Ok((
                 Some(HestonState::Exercise(AmericanExercise::new(

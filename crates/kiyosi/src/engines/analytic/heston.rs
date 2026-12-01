@@ -289,9 +289,7 @@ impl AnalyticHestonEuropeanEngine {
         if time == 0.0 {
             return Ok((sign * (spot - strike)).max(0.0));
         }
-        let absorbing = model.initial_variance() == 0.0
-            && (model.mean_reversion_speed() == 0.0 || model.long_run_variance() == 0.0);
-        if absorbing {
+        if model.variance_stays_zero() {
             return crate::engines::deterministic::vanilla(
                 option,
                 crate::engines::Payoff::vanilla(option.option_type(), strike, false),

@@ -204,6 +204,11 @@ impl HestonParameters {
     pub fn flat_dividend_yield(&self) -> Result<f64> {
         self.dividend_curve.require_flat_rate("dividend")
     }
+    pub(crate) fn variance_stays_zero(&self) -> bool {
+        self.initial_variance == 0.0
+            && (self.mean_reversion_speed == 0.0 || self.long_run_variance == 0.0)
+    }
+
     /// Returns instantaneous variance at valuation; see [`Self::new`].
     pub fn initial_variance(&self) -> f64 {
         self.initial_variance

@@ -6,9 +6,9 @@ use super::super::strike_batch::validate_scalar_strikes_work;
 use super::super::{SurfaceAxes, surface_axes};
 use super::{
     AmericanOption, FiniteDifferenceHestonVanillaEngine, Payoff, PricingContext, Result,
-    RollbackWork, SpatialGrid, Spline, Timestamp, WORKSPACE_BUDGET, absorbing_variance,
-    deterministic_surface_work, grid_price, integrated_variance, prepare_batch, price_strikes,
-    rollback_pool, unstable, validate_work,
+    RollbackWork, SpatialGrid, Spline, Timestamp, WORKSPACE_BUDGET, deterministic_surface_work,
+    grid_price, integrated_variance, prepare_batch, price_strikes, rollback_pool, unstable,
+    validate_work,
 };
 
 impl FiniteDifferenceHestonVanillaEngine {
@@ -43,11 +43,7 @@ impl FiniteDifferenceHestonVanillaEngine {
             && model.dividend_curve().exact_flat_rate().is_some();
         let homogeneous = live.len() >= 2
             && flat
-            && (constant_variance
-                || (model.vol_of_vol() > 0.0
-                    && (model.initial_variance() > 0.0
-                        || (model.mean_reversion_speed() > 0.0
-                            && model.long_run_variance() > 0.0))));
+            && (constant_variance || (model.vol_of_vol() > 0.0 && !model.variance_stays_zero()));
         let mut share = homogeneous && self.settings.asset_upper_boundary.is_none();
         let mut queries = Vec::new();
         let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
@@ -381,7 +377,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         let knots: u64 = curves.iter().map(|curve| curve.nodes().len() as u64).sum();
         let assets = u64::from(settings.asset_step_count.unsigned_abs()) + 1;
         let variances = u64::from(settings.variance_step_count.unsigned_abs()) + 1;
-        if absorbing_variance(model) {
+        if model.variance_stays_zero() {
             validate_scalar_strikes_work(strikes, deterministic_surface_work(context, live)?)?;
         } else {
             let rows = if model.vol_of_vol() == 0.0 {
