@@ -17,6 +17,23 @@ fn dates() -> (Timestamp, Timestamp) {
 }
 
 #[test]
+fn automatic_heston_grid_recovers_a_negative_call_quote_in_a_strike_batch() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let option = EuropeanOption::new(OptionType::Call, 130.0, start, start.add_days(90)?)?;
+    let market = context(0.3, -0.9);
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let strikes = [90.0, 100.0, 110.0, 130.0];
+    let batch = engine.price_strikes(&option, &market, &strikes)?;
+    // QuantLib Gatheral integration with tolerance 1e-10.
+    let expected = 2.018_112_683_616_253e-6;
+    assert_eq!(batch.len(), strikes.len());
+    for actual in [engine.price(&option, &market)?, batch[3]] {
+        assert!((actual - expected).abs() < 1e-8, "{actual} != {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn heston_european_grid_rejects_prices_below_discounted_intrinsic() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 75.0, start, end)?;

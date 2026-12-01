@@ -29,6 +29,7 @@ const NARROW_EUROPEAN_VARIANCE: f64 = 0.06 * 0.06;
 const CORRELATED_EUROPEAN_VARIANCE_STEPS: i32 = 400;
 const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
+const NEGATIVE_EUROPEAN_GRID_QUOTE: &str = "Heston finite-difference price is negative";
 
 fn violates_feller_condition(model: &HestonParameters) -> bool {
     2.0 * model.mean_reversion_speed() * model.long_run_variance() < model.vol_of_vol().powi(2)
@@ -178,6 +179,8 @@ impl HestonFiniteDifferenceSettings {
 /// Fourier integration for perfectly positively correlated models that violate
 /// the Feller condition when the square root of integrated variance is at least
 /// 0.04. Saved spot batches that can reach this region budget for Fourier work.
+/// Scalar European quotes and strike batches with automatic domains use
+/// Fourier integration when grid retries cannot recover a negative quote.
 /// Requested Greeks have [`crate::GreekStatus::Unsupported`];
 /// implied-parameter solvers return [`crate::Error::UnsupportedOperation`].
 ///
@@ -734,14 +737,23 @@ fn price(
         .with_parity(parity)
         .price(option, context)
     };
-    with_grid_retry(
+    let quote = with_grid_retry(
         expiry,
         context,
         payoff,
         settings,
         context.spot_price(),
         price_on_grid,
-    )
+    );
+    if matches!(&quote, Err(Error::NonConvergence(reason)) if reason == NEGATIVE_EUROPEAN_GRID_QUOTE)
+        && !payoff.is_american()
+        && settings.asset_upper_boundary.is_none()
+        && settings.variance_upper_boundary.is_none()
+    {
+        budget.charge(HestonIntegrationSettings::default().max_evaluations as u64)?;
+        return fourier_price(option, context, payoff);
+    }
+    quote
 }
 
 fn with_grid_retry<T>(
@@ -1908,9 +1920,7 @@ fn european_weighted_prices(
         if certain {
             return Ok(payoff_bounds[0]);
         }
-        let checked_quote = |price| {
-            checked_european_grid_price(checked_with_scale(scale * price, scale)?, payoff_bounds)
-        };
+        let checked_quote = |price| checked_european_grid_price(scale * price, payoff_bounds);
         if let Some(([boundary, boundary_scale], [mut value, terminal_scale])) = edge_index
             .and_then(|edges| edges.at(strike, discount))
             .zip(terminal_moments.at(strike))
@@ -2102,15 +2112,21 @@ fn european_payoff_bounds(
 }
 
 fn checked_european_grid_price(price: f64, [lower, upper]: [f64; 2]) -> Result<f64> {
+    if !price.is_finite() {
+        return Err(unstable());
+    }
     let scale = if upper.is_finite() {
         upper
     } else {
         price.max(lower)
     };
     if (price - upper).max(lower - price) > (64.0 * f64::EPSILON) * scale {
-        return Err(crate::Error::NonConvergence(
-            "Heston finite-difference price falls outside its discounted payoff bounds".into(),
-        ));
+        let message = if price < 0.0 {
+            NEGATIVE_EUROPEAN_GRID_QUOTE
+        } else {
+            "Heston finite-difference price falls outside its discounted payoff bounds"
+        };
+        return Err(Error::NonConvergence(message.into()));
     }
     Ok(price.max(lower).min(upper))
 }
@@ -2126,15 +2142,16 @@ fn grid_price(
     if spot == 0.0 {
         return Err(unstable());
     }
-    let mut price = asset.sample(spline, spot)[0];
-    if payoff.is_american() {
-        let exercise = payoff.value(spot);
-        price = if asset.exercise_cell(spline, spot, |s| payoff.value(s)) {
-            exercise
-        } else {
-            price.max(exercise)
-        };
+    let price = asset.sample(spline, spot)[0];
+    if !payoff.is_american() {
+        return Ok(scale * price);
     }
+    let exercise = payoff.value(spot);
+    let price = if asset.exercise_cell(spline, spot, |s| payoff.value(s)) {
+        exercise
+    } else {
+        price.max(exercise)
+    };
     checked_with_scale(scale * price, scale)
 }
 
