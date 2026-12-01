@@ -17,6 +17,7 @@ def main():
         "kiyosi": run.prebuilt_rust_executable(),
         "quantlib": HERE / "build/quantlib_bench",
     }
+    fingerprints = run.executable_fingerprints(executables)
     evidence = {
         "schema_version": 1,
         "declared_budget": 0.005,
@@ -145,6 +146,10 @@ def main():
             row["backends"][backend] = measurements
         evidence["cases"].append(row)
         print(case["id"], flush=True)
+    if run.executable_fingerprints_changed(executables, fingerprints):
+        raise RuntimeError(
+            "native executables changed during local-volatility FD calibration"
+        )
     run.write_report(HERE / "calibration/fd_local_vol.json", evidence)
 
 

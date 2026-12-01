@@ -104,10 +104,14 @@ class CoverageTests(unittest.TestCase):
             report = root / "calibration/fd_local_vol.json"
             report.parent.mkdir()
             report.write_bytes(previous)
+            rust = root / "kiyosi"
+            rust.write_text("Kiyosi adapter")
+            (root / "build").mkdir()
+            (root / "build/quantlib_bench").write_text("QuantLib adapter")
             with (
                 patch.object(calibrate_local_vol, "HERE", root),
                 patch("run.load_entries", side_effect=[cases, references]),
-                patch("run.prebuilt_rust_executable", return_value=root / "kiyosi"),
+                patch("run.prebuilt_rust_executable", return_value=rust),
                 patch("run.native", side_effect=native),
                 self.assertRaisesRegex(TimeoutError, "second case timed out"),
             ):

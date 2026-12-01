@@ -1030,7 +1030,12 @@ class ReportWriteTests(unittest.TestCase):
                 self.assertEqual(output.read_bytes(), self.previous)
                 self.assertEqual(set(root.rglob("*")), previous_entries)
 
-    def fd_calibration_fixture(self, root, family, case_id):
+    def fd_calibration_fixture(self, root, script):
+        family, case_id = (
+            ("fd_bsm", "fd-bsm-european-call")
+            if script is calibrate_fd
+            else ("fd_local_vol", "fd-local-vol-asset-digital-put")
+        )
         case = run.load_entries(run.HERE / f"cases/{family}.json")[case_id]
         reference = run.load_entries(run.HERE / f"references/{family}.json")[case_id]
         write_report(
@@ -1068,13 +1073,8 @@ class ReportWriteTests(unittest.TestCase):
                 self.subTest(script=script.__name__, check=failure),
                 tempfile.TemporaryDirectory() as tmp,
             ):
-                family, case_id = (
-                    ("fd_bsm", "fd-bsm-european-call")
-                    if script is calibrate_fd
-                    else ("fd_local_vol", "fd-local-vol-asset-digital-put")
-                )
                 case, reference, output, rust = self.fd_calibration_fixture(
-                    Path(tmp), family, case_id
+                    Path(tmp), script
                 )
 
                 def native(
@@ -1108,6 +1108,59 @@ class ReportWriteTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, message),
                 ):
                     script.main()
+                self.assertEqual(output.read_bytes(), self.previous)
+
+    def test_fd_calibration_preserves_reports_when_adapters_change(self):
+        local_report = json.loads(
+            (run.HERE / "calibration/fd_local_vol.json").read_text()
+        )
+        points = {
+            point["spot"]: point["expected"] for point in local_report["surface_points"]
+        }
+        for script, changed in (
+            (calibrate_fd, "quantlib"),
+            (calibrate_local_vol, "kiyosi"),
+        ):
+            with (
+                self.subTest(script=script.__name__, backend=changed),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                case, reference, output, rust = self.fd_calibration_fixture(
+                    root, script
+                )
+                adapter = (
+                    rust if changed == "kiyosi" else rust.with_name("quantlib_bench")
+                )
+
+                def native(
+                    executable,
+                    probe,
+                    backend,
+                    _iterations,
+                    *,
+                    adapter=adapter,
+                    case=case,
+                    reference=reference,
+                ):
+                    if probe["id"] == "surface":
+                        return {"price": points[probe["inputs"]["query_spot"]]}
+                    profile = probe["profiles"][backend]
+                    if executable == adapter and profile == case["profiles"][backend]:
+                        rebuilt = adapter.with_name("rebuilt")
+                        rebuilt.write_text("Rebuilt adapter")
+                        rebuilt.replace(adapter)
+                    return {"price": reference["value"] + (profile["space"] == 10)}
+
+                with (
+                    patch.object(script, "HERE", root),
+                    patch("run.prebuilt_rust_executable", return_value=rust),
+                    patch("run.native", side_effect=native),
+                    patch("builtins.print"),
+                    self.assertRaisesRegex(RuntimeError, "native executables changed"),
+                ):
+                    script.main()
+                self.assertEqual(adapter.read_text(), "Rebuilt adapter")
                 self.assertEqual(output.read_bytes(), self.previous)
 
     def test_heston_calibration_publishes_cases_and_evidence_together(self):
