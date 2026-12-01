@@ -2,7 +2,7 @@
 mod schedule_fixture;
 use schedule_fixture::schedule as fixture_schedule;
 
-use kiyosi::engines::{FiniteDifferenceScheme, FiniteDifferenceSettings};
+use kiyosi::engines::{FiniteDifferenceEngine, FiniteDifferenceScheme, FiniteDifferenceSettings};
 use kiyosi::*;
 
 fn start() -> Timestamp {
@@ -43,6 +43,41 @@ fn long_dated_down_and_out_binary_put_uses_a_diffusion_aware_upper_edge() -> Res
     let engine = FiniteDifferenceBinaryBarrierEngine::default();
     let actual = engine.price(&option, &context)?;
     assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+    Ok(())
+}
+
+#[test]
+fn daily_binary_knock_in_respects_the_continuous_price_bound() -> Result<()> {
+    let start = start();
+    let calendar = TradingCalendar::all_days();
+    let mut terms = BinaryBarrierTerms::new(
+        OptionType::Call,
+        105.0,
+        start,
+        start.add_days(30)?,
+        90.0,
+        BarrierType::DownAndIn,
+    );
+    terms.calendar = Some(calendar.clone());
+    terms.observation_schedule = Some(fixture_schedule(
+        (1..=30)
+            .map(|day| start.add_days(day))
+            .collect::<Result<_>>()?,
+        Some(&calendar),
+    ));
+    let option = BinaryBarrierOption::cash(terms, 100.0)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.03, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceBinaryBarrierEngine::default();
+    let saved = engine.solve(&option, &context, 99.0..=101.0)?;
+    // Brownian reflection gives this upper bound for continuous monitoring.
+    let upper = 0.000_304_387_464_646_8;
+    for price in [engine.price(&option, &context)?, saved.price(100.0)?] {
+        assert!(price > 0.0 && price < upper, "{price} outside (0, {upper})");
+    }
     Ok(())
 }
 

@@ -289,7 +289,7 @@ fn solve_grid<D: Diffusion>(
         let mut steps =
             grid.rollback_steps(settings.scheme, &observations)? + u64::from(implicit_fallback);
         if digital_knock_in {
-            steps += grid.rollback_steps(settings.scheme, &[])?;
+            steps += grid.rollback_steps(settings.scheme, &observations)?;
         }
         validate_work(space.count as u64, steps)?;
     }
@@ -406,14 +406,15 @@ fn solve_grid<D: Diffusion>(
             diffusion,
             settings.scheme,
             [&risk, &dividend],
-            if events && scheduled {
-                &observations
-            } else {
-                &[]
-            },
+            // Both legs of knock-in parity must restart damping on the same dates.
+            &observations,
             implicit_fallback,
             |current| edges(current, events),
-            observe,
+            |values, current| {
+                if events {
+                    observe(values, current);
+                }
+            },
         )
     };
     let mut values = if local_in {
