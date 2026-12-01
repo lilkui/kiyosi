@@ -31,7 +31,7 @@ from kiyosi.pricing import (
     numerical_greeks,
 )
 from support.assertions import assert_decimal_equal, assert_rejection
-from test_snowball import END, START, market, structured
+from test_snowball import END, START, market
 
 
 def test_european_snowball_signature_defaults_can_be_forwarded():
@@ -102,50 +102,6 @@ def make_fixed(kind, **changes):
         )
     fields.update(changes)
     return kind(calendar=TradingCalendar.weekdays(), **fields)
-
-
-def test_existing_quantlib_terminal_portfolios(subtests):
-    engine = QuadratureAutocallableEngine()
-    for name, kind, inputs in structured.scenarios():
-        if kind not in ("BinarySnowballOption", "TernarySnowballOption"):
-            continue
-        with subtests.test(name=name):
-            fields = {
-                "effective_time": datetime.fromisoformat(inputs["effective_time"]),
-                "expiry_time": datetime.fromisoformat(inputs["expiry_time"]),
-                "barrier_state": inputs["history"],
-                "principal_redemption_ratio": inputs["principal_redemption_ratio"],
-                "maturity_coupon_rate": inputs["maturity_coupon_rate"],
-                "autocall_observations": SnowballObservation.from_columns(
-                    [datetime.fromisoformat(inputs["expiry_time"])],
-                    [110],
-                    knock_out_coupon_rates=[inputs["coupon_rate"]],
-                ),
-            }
-            if kind == "TernarySnowballOption":
-                fields.update(
-                    minimum_coupon_rate=inputs["minimum_coupon_rate"],
-                    knock_in_level=inputs["knock_in_level"],
-                    knock_in_observation=(
-                        KnockInObservation.every_trading_day(clock_time())
-                        if inputs["knock_in_mode"] == "every_trading_day"
-                        else KnockInObservation.at_expiry()
-                    ),
-                )
-            note = getattr(instruments, kind)(
-                calendar=TradingCalendar.weekdays(), **fields
-            )
-            ctx = market(
-                inputs["spot"],
-                datetime.fromisoformat(inputs["valuation"]),
-                volatility=inputs["volatility"],
-                rate=inputs["rate"],
-            )
-            assert engine.price(note, ctx) == pytest.approx(
-                structured.price(kind, inputs),
-                rel=0,
-                abs=1e-10,
-            )
 
 
 def test_all_eight_presets_match_explicit_terms(subtests):

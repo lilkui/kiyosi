@@ -1,7 +1,8 @@
 """Observation clocks are explicit and independent of maturity settlement."""
 
 import datetime as datetime_module
-from datetime import UTC, date, datetime, time
+import math
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from kiyosi import InvalidInputError, UnsupportedOperationError
@@ -25,6 +26,7 @@ from kiyosi.pricing import (
     QuadratureAutocallableEngine,
     implied_volatility,
 )
+from price_differences import price_differences
 
 START = datetime(2025, 1, 6, 9)
 END = datetime(2025, 1, 6, 18)
@@ -265,3 +267,84 @@ def test_completed_daily_monitoring_has_no_implied_volatility_or_expiry_greeks_j
         .delta
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "engine,relative_tolerance,absolute_tolerance",
+    (
+        pytest.param(FiniteDifferenceAutocallableEngine(), 1e-3, 1e-6, id="fd"),
+        pytest.param(
+            MonteCarloAutocallableEngine(path_count=64, seed=42), 0, 1e-7, id="mc"
+        ),
+    ),
+)
+def test_default_time_greeks_respect_cashflow_relevant_knock_in_events(
+    engine, relative_tolerance, absolute_tolerance, subtests
+):
+    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
+    market = PricingContext(
+        model_parameters=BlackScholesMertonParameters(
+            risk_free_rate=0.04, dividend_yield=0.01, volatility=0.2
+        ),
+        spot_price=75,
+        valuation_time=datetime(2025, 1, 2, 12),
+    )
+    note = SnowballOption(
+        calendar=TradingCalendar.weekdays(),
+        maturity_coupon_rate=0.06,
+        initial_spot=100,
+        knock_in_level=75,
+        upper_strike=100,
+        lower_strike=60,
+        barrier_state="no_event",
+        effective_time=start,
+        expiry_time=end,
+        knock_in_observation=KnockInObservation.every_trading_day(time()),
+        autocall_observations=[SnowballObservation(end, 110, coupon_rate=0.08)],
+    )
+    fixed = note.replace(
+        lower_strike=100,
+        maturity_coupon_rate=0,
+        autocall_observations=[SnowballObservation(end, 110, coupon_rate=0)],
+    )
+    for valuation in (start, market.valuation_time):
+        with subtests.test(fixed_cashflow_at=valuation):
+            result = engine.price_with_greeks(
+                fixed,
+                market.replace(valuation_time=valuation),
+                ["delta", "gamma", "theta", "charm", "color"],
+            )
+            years = (end - valuation).total_seconds() / (365 * 86400)
+            assert result.price == pytest.approx(
+                math.exp(-0.04 * years), rel=0, abs=1e-12
+            )
+            assert (result.delta, result.gamma, result.charm, result.color) == (
+                0,
+                0,
+                0,
+                0,
+            )
+            assert result.theta == pytest.approx(
+                0.04 * result.price, rel=0, abs=0.00000365
+            )
+
+    request = ["theta", "charm", "color"]
+    # Live daily fixings constrain the default roll. Completed knock-in leaves a full day.
+    for state, step in (
+        ("no_event", timedelta(hours=6)),
+        ("knocked_in", timedelta(days=1)),
+    ):
+        with subtests.test(barrier_state=state):
+            contract = note.replace(barrier_state=state)
+            result = engine.price_with_greeks(contract, market, request)
+            expected = price_differences(
+                engine, contract, market, request, time_shift=step
+            )
+            assert result.price == expected.price
+            for greek in request:
+                # Native spatial derivatives and scalar spot stencils differ by truncation.
+                assert result.require(greek) == pytest.approx(
+                    getattr(expected, greek),
+                    rel=relative_tolerance,
+                    abs=absolute_tolerance,
+                )

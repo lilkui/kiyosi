@@ -1,7 +1,7 @@
 """Autocallable Monte Carlo shared-path and event-grid regressions."""
 
 import math
-from datetime import datetime, timedelta
+from datetime import datetime
 from datetime import time as clock_time
 
 import pytest
@@ -22,7 +22,6 @@ from kiyosi.market import (
     TradingCalendar,
 )
 from kiyosi.pricing import numerical_greeks
-from price_differences import price_differences
 
 
 def test_shared_spot_simulations_match_separate_seeded_prices(subtests):
@@ -168,98 +167,6 @@ def test_shared_spot_simulations_match_separate_seeded_prices(subtests):
                         )
                     )
                     assert result.vega is None
-
-
-def test_irrelevant_knock_in_events_preserve_spot_and_time_greeks(subtests):
-    import math
-
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    note = SnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        maturity_coupon_rate=0,
-        initial_spot=100,
-        knock_in_level=75,
-        upper_strike=100,
-        lower_strike=100,
-        barrier_state="no_event",
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        effective_time=start,
-        expiry_time=end,
-        autocall_observations=SnowballObservation.from_columns(
-            [end], [110], knock_out_coupon_rates=[0]
-        ),
-    )
-    engine = pricing.MonteCarloAutocallableEngine(path_count=64, seed=42)
-    for time in (
-        datetime(2025, 1, 1),
-        datetime(2025, 1, 2, 12),
-    ):
-        with subtests.test(engine=type(engine).__name__, time=time):
-            context = PricingContext(
-                model_parameters=BlackScholesMertonParameters(
-                    risk_free_rate=0.04, dividend_yield=0.01, volatility=0.2
-                ),
-                spot_price=75,
-                valuation_time=time,
-            )
-            result = engine.price_with_greeks(
-                note,
-                context,
-                ["delta", "gamma", "theta", "charm", "color"],
-            )
-            years = (datetime(2026, 1, 1) - time).total_seconds() / (365 * 86400)
-            assert result.price == pytest.approx(
-                math.exp(-0.04 * years), rel=0, abs=1e-12
-            )
-            assert ((result.delta, result.gamma, result.charm, result.color)) == (
-                (0, 0, 0, 0)
-            )
-            assert result.theta is not None
-            assert result.theta == pytest.approx(
-                0.04 * result.price, rel=0, abs=0.00000365
-            )
-
-
-@pytest.mark.parametrize(
-    "state,reference_step",
-    (("no_event", timedelta(hours=6)), ("knocked_in", timedelta(days=1))),
-)
-def test_default_time_greeks_respect_remaining_knock_in_events(state, reference_step):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    context = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.04, dividend_yield=0.01, volatility=0.2
-        ),
-        spot_price=75,
-        valuation_time=datetime(2025, 1, 2, 12),
-    )
-    engine = pricing.MonteCarloAutocallableEngine(path_count=64, seed=42)
-    note = SnowballOption(
-        calendar=TradingCalendar.weekdays(),
-        maturity_coupon_rate=0.06,
-        initial_spot=100,
-        knock_in_level=75,
-        upper_strike=100,
-        lower_strike=60,
-        barrier_state=state,
-        effective_time=start,
-        expiry_time=end,
-        knock_in_observation=KnockInObservation.every_trading_day(clock_time()),
-        autocall_observations=SnowballObservation.from_columns(
-            [end], [110], knock_out_coupon_rates=[0.08]
-        ),
-    )
-    request = ["theta", "charm", "color"]
-    result = engine.price_with_greeks(note, context, request)
-    # Live daily fixings constrain the default roll; completed knock-in leaves a full day.
-    expected = price_differences(
-        engine, note, context, request, time_shift=reference_step
-    )
-    assert result.price == expected.price
-    for greek in request:
-        assert result.require(greek) == pytest.approx(
-            getattr(expected, greek), rel=0, abs=1e-7
-        )
 
 
 def test_fixed_implied_volatility_preserves_non_finite_pricing_errors(subtests):

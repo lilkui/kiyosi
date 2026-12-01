@@ -16,63 +16,46 @@ from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
 
 
-def test_autocallable_constructors_require_an_explicit_observation_clock(subtests):
+def test_autocallable_constructors_require_a_knock_in_observation(subtests):
     import inspect
-    from datetime import time
 
-    start, end = datetime(2025, 1, 2), datetime(2026, 1, 2)
-    common = {
-        "effective_time": start,
-        "expiry_time": end,
-        "knock_in_level": 80,
-        "calendar": market.TradingCalendar.weekdays(),
-    }
-    snowball = ins.SnowballObservation(end, 110, coupon_rate=0.1)
-    phoenix = ins.KnockOutObservation(end, 110)
-    for cls, extra in (
-        (
+    from test_contract_replacements import contract_inputs
+
+    for cls, fields in contract_inputs():
+        if cls not in (
             ins.SnowballOption,
-            {
-                "maturity_coupon_rate": 0.1,
-                "initial_spot": 100,
-                "upper_strike": 100,
-                "lower_strike": 0,
-                "autocall_observations": [snowball],
-            },
-        ),
-        (
-            ins.TernarySnowballOption,
-            {
-                "maturity_coupon_rate": 0.1,
-                "minimum_coupon_rate": 0,
-                "autocall_observations": [snowball],
-            },
-        ),
-        (
             ins.PhoenixOption,
-            {
-                "coupon_per_period": 0.1,
-                "initial_spot": 100,
-                "upper_strike": 100,
-                "lower_strike": 0,
-                "knock_out_observations": [phoenix],
-                "coupon_observations": [ins.CouponObservation(end, 90)],
-            },
-        ),
-    ):
+            ins.TernarySnowballOption,
+        ):
+            continue
+        fields.pop("knock_in_observation")
+        fields.pop("barrier_state")
+        fields.pop("principal_redemption_ratio")
         with subtests.test(contract=cls.__name__):
+            signature = inspect.signature(cls)
             assert (
-                inspect.signature(cls).parameters["knock_in_observation"].default
+                signature.parameters["knock_in_observation"].default
                 is inspect.Parameter.empty
             )
+            assert "observation_clock_time" not in signature.parameters
             with pytest.raises(TypeError):
-                cls(**common, **extra)
-            observation = KnockInObservation.every_trading_day(time(15))
-            daily = cls(**common, **extra, knock_in_observation=observation)
+                cls(**fields)
+            clock = clock_time(15)
+            observation = KnockInObservation.every_trading_day(clock)
+            arguments = signature.bind(**fields, knock_in_observation=observation)
+            arguments.apply_defaults()
+            daily = cls(*arguments.args, **arguments.kwargs)
             assert daily.knock_in_observation == observation
-            expiry = daily.replace(knock_in_observation=KnockInObservation.at_expiry())
+            expiry_observation = KnockInObservation.at_expiry()
+            expiry = cls(**fields, knock_in_observation=expiry_observation)
+            assert daily != expiry
+            assert list(expiry.knock_in_observation_schedule) == [fields["expiry_time"]]
+            assert daily.replace(knock_in_observation=expiry_observation) == expiry
             assert expiry.knock_in_observation.observation_clock_time is None
-            assert daily.knock_in_observation.observation_clock_time == time(15)
+            assert daily.knock_in_observation.observation_clock_time == clock
+            for invalid in (None, True, "every_trading_day", "at_expiry", clock):
+                with pytest.raises(TypeError):
+                    cls(**fields, knock_in_observation=invalid)
             with pytest.raises(TypeError):
                 daily.replace(knock_in_observation=None)
 

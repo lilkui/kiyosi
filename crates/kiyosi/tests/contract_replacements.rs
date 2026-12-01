@@ -689,6 +689,7 @@ fn double_touch_option_replacements_preserve_omissions_and_validate_each_field()
     );
     check_field!(original, DoubleTouchOptionChanges, lower_barrier, 85.0);
     check_field!(original, DoubleTouchOptionChanges, upper_barrier, 125.0);
+    assert_eq!(original.barrier_type(), DoubleBarrierType::KnockIn);
     let updated = original
         .replace(DoubleTouchOptionChanges {
             barrier_type: Some(DoubleBarrierType::KnockOut),
@@ -696,6 +697,26 @@ fn double_touch_option_replacements_preserve_omissions_and_validate_each_field()
         })
         .unwrap();
     assert_eq!(updated.barrier_type(), DoubleBarrierType::KnockOut);
+    for option in [&original, &updated] {
+        assert_eq!(
+            option
+                .replace(DoubleTouchOptionChanges {
+                    barrier_type: Some(option.barrier_type()),
+                    ..Default::default()
+                })
+                .unwrap(),
+            *option
+        );
+    }
+    assert_eq!(
+        updated
+            .replace(DoubleTouchOptionChanges {
+                barrier_type: Some(DoubleBarrierType::KnockIn),
+                ..Default::default()
+            })
+            .unwrap(),
+        original
+    );
     check_field!(
         original,
         DoubleTouchOptionChanges,
@@ -1494,83 +1515,6 @@ fn geometric_average_price_option_replacements_preserve_omissions_and_validate_e
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();
     let original =
         GeometricAveragePriceOption::new(OptionType::Call, 100.0, start, start, end, None).unwrap();
-    let saved = original.clone();
-    let known = original
-        .replace(AveragePriceOptionChanges {
-            realized_average: Some(Some(100.0)),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(
-        known
-            .replace(AveragePriceOptionChanges {
-                averaging_start_time: Some(start.add_days(1).unwrap()),
-                ..Default::default()
-            })
-            .unwrap()
-            .realized_average(),
-        Some(100.0)
-    );
-    assert_eq!(
-        original
-            .replace(AveragePriceOptionChanges::default())
-            .unwrap(),
-        original
-    );
-    check_field!(
-        original,
-        AveragePriceOptionChanges,
-        option_type,
-        OptionType::Put
-    );
-    check_field!(original, AveragePriceOptionChanges, strike, 105.0);
-    let updated = original
-        .replace(AveragePriceOptionChanges {
-            effective_time: Some(Date::new(2025, 1, 2).unwrap().start_of_day()),
-            averaging_start_time: Some(Date::new(2025, 1, 2).unwrap().start_of_day()),
-            realized_average: Some(original.realized_average()),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(
-        updated.effective_time(),
-        Date::new(2025, 1, 2).unwrap().start_of_day()
-    );
-    check_field!(
-        original,
-        AveragePriceOptionChanges,
-        averaging_start_time,
-        Date::new(2025, 1, 2).unwrap().start_of_day()
-    );
-    check_field!(
-        original,
-        AveragePriceOptionChanges,
-        expiry_time,
-        Date::new(2026, 1, 2).unwrap().start_of_day()
-    );
-    check_field!(
-        original,
-        AveragePriceOptionChanges,
-        realized_average,
-        Some(105.0)
-    );
-    assert!(matches!(
-        original.replace(AveragePriceOptionChanges {
-            strike: Some(-1.0),
-            ..Default::default()
-        }),
-        Err(Error::InvalidInput(_))
-    ));
-    assert_eq!(original, saved);
-}
-
-#[test]
-fn arithmetic_average_price_option_replacements_preserve_omissions_and_validate_each_field() {
-    let start = Date::new(2025, 1, 1).unwrap().start_of_day();
-    let end = Date::new(2026, 1, 1).unwrap().start_of_day();
-    let original =
-        ArithmeticAveragePriceOption::new(OptionType::Call, 100.0, start, start, end, None)
-            .unwrap();
     let saved = original.clone();
     let known = original
         .replace(AveragePriceOptionChanges {

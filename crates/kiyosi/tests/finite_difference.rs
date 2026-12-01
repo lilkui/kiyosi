@@ -596,38 +596,8 @@ fn grid_work_includes_time_steps_added_for_curve_knots() -> Result<()> {
 }
 
 #[test]
-fn grid_workspace_includes_off_grid_curve_knots() -> Result<()> {
+fn grid_workspace_counts_pricing_curves_with_aligned_and_off_grid_knots() -> Result<()> {
     let (start, end) = dates();
-    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
-    let curve = RateTermStructure::new(start, vec![start.add_days(1)?, end], vec![0.999, 0.95])?;
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(curve, 0.0, 0.2)?,
-        100.0,
-        start,
-    )?;
-    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
-        asset_step_count: 3_532_044,
-        time_step_count: 6,
-        scheme: FiniteDifferenceScheme::ExplicitEuler,
-        ..Default::default()
-    })?;
-    assert!(matches!(
-        engine.price(&option, &context),
-        Err(Error::InvalidInput(message)) if message.contains("workspace")
-    ));
-    Ok(())
-}
-
-#[test]
-fn grid_workspace_counts_pricing_curves_even_when_knots_align() -> Result<()> {
-    let (start, end) = dates();
-    let knot = start.add_days(60)?.add_micros(72_000_000_000)?;
-    let curve = RateTermStructure::new(start, vec![knot, end], vec![0.999, 0.95])?;
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(curve, 0.0, 0.2)?,
-        100.0,
-        start,
-    )?;
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
     let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
         asset_step_count: 3_532_044,
@@ -635,10 +605,20 @@ fn grid_workspace_counts_pricing_curves_even_when_knots_align() -> Result<()> {
         scheme: FiniteDifferenceScheme::ExplicitEuler,
         ..Default::default()
     })?;
-    assert!(matches!(
-        engine.price(&option, &context),
-        Err(Error::InvalidInput(message)) if message.contains("workspace")
-    ));
+    let aligned = start.add_days(60)?.add_micros(72_000_000_000)?;
+    for knot in [start.add_days(1)?, aligned] {
+        let curve = RateTermStructure::new(start, vec![knot, end], vec![0.999, 0.95])?;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(curve, 0.0, 0.2)?,
+            100.0,
+            start,
+        )?;
+        let price = engine.price(&option, &context);
+        assert!(
+            matches!(&price, Err(Error::InvalidInput(message)) if message.contains("workspace")),
+            "curve knot {knot:?}: {price:?}"
+        );
+    }
     Ok(())
 }
 
@@ -1597,28 +1577,44 @@ fn wide_strike_surfaces_charge_shared_grid_work() -> Result<()> {
 }
 
 #[test]
-fn european_surface_caps_combined_expiry_rollbacks() -> Result<()> {
+fn vanilla_surfaces_cap_combined_expiry_rollbacks() -> Result<()> {
     let (start, end) = dates();
-    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
-    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+    let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let settings = FiniteDifferenceSettings {
         asset_step_count: 2048,
         time_step_count: 4096,
         ..Default::default()
+    };
+    let european = FiniteDifferenceVanillaEngine::new(settings)?;
+    let american = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        asset_upper_boundary: Some(400.0),
+        ..settings
     })?;
     let expiries = (0..180)
         .map(|days| end.add_days(-days))
         .collect::<Result<Vec<_>>>()?;
-    assert!(matches!(
-        engine.price_surface(&option, &market(100.0, 0.05, 0.02, 0.2), &expiries, &[100.0]),
-        Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
-    ));
-    let context = market(100.0, 0.05, 0.02, 0.0);
-    assert_eq!(
-        engine
-            .price_surface(&option, &context, &expiries, &[100.0])?
-            .len(),
-        180
-    );
+    let strikes = [100.0];
+    let stochastic = market(100.0, 0.05, 0.02, 0.2);
+    let deterministic = market(100.0, 0.05, 0.02, 0.0);
+    for (style, stochastic, deterministic) in [
+        (
+            "European",
+            european.price_surface(&call, &stochastic, &expiries, &strikes),
+            european.price_surface(&call, &deterministic, &expiries, &strikes),
+        ),
+        (
+            "American",
+            american.price_surface(&put, &stochastic, &expiries, &strikes),
+            american.price_surface(&put, &deterministic, &expiries, &strikes),
+        ),
+    ] {
+        assert!(
+            matches!(&stochastic, Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")),
+            "{style}: {stochastic:?}"
+        );
+        assert_eq!(deterministic?.len(), expiries.len(), "{style}");
+    }
     Ok(())
 }
 
@@ -1680,33 +1676,6 @@ fn deterministic_american_batches_reuse_exercise_curves_within_work_limits() -> 
         engine.price_surface(&option, &context, &[end, earlier], &distinct[..26_000]),
         Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
     ));
-    Ok(())
-}
-
-#[test]
-fn american_surface_caps_combined_expiry_rollbacks() -> Result<()> {
-    let (start, end) = dates();
-    let option = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
-    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
-        asset_step_count: 2048,
-        time_step_count: 4096,
-        asset_upper_boundary: Some(400.0),
-        ..Default::default()
-    })?;
-    let expiries = (0..180)
-        .map(|days| end.add_days(-days))
-        .collect::<Result<Vec<_>>>()?;
-    assert!(matches!(
-        engine.price_surface(&option, &market(100.0, 0.05, 0.02, 0.2), &expiries, &[100.0]),
-        Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
-    ));
-    let context = market(100.0, 0.05, 0.02, 0.0);
-    assert_eq!(
-        engine
-            .price_surface(&option, &context, &expiries, &[100.0])?
-            .len(),
-        expiries.len()
-    );
     Ok(())
 }
 

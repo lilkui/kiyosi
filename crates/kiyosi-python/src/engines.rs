@@ -433,7 +433,8 @@ mod tests {
     };
 
     #[test]
-    fn terminal_price_requests_dispatch_inline() -> kiyosi::Result<()> {
+    fn bounded_and_terminal_price_requests_dispatch_inline_with_dense_curves() -> kiyosi::Result<()>
+    {
         let start = Date::new(2025, 1, 1)?.start_of_day();
         let expiry = start.add_days(365)?;
         let european = EuropeanOption::new(OptionType::Call, 100.0, start, expiry)?;
@@ -454,6 +455,15 @@ mod tests {
         let factors = vec![1.0; times.len()];
         let curve = kiyosi::RateTermStructure::new(start, times, factors)?;
         let model = BlackScholesMertonParameters::new(curve, 0.0, 0.2)?;
+        let context = kiyosi::PricingContext::new(model.clone(), 100.0, start)?;
+        assert!(ShortPricing::Scalar.allows_inline(ScalarRequest::Price, &context));
+        assert!(!ShortPricing::WholeCurves.allows_inline(ScalarRequest::Price, &context));
+        assert!(ShortPricing::Never.allows_inline(GreekMethodRequest, &context));
+        let greeks = NativeGreeksRequest {
+            request: kiyosi::GreeksRequest::all(),
+            settings: Default::default(),
+        };
+        assert!(!ShortPricing::Scalar.allows_inline(greeks, &context));
         for (valuation, inline) in [
             (expiry.add_micros(-1)?, false),
             (expiry, true),
@@ -475,27 +485,6 @@ mod tests {
                 inline
             );
         }
-        Ok(())
-    }
-
-    #[test]
-    fn analytic_scalar_price_is_inline_with_dense_curves() -> kiyosi::Result<()> {
-        let start = kiyosi::Date::new(2025, 1, 1)?.start_of_day();
-        let times = (1..=1025)
-            .map(|day| start.add_days(day))
-            .collect::<kiyosi::Result<Vec<_>>>()?;
-        let factors = vec![1.0; times.len()];
-        let curve = kiyosi::RateTermStructure::new(start, times, factors)?;
-        let model = kiyosi::BlackScholesMertonParameters::new(curve, 0.0, 0.2)?;
-        let context = kiyosi::PricingContext::new(model, 100.0, start)?;
-        assert!(ShortPricing::Scalar.allows_inline(ScalarRequest::Price, &context));
-        assert!(!ShortPricing::WholeCurves.allows_inline(ScalarRequest::Price, &context));
-        assert!(ShortPricing::Never.allows_inline(GreekMethodRequest, &context));
-        let greeks = NativeGreeksRequest {
-            request: kiyosi::GreeksRequest::all(),
-            settings: Default::default(),
-        };
-        assert!(!ShortPricing::Scalar.allows_inline(greeks, &context));
         Ok(())
     }
 

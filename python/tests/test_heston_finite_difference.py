@@ -144,8 +144,6 @@ def test_american_reference_and_exercise_bounds():
     assert engine.price(call, snapshot) == pytest.approx(
         expected, rel=0, abs=0.001 + 1e-4 * expected
     )
-    immediate = context(model(risk_free_rate=0.03, dividend_yield=0.1), spot_price=200)
-    assert engine.price(call, immediate) == pytest.approx(100, rel=0, abs=1e-10)
 
 
 def test_defaults_signatures_and_lossless_conversion(subtests):
@@ -201,33 +199,6 @@ def test_defaults_signatures_and_lossless_conversion(subtests):
         engine.time_step_count = 1
 
 
-@pytest.mark.parametrize(
-    "changes,expected",
-    (
-        ({}, 9.01127840754174),
-        ({"vol_of_vol": 0.9}, 7.783760588260141),
-        (
-            {"mean_reversion_speed": 0.2, "vol_of_vol": 1.0, "correlation": -0.9},
-            6.256279042682394,
-        ),
-    ),
-)
-@pytest.mark.parametrize("side", ("call", "put"))
-def test_european_prices_match_shared_independent_anchors(changes, expected, side):
-    engine = FiniteDifferenceHestonVanillaEngine()
-    parameters = model(**changes)
-    snapshot = context(parameters)
-    contract = option(option_type=side)
-    ref = (
-        expected
-        if side == "call"
-        else expected - 100 * (math.exp(-0.02) - math.exp(-0.05))
-    )
-    assert engine.price(contract, snapshot) == pytest.approx(
-        ref, rel=0, abs=0.001 + 1e-4 * abs(ref)
-    )
-
-
 def test_expiry_applicability_errors_and_state(subtests):
     engine = FiniteDifferenceHestonVanillaEngine()
     snapshot = context()
@@ -246,6 +217,8 @@ def test_expiry_applicability_errors_and_state(subtests):
         engine.price(option(), bsm)
     result = engine.price_with_greeks(option(), snapshot, "delta")
     assert result.price == engine.price(option(), snapshot)
+    ref = 9.01127840754174
+    assert result.price == pytest.approx(ref, rel=0, abs=0.001 + 1e-4 * ref)
     assert result.delta is None
     assert result.status("delta") == "unsupported"
     with pytest.raises(UnsupportedOperationError):

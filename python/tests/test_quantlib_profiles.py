@@ -1,18 +1,94 @@
-"""Fixture normalization, numerical budgets and reference-engine coverage."""
+"""Live QuantLib comparisons and reference fixture validation."""
 
 import copy
 import json
 import math
+from datetime import datetime, time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
-from kiyosi import pricing
+import QuantLib as ql
+from kiyosi import instruments, pricing
+from kiyosi.instruments import (
+    CouponObservation,
+    EuropeanOption,
+    KnockInObservation,
+    KnockOutObservation,
+    SnowballObservation,
+)
+from kiyosi.market import TradingCalendar
+from kiyosi.pricing import numerical_greeks
 from quantlib_reference import oracle, structured
+from test_binomial import market
 
 
 def test_structured_portfolios_match_direct_payoffs():
     structured.check_portfolios()
+
+
+def test_autocallable_terminal_prices_match_quantlib_portfolios(subtests):
+    engine = pricing.QuadratureAutocallableEngine()
+    for name, kind, inputs in structured.scenarios():
+        if kind not in structured.INSTRUMENTS:
+            continue
+        with subtests.test(scenario=name):
+            start, end, valuation = (
+                datetime.fromisoformat(inputs[key])
+                for key in ("effective_time", "expiry_time", "valuation")
+            )
+            level = inputs["knock_out_level"]
+            fields = {
+                "calendar": TradingCalendar.weekdays(),
+                "effective_time": start,
+                "expiry_time": end,
+                "barrier_state": inputs["history"],
+                "principal_redemption_ratio": inputs["principal_redemption_ratio"],
+            }
+            if kind != "BinarySnowballOption":
+                fields["knock_in_level"] = inputs["knock_in_level"]
+                fields["knock_in_observation"] = (
+                    KnockInObservation.every_trading_day(time())
+                    if inputs["knock_in_mode"] == "every_trading_day"
+                    else KnockInObservation.at_expiry()
+                )
+            if kind in ("SnowballOption", "PhoenixOption"):
+                fields.update(
+                    initial_spot=inputs["initial_spot"],
+                    lower_strike=inputs["lower_strike"],
+                    upper_strike=inputs["upper_strike"],
+                )
+            if kind == "PhoenixOption":
+                fields.update(
+                    coupon_per_period=inputs["coupon_per_period"],
+                    knock_out_observations=[KnockOutObservation(end, level)],
+                    coupon_observations=[
+                        CouponObservation(end, inputs["coupon_barrier_level"])
+                    ],
+                )
+            else:
+                fields.update(
+                    maturity_coupon_rate=inputs["maturity_coupon_rate"],
+                    autocall_observations=[
+                        SnowballObservation(
+                            end, level, coupon_rate=inputs["coupon_rate"]
+                        )
+                    ],
+                )
+            if kind == "TernarySnowballOption":
+                fields["minimum_coupon_rate"] = inputs["minimum_coupon_rate"]
+
+            note = getattr(instruments, kind)(**fields)
+            context = market(
+                inputs["spot"],
+                inputs["rate"],
+                inputs["dividend"],
+                inputs["volatility"],
+                valuation,
+            )
+            assert engine.price(note, context) == pytest.approx(
+                structured.price(kind, inputs), rel=0, abs=1e-10
+            )
 
 
 def test_fixture_defaults_and_overrides_are_expanded():
@@ -67,6 +143,66 @@ def test_reference_profiles_cover_expected_engines(subtests):
                 engine = getattr(pricing, profile["engine"])(**profile["settings"])
                 for field, value in profile["settings"].items():
                     assert getattr(engine, field) == value
+
+
+def test_european_engines_match_live_quantlib(subtests):
+    oracle.require_version()
+    scenario = next(
+        row
+        for row in oracle.load_fixture("scenarios.json")["scenarios"]
+        if row["case_id"] == "ql-european-call-100-365d"
+    )
+    inputs = scenario["inputs"]
+    option = EuropeanOption(
+        option_type=inputs["option"],
+        strike=inputs["strike"],
+        effective_time=datetime.fromisoformat(inputs["effective_time"]),
+        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
+    )
+    context = market(
+        inputs["spot"],
+        inputs["rate"],
+        inputs["dividend"],
+        inputs["volatility"],
+        datetime.fromisoformat(inputs["valuation"]),
+    )
+    with ql.SavedSettings():
+        reference, uncertainty = oracle.reference(inputs)
+    names = sorted(reference.keys() - {"price"})
+
+    for profile in oracle.load_fixture("numerical_engines.json")["profiles"]:
+        name = profile["engine"]
+        settings = profile["settings"]
+        if name == "MonteCarloVanillaEngine":
+            settings = settings | {"max_active_workers": 4}
+        engine = getattr(pricing, name)(**settings)
+        shifts = profile["shifts"]
+        with subtests.test(engine=name, case=scenario["case_id"]):
+            if name in (
+                "FiniteDifferenceVanillaEngine",
+                "CoxRossRubinsteinVanillaEngine",
+            ):
+                result = engine.price_with_greeks(option, context, names)
+                budgets = profile["numerical_tolerances"] | {
+                    greek: profile["tolerances"][greek]
+                    for greek in ("price", "delta", "gamma")
+                }
+            else:
+                result = numerical_greeks(engine, option, context, names, **shifts)
+                budgets = profile["numerical_tolerances"]
+            vega = (
+                numerical_greeks(engine, option, context, "vega", **shifts).vega
+                if name == "CoxRossRubinsteinVanillaEngine"
+                else result.vega
+            )
+            for measure, expected in reference.items():
+                with subtests.test(measure=measure):
+                    actual = vega if measure == "vega" else getattr(result, measure)
+                    assert actual == pytest.approx(
+                        expected,
+                        rel=0,
+                        abs=budgets[measure] + uncertainty[f"uncertainty_{measure}"],
+                    )
 
 
 def test_loader_rejects_invalid_budgets(subtests):

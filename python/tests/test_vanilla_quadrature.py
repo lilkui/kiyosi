@@ -1,7 +1,6 @@
 """Vanilla quadrature contracts and independent numerical references."""
 
 import math
-from datetime import datetime
 
 import pytest
 import QuantLib as ql
@@ -11,7 +10,7 @@ from kiyosi import (
 )
 from kiyosi.instruments import AmericanOption, EuropeanOption
 from kiyosi.pricing import numerical_greeks
-from quantlib_reference import american, oracle
+from quantlib_reference import american
 from test_binomial import END, GREEKS, START, contract, market
 
 
@@ -100,47 +99,6 @@ def test_european_prices_and_all_greeks_match_analytic(
         with subtests.test(direction=direction, spot=spot, greek=name):
             assert getattr(actual, name) == pytest.approx(
                 getattr(expected, name), rel=0, abs=tolerances[name]
-            )
-
-
-def test_quantlib_european_profile(subtests):
-    oracle.require_version()
-    profile = next(
-        p
-        for p in oracle.load_fixture("numerical_engines.json")["profiles"]
-        if p["engine"] == "QuadratureVanillaEngine"
-    )
-    engine = pricing.QuadratureVanillaEngine(**profile["settings"])
-    scenario = next(
-        row
-        for row in oracle.load_fixture("scenarios.json")["scenarios"]
-        if row["case_id"] == "ql-european-call-100-365d"
-    )
-    inputs = scenario["inputs"]
-    option = EuropeanOption(
-        option_type=inputs["option"],
-        strike=inputs["strike"],
-        effective_time=datetime.fromisoformat(inputs["effective_time"]),
-        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-    )
-    context = market(
-        inputs["spot"],
-        inputs["rate"],
-        inputs["dividend"],
-        inputs["volatility"],
-        datetime.fromisoformat(inputs["valuation"]),
-    )
-    with ql.SavedSettings():
-        reference, metadata = oracle.reference(inputs)
-    names = sorted(reference.keys() - {"price"})
-    result = numerical_greeks(engine, option, context, names, **profile["shifts"])
-    for name, expected in reference.items():
-        with subtests.test(case=scenario["case_id"], measure=name):
-            assert getattr(result, name) == pytest.approx(
-                expected,
-                rel=0,
-                abs=profile["numerical_tolerances"][name]
-                + metadata[f"uncertainty_{name}"],
             )
 
 

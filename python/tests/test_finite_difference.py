@@ -68,18 +68,8 @@ def test_fd_strike_batch_stops_reading_at_workspace_limit(heston):
         engine.price_strikes(contract(EuropeanOption), context, strikes=strikes())
 
 
-@pytest.mark.parametrize("american", (False, True), ids=("european", "american"))
-@pytest.mark.parametrize("heston", (False, True), ids=("bsm", "heston"))
-def test_surface_stops_reading_strikes_at_workspace_limit(american, heston):
+def test_surface_stops_reading_strikes_at_workspace_limit(subtests):
     from test_heston import context as heston_context
-
-    engine = (
-        FiniteDifferenceHestonVanillaEngine()
-        if heston
-        else FiniteDifferenceVanillaEngine()
-    )
-    context = heston_context() if heston else market()
-    instrument = contract(AmericanOption) if american else contract(EuropeanOption)
 
     def strikes():
         for _ in range(16_774):
@@ -88,12 +78,23 @@ def test_surface_stops_reading_strikes_at_workspace_limit(american, heston):
             "read beyond the first strike exceeding the surface workspace limit"
         )
 
-    with pytest.raises(
-        InvalidInputError, match="surface output exceeds workspace budget"
+    for engine, instrument, context in (
+        (FiniteDifferenceVanillaEngine(), contract(EuropeanOption), market()),
+        (
+            FiniteDifferenceHestonVanillaEngine(),
+            contract(AmericanOption),
+            heston_context(),
+        ),
     ):
-        engine.price_surface(
-            instrument, context, expiries=[END] * 1000, strikes=strikes()
-        )
+        with (
+            subtests.test(engine=type(engine).__name__),
+            pytest.raises(
+                InvalidInputError, match="surface output exceeds workspace budget"
+            ),
+        ):
+            engine.price_surface(
+                instrument, context, expiries=[END] * 1000, strikes=strikes()
+            )
 
 
 def engine_for(kind, **settings):
@@ -313,52 +314,6 @@ def test_implied_volatility_and_solver_failures():
         lower_bound=0.0,
         upper_bound=4.0,
     )
-
-
-def test_quantlib_european_profile(subtests):
-    oracle = importlib.import_module("quantlib_reference.oracle")
-    oracle.require_version()
-    profile = next(
-        p
-        for p in oracle.load_fixture("numerical_engines.json")["profiles"]
-        if p["engine"] == "FiniteDifferenceVanillaEngine"
-    )
-    engine = FiniteDifferenceVanillaEngine(**profile["settings"])
-    scenario = next(
-        row
-        for row in oracle.load_fixture("scenarios.json")["scenarios"]
-        if row["case_id"] == "ql-european-call-100-365d"
-    )
-    inputs = scenario["inputs"]
-    option = EuropeanOption(
-        option_type=inputs["option"],
-        strike=inputs["strike"],
-        effective_time=datetime.fromisoformat(inputs["effective_time"]),
-        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-    )
-    context = market(
-        inputs["spot"],
-        inputs["rate"],
-        inputs["dividend"],
-        inputs["volatility"],
-        datetime.fromisoformat(inputs["valuation"]),
-    )
-    with ql.SavedSettings():
-        reference, metadata = oracle.reference(inputs)
-    names = sorted(reference.keys() - {"price"})
-    result = engine.price_with_greeks(option, context, names)
-    for name, expected in reference.items():
-        budget = (
-            profile["tolerances"]
-            if name in ("price", "delta", "gamma")
-            else profile["numerical_tolerances"]
-        )
-        with subtests.test(case=scenario["case_id"], measure=name):
-            assert getattr(result, name) == pytest.approx(
-                expected,
-                rel=0,
-                abs=budget[name] + metadata[f"uncertainty_{name}"],
-            )
 
 
 def test_existing_quantlib_digital_profiles(subtests):

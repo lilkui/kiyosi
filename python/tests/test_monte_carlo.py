@@ -1,6 +1,5 @@
 """European CPU Monte Carlo contracts through the installed public API."""
 
-import importlib
 import math
 import subprocess
 import sys
@@ -11,7 +10,6 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-import QuantLib as ql
 from kiyosi import (
     ComputationFailureError,
     InvalidInputError,
@@ -165,15 +163,6 @@ def test_process_pool_configuration_preserves_seeded_prices():
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_default_steps_seed_and_workers():
-    default = MonteCarloVanillaEngine()
-    assert (default.step_count, default.seed, default.max_active_workers) == (
-        50,
-        None,
-        0,
-    )
 
 
 @pytest.mark.parametrize(
@@ -463,48 +452,6 @@ def test_implied_volatility_seed_sharing_failures_and_thread_invariance():
     assert context.model_parameters.volatility == 0.2
 
 
-def test_existing_quantlib_monte_carlo_profile(subtests):
-    oracle = importlib.import_module("quantlib_reference.oracle")
-    oracle.require_version()
-    profile = next(
-        p
-        for p in oracle.load_fixture("numerical_engines.json")["profiles"]
-        if p["engine"] == "MonteCarloVanillaEngine"
-    )
-    scenario = next(
-        row
-        for row in oracle.load_fixture("scenarios.json")["scenarios"]
-        if row["case_id"] == "ql-european-call-100-365d"
-    )
-    inputs = scenario["inputs"]
-    option = EuropeanOption(
-        option_type=inputs["option"],
-        strike=inputs["strike"],
-        effective_time=datetime.fromisoformat(inputs["effective_time"]),
-        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-    )
-    context = market(
-        inputs["spot"],
-        inputs["rate"],
-        inputs["dividend"],
-        inputs["volatility"],
-        datetime.fromisoformat(inputs["valuation"]),
-    )
-    with ql.SavedSettings():
-        reference, uncertainty = oracle.reference(inputs)
-    engine = MonteCarloVanillaEngine(**profile["settings"], max_active_workers=4)
-    names = sorted(reference.keys() - {"price"})
-    result = numerical_greeks(engine, option, context, names, **profile["shifts"])
-    for name, expected in reference.items():
-        with subtests.test(case=scenario["case_id"], measure=name):
-            assert getattr(result, name) == pytest.approx(
-                expected,
-                rel=0,
-                abs=profile["numerical_tolerances"][name]
-                + uncertainty[f"uncertainty_{name}"],
-            )
-
-
 def test_sampling_choices_and_exact_representations(subtests):
     from typing import get_args
 
@@ -512,6 +459,11 @@ def test_sampling_choices_and_exact_representations(subtests):
 
     assert get_args(MonteCarloSampling) == (("pseudo_random", "sobol"))
     default = MonteCarloVanillaEngine()
+    assert (default.step_count, default.seed, default.max_active_workers) == (
+        50,
+        None,
+        0,
+    )
     assert default.sampling == "pseudo_random"
     assert default.antithetic is False
     for antithetic in (False, True):

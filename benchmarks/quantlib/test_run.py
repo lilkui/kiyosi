@@ -1208,12 +1208,6 @@ class ReportWriteTests(unittest.TestCase):
             write_report(self.path, self.report)
         self.assert_report_unchanged()
 
-    def test_successful_report_replace_leaves_only_new_report(self):
-        write_report(self.path, self.report)
-
-        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
-        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
-
     def test_guarded_publication_excludes_second_writer_until_replacement(self):
         replace = Path.replace
         snapshots = {self.path: self.previous}

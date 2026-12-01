@@ -111,18 +111,12 @@ fn custom_calendar_observes_cancellation_during_construction() {
 }
 
 #[test]
-fn fixed_interval_schedule_interrupts_after_first_closed_candidate() -> kiyosi::Result<()> {
-    let start = day(2025, 1, 2).start_of_day();
-    let end = day(2025, 1, 5).start_of_day();
-    assert_calendar_interrupts_after_closed_candidate(day(2025, 1, 3), |calendar| {
-        ObservationSchedule::fixed_interval(start, end, 1, calendar, start.time_of_day())
-    })
-}
-
-#[test]
-fn monthly_schedule_interrupts_after_first_closed_candidate() -> kiyosi::Result<()> {
+fn generated_schedules_interrupt_after_first_closed_candidate() -> kiyosi::Result<()> {
     let start = day(2025, 1, 2).start_of_day();
     let end = day(2025, 4, 2).start_of_day();
+    assert_calendar_interrupts_after_closed_candidate(day(2025, 1, 3), |calendar| {
+        ObservationSchedule::fixed_interval(start, end, 1, calendar, start.time_of_day())
+    })?;
     assert_calendar_interrupts_after_closed_candidate(day(2025, 2, 2), |calendar| {
         ObservationSchedule::monthly(start, end, 1, calendar, start.time_of_day())
     })

@@ -290,6 +290,18 @@ fn terminal_prices_match_analytic_references_and_ignore_validated_steps() {
     assert_eq!(MonteCarloVanillaEngine::default().settings().step_count, 50);
     assert_eq!(defaults.max_active_workers, 0);
     assert_eq!(defaults.seed, None);
+    let sobol = MonteCarloVanillaEngine::new(
+        MonteCarloSettings {
+            sampling: MonteCarloSampling::Sobol,
+            ..defaults
+        }
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(
+        sobol.settings().sampling.sampling,
+        MonteCarloSampling::Sobol
+    );
     for (direction, expected) in [
         (OptionType::Call, 9.227_005_508_154_036),
         (OptionType::Put, 6.330_080_627_549_918),
@@ -304,6 +316,10 @@ fn terminal_prices_match_analytic_references_and_ignore_validated_steps() {
             .into(),
         )
         .unwrap();
+        assert_eq!(
+            engine.settings().sampling.sampling,
+            MonteCarloSampling::PseudoRandom
+        );
         let price = engine.price(&option, &market()).unwrap();
         assert!((price - expected).abs() < 0.2, "{price} != {expected}");
         for steps in [2, 7, 10_000] {
@@ -1367,21 +1383,6 @@ fn antithetic_companion_failures_preserve_engine_and_inputs() {
     ));
     assert_eq!(pair.price(&option, &market()).unwrap(), baseline);
     assert!(pair.settings().sampling.antithetic);
-}
-
-#[test]
-fn default_path_count_supports_both_sampling_methods() {
-    for sampling in [MonteCarloSampling::PseudoRandom, MonteCarloSampling::Sobol] {
-        let engine = MonteCarloVanillaEngine::new(
-            MonteCarloSettings {
-                sampling,
-                ..Default::default()
-            }
-            .into(),
-        )
-        .unwrap();
-        assert_eq!(engine.settings().sampling.sampling, sampling);
-    }
 }
 
 #[test]

@@ -74,17 +74,17 @@ def test_calendar_deduplicates_streamed_overrides_and_rejects_conflicts():
     assert calendar == TradingCalendar.custom(
         base=base, closed_dates=[closed], open_dates=[opened]
     )
-    with pytest.raises(InvalidInputError, match="both open and closed"):
+    with pytest.raises(InvalidInputError, match="both open and closed") as error:
         TradingCalendar.custom(
             base=base,
             closed_dates=repeat(closed, 8192),
             open_dates=repeat(closed, 8192),
         )
+    assert type(error.value) is InvalidInputError
 
 
 def test_domain_errors(subtests):
     for kwargs in (
-        {"closed_dates": [date(2026, 10, 1)], "open_dates": [date(2026, 10, 1)]},
         {"trading_days_per_year": 0},
         {"trading_days_per_year": -1},
     ):

@@ -1538,18 +1538,44 @@ fn heston_grid_rejects_oversized_rollback_before_pricing() {
 fn vanilla_defaults_match_independent_references_and_exercise_bounds() {
     let (start, end) = dates();
     let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let correlated = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.04,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 0.2,
+        vol_of_vol: 1.0,
+        correlation: -0.9,
+    })
+    .unwrap();
+    let call = EuropeanOption::new(OptionType::Call, 100.0, start, end).unwrap();
+    let put = EuropeanOption::new(OptionType::Put, 100.0, start, end).unwrap();
+    let parity = 100.0 * ((-0.02_f64).exp() - (-0.05_f64).exp());
     // QuantLib Gatheral/Lobatto European references and an HV American put reference.
-    for (xi, european_reference, american_put_reference) in [
-        (0.3, 9.011_278_407_541_74, Some(6.450_555_006_874_128)),
-        (0.9, 7.783_760_588_260_141, None),
+    for (ctx, call_reference, american_put_reference) in [
+        (
+            context(0.3, -0.7),
+            9.011_278_407_541_74,
+            Some(6.450_555_006_874_128),
+        ),
+        (context(0.9, -0.7), 7.783_760_588_260_141, None),
+        (
+            PricingContext::new(correlated, 100.0, start).unwrap(),
+            6.256_279_042_682_394,
+            None,
+        ),
     ] {
-        let ctx = context(xi, -0.7);
-        let call = EuropeanOption::new(OptionType::Call, 100.0, start, end).unwrap();
-        let put = EuropeanOption::new(OptionType::Put, 100.0, start, end).unwrap();
         let call_price = engine.price(&call, &ctx).unwrap();
         let put_price = engine.price(&put, &ctx).unwrap();
-        assert!((call_price - european_reference).abs() <= 0.001 + 1e-4 * european_reference);
-        let parity = 100.0 * ((-0.02_f64).exp() - (-0.05_f64).exp());
+        for (actual, reference) in [
+            (call_price, call_reference),
+            (put_price, call_reference - parity),
+        ] {
+            assert!(
+                (actual - reference).abs() <= 0.001 + 1e-4 * reference.abs(),
+                "{actual} vs {reference}"
+            );
+        }
         assert!((call_price - put_price - parity).abs() < 2e-4);
         if let Some(reference) = american_put_reference {
             let call = AmericanOption::new(OptionType::Call, 100.0, start, end).unwrap();

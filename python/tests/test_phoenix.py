@@ -31,7 +31,7 @@ from kiyosi.pricing import (
     numerical_greeks,
 )
 from support.assertions import assert_decimal_equal, assert_rejection
-from test_snowball import market, structured
+from test_snowball import market
 
 GREEKS = (
     "delta",
@@ -282,49 +282,6 @@ def test_core_validation_order_errors_and_history():
         spot_shift=0,
     )
     assert unknown.barrier_state is None
-
-
-def test_independent_quantlib_terminal_portfolios(subtests):
-    engine = QuadratureAutocallableEngine()
-    for name, kind, inputs in structured.scenarios():
-        if kind != "PhoenixOption":
-            continue
-        with subtests.test(name=name):
-            start, end, valuation = (
-                datetime.fromisoformat(inputs[k])
-                for k in ("effective_time", "expiry_time", "valuation")
-            )
-            note = contract(
-                effective_time=start,
-                expiry_time=end,
-                coupon_per_period=inputs["coupon_per_period"],
-                principal_redemption_ratio=inputs["principal_redemption_ratio"],
-                barrier_state=inputs["history"],
-                knock_in_level=inputs["knock_in_level"],
-                knock_in_observation=(
-                    KnockInObservation.every_trading_day(clock_time())
-                    if inputs["knock_in_mode"] == "every_trading_day"
-                    else KnockInObservation.at_expiry()
-                ),
-                knock_out_observations=[
-                    KnockOutObservation(at, level)
-                    for at, level in zip([end], [110], strict=True)
-                ],
-                coupon_observations=[
-                    CouponObservation(at, level)
-                    for at, level in zip(
-                        [end], [inputs["coupon_barrier_level"]], strict=True
-                    )
-                ],
-            )
-            context = market(
-                inputs["spot"], valuation, inputs["volatility"], inputs["rate"]
-            )
-            assert engine.price(note, context) == pytest.approx(
-                structured.price(kind, inputs),
-                rel=0,
-                abs=1e-10,
-            )
 
 
 @pytest.mark.parametrize("coupon", (0.08, -0.2, 0))

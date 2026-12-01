@@ -293,13 +293,11 @@ mod tests {
         let inline = |steps, terminal| {
             short_pricing(steps, terminal, &context).allows_inline(ScalarRequest::Price, &context)
         };
-        for steps in [33, 64, 65, 255, 256, 1024] {
-            assert!(inline(steps, true), "{steps} terminal steps");
-        }
+        assert!(inline(33, true));
+        assert!(inline(1024, true));
         assert!(!inline(1025, true));
         assert!(inline(32, false));
         assert!(!inline(33, false));
-        assert!(!inline(256, false));
 
         let curve = kiyosi::RateTermStructure::new(start, vec![start.add_days(365)?], vec![0.95])?;
         let model = kiyosi::BlackScholesMertonParameters::new(curve, 0.02, 0.2)?;

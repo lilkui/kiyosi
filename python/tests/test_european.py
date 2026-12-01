@@ -49,29 +49,6 @@ def make_context(base_parameters):
     return create
 
 
-@pytest.mark.parametrize(
-    "direction,expected", (("call", 9.227005508154036), ("put", 6.330080627549918))
-)
-def test_call_and_put_prices(direction, expected):
-    parameters = BlackScholesMertonParameters(
-        risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-    )
-    context = PricingContext(
-        model_parameters=parameters,
-        spot_price=100.0,
-        valuation_time=datetime(2025, 1, 1),
-    )
-    option = EuropeanOption(
-        option_type=direction,
-        strike=100.0,
-        effective_time=datetime(2025, 1, 1),
-        expiry_time=datetime(2026, 1, 1),
-    )
-    assert AnalyticEuropeanEngine().price(option, context) == pytest.approx(
-        expected, rel=0, abs=1e-12
-    )
-
-
 def test_timezone_free_datetimes_use_stored_components(make_context, subtests):
     class ShadowedTime(datetime):
         year = property(lambda self: 67562)

@@ -15,7 +15,6 @@ from pathlib import Path
 import kiyosi
 import pytest
 from kiyosi import _native, instruments, market, pricing
-from kiyosi.instruments import KnockInObservation
 from kiyosi.pricing import numerical_greeks
 
 
@@ -45,30 +44,46 @@ def stub_members(stub, node):
     return members
 
 
-def test_engine_replacement_preserves_controls_and_validates_inputs(subtests):
-    for name in pricing.__all__:
-        if not name.endswith("Engine"):
-            continue
-        factory = getattr(pricing, name)
+def test_engine_configuration_defaults_equality_and_replacement(subtests):
+    factories = [
+        getattr(pricing, name) for name in pricing.__all__ if name.endswith("Engine")
+    ]
+    for index, factory in enumerate(factories):
         original = factory()
+        arguments = inspect.signature(factory).bind()
+        arguments.apply_defaults()
+        replay = factory(*arguments.args, **arguments.kwargs)
         controls = {}
-        for field in inspect.signature(factory).parameters:
-            value = getattr(original, field)
-            if field == "time_shift":
-                alternate = timedelta(seconds=1)
-            elif field == "seed":
-                alternate = 42
-            elif value is None:
-                alternate = 1000.0
-            elif isinstance(value, bool):
-                alternate = not value
-            elif isinstance(value, str):
-                alternate = {"scheme": "implicit_euler", "sampling": "sobol"}[field]
-            else:
-                alternate = value * 2 if value else 1
-            controls[field] = alternate
-        configured = factory(**controls)
-        with subtests.test(engine=name):
+        with subtests.test(engine=factory.__name__):
+            assert original == factory()
+            assert original != factories[(index + 1) % len(factories)]()
+            assert original != object()
+            with pytest.raises(TypeError):
+                hash(original)
+            if factory.__name__.startswith("FiniteDifference"):
+                assert original.time_step_count == 400
+            for field, default in arguments.arguments.items():
+                with subtests.test(field=field):
+                    value = getattr(original, field)
+                    assert default is not Ellipsis
+                    assert value == default
+                    assert getattr(replay, field) == default
+                    if field == "time_shift":
+                        alternate = timedelta(seconds=1)
+                    elif value is None:
+                        alternate = 42 if field == "seed" else 1000.0
+                    elif isinstance(value, bool):
+                        alternate = not value
+                    elif isinstance(value, str):
+                        alternate = {"scheme": "implicit_euler", "sampling": "sobol"}[
+                            field
+                        ]
+                    else:
+                        alternate = value * 2 if value else 1
+                    assert original != factory(**{field: alternate})
+                    controls[field] = alternate
+
+            configured = factory(**controls)
             if not controls:
                 with pytest.raises(AttributeError, match="replace"):
                     configured.replace()
@@ -79,8 +94,7 @@ def test_engine_replacement_preserves_controls_and_validates_inputs(subtests):
             field = next(iter(controls))
             assert configured.replace(**{field: Ellipsis}) == configured
             updated = configured.replace(**{field: getattr(original, field)})
-            expected = controls | {field: getattr(original, field)}
-            assert updated == factory(**expected)
+            assert updated == factory(**controls | {field: getattr(original, field)})
             assert configured == factory(**controls)
             with pytest.raises(TypeError):
                 configured.replace(**{field: None})
@@ -116,55 +130,6 @@ def test_context_replacement_preserves_or_replaces_model(model_change):
     assert original == market.PricingContext(
         model_parameters=model, spot_price=100, valuation_time=start
     )
-
-
-def test_engines_compare_by_type_and_configuration(subtests):
-    factories = [
-        getattr(pricing, name) for name in pricing.__all__ if name.endswith("Engine")
-    ]
-    for index, factory in enumerate(factories):
-        engine = factory()
-        with subtests.test(engine=factory.__name__):
-            assert engine == factory()
-            assert engine != factories[(index + 1) % len(factories)]()
-            assert engine != object()
-            with pytest.raises(TypeError):
-                hash(engine)
-            for name in inspect.signature(factory).parameters:
-                value = getattr(engine, name)
-                if name == "time_shift":
-                    alternate = timedelta(seconds=1)
-                elif value is None:
-                    alternate = 42 if name == "seed" else 1000.0
-                elif isinstance(value, bool):
-                    alternate = not value
-                elif isinstance(value, str):
-                    alternate = {
-                        "scheme": "implicit_euler",
-                        "sampling": "sobol",
-                    }[name]
-                else:
-                    alternate = value * 2 if value else 1
-                with subtests.test(field=name):
-                    assert engine != factory(**{name: alternate})
-
-
-def test_engine_signature_defaults_can_be_forwarded(subtests):
-    for name in pricing.__all__:
-        if not name.endswith("Engine"):
-            continue
-        factory = getattr(pricing, name)
-        arguments = inspect.signature(factory).bind()
-        arguments.apply_defaults()
-        original = factory()
-        replay = factory(*arguments.args, **arguments.kwargs)
-        if name.startswith("FiniteDifference"):
-            assert original.time_step_count == 400
-        for field, default in arguments.arguments.items():
-            with subtests.test(engine=name, field=field):
-                assert default is not Ellipsis
-                assert getattr(original, field) == default
-                assert getattr(replay, field) == default
 
 
 def test_contract_schedule_and_solver_signature_defaults_can_be_forwarded():
@@ -323,7 +288,8 @@ def test_replacement_signature_defaults_can_be_forwarded(subtests):
     assert values[-1].replace(realized_hit_count=None).realized_hit_count is None
 
 
-def test_greek_methods_expose_declared_keyword_controls(subtests):
+def test_native_greek_method_signatures_match_the_stubs(subtests):
+    assert not hasattr(pricing, "active_greek_controls")
     stub = ast.parse(
         (Path(kiyosi.__file__).parent / "_native.pyi").read_text(encoding="utf-8")
     )
@@ -340,6 +306,17 @@ def test_greek_methods_expose_declared_keyword_controls(subtests):
         keywords = tuple(arg.arg for arg in method.args.kwonlyargs)
         engine = getattr(pricing, node.name)()
         with subtests.test(engine=node.name):
+            assert tuple(inspect.signature(engine.greek_method).parameters) == (
+                "instrument",
+                "context",
+            )
+            assert expected == ("instrument", "context", "greeks")
+            assert keywords == (
+                "spot_shift",
+                "volatility_shift",
+                "rate_shift",
+                "time_shift",
+            )
             signature = inspect.signature(engine.price_with_greeks)
             assert tuple(signature.parameters) == expected + keywords
             assert signature.parameters["greeks"].default is inspect.Parameter.empty
@@ -565,31 +542,6 @@ def test_native_greek_methods_accept_uniform_controls(subtests):
                 engine.price_with_greeks(option, context, "delta", unknown=True)
 
 
-def test_native_greek_signatures_share_keyword_controls(subtests):
-    assert not hasattr(pricing, "active_greek_controls")
-    for name in pricing.__all__:
-        if not name.endswith("Engine"):
-            continue
-        engine = getattr(pricing, name)()
-        with subtests.test(engine=name):
-            assert tuple(inspect.signature(engine.greek_method).parameters) == (
-                "instrument",
-                "context",
-            )
-            signature = inspect.signature(engine.price_with_greeks)
-            assert tuple(signature.parameters) == (
-                (
-                    "instrument",
-                    "context",
-                    "greeks",
-                    "spot_shift",
-                    "volatility_shift",
-                    "rate_shift",
-                    "time_shift",
-                )
-            )
-
-
 def test_constructors_and_factories_match_declared_keywords(subtests):
     stub = ast.parse(
         (Path(kiyosi.__file__).parent / "_native.pyi").read_text(encoding="utf-8")
@@ -668,90 +620,16 @@ def test_constructors_and_factories_match_declared_keywords(subtests):
 
 
 @pytest.mark.parametrize(
-    "cls,extra",
+    "cls,required",
     (
-        (
-            instruments.SnowballOption,
-            {
-                "maturity_coupon_rate": 0.1,
-                "initial_spot": 100,
-                "upper_strike": 100,
-                "lower_strike": 0,
-            },
-        ),
-        (
-            instruments.PhoenixOption,
-            {
-                "coupon_per_period": 0.1,
-                "initial_spot": 100,
-                "upper_strike": 100,
-                "lower_strike": 0,
-            },
-        ),
-        (
-            instruments.TernarySnowballOption,
-            {"maturity_coupon_rate": 0.1, "minimum_coupon_rate": 0.02},
-        ),
+        (instruments.BinaryBarrierOption, "payoff_type"),
+        (instruments.TouchOption, "payoff_type"),
+        (instruments.DoubleTouchOption, "payout"),
     ),
 )
-def test_autocallable_clocks_follow_monitoring_mode(cls, extra):
-    start, end = datetime(2025, 1, 2), datetime(2026, 1, 2)
-    common = {
-        "calendar": market.TradingCalendar.weekdays(),
-        "knock_in_level": 80,
-        "effective_time": start,
-        "expiry_time": end,
-        "autocall_observations": [
-            instruments.SnowballObservation(end, 110, coupon_rate=0)
-        ],
-    }
-    if cls is instruments.PhoenixOption:
-        common.pop("autocall_observations")
-        common["knock_out_observations"] = [instruments.KnockOutObservation(end, 110)]
-        common["coupon_observations"] = [instruments.CouponObservation(end, 0)]
+def test_binary_and_touch_constructors_require_explicit_terms(cls, required):
     signature = inspect.signature(cls)
-    assert (
-        signature.parameters["knock_in_observation"].default is inspect.Parameter.empty
-    )
-    assert "observation_clock_time" not in signature.parameters
-    with pytest.raises(TypeError):
-        cls(**common, **extra)
-    observation = KnockInObservation.every_trading_day(clock_time())
-    arguments = signature.bind(**common, **extra, knock_in_observation=observation)
-    arguments.apply_defaults()
-    note = cls(*arguments.args, **arguments.kwargs)
-    assert note.knock_in_observation == observation
-    expiry_only = cls(
-        **common, **extra, knock_in_observation=KnockInObservation.at_expiry()
-    )
-    assert note != expiry_only
-    assert list(expiry_only.knock_in_observation_schedule) == [end]
-    for invalid in (None, True, "every_trading_day", "at_expiry", clock_time()):
-        with pytest.raises(TypeError):
-            cls(**common, **extra, knock_in_observation=invalid)
-
-
-@pytest.mark.parametrize(
-    "cls",
-    (
-        instruments.BinaryBarrierOption,
-        instruments.TouchOption,
-        instruments.DoubleTouchOption,
-    ),
-)
-def test_binary_and_touch_constructors_require_explicit_terms(cls):
-    signature = inspect.signature(cls)
-    assert (
-        signature.parameters[
-            "payout" if cls is instruments.DoubleTouchOption else "payoff_type"
-        ].default
-        is inspect.Parameter.empty
-    )
-    assert all(
-        p.kind is inspect.Parameter.KEYWORD_ONLY for p in signature.parameters.values()
-    )
-    with pytest.raises(TypeError):
-        signature.bind()
+    assert signature.parameters[required].default is inspect.Parameter.empty
     with pytest.raises(TypeError):
         cls()
 

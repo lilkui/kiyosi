@@ -31,7 +31,6 @@ from kiyosi.pricing import (
     implied_volatility,
     numerical_greeks,
 )
-from quantlib_reference import structured
 from support.assertions import assert_rejection
 
 START, END = datetime(2025, 1, 1), datetime(2025, 4, 1)
@@ -247,42 +246,6 @@ def test_domain_validation_timing_and_failure_state():
         spot_shift=0,
     )
     assert unknown.barrier_state is None
-
-
-def test_independent_quantlib_terminal_portfolios(subtests):
-    engine = QuadratureAutocallableEngine()
-    for name, kind, inputs in structured.scenarios():
-        if kind != "SnowballOption":
-            continue
-        with subtests.test(name=name):
-            start, end, valuation = (
-                datetime.fromisoformat(inputs[k])
-                for k in ("effective_time", "expiry_time", "valuation")
-            )
-            note = contract(
-                effective_time=start,
-                expiry_time=end,
-                maturity_coupon_rate=inputs["maturity_coupon_rate"],
-                principal_redemption_ratio=inputs["principal_redemption_ratio"],
-                barrier_state=inputs["history"],
-                knock_in_level=inputs["knock_in_level"],
-                knock_in_observation=(
-                    KnockInObservation.every_trading_day(clock_time())
-                    if inputs["knock_in_mode"] == "every_trading_day"
-                    else KnockInObservation.at_expiry()
-                ),
-                autocall_observations=SnowballObservation.from_columns(
-                    [end], [110], knock_out_coupon_rates=[inputs["coupon_rate"]]
-                ),
-            )
-            context = market(
-                inputs["spot"], valuation, inputs["volatility"], inputs["rate"]
-            )
-            assert engine.price(note, context) == pytest.approx(
-                structured.price(kind, inputs),
-                rel=0,
-                abs=1e-10,
-            )
 
 
 def test_zero_lower_strike_affine_tail_and_negative_price():
