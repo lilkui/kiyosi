@@ -21,6 +21,7 @@ use crate::{
 };
 
 use super::edge_weights::{self, EdgeWeights};
+use super::solution::QueryBudget;
 mod american_surface;
 use american_surface::AmericanSurface;
 
@@ -1982,6 +1983,15 @@ impl HestonState {
     }
 
     fn price(&self, option: &impl OptionContract, context: &PricingContext) -> Result<f64> {
+        self.price_with_budget(option, context, &QueryBudget::default())
+    }
+
+    fn price_with_budget(
+        &self,
+        option: &impl OptionContract,
+        context: &PricingContext,
+        budget: &QueryBudget,
+    ) -> Result<f64> {
         let spot = context.spot_price();
         match self {
             Self::Expiry(payoff) => Ok(payoff.value(spot)),
@@ -2023,6 +2033,7 @@ impl HestonState {
                         discounts[1] - discounts[0],
                     );
                     if (*low..*high).contains(&moneyness) {
+                        budget.charge(HestonIntegrationSettings::default().max_evaluations)?;
                         return fourier_price(option, context, original);
                     }
                 }
@@ -2141,6 +2152,12 @@ impl<I: OptionContract> super::solution::Backend<I> for HestonState {
     fn query_work(&self, _: &I, _: &PricingContext) -> usize {
         match self {
             Self::Exercise(exercise) => exercise.interval_count(),
+            _ => 0,
+        }
+    }
+
+    fn extra_query_work(&self) -> usize {
+        match self {
             Self::Grid {
                 fourier_band: Some(_),
                 ..
@@ -2157,6 +2174,17 @@ impl<I: OptionContract> super::solution::Backend<I> for HestonState {
         _: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
         PricingResult::new(self.price(option, context)?)
+    }
+
+    fn evaluate_with_budget(
+        &self,
+        option: &I,
+        context: &PricingContext,
+        _: GreeksRequest,
+        _: crate::NumericalShiftSettings,
+        budget: &QueryBudget,
+    ) -> Result<PricingResult> {
+        PricingResult::new(self.price_with_budget(option, context, budget)?)
     }
 }
 macro_rules! heston_solution {

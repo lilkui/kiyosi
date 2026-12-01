@@ -381,6 +381,41 @@ fn perfect_correlation_heston_grid_resolves_put_near_terminal_spot_floor() -> ki
 }
 
 #[test]
+fn saved_heston_batch_charges_only_queries_that_integrate() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let market = PricingContext::new(
+        HestonParameters::new(kiyosi::HestonParameterInputs {
+            risk_free_rate: 0.03.into(),
+            dividend_yield: 0.01.into(),
+            initial_variance: 0.001,
+            long_run_variance: 0.04,
+            mean_reversion_speed: 1.5,
+            vol_of_vol: 0.8,
+            correlation: 1.0,
+        })?,
+        100.0,
+        start,
+    )?;
+    let option = EuropeanOption::new(OptionType::Put, 95.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let saved = engine.solve(&option, &market, 99.9..=115.0)?;
+    let spots: Vec<_> = (0..=1000)
+        .map(|index| 110.0 + f64::from(index) * 0.001)
+        .collect();
+    assert!(saved.price_many(&spots)?.iter().all(|quote| *quote == 0.0));
+    let mut mix = spots;
+    mix.insert(1, 100.0);
+    let results = saved.price_many_with_greeks(&mix, GreeksRequest::all(), None)?;
+    assert_eq!(results.len(), mix.len());
+    assert!((results[1].price() - 0.028_594_45).abs() < 1e-7);
+    assert!(matches!(
+        saved.price_many(&[100.0; 1001]),
+        Err(kiyosi::Error::InvalidInput(message)) if message.contains("estimated replay visits")
+    ));
+    Ok(())
+}
+
+#[test]
 fn short_perfect_correlation_heston_grid_keeps_near_floor_quotes() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let market = PricingContext::new(

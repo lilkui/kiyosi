@@ -1,4 +1,4 @@
-use std::{any::Any, fmt, ops::RangeInclusive, sync::Arc};
+use std::{any::Any, cell::Cell, fmt, ops::RangeInclusive, sync::Arc};
 
 use super::{SpatialGrid, grid::Spline, local_volatility};
 use crate::{
@@ -9,6 +9,27 @@ use crate::{
 
 const MAX_BATCH_SPOTS: usize = 1 << 18;
 const MAX_BATCH_REPLAY_WORK: usize = 100_000_000;
+
+pub(super) struct QueryBudget(Cell<usize>);
+
+impl Default for QueryBudget {
+    fn default() -> Self {
+        Self(Cell::new(MAX_BATCH_REPLAY_WORK))
+    }
+}
+
+impl QueryBudget {
+    pub(super) fn charge(&self, work: usize) -> Result<()> {
+        let remaining = self.0.get().checked_sub(work).ok_or_else(|| {
+            Error::InvalidInput(
+                "finite-difference solution batch exceeds 100 million estimated replay visits"
+                    .into(),
+            )
+        })?;
+        self.0.set(remaining);
+        Ok(())
+    }
+}
 
 /// Checks the spot count for saved-solution batches.
 ///
@@ -171,6 +192,7 @@ impl FiniteDifferenceSolution {
     /// Estimates per-spot work for dispatching cancellable queries.
     pub(crate) fn query_work(&self) -> usize {
         self.query_work
+            .saturating_add(self.value.extra_query_work())
     }
 
     /// Evaluates a spot without rollback; see [`FiniteDifferenceEngine::solve`].
@@ -190,16 +212,16 @@ impl FiniteDifferenceSolution {
     /// # Errors
     ///
     /// Returns [`Error::InvalidInput`] above 262,144 spots or 100 million estimated
-    /// observation and calendar visits. Propagates
+    /// observation visits, calendar visits, or integration evaluations. Propagates
     /// [`Self::price`] errors, without partial output or mutation.
     /// All spot domains are validated before evaluation.
     pub fn price_many(&self, spot_prices: &[f64]) -> Result<Vec<f64>> {
         let request = GreeksRequest::new([]);
-        self.validate_spots(spot_prices, request)?;
+        let budget = self.batch_budget(spot_prices, request)?;
         let shifts = NumericalShiftSettings::default();
         spot_prices
             .iter()
-            .map(|&spot| Ok(self.evaluate(spot, request, shifts)?.price()))
+            .map(|&spot| Ok(self.evaluate(spot, request, shifts, &budget)?.price()))
             .collect()
     }
 
@@ -227,7 +249,7 @@ impl FiniteDifferenceSolution {
         };
         shifts.validate()?;
         self.validate_spot(spot_price)?;
-        self.evaluate(spot_price, request, shifts)
+        self.evaluate(spot_price, request, shifts, &QueryBudget::default())
     }
 
     #[expect(
@@ -239,6 +261,7 @@ impl FiniteDifferenceSolution {
         spot_price: f64,
         request: GreeksRequest,
         shifts: NumericalShiftSettings,
+        budget: &QueryBudget,
     ) -> Result<PricingResult> {
         crate::cancellation::check()?;
         let context = at_spot(&self.context, spot_price)?;
@@ -250,7 +273,7 @@ impl FiniteDifferenceSolution {
         if active == GreeksRequest::new([]) {
             return Ok(self
                 .value
-                .evaluate(&context, active, shifts)?
+                .evaluate(&context, active, shifts, budget)?
                 .with_request(request, self.supported));
         }
         let h =
@@ -265,7 +288,7 @@ impl FiniteDifferenceSolution {
                 .into_iter()
                 .filter(|&g| active.has(g) && !undefined && (g != Greek::Speed || stencil)),
         );
-        let mut result = self.value.evaluate(&context, native, shifts)?;
+        let mut result = self.value.evaluate(&context, native, shifts, budget)?;
         if undefined {
             return Ok(PricingResult::new(result.price())?.with_request(request, self.supported));
         }
@@ -277,7 +300,7 @@ impl FiniteDifferenceSolution {
             let sample_request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
             let sample = |spot| {
                 self.value
-                    .evaluate(&at_spot(&context, spot)?, sample_request, shifts)
+                    .evaluate(&at_spot(&context, spot)?, sample_request, shifts, budget)
             };
             let up = sample(spot_price + h)?;
             let down = sample(spot_price - h)?;
@@ -331,7 +354,7 @@ impl FiniteDifferenceSolution {
     /// # Errors
     ///
     /// Returns [`Error::InvalidInput`] above 262,144 spots or 100 million estimated
-    /// observation and calendar visits. Propagates
+    /// observation visits, calendar visits, or integration evaluations. Propagates
     /// [`Self::price_with_greeks`] errors. Controls and all spot domains are
     /// validated even for empty input, before any evaluation.
     pub fn price_many_with_greeks(
@@ -345,10 +368,10 @@ impl FiniteDifferenceSolution {
             ..Default::default()
         };
         shifts.validate()?;
-        self.validate_spots(spot_prices, request)?;
+        let budget = self.batch_budget(spot_prices, request)?;
         spot_prices
             .iter()
-            .map(|&spot| self.evaluate(spot, request, shifts))
+            .map(|&spot| self.evaluate(spot, request, shifts, &budget))
             .collect()
     }
 
@@ -356,7 +379,7 @@ impl FiniteDifferenceSolution {
         self.value.at_spot_discontinuity(context, radius)
     }
 
-    fn validate_spots(&self, spot_prices: &[f64], request: GreeksRequest) -> Result<()> {
+    fn batch_budget(&self, spot_prices: &[f64], request: GreeksRequest) -> Result<QueryBudget> {
         validate_finite_difference_solution_batch_size(spot_prices.len())?;
         // A spot stencil can evaluate the center, both bump sizes and both directions.
         let samples = if request.has(Greek::Speed) && self.supported.has(Greek::Speed) {
@@ -369,22 +392,19 @@ impl FiniteDifferenceSolution {
         } else {
             1
         };
-        if spot_prices
-            .len()
-            .saturating_mul(self.query_work)
-            .saturating_mul(samples)
-            > MAX_BATCH_REPLAY_WORK
-        {
-            return Err(Error::InvalidInput(
-                "finite-difference solution batch exceeds 100 million estimated replay visits"
-                    .into(),
-            ));
-        }
+        let budget = QueryBudget::default();
+        budget.charge(
+            spot_prices
+                .len()
+                .saturating_mul(self.query_work)
+                .saturating_mul(samples),
+        )?;
         for &spot in spot_prices {
             crate::cancellation::check()?;
             self.validate_spot(spot)?;
         }
-        crate::cancellation::check()
+        crate::cancellation::check()?;
+        Ok(budget)
     }
 
     fn validate_spot(&self, spot: f64) -> Result<()> {
@@ -484,6 +504,11 @@ pub(super) trait Backend<I>: PartialEq + Send + Sync + 'static {
         0
     }
 
+    // Worst-case per-query cost for dispatch. The backend charges it when used.
+    fn extra_query_work(&self) -> usize {
+        0
+    }
+
     fn queries_may_scan_calendar(&self) -> bool {
         true
     }
@@ -495,6 +520,17 @@ pub(super) trait Backend<I>: PartialEq + Send + Sync + 'static {
         request: GreeksRequest,
         shifts: NumericalShiftSettings,
     ) -> Result<PricingResult>;
+
+    fn evaluate_with_budget(
+        &self,
+        instrument: &I,
+        context: &PricingContext,
+        request: GreeksRequest,
+        shifts: NumericalShiftSettings,
+        _budget: &QueryBudget,
+    ) -> Result<PricingResult> {
+        self.evaluate(instrument, context, request, shifts)
+    }
 }
 
 #[derive(PartialEq)]
@@ -509,7 +545,9 @@ trait Erased: Send + Sync {
         context: &PricingContext,
         request: GreeksRequest,
         shifts: NumericalShiftSettings,
+        budget: &QueryBudget,
     ) -> Result<PricingResult>;
+    fn extra_query_work(&self) -> usize;
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool;
     fn as_any(&self) -> &dyn Any;
     fn same(&self, other: &dyn Erased) -> bool;
@@ -525,9 +563,13 @@ where
         context: &PricingContext,
         request: GreeksRequest,
         shifts: NumericalShiftSettings,
+        budget: &QueryBudget,
     ) -> Result<PricingResult> {
         self.backend
-            .evaluate(&self.instrument, context, request, shifts)
+            .evaluate_with_budget(&self.instrument, context, request, shifts, budget)
+    }
+    fn extra_query_work(&self) -> usize {
+        self.backend.extra_query_work()
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         self.backend

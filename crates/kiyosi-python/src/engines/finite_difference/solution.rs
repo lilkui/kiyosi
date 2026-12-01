@@ -137,7 +137,7 @@ impl FiniteDifferenceSolution {
     /// ------
     /// InvalidInputError
     ///     If the batch exceeds 262,144 spots or 100 million estimated
-    ///     observation and calendar visits.
+    ///     observation visits, calendar visits, or integration evaluations.
     /// KiyosiError
     ///     If any spot or price is invalid; no partial batch is returned.
     /// TypeError
@@ -226,7 +226,7 @@ impl FiniteDifferenceSolution {
     /// ------
     /// InvalidInputError
     ///     If the batch exceeds 262,144 spots or 100 million estimated
-    ///     observation and calendar visits.
+    ///     observation visits, calendar visits, or integration evaluations.
     /// KiyosiError
     ///     If any input or query fails, without a partial batch.
     /// TypeError, ValueError
