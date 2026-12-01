@@ -116,6 +116,36 @@ fn short_dated_heston_wings_converge_with_negligible_initial_variance() -> Resul
 }
 
 #[test]
+fn short_dated_heston_call_recovers_intrinsic_from_negligible_put() -> Result<()> {
+    let (start, _) = dates();
+    let expiry = start.add_days(5)?;
+    let market = context(model().replace(HestonParameterChanges {
+        risk_free_rate: Some(0.08.into()),
+        dividend_yield: Some(0.08.into()),
+        initial_variance: Some(0.0),
+        mean_reversion_speed: Some(4.5),
+        vol_of_vol: Some(0.5),
+        correlation: Some(-1.0),
+        ..Default::default()
+    })?);
+    let engine = AnalyticHestonEuropeanEngine::default();
+    let put = EuropeanOption::new(OptionType::Put, 65.0, start, expiry)?;
+    let call = EuropeanOption::new(OptionType::Call, 65.0, start, expiry)?;
+    let discount = (-0.08_f64 * 5.0 / 365.0).exp();
+    // The matching put is worth less than 1.15e-10 by a moment bound.
+    assert!(engine.price(&put, &market)?.abs() <= 1.15e-10);
+    assert!((engine.price(&call, &market)? - 35.0 * discount).abs() <= 1e-8);
+    for (quote, strike) in engine
+        .price_strikes(&call, &market, &[60.0, 65.0, 60.0])?
+        .into_iter()
+        .zip([60.0, 65.0, 60.0])
+    {
+        assert!((quote - (100.0 - strike) * discount).abs() <= 1e-8);
+    }
+    Ok(())
+}
+
+#[test]
 fn short_dated_heston_wings_use_admissible_lower_moment_orders() -> Result<()> {
     let (start, _) = dates();
     let expiry = start.add_days(7)?;

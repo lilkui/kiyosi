@@ -344,13 +344,20 @@ impl AnalyticHestonEuropeanEngine {
             && negligible_wing(
                 model,
                 time,
-                sign,
+                -1.0_f64.copysign(log_moneyness),
                 log_moneyness,
                 scale,
                 self.settings.absolute_tolerance,
             )
         {
-            return Ok(0.0);
+            // Put-call parity leaves only discounted intrinsic when the out-of-the-money leg is negligible.
+            return crate::engines::deterministic::discounted_intrinsic(
+                crate::engines::Payoff::vanilla(option.option_type(), strike, false),
+                spot,
+                dividend,
+                risk,
+                log_moneyness,
+            );
         }
         let base = lognormal_price(
             spot,
