@@ -28,6 +28,7 @@ use american_surface::AmericanSurface;
 const EUROPEAN_STARTUP_STEPS: i32 = 24;
 const NARROW_EUROPEAN_VARIANCE: f64 = 0.06 * 0.06;
 const NARROW_CARRY_GRID_WIDTH: f64 = 0.16;
+const VOL_OF_VOL_TAIL_SCALE: f64 = 0.35;
 const CORRELATED_EUROPEAN_VARIANCE_STEPS: i32 = 400;
 const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
@@ -58,11 +59,12 @@ fn carry_grid_shift(
     context: &PricingContext,
     expiry: Timestamp,
     width: f64,
+    vol_of_vol_time: f64,
 ) -> Result<Option<f64>> {
     let carry = context.forward_carry(expiry)?;
-    // On wider grids, removal matters when carry transports spot farther
-    // than the expected diffusion width.
-    Ok((width <= NARROW_CARRY_GRID_WIDTH || carry.abs() >= width).then_some(carry))
+    // A wide tail uses spot nodes that would otherwise resolve drift near zero variance.
+    let wide_tail = VOL_OF_VOL_TAIL_SCALE * vol_of_vol_time >= 2.0 * width;
+    Ok((width <= NARROW_CARRY_GRID_WIDTH || carry.abs() >= width || wide_tail).then_some(carry))
 }
 
 fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) -> Result<u64> {
@@ -414,7 +416,8 @@ impl FiniteDifferenceHestonVanillaEngine {
                 let time = valuation.years_until(expiry);
                 let width = integrated_variance(model, time).sqrt();
                 if drift_dominated_grid(payoff, self.settings, model, time, width)
-                    && carry_grid_shift(context, expiry, width)?.is_some()
+                    && carry_grid_shift(context, expiry, width, model.vol_of_vol() * time)?
+                        .is_some()
                 {
                     // Carry removal shifts strikes by a different factor at each maturity.
                     independent += index + 1;
@@ -1134,7 +1137,7 @@ fn prepare(
     let concentrated_scale = (0.01 * width).max(f64::EPSILON);
     let drift_dominated = drift_dominated_grid(payoff, settings, model, time, width);
     let shift = if drift_dominated && model.risk_free_curve() != model.dividend_curve() {
-        carry_grid_shift(context, expiry, width)?
+        carry_grid_shift(context, expiry, width, model.vol_of_vol() * time)?
     } else {
         None
     };
@@ -1379,7 +1382,7 @@ fn prepare_batch(
         budget.charge(work_at(times.widths.len() as u64))?;
     }
     let width = integrated.sqrt();
-    let tail_width = width.max(0.35 * model.vol_of_vol() * time);
+    let tail_width = width.max(VOL_OF_VOL_TAIL_SCALE * model.vol_of_vol() * time);
     let lower = spot_floor(
         minimum_spot,
         payoff.strike,

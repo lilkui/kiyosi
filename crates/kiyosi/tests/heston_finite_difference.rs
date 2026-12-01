@@ -45,6 +45,48 @@ fn heston_surface_recovers_failed_wing_quotes_within_the_request_budget() -> kiy
 }
 
 #[test]
+fn heston_automatic_spot_mesh_resolves_low_variance_with_high_vol_of_vol() -> kiyosi::Result<()> {
+    let (start, earlier) = dates();
+    let end = start.add_days(730)?;
+    let option = EuropeanOption::new(OptionType::Call, 110.0, start, end)?;
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.01,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 0.3,
+        vol_of_vol: 0.7,
+        correlation: -0.75,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    let strikes = [90.0, 100.0, 110.0, 120.0, 140.0];
+    // QuantLib 1.44 analytic Heston with Gatheral and exp-sinh integration.
+    let reference = 1.865_321_964_160_273_2;
+    for (kind, actual) in [
+        ("scalar", engine.price(&option, &market)?),
+        (
+            "batch",
+            engine.price_strikes(&option, &market, &strikes)?[2],
+        ),
+        (
+            "surface",
+            engine.price_surface(&option, &market, &[earlier, end], &strikes)?[1][2],
+        ),
+        (
+            "saved",
+            engine.solve(&option, &market, 99.0..=101.0)?.price(100.0)?,
+        ),
+    ] {
+        assert!(
+            (actual - reference).abs() < 0.004,
+            "{kind}: {actual} vs {reference}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_grids_resolve_a_strongly_correlated_put() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let model = HestonParameters::new(kiyosi::HestonParameterInputs {
