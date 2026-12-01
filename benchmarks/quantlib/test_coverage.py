@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import calibrate_local_vol
+import generate_barrier_references
 import generate_european_references
 import generate_heston_references
 import generate_local_vol_references
@@ -22,6 +23,18 @@ HERE = Path(__file__).resolve().parent
 
 
 class CoverageTests(unittest.TestCase):
+    def test_double_knockout_reference_with_empty_paying_range_is_zero(self):
+        case = next(
+            case
+            for case in load_entries(HERE / "cases/barriers.json").values()
+            if case["family"] == "double_barrier_bsm"
+            and case["inputs"]["activation"] == "out"
+        )
+        for direction, strike in [("call", 200), ("put", 70)]:
+            with self.subTest(direction=direction):
+                case["inputs"].update(option=direction, strike=strike)
+                self.assertEqual(generate_barrier_references.reference(case), 0)
+
     def test_european_generator_preserves_reference_when_tail_precision_fails(self):
         case = {
             "id": "tail-call",

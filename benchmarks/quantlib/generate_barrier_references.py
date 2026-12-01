@@ -55,6 +55,8 @@ def reference(case, images=8):
         def survive(beta, lo, hi):
             lo = lower if lo is None else max(lower, lo)
             hi = upper if hi is None else min(upper, hi)
+            if lo >= hi:
+                return D(0)
             total = D(0)
             for n in range(-images, images + 1):
                 for sign, mean in [
