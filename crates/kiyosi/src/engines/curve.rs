@@ -49,6 +49,18 @@ impl Curve {
         Self::interior_nodes(curve, valuation, expiry).len() as u64 + 1
     }
 
+    pub fn rollback_interval_count(
+        curve: &crate::RateTermStructure,
+        valuation: crate::Timestamp,
+        expiry: crate::Timestamp,
+    ) -> u64 {
+        if curve.exact_flat_rate().is_some() {
+            1
+        } else {
+            Self::interval_count(curve, valuation, expiry)
+        }
+    }
+
     pub fn bytes_for_intervals(count: u64) -> u64 {
         count
             .saturating_mul(Self::BYTES_PER_INTERVAL)
@@ -78,9 +90,34 @@ impl Curve {
         valuation: crate::Timestamp,
         expiry: crate::Timestamp,
     ) -> Result<Self> {
+        Self::build(
+            curve,
+            valuation,
+            expiry,
+            Self::interior_nodes(curve, valuation, expiry),
+        )
+    }
+
+    pub fn for_rollback(
+        curve: &crate::RateTermStructure,
+        valuation: crate::Timestamp,
+        expiry: crate::Timestamp,
+    ) -> Result<Self> {
+        if curve.exact_flat_rate().is_none() {
+            return Self::new(curve, valuation, expiry);
+        }
+        // Quote dates with no rate change do not split rollback steps.
+        Self::build(curve, valuation, expiry, &[])
+    }
+
+    fn build(
+        curve: &crate::RateTermStructure,
+        valuation: crate::Timestamp,
+        expiry: crate::Timestamp,
+        nodes: &[crate::Timestamp],
+    ) -> Result<Self> {
         curve.validate_horizon(valuation, expiry)?;
         crate::cancellation::check()?;
-        let nodes = Self::interior_nodes(curve, valuation, expiry);
         let count = nodes.len() + 1;
         let mut segments = Vec::with_capacity(count);
         let mut from_start = Vec::with_capacity(count);

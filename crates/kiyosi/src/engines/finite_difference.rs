@@ -218,15 +218,15 @@ fn prepare_rate_curves(
     let (risk, dividend) = (model.risk_free_curve(), model.dividend_curve());
     let start = context.valuation_time();
     let [risk_count, dividend_count] =
-        [risk, dividend].map(|curve| Curve::interval_count(curve, start, horizon));
-    // Each curve's interior knots must appear even when the two curves share knots.
+        [risk, dividend].map(|curve| Curve::rollback_interval_count(curve, start, horizon));
+    // Count both curve allocations even when their knots coincide.
     validate_grid(
         risk_count.max(dividend_count),
         Curve::bytes_for_intervals(risk_count + dividend_count),
     )?;
     Ok((
-        Curve::new(risk, start, horizon)?,
-        Curve::new(dividend, start, horizon)?,
+        Curve::for_rollback(risk, start, horizon)?,
+        Curve::for_rollback(dividend, start, horizon)?,
     ))
 }
 
@@ -665,8 +665,8 @@ fn solve_model<D: Diffusion>(
         .filter(|slices| slices.before < 0.0 && can_exercise)
         .map(|slices| {
             Ok::<_, Error>([
-                Curve::new(model.risk_free_curve(), slices.before_at, expiry)?,
-                Curve::new(model.dividend_curve(), slices.before_at, expiry)?,
+                Curve::for_rollback(model.risk_free_curve(), slices.before_at, expiry)?,
+                Curve::for_rollback(model.dividend_curve(), slices.before_at, expiry)?,
             ])
         })
         .transpose()?;

@@ -21,6 +21,42 @@ fn market(spot: f64, rate: f64, dividend: f64, sigma: f64) -> PricingContext {
 }
 
 #[test]
+fn dense_flat_quotes_use_the_scalar_rate_rollback_grid() -> Result<()> {
+    let (start, end) = dates();
+    let mut times = (1..=32_768)
+        .map(|index| start.add_micros(index * 900_000_000))
+        .collect::<Result<Vec<_>>>()?;
+    times.push(end);
+    let factors = vec![1.0; times.len()];
+    let rates = RateTermStructure::new(start, times, factors)?;
+    let quoted = PricingContext::new(
+        BlackScholesMertonParameters::new(rates, 0.03, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let scalar = market(100.0, 0.0, 0.03, 0.2);
+    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        // A step at every quote date would exceed the rollback work limit.
+        asset_step_count: 32_000,
+        time_step_count: 40,
+        ..Default::default()
+    })?;
+    let european = EuropeanOption::new(OptionType::Put, 100.0, start, end)?;
+    let american = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let expected = engine.price(&european, &scalar)?.to_bits();
+    assert_eq!(engine.price(&european, &quoted)?.to_bits(), expected);
+    assert_eq!(
+        engine.price_strikes(&european, &quoted, &[100.0])?[0].to_bits(),
+        expected
+    );
+    assert_eq!(
+        engine.price(&american, &quoted)?.to_bits(),
+        engine.price(&american, &scalar)?.to_bits()
+    );
+    Ok(())
+}
+
+#[test]
 fn european_market_greeks_follow_analytic_risk_and_explicit_bumps() -> Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
