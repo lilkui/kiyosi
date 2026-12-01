@@ -26,6 +26,7 @@ use american_surface::AmericanSurface;
 
 const EUROPEAN_STARTUP_STEPS: i32 = 24;
 const NARROW_EUROPEAN_VARIANCE: f64 = 0.06 * 0.06;
+const CORRELATED_EUROPEAN_VARIANCE_STEPS: i32 = 400;
 const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
 
@@ -71,7 +72,8 @@ fn deterministic_surface_work(context: &PricingContext, expiries: &[Timestamp]) 
 /// condition with absolute correlation of at least 0.98 also use at least 800
 /// asset intervals. For European scalar prices and saved spot solutions,
 /// automatic grids can retry a discounted payoff-bound failure with at least
-/// 200 variance intervals and, for narrow distributions, 800 asset intervals.
+/// 200 variance intervals and, for narrow distributions or grids with at least
+/// 400 variance intervals, at least 800 asset intervals.
 /// In-the-money quotes on narrow distributions can recover from a payoff-bound
 /// failure by rolling back the opposite payoff and applying put-call parity.
 /// Narrow grids with absolute correlation below 0.9 can also retry other
@@ -111,6 +113,28 @@ impl Default for HestonFiniteDifferenceSettings {
 }
 
 impl HestonFiniteDifferenceSettings {
+    fn for_european_grid(mut self, model: &HestonParameters, integrated_variance: f64) -> Self {
+        let correlation = model.correlation().abs();
+        if model.vol_of_vol() > 0.0
+            && self.asset_upper_boundary.is_none()
+            && self.variance_upper_boundary.is_none()
+            && correlation >= 0.9
+        {
+            let reaches_zero = violates_feller_condition(model);
+            // Strong coupling can underresolve a narrow distribution or one
+            // whose variance reaches zero.
+            if integrated_variance <= NARROW_EUROPEAN_VARIANCE || reaches_zero {
+                self.variance_step_count = self
+                    .variance_step_count
+                    .max(CORRELATED_EUROPEAN_VARIANCE_STEPS);
+            }
+            if reaches_zero && correlation >= 0.98 {
+                self.asset_step_count = self.asset_step_count.max(800);
+            }
+        }
+        self
+    }
+
     /// Validates context-independent controls; see [`FiniteDifferenceHestonVanillaEngine::new`].
     ///
     /// # Errors
@@ -625,7 +649,8 @@ fn with_grid_retry<T>(
     }
     let model = context.model_parameters().as_heston()?;
     let time = context.valuation_time().years_until(expiry);
-    let narrow = integrated_variance(model, time) <= NARROW_EUROPEAN_VARIANCE;
+    let variance = integrated_variance(model, time);
+    let narrow = variance <= NARROW_EUROPEAN_VARIANCE;
     let payoff_bound_failure = matches!(quote, Err(crate::Error::NonConvergence(_)));
     if narrow && payoff_bound_failure {
         let [risk, dividend] = [model.risk_free_curve(), model.dividend_curve()]
@@ -656,24 +681,24 @@ fn with_grid_retry<T>(
             }
         }
     }
-    // These grids already start with at least 400 variance intervals.
-    let already_refined =
-        model.correlation().abs() >= 0.9 && (narrow || violates_feller_condition(model));
-    if model.vol_of_vol() == 0.0 || already_refined || !(narrow || payoff_bound_failure) {
+    if model.vol_of_vol() == 0.0 || !(narrow || payoff_bound_failure) {
         return quote;
     }
+    let initial = settings.for_european_grid(model, variance);
     let refined = HestonFiniteDifferenceSettings {
-        asset_step_count: if narrow && payoff_bound_failure {
-            settings.asset_step_count.max(EUROPEAN_RETRY_ASSET_STEPS)
+        asset_step_count: if payoff_bound_failure
+            && (narrow || initial.variance_step_count >= CORRELATED_EUROPEAN_VARIANCE_STEPS)
+        {
+            initial.asset_step_count.max(EUROPEAN_RETRY_ASSET_STEPS)
         } else {
-            settings.asset_step_count
+            initial.asset_step_count
         },
-        variance_step_count: settings
+        variance_step_count: initial
             .variance_step_count
             .max(EUROPEAN_RETRY_VARIANCE_STEPS),
-        ..settings
+        ..initial
     };
-    if refined == settings {
+    if refined == initial {
         return quote;
     }
     match quote_on_grid(refined, payoff, false) {
@@ -1021,28 +1046,14 @@ fn prepare_batch(
         ));
     }
     let deterministic = model.vol_of_vol() == 0.0;
-    let correlation = model.correlation().abs();
-    let mut settings = settings;
-    if !deterministic
-        && !payoff.is_american()
-        && settings.asset_upper_boundary.is_none()
-        && settings.variance_upper_boundary.is_none()
-        && correlation >= 0.9
-    {
-        let reaches_zero = violates_feller_condition(model);
+    let settings = if payoff.is_american() {
+        settings
+    } else {
         let first_variance = expiries
             .first()
             .map_or(integrated, |&expiry| integrated_variance(model, expiry));
-        let narrow = first_variance <= NARROW_EUROPEAN_VARIANCE;
-        // Strong coupling across the two axes can underresolve a narrow terminal
-        // distribution or a variance distribution that reaches zero.
-        if narrow || reaches_zero {
-            settings.variance_step_count = settings.variance_step_count.max(400);
-        }
-        if reaches_zero && correlation >= 0.98 {
-            settings.asset_step_count = settings.asset_step_count.max(800);
-        }
-    }
+        settings.for_european_grid(model, first_variance)
+    };
     let assets = u64::try_from(settings.asset_step_count).map_err(|_| unstable())? + 1;
     let rows = if deterministic {
         1

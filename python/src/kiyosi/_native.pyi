@@ -3292,8 +3292,9 @@ class FiniteDifferenceHestonVanillaEngine(
     the Feller condition with absolute correlation of at least 0.98 also use
     at least 800 asset intervals. For European scalar prices and saved spot
     solutions, automatic grids can retry a discounted payoff-bound failure
-    with at least 200 variance intervals and, for narrow distributions, 800 asset
-    intervals. Narrow grids with absolute correlation below 0.9 can also retry
+    with at least 200 variance intervals and, for narrow distributions or grids
+    with at least 400 variance intervals, at least 800 asset intervals.
+    Narrow grids with absolute correlation below 0.9 can also retry
     other numerical failures with 200 variance intervals.
     Automatic European rollback grids remove deterministic carry and concentrate
     spot nodes near the payoff for low-variance models with large volatility of volatility.

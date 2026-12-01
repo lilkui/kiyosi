@@ -406,6 +406,33 @@ fn automatic_heston_spot_grid_resolves_low_variance_call() -> kiyosi::Result<()>
 }
 
 #[test]
+fn heston_payoff_bound_retry_refines_spot_after_variance() -> kiyosi::Result<()> {
+    let (start, _) = dates();
+    let end = start.add_days(180)?;
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.04.into(),
+        dividend_yield: 0.0.into(),
+        initial_variance: 0.075,
+        long_run_variance: 0.01,
+        mean_reversion_speed: 4.0,
+        vol_of_vol: 1.5,
+        correlation: 0.9,
+    })?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let option = EuropeanOption::new(OptionType::Call, 55.0, start, end)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // QuantLib 1.44 analytic Heston, exp-sinh integration with tolerance 1e-10.
+    let reference = 46.074_300_831_797_65;
+    for price in [
+        engine.price(&option, &market)?,
+        engine.solve(&option, &market, 99.9..=100.1)?.price(100.0)?,
+    ] {
+        assert!((price - reference).abs() < 5e-6, "{price} vs {reference}");
+    }
+    Ok(())
+}
+
+#[test]
 fn automatic_heston_variance_domain_prices_tail_sensitive_calls() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let model = HestonParameters::new(kiyosi::HestonParameterInputs {
