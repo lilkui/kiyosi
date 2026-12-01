@@ -1,8 +1,8 @@
-use super::super::RollbackWork;
+use super::super::{RollbackWork, SurfaceAxes, surface_axes};
 use super::{
     AmericanExerciseMarket, AmericanOption, FiniteDifferenceScheme, FiniteDifferenceVanillaEngine,
     Payoff, PricingContext, Result, SpatialGrid, VanillaOptionChanges, american, deterministic,
-    diffusion, invalid_grid, local_volatility, payoff, strike_group_len,
+    diffusion, local_volatility, payoff, strike_group_len,
     surface::{strike_rollback_work, validate_expiry_work},
 };
 
@@ -16,30 +16,16 @@ impl FiniteDifferenceVanillaEngine {
     ) -> Result<Vec<Vec<f64>>> {
         local_volatility::validate_model(context)?;
         let valuation = context.valuation_time();
-        super::super::validate_finite_difference_surface_size(expiries.len(), strikes.len())?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
-        for &expiry in expiries {
-            crate::cancellation::check()?;
-            if expiry < valuation || valuation < template.effective_time() {
-                return Err(invalid_grid(
-                    "American surface requires valuation within contract life",
-                ));
-            }
-        }
-        if expiries.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut ordered = expiries.to_vec();
-        ordered.sort_unstable();
-        ordered.dedup();
-        let end = ordered[ordered.len() - 1];
-        context.validate_curve_coverage(end)?;
-        if strikes.is_empty() {
+        let Some(SurfaceAxes { ordered, end, .. }) = surface_axes(
+            template,
+            context,
+            expiries,
+            strikes,
+            "American surface requires valuation within contract life",
+        )?
+        else {
             return Ok(vec![Vec::new(); expiries.len()]);
-        }
+        };
         let contract = |expiry| {
             template.replace(VanillaOptionChanges {
                 expiry_time: Some(expiry),

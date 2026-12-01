@@ -273,23 +273,22 @@ impl FiniteDifferenceHestonVanillaEngine {
     ) -> Result<Vec<Vec<f64>>> {
         let model = context.model_parameters().as_heston()?;
         let valuation = context.valuation_time();
-        super::validate_finite_difference_surface_size(expiries.len(), strikes.len())?;
-        let mut strike_range = [f64::INFINITY, 0.0_f64];
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-            strike_range = [strike_range[0].min(strike), strike_range[1].max(strike)];
-        }
-        let mut ordered = Vec::new();
-        for &expiry in expiries {
-            crate::cancellation::check()?;
-            if expiry < template.effective_time() || expiry < valuation {
-                return Err(invalid_grid(
-                    "Heston surface expiry precedes effective or valuation time",
-                ));
-            }
-            ordered.push(expiry);
-        }
+        let Some(super::SurfaceAxes {
+            ordered,
+            end,
+            strike_range,
+        }) = super::surface_axes(
+            template,
+            context,
+            expiries,
+            strikes,
+            "Heston surface expiry precedes effective or valuation time",
+        )?
+        else {
+            return Ok(vec![Vec::new(); expiries.len()]);
+        };
+        let first = strikes[0];
+        let rest = &strikes[1..];
         let contract = |expiry, strike| {
             template.replace(VanillaOptionChanges {
                 expiry_time: Some(expiry),
@@ -297,15 +296,6 @@ impl FiniteDifferenceHestonVanillaEngine {
                 ..Default::default()
             })
         };
-        let Some(end) = ordered.iter().copied().max() else {
-            return Ok(Vec::new());
-        };
-        context.validate_curve_coverage(end)?;
-        let Some((&first, rest)) = strikes.split_first() else {
-            return Ok(vec![Vec::new(); expiries.len()]);
-        };
-        ordered.sort_unstable();
-        ordered.dedup();
         let live = ordered.partition_point(|&expiry| expiry <= valuation);
         let remaining = &ordered[live..];
         // The shared forward grid needs 24 resolvable startup steps before its first quote.

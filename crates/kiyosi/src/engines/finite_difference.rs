@@ -227,6 +227,55 @@ fn prepare_rate_curves(
     ))
 }
 
+struct SurfaceAxes {
+    ordered: Vec<Timestamp>,
+    end: Timestamp,
+    strike_range: [f64; 2],
+}
+
+fn surface_axes(
+    template: &impl OptionContract,
+    context: &PricingContext,
+    expiries: &[Timestamp],
+    strikes: &[f64],
+    expiry_error: &'static str,
+) -> Result<Option<SurfaceAxes>> {
+    validate_finite_difference_surface_size(expiries.len(), strikes.len())?;
+    let mut strike_range = [f64::INFINITY, 0.0_f64];
+    for &strike in strikes {
+        crate::cancellation::check()?;
+        crate::error::finite(strike, true, "strike")?;
+        strike_range = [strike_range[0].min(strike), strike_range[1].max(strike)];
+    }
+    let Some(mut end) = expiries.first().copied() else {
+        return Ok(None);
+    };
+    let valuation = context.valuation_time();
+    let first_expiry = valuation.max(template.effective_time());
+    let early_valuation = template
+        .valuation_start()
+        .is_some_and(|start| valuation < start);
+    for &expiry in expiries {
+        crate::cancellation::check()?;
+        if expiry < first_expiry || early_valuation {
+            return Err(invalid_grid(expiry_error));
+        }
+        end = end.max(expiry);
+    }
+    context.validate_curve_coverage(end)?;
+    if strikes.is_empty() {
+        return Ok(None);
+    }
+    let mut ordered = expiries.to_vec();
+    ordered.sort_unstable();
+    ordered.dedup();
+    Ok(Some(SurfaceAxes {
+        ordered,
+        end,
+        strike_range,
+    }))
+}
+
 fn assemble_surface_rows<'a>(
     expiries: &[Timestamp],
     ordered: &[Timestamp],

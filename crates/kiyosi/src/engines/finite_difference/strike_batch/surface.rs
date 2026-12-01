@@ -1,13 +1,13 @@
 use super::{
     BusinessDiffusion, Diffusion, EuropeanOption, FiniteDifferenceScheme,
     FiniteDifferenceVanillaEngine, Payoff, PricingContext, Result, RollbackWork, Stepper,
-    StripModel, diffusion, indexed_value, invalid_grid, local_volatility, payoff, strip_grid,
-    terminal_moments, validate_work, validate_workspace,
+    StripModel, diffusion, indexed_value, local_volatility, payoff, strip_grid, terminal_moments,
+    validate_work, validate_workspace,
 };
 use crate::engines::finite_difference::{
-    Curve,
+    Curve, SurfaceAxes,
     edge_weights::{BYTES_PER_STEP, EdgeWeights},
-    unstable, validate_finite_difference_surface_size,
+    surface_axes, unstable,
 };
 use crate::{Error, ModelParameters, Timestamp, engines::FiniteDifferenceSettings};
 
@@ -21,31 +21,20 @@ impl FiniteDifferenceVanillaEngine {
     ) -> Result<Vec<Vec<f64>>> {
         local_volatility::validate_model(context)?;
         let valuation = context.valuation_time();
-        validate_finite_difference_surface_size(expiries.len(), strikes.len())?;
-        let mut limits = [f64::INFINITY, 0.0_f64];
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-            limits = [limits[0].min(strike), limits[1].max(strike)];
-        }
-        for &expiry in expiries {
-            crate::cancellation::check()?;
-            if expiry < valuation || expiry < template.effective_time() {
-                return Err(invalid_grid(
-                    "surface expiry precedes effective or valuation time",
-                ));
-            }
-        }
-        let mut ordered = expiries.to_vec();
-        ordered.sort_unstable();
-        ordered.dedup();
-        let Some(&end) = ordered.last() else {
-            return Ok(Vec::new());
-        };
-        context.validate_curve_coverage(end)?;
-        if strikes.is_empty() {
+        let Some(SurfaceAxes {
+            ordered,
+            end,
+            strike_range: limits,
+        }) = surface_axes(
+            template,
+            context,
+            expiries,
+            strikes,
+            "surface expiry precedes effective or valuation time",
+        )?
+        else {
             return Ok(vec![Vec::new(); expiries.len()]);
-        }
+        };
         let anchor = context.spot_price();
         let live = ordered.partition_point(|&expiry| expiry == valuation);
         let active = &ordered[live..];

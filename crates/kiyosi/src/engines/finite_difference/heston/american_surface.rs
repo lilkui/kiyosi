@@ -3,11 +3,12 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use super::super::strike_batch::validate_scalar_strikes_work;
+use super::super::{SurfaceAxes, surface_axes};
 use super::{
     AmericanOption, FiniteDifferenceHestonVanillaEngine, Payoff, PricingContext, Result,
     RollbackWork, SpatialGrid, Spline, Timestamp, WORKSPACE_BUDGET, absorbing_variance,
-    deterministic_surface_work, grid_price, integrated_variance, invalid_grid, prepare_batch,
-    price_strikes, rollback_pool, unstable, validate_work,
+    deterministic_surface_work, grid_price, integrated_variance, prepare_batch, price_strikes,
+    rollback_pool, unstable, validate_work,
 };
 
 impl FiniteDifferenceHestonVanillaEngine {
@@ -20,33 +21,16 @@ impl FiniteDifferenceHestonVanillaEngine {
     ) -> Result<Vec<Vec<f64>>> {
         let model = context.model_parameters().as_heston()?;
         let valuation = context.valuation_time();
-        super::super::validate_finite_difference_surface_size(expiries.len(), strikes.len())?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
-        for &expiry in expiries {
-            crate::cancellation::check()?;
-            if expiry < template.effective_time()
-                || expiry < valuation
-                || valuation < template.effective_time()
-            {
-                return Err(invalid_grid(
-                    "American surface requires valuation within contract life",
-                ));
-            }
-        }
-        if expiries.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut ordered = expiries.to_vec();
-        ordered.sort_unstable();
-        ordered.dedup();
-        let end = ordered.last().copied().ok_or_else(unstable)?;
-        context.validate_curve_coverage(end)?;
-        if strikes.is_empty() {
+        let Some(SurfaceAxes { ordered, end, .. }) = surface_axes(
+            template,
+            context,
+            expiries,
+            strikes,
+            "American surface requires valuation within contract life",
+        )?
+        else {
             return Ok(vec![Vec::new(); expiries.len()]);
-        }
+        };
 
         let spot = context.spot_price();
         let payoff = Payoff::vanilla(template.option_type(), spot, true);
