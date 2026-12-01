@@ -32,12 +32,10 @@ impl PartialEq for RateTermStructure {
             && self.upper_bound == other.upper_bound
             && self.rate == other.rate
             && self.spread == other.spread
-            && self.node_flat_rate == other.node_flat_rate
             && self.calendar_accrual == other.calendar_accrual
-            // Validated factors and forwards are finite and immutable.
+            // The reference, nodes and factors determine the cached forward rates.
             && (Arc::ptr_eq(&self.nodes, &other.nodes) || self.nodes == other.nodes)
             && (Arc::ptr_eq(&self.factors, &other.factors) || self.factors == other.factors)
-            && (Arc::ptr_eq(&self.forwards, &other.forwards) || self.forwards == other.forwards)
     }
 }
 
