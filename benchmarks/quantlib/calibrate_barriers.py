@@ -8,6 +8,8 @@ from run import (
     NATIVE_TIMEOUT_SECONDS,
     accuracy,
     command,
+    executable_fingerprints,
+    executable_fingerprints_changed,
     load_entries,
     native,
     prebuilt_rust_executable,
@@ -24,6 +26,7 @@ def main():
         "kiyosi": prebuilt_rust_executable(),
         "quantlib": DEFAULT_QUANTLIB_EXECUTABLE,
     }
+    fingerprints = executable_fingerprints(executables)
     versions = {
         backend: json.loads(
             command([str(executable), "--info"], timeout=NATIVE_TIMEOUT_SECONDS)
@@ -67,6 +70,11 @@ def main():
                 "backends": evidence,
             }
         )
+
+    def check_executables():
+        if executable_fingerprints_changed(executables, fingerprints):
+            raise RuntimeError("native executables changed during barrier calibration")
+
     write_report(
         HERE / "calibration/barriers.json",
         {
@@ -75,6 +83,7 @@ def main():
             "cases": rows,
             "protocol": "Native public price requests after construction; QuantLib forced recalculate+NPV; 3 warmups, iterations=1; full 15-pair timing verified separately through test_barriers.py.",
         },
+        before_publish=check_executables,
     )
 
 

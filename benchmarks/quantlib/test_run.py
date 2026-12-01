@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import calibrate_american_monte_carlo
+import calibrate_barriers
 import calibrate_fd
 import calibrate_heston
 import calibrate_local_vol
@@ -1548,6 +1549,55 @@ class ReportWriteTests(unittest.TestCase):
                 self.assertEqual(target.read_text(), "rebuilt adapter")
                 self.assertEqual(output.read_bytes(), self.previous)
                 self.assertEqual(list(output.parent.iterdir()), [output])
+
+    def test_barrier_calibration_preserves_report_when_either_adapter_changes(self):
+        root = self.path.parent
+        case_id = "double-barrier-out-call"
+        case_path = root / "cases/barriers.json"
+        reference_path = root / "references/barriers.json"
+        for path in (case_path, reference_path):
+            entry = run.load_entries(run.HERE / path.relative_to(root))[case_id]
+            write_report(path, {"schema_version": 1, "cases": [entry]})
+        price = run.load_entries(reference_path)[case_id]["value"]
+        rust = root / "rust-bench"
+        quantlib = root / "quantlib-bench"
+        for adapter in (rust, quantlib):
+            adapter.write_text(adapter.name)
+        output = root / "calibration/barriers.json"
+        dump = json.dump
+
+        with patch.multiple(
+            calibrate_barriers,
+            HERE=root,
+            DEFAULT_QUANTLIB_EXECUTABLE=quantlib,
+            prebuilt_rust_executable=lambda: rust,
+            command=lambda *_, **__: '{"version":"fixture"}',
+            native=lambda *_: {"price": price},
+        ):
+            calibrate_barriers.main()
+            self.assertEqual(json.loads(output.read_bytes())["cases"][0]["id"], case_id)
+            output.write_bytes(self.previous)
+            for adapter in (rust, quantlib):
+                with self.subTest(backend=adapter.name):
+
+                    def rebuild_while_staging(
+                        report, stream, *, target=adapter, **kwargs
+                    ):
+                        dump(report, stream, **kwargs)
+                        replacement = target.with_name("rebuilt")
+                        replacement.write_text("rebuilt adapter")
+                        replacement.replace(target)
+
+                    with (
+                        patch("run.json.dump", side_effect=rebuild_while_staging),
+                        self.assertRaisesRegex(
+                            RuntimeError, "native executables changed"
+                        ),
+                    ):
+                        calibrate_barriers.main()
+                    self.assertEqual(adapter.read_text(), "rebuilt adapter")
+                    self.assertEqual(output.read_bytes(), self.previous)
+                    self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_american_calibration_preserves_outputs_when_an_adapter_changes(self):
         root = self.path.parent
