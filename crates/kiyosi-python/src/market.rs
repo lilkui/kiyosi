@@ -7,17 +7,27 @@ use pyo3::types::PyTuple;
 
 macro_rules! rate_properties {
     ($name:ident, @replace $changes:ident [$($parameter:ident),+]
-     {$($field:ident: $value:expr),+ $(,)?}, [$($variance:ident, $calendar:ident)?], $($extra:item),* $(,)?) => {
+     {$($field:ident: $value:expr),+ $(,)?}, [$($variance:ident, $calendar:ident)?],
+     [$(#[$model_parameter:meta])*], $($extra:item),* $(,)?) => {
         value_methods!(@documented $name, $changes, [$($parameter),+ $(, $variance, $calendar)?], |self|
             {$($field: $value),+ $(, variance_time_convention: Some($crate::market::updated_variance_time_convention(self.0.variance_time_convention(), $variance, $calendar)?))?}, [
                 /// Return a validated copy with the supplied fields applied.
                 ///
+                /// Omit a field or pass ``Ellipsis`` to use its instance value.
+                ///
                 /// Parameters
                 /// ----------
-                /// **fields : object
-                ///     Constructor fields to replace. Omitted fields and fields set to
-                ///     Ellipsis default to the instance's values.
-                $(#[doc = concat!("    Pass ", stringify!($calendar), "=None to clear the variance calendar.")])?
+                /// risk_free_rate : float or RateTermStructure, optional
+                ///     Continuously compounded risk-free rate or discount curve.
+                /// dividend_yield : float or RateTermStructure, optional
+                ///     Continuously compounded dividend yield or curve.
+                $(#[$model_parameter])*
+                $(
+                    #[doc = concat!(stringify!($variance), " : {'actual_365_fixed', 'business'}, optional")]
+                    ///     Clock for accumulating variance.
+                    #[doc = concat!(stringify!($calendar), " : TradingCalendar or None, optional")]
+                    ///     Calendar for business time. Pass ``None`` to clear it.
+                )?
                 ///
                 /// Returns
                 /// -------
@@ -34,6 +44,7 @@ macro_rules! rate_properties {
                     /// ValueError
                     #[doc = concat!("    If the ", stringify!($variance), " choice is unknown.")]
                 )?
+                ///
             ], {
             $($extra)*
 
@@ -51,8 +62,8 @@ macro_rules! rate_properties {
 
             /// Return the scalar rate for dated or undated constant curves.
             ///
-            /// Use ``risk_free_curve`` to preserve coverage when passing rates to constructors
-            /// or replacements.
+            /// Use ``risk_free_curve`` to preserve coverage when passing rates to
+            /// constructors or replacements.
             ///
             /// Raises
             /// ------
@@ -65,8 +76,8 @@ macro_rules! rate_properties {
             }
             /// Return the scalar yield for dated or undated constant curves.
             ///
-            /// Use ``dividend_curve`` to preserve coverage when passing yields to constructors
-            /// or replacements.
+            /// Use ``dividend_curve`` to preserve coverage when passing yields to
+            /// constructors or replacements.
             ///
             /// Raises
             /// ------
@@ -340,8 +351,8 @@ impl RateTermStructure {
     }
     /// Return original node factors without parallel shifts.
     ///
-    /// Quote-based curves have no supplied factors. For factor-node curves, pass these factors with
-    /// reference_time and nodes to RateTermStructure, then call
+    /// Quote-based curves have no supplied factors. For factor-node curves, pass
+    /// these factors with reference_time and nodes to RateTermStructure, then call
     /// shifted(parallel_shift).
     ///
     #[getter]
@@ -443,6 +454,7 @@ impl RateTermStructure {
     /// ------
     /// InvalidInputError
     ///     If the shift or resulting rates are non-finite.
+    ///
     fn shifted(&self, shift: &Bound<'_, PyAny>) -> PyResult<Self> {
         domain(self.0.shifted(real(shift)?)).map(Self)
     }
@@ -474,9 +486,10 @@ pub(crate) fn rate(value: &Bound<'_, PyAny>) -> PyResult<kiyosi::Rate> {
 /// calendar : TradingCalendar or None, optional
 ///     Required for business time and rejected for actual_365_fixed. Business
 ///     time accumulates uniformly over each trading date's 24 hours, divided
-///     by the calendar's fixed annualization basis; closed dates contribute zero.
-///     Contract observation calendars are independent. Replacement preserves
-///     omitted volatility values without unit conversion when changing the clock.
+///     by the calendar's fixed annualization basis; closed dates contribute
+///     zero. Contract observation calendars are independent. Replacement
+///     preserves omitted volatility values without unit conversion when
+///     changing the clock.
 ///
 /// Raises
 /// ------
@@ -495,6 +508,10 @@ rate_properties!(
         volatility: volatility.map(real).transpose()?,
     },
     [variance_time_convention, calendar],
+    [
+        /// volatility : float, optional
+        ///     Nonnegative annualized log-return volatility.
+    ],
     #[new]
     #[pyo3(signature = (*, risk_free_rate, dividend_yield, volatility, variance_time_convention=crate::conversions::OMITTED, calendar=None))]
     fn new(
@@ -522,8 +539,9 @@ rate_properties!(
 ///
 /// Parameters
 /// ----------
-/// model_parameters : BlackScholesMertonParameters, LocalVolatilityParameters or HestonParameters
-///     Validated rates and the selected volatility or variance model.
+/// model_parameters : model object
+///     A BlackScholesMertonParameters, LocalVolatilityParameters, or
+///     HestonParameters object with validated rates and volatility inputs.
 /// spot_price : float
 ///     Positive finite underlying spot price.
 /// valuation_time : datetime.datetime

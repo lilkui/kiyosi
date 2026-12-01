@@ -87,6 +87,7 @@ pub fn validate_finite_difference_solution_batch_size(count: usize) -> Result<()
 ///
 /// Import this trait alongside [`PricingEngine`]. The instrument parameter follows
 /// that trait's dispatch; other engine families do not implement this operation.
+/// See [`Self::solve`] for scalar and batch queries on a saved solution.
 pub trait FiniteDifferenceEngine<I = EuropeanOption>: PricingEngine<I> {
     /// Solves for a finite, positive, strictly increasing closed spot interval.
     ///
@@ -115,7 +116,13 @@ pub trait FiniteDifferenceEngine<I = EuropeanOption>: PricingEngine<I> {
     ///     BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?, 100.0, start)?;
     /// let solution = FiniteDifferenceVanillaEngine::default()
     ///     .solve(&option, &context, 80.0..=120.0)?;
-    /// assert!(solution.price(105.0)? > solution.price(95.0)?);
+    /// let spots = [95.0, 105.0];
+    /// let prices = solution.price_many(&spots)?;
+    /// assert_eq!(prices[0], solution.price(spots[0])?);
+    /// assert!(prices[0] < prices[1]);
+    /// let quotes = solution.price_many_with_greeks(
+    ///     &spots, GreeksRequest::new([Greek::Delta]), None)?;
+    /// assert!(quotes[1].require(Greek::Delta)? > 0.0);
     /// # Ok(()) }
     /// ```
     fn solve(
@@ -243,7 +250,9 @@ impl FiniteDifferenceSolution {
     }
 
     /// Evaluates spots in order, preserving duplicates; empty input is valid.
+    ///
     /// Repeated spots share any analytic Heston recovery quote within the batch.
+    /// See [`FiniteDifferenceEngine::solve`] for a batch example.
     ///
     /// # Errors
     ///
@@ -386,6 +395,8 @@ impl FiniteDifferenceSolution {
     }
 
     /// Evaluates price/Greeks in input order with no partial result on failure.
+    ///
+    /// See [`FiniteDifferenceEngine::solve`] for a batch example.
     ///
     /// # Errors
     ///

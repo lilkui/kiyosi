@@ -1,9 +1,9 @@
 """Regenerate native QuantLib 1.44 Heston evidence outside timed benchmarks.
 
 Compiles the independent reference probe and performs separate integration,
-grid and domain refinements.
-The largest FD reference takes several minutes. Partial raw evidence is flushed
-into build/heston-refinements.jsonl after every completed calculation.
+grid and domain refinements. The largest FD reference takes several
+minutes. Partial raw evidence is flushed into
+build/heston-refinements.jsonl after every completed calculation.
 """
 
 import itertools

@@ -1,8 +1,9 @@
 """Collect fixed-profile native Heston calibration outside ordinary timing.
 
 Run generate_heston_references.py first and run.py to build both adapters.
-The script stores integration and grid refinements with the benchmark domains
-in cases/heston.json. Independent QuantLib references live in references/heston.json.
+The script stores integration and grid refinements with the benchmark
+domains in cases/heston.json. Independent QuantLib references live in
+references/heston.json.
 """
 
 import copy

@@ -594,6 +594,26 @@ impl MonteCarloVanillaEngine {
     /// # Panics
     ///
     /// Propagates panics after parallel sampling finishes.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use kiyosi::engines::{MonteCarloGridSettings, MonteCarloSettings};
+    /// use kiyosi::{AmericanOption, BlackScholesMertonParameters, Date,
+    ///     MonteCarloVanillaEngine, OptionType, PricingContext};
+    /// # fn main() -> kiyosi::Result<()> {
+    /// let start = Date::new(2025, 1, 1)?.start_of_day();
+    /// let put = AmericanOption::new(OptionType::Put, 100.0, start, start.add_days(365)?)?;
+    /// let market = PricingContext::new(
+    ///     BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?, 100.0, start)?;
+    /// let engine = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
+    ///     sampling: MonteCarloSettings { path_count: 4096, seed: Some(42), ..Default::default() },
+    ///     ..Default::default()
+    /// })?;
+    /// let estimate = engine.price_american_out_of_sample(&put, &market, 2048)?;
+    /// assert!(estimate > 0.0);
+    /// # Ok(()) }
+    /// ```
     pub fn price_american_out_of_sample(
         &self,
         option: &AmericanOption,

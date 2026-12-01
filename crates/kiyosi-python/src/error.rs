@@ -29,7 +29,7 @@ pyo3::create_exception!(
     kiyosi._native,
     GreekUnavailableError,
     UnsupportedOperationError,
-    "Unavailable Greek; greek and status attributes identify the measure and reason."
+    "Unavailable Greek, identified by its greek and status attributes."
 );
 pyo3::create_exception!(
     kiyosi._native,

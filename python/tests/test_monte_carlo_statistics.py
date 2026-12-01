@@ -1,4 +1,4 @@
-"""Sampling uncertainty follows the same contracts across Monte Carlo products."""
+"""Check sampling uncertainty across Monte Carlo products."""
 
 from datetime import datetime, time, timedelta
 

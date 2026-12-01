@@ -39,7 +39,8 @@ analytic_engine!(
     /// See Also
     /// --------
     /// DoubleTouchOption : Supported cash contract.
-    /// FiniteDifferenceDoubleTouchEngine : Supports schedules and nonconstant rate curves.
+    /// FiniteDifferenceDoubleTouchEngine :
+    ///     Supports schedules and nonconstant rate curves.
     ///
     AnalyticDoubleTouchEngine,
     PyRef<'_, DoubleTouchOption>,

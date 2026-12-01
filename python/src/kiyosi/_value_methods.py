@@ -1,7 +1,7 @@
 """Copy, replace and display immutable native values."""
 
 import reprlib
-from inspect import Parameter, Signature, isclass
+from inspect import Parameter, Signature, cleandoc, isclass
 from types import ModuleType
 from typing import Any, get_args
 
@@ -75,12 +75,14 @@ def _replacement(factory: Any) -> Any:
     def replace(self: Any, **changes: Any) -> Any:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
         **changes
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+            Replacement fields.
 
         Returns
         -------
@@ -100,8 +102,15 @@ def _replacement(factory: Any) -> Any:
         }
         return factory(**(_fields(self) | changes))
 
-    replace.__doc__ = (replace.__doc__ or "").replace(
-        "**changes", ", ".join(factory._STATE_FIELDS) + " : object, optional"
+    parameters = "\n".join(
+        f"{name} : object, optional\n    Replacement field."
+        for name in factory._STATE_FIELDS
+    )
+    replace.__doc__ = (
+        cleandoc(replace.__doc__ or "").replace(
+            "**changes\n    Replacement fields.", parameters
+        )
+        + "\n"
     )
     replace.__dict__["__signature__"] = constructor.replace(
         parameters=[

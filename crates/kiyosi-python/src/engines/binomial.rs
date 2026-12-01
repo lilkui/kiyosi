@@ -64,6 +64,7 @@ macro_rules! binomial_engine {
     ($(#[$doc:meta])* $name:ident, $instrument:ty, $with:path) => {
         binomial_engine!(
             $(#[$doc])* $name, $instrument, $with,
+            [],
             [
                 ///
                 /// Notes
@@ -88,7 +89,7 @@ macro_rules! binomial_engine {
             }
         );
     };
-    ($(#[$doc:meta])* $name:ident, $instrument:ty, $with:path,
+    ($(#[$doc:meta])* $name:ident, $instrument:ty, $with:path, [$(#[$param:meta])*],
      [$(#[$greeks_doc:meta])*], {$($extra:tt)*}) => {
         /// Flat-rate Cox-Ross-Rubinstein tree pricing.
         ///
@@ -96,12 +97,13 @@ macro_rules! binomial_engine {
         /// ----------
         /// step_count : int, optional
         ///     Number of tree time steps, from 1 through 1,000,000.
+        $(#[$param])*
         ///
         /// Raises
         /// ------
         /// InvalidInputError
-        ///     If step_count is outside 1 through 1,000,000.
-        ///     Pricing paths that roll back every tree level also reject counts above 16,000.
+        ///     If step_count is outside 1 through 1,000,000. Pricing paths that roll
+        ///     back every tree level also reject counts above 16,000.
         $(#[$doc])*
         #[pyclass(frozen, eq, module = "kiyosi._native")]
         #[derive(PartialEq)]
@@ -142,15 +144,18 @@ binomial_engine!(
     /// -----
     /// Accepts EuropeanOption and AmericanOption.
     /// Defaults to 256 steps.
-    /// Set rollback_tolerance to a positive absolute tolerance in price units
-    /// to bound discarded lattice tails in ordinary American option pricing,
-    /// Greeks, and implied volatility. The default, None, uses full rollback.
     /// Grid discretization and rounding errors are separate. Greek stencils
     /// can tighten the truncation bound.
     ///
     CoxRossRubinsteinVanillaEngine,
     VanillaInstrument<'_>,
     with_vanilla,
+    [
+        /// rollback_tolerance : float or None, optional
+        ///     Positive absolute price tolerance for discarded lattice tails in
+        ///     American pricing, Greeks, and implied volatility. The default,
+        ///     ``None``, uses the full rollback.
+    ],
     [
         ///
         /// Notes
@@ -214,6 +219,7 @@ binomial_engine!(
         /// The one-billion-update limit counts combined terminal-node, rollback
         /// and deterministic exercise work across distinct contracts.
         /// A failed request returns no partial results.
+        ///
         fn price_many<'py>(
             &self,
             py: Python<'py>,
@@ -250,9 +256,10 @@ binomial_engine!(
     ///
     /// Notes
     /// -----
-    /// Defaults to 257 steps so there is no terminal node at the initial spot.
-    /// A digital price is sensitive to how the strike aligns with the terminal nodes.
-    /// Provides node delta/gamma for its product family; other Greeks are absent.
+    /// Defaults to 257 steps so there is no terminal node at the initial spot. A
+    /// digital price is sensitive to how the strike aligns with the terminal
+    /// nodes. Provides node delta/gamma for its product family; other Greeks are
+    /// absent.
     ///
     CoxRossRubinsteinDigitalEngine,
     digital::DigitalInstrument<'_>,

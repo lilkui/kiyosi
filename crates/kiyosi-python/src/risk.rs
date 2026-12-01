@@ -8,13 +8,14 @@ use pyo3::types::{PyString, PyTuple};
 ///
 /// Obtain this value from an engine's greek_method. The method and controls
 /// describe the estimation path for a contract and market snapshot.
+///
 #[pyclass(frozen, module = "kiyosi._native")]
 pub(crate) struct GreekMethod {
     /// Return the name of the estimation method.
     #[pyo3(get)]
     name: Py<PyString>,
 
-    /// Return potentially active shift controls. Individual requests may use fewer.
+    /// Return the shift controls that an estimation method may use.
     #[pyo3(get)]
     active_controls: Py<PyTuple>,
 }
@@ -82,13 +83,13 @@ pub(crate) fn greeks_request(greeks: &Bound<'_, PyAny>) -> PyResult<kiyosi::Gree
 /// Unavailable or unrequested Greeks are None. All derivatives are unscaled:
 /// spot uses spot units, volatility and rates use decimal values, and forward
 /// valuation time uses years (Actual/365 Fixed). Other inputs, including
-/// expiry, are held fixed. With price V, spot S, volatility σ and valuation time
-/// t: delta = ∂V/∂S, gamma = ∂²V/∂S², speed = ∂³V/∂S³, theta = ∂V/∂t, charm =
-/// ∂²V/(∂S∂t), color = ∂³V/(∂S²∂t), vega = ∂V/∂σ, volga = ∂²V/∂σ², vanna =
-/// ∂²V/(∂S∂σ), and zomma = ∂³V/(∂S²∂σ). Rho shifts the risk-free curve in
-/// parallel; dividend rho shifts the dividend-yield curve in parallel: rho =
-/// ∂V/∂r and dividend_rho = ∂V/∂q, with decimal continuously compounded shifts
-/// r and q. Time derivatives hold market curves fixed. Positive time
+/// expiry, are held fixed. With price V, spot S, volatility σ and valuation
+/// time t: delta = ∂V/∂S, gamma = ∂²V/∂S², speed = ∂³V/∂S³, theta = ∂V/∂t,
+/// charm = ∂²V/(∂S∂t), color = ∂³V/(∂S²∂t), vega = ∂V/∂σ, volga = ∂²V/∂σ²,
+/// vanna = ∂²V/(∂S∂σ), and zomma = ∂³V/(∂S²∂σ). Rho shifts the risk-free curve
+/// in parallel; dividend rho shifts the dividend-yield curve in parallel: rho
+/// = ∂V/∂r and dividend_rho = ∂V/∂q, with decimal continuously compounded
+/// shifts r and q. Time derivatives hold market curves fixed. Positive time
 /// increments advance valuation.
 ///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
@@ -271,14 +272,17 @@ pub(crate) use implied::implied_volatility;
 ///     Positive absolute spot bump. Omission, Ellipsis or None selects the
 ///     automatic engine/product bump.
 /// volatility_shift : float or None, optional
-///     Positive decimal volatility bump. None selects the smaller of 0.0001 and
-///     half the current volatility. Omission or Ellipsis uses shared defaults.
+///     Positive decimal volatility bump. None selects the smaller of 0.0001
+///     and half the current volatility. Omission or Ellipsis uses shared
+///     defaults.
 /// rate_shift : float, optional
-///     Positive decimal rate bump; defaults to 0.0001. Ellipsis uses the default.
+///     Positive decimal rate bump; defaults to 0.0001. Ellipsis uses the
+///     default.
 /// time_shift : datetime.timedelta or None, optional
 ///     Positive whole-microsecond bump. Omission, Ellipsis or None selects an
-///     automatic bump up to one day, shortened to avoid observations. Use smaller durations to check
-///     convergence for intraday valuations and between observations.
+///     automatic bump up to one day, shortened to avoid observations. Use
+///     smaller durations to check convergence for intraday valuations and
+///     between observations.
 ///
 /// Returns
 /// -------

@@ -26,11 +26,12 @@ use pyo3::{prelude::*, types::PyTuple};
 /// parameters and correlation endpoints. Deterministic rates may be curves.
 /// The target price error is absolute_tolerance + relative_tolerance *
 /// abs(price). Integration compares the sum of analytic bounds and four times
-/// the sampled quadrature error estimate with that target. The budget counts Heston and
-/// control-variate characteristic-function evaluations. Expiry and deterministic-variance
-/// branches need no evaluations. Requested Greeks have status "unsupported";
-/// implied-parameter solvers raise UnsupportedOperationError. Pricing releases
-/// the GIL for core computation, with independent state for concurrent calls.
+/// the sampled quadrature error estimate with that target. The budget counts
+/// Heston and control-variate characteristic-function evaluations. Expiry and
+/// deterministic-variance branches need no evaluations. Requested Greeks have
+/// status "unsupported"; implied-parameter solvers raise
+/// UnsupportedOperationError. Pricing releases the GIL for core computation,
+/// with independent state for concurrent calls.
 ///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
 #[derive(PartialEq)]
@@ -73,7 +74,7 @@ engine_methods!(
         ///
     ],
     {
-        /// Price European calls or puts across strikes with fixed dates and market inputs.
+        /// Price European calls or puts across strikes on one market snapshot.
         ///
         /// Parameters
         /// ----------
@@ -94,17 +95,19 @@ engine_methods!(
         /// Raises
         /// ------
         /// KiyosiError
-        ///     If applicability, coverage, strike count, strike or numerical checks fail.
+        ///     If applicability, coverage, strike count, strike or numerical checks
+        ///     fail.
         /// TypeError, ValueError, OverflowError
         ///     If an input representation is invalid.
         ///
         /// Notes
         /// -----
-        /// Groups of up to 16,384 distinct strikes can share a fast Fourier
-        /// transform with interpolation. Other quotes share transform samples and retain
+        /// Groups of up to 16,384 distinct strikes can share a fast Fourier transform
+        /// with interpolation. Other quotes share transform samples and retain
         /// adaptive convergence budgets. Excessive total Fourier work raises
-        /// InvalidInputError. Pricing releases the GIL and cancellation returns
-        /// no partial result.
+        /// InvalidInputError. Pricing releases the GIL and cancellation returns no
+        /// partial result.
+        ///
         #[pyo3(signature = (instrument, context, *, strikes))]
         #[expect(clippy::needless_pass_by_value, reason = "PyO3 owns the extracted inputs before core pricing.")]
         fn price_strikes<'py>(

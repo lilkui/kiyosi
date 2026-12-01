@@ -340,8 +340,10 @@ fn records(
 ///
 /// Notes
 /// -----
-/// Numeric terms are validated in Rust; the note validates ordering, life bounds
-/// and calendar compatibility. Phoenix uses KnockOutObservation and CouponObservation.
+/// Numeric terms are validated in Rust; the note validates ordering, life
+/// bounds and calendar compatibility. Phoenix uses KnockOutObservation and
+/// CouponObservation.
+///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
 #[derive(Clone, PartialEq)]
 pub(crate) struct SnowballObservation(pub kiyosi::SnowballObservation);
@@ -377,6 +379,7 @@ value_methods!(@documented SnowballObservation, SnowballObservationChanges,
         ///     If the level is nonpositive or non-finite, or the coupon is non-finite.
         /// TypeError
         ///     If a field has an invalid representation.
+        ///
     ], {
     #[new]
     #[pyo3(signature = (time, knock_out_level, *, coupon_rate))]
@@ -396,8 +399,8 @@ value_methods!(@documented SnowballObservation, SnowballObservationChanges,
     /// Parameters
     /// ----------
     /// autocall_times : iterable of datetime.datetime
-    ///     Knock-out and coupon observation times; the note checks ordering and life
-    ///     bounds.
+    ///     Knock-out and coupon observation times; the note checks ordering and
+    ///     life bounds.
     /// knock_out_levels : iterable of float
     ///     Positive inclusive knock-out levels, one per observation timestamp.
     /// knock_out_coupon_rates : iterable of float
@@ -418,12 +421,13 @@ value_methods!(@documented SnowballObservation, SnowballObservationChanges,
     ///
     /// Notes
     /// -----
-    /// The note constructor validates ordering, life bounds and calendar compatibility.
+    /// The note constructor validates ordering, life bounds and calendar
+    /// compatibility.
     ///
-    /// Passing an ObservationSchedule copies its timestamps into the records;
-    /// the records carry no calendar. Pass calendar=schedule.calendar to the note
-    /// constructor to preserve its observation calendar. Raw note constructors require
-    /// an explicit calendar, including for daily knock-in monitoring.
+    /// Passing an ObservationSchedule copies its timestamps into the records; the
+    /// records carry no calendar. Pass calendar=schedule.calendar to the note
+    /// constructor to preserve its observation calendar. Raw note constructors
+    /// require an explicit calendar, including for daily knock-in monitoring.
     ///
     /// Examples
     /// --------
@@ -442,11 +446,12 @@ value_methods!(@documented SnowballObservation, SnowballObservationChanges,
     /// >>> records = ins.SnowballObservation.from_columns(
     /// ...     schedule, [110], knock_out_coupon_rates=[0.1],
     /// ... )
+    /// >>> daily = ins.KnockInObservation.every_trading_day(time(15))
     /// >>> note = ins.SnowballOption(
     /// ...     maturity_coupon_rate=0.1, initial_spot=100, knock_in_level=80,
     /// ...     upper_strike=100, lower_strike=0,
-    /// ...     knock_in_observation=ins.KnockInObservation.every_trading_day(time(15)),
-    /// ...     effective_time=start, expiry_time=end, autocall_observations=records,
+    /// ...     knock_in_observation=daily, effective_time=start, expiry_time=end,
+    /// ...     autocall_observations=records,
     /// ...     calendar=schedule.calendar,
     /// ... )
     /// >>> note.calendar == schedule.calendar
@@ -519,8 +524,8 @@ macro_rules! phoenix_observation {
         /// time : datetime.datetime
         ///     Exact timezone-free observation timestamp.
         #[doc = concat!(stringify!($level), " : float")]
-        ///     Finite observation threshold; knock-out levels are positive and
-        ///     coupon barriers are nonnegative. A zero coupon barrier is unconditional.
+        ///     Finite observation threshold; knock-out levels are positive and coupon
+        ///     barriers are nonnegative. A zero coupon barrier is unconditional.
         ///
         /// Raises
         /// ------
@@ -528,6 +533,7 @@ macro_rules! phoenix_observation {
         ///     If the threshold is outside its domain.
         /// TypeError
         ///     If the timestamp or number representation is invalid.
+        ///
         #[pyclass(frozen, eq, module = "kiyosi._native")]
         #[derive(Clone, Copy, PartialEq)]
         pub(crate) struct $name(pub kiyosi::$name);
@@ -568,6 +574,7 @@ macro_rules! phoenix_observation {
             ///     If the threshold is outside its domain.
             /// TypeError
             ///     If the timestamp or number representation is invalid.
+            ///
             #[pyo3(signature = (*, time=crate::conversions::OMITTED, $level=crate::conversions::OMITTED))]
             fn replace(&self,
                 #[pyo3(from_py_with = supplied)] time: Option<&Bound<'_, PyAny>>,
@@ -625,17 +632,19 @@ phoenix_observation!(
 /// expiry_time : datetime.datetime
 ///     Inclusive expiry time.
 /// autocall_observations : iterable of SnowballObservation
-///     Nonempty, strictly ordered knock-out and coupon observations within life,
-///     with at most 4,194,304 records.
+///     Nonempty, strictly ordered knock-out and coupon observations within
+///     life, with at most 4,194,304 records.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-///     Events strictly before valuation. None is unknown; no_event means no prior
-///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-///     knocked_out means settled with no remaining value. The engine handles
-///     observations at valuation using current spot. Callers supply applicable state.
+///     Events strictly before valuation. None is unknown; no_event means no
+///     prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+///     note; knocked_out means settled with no remaining value. The engine
+///     handles observations at valuation using current spot. Callers supply
+///     applicable state.
 /// principal_redemption_ratio : float, optional
 ///     Nonnegative normalized principal, independent of coupons and losses.
 /// rebate_rate : float, optional
-///     Finite nonnegative flat rebate per unit of original notional, default 0.
+///     Finite nonnegative flat rebate per unit of original notional, default
+///     0.
 /// annual_rebate_rate : float, optional
 ///     Finite nonnegative annualized rebate rate, default 0. Accrues from
 ///     effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -644,8 +653,8 @@ phoenix_observation!(
 ///     A note knocked out before valuation is settled and has zero value.
 /// calendar : TradingCalendar
 ///     Required owned observation calendar. Records carry no calendar; pass
-///     schedule.calendar when constructing from a schedule. Controls contractual
-///     observations independently of PricingContext.
+///     schedule.calendar when constructing from a schedule. Controls
+///     contractual observations independently of PricingContext.
 ///
 /// Raises
 /// ------
@@ -693,14 +702,16 @@ macro_rules! snowball_preset {
                     ///     Daily knock-in observation clock on trading days.
                 )?
                 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-                ///     Events strictly before valuation. None is unknown; no_event means no prior
-                ///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-                ///     knocked_out means settled with no remaining value. The engine handles
-                ///     observations at valuation using current spot. Callers supply applicable state.
+                ///     Events strictly before valuation. None is unknown; no_event means no
+                ///     prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+                ///     note; knocked_out means settled with no remaining value. The engine
+                ///     handles observations at valuation using current spot. Callers supply
+                ///     applicable state.
                 /// principal_redemption_ratio : float, optional
                 ///     Nonnegative normalized principal, independent of coupons and losses.
                 /// rebate_rate : float, optional
-                ///     Finite nonnegative flat rebate per unit of original notional, default 0.
+                ///     Finite nonnegative flat rebate per unit of original notional, default
+                ///     0.
                 /// annual_rebate_rate : float, optional
                 ///     Finite nonnegative annualized rebate rate, default 0. Accrues from
                 ///     effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -724,9 +735,9 @@ macro_rules! snowball_preset {
                 /// Notes
                 /// -----
                 #[doc = concat!("Knock-in is observed ", $monitoring, ".", $notes, "\n")]
-                /// The returned SnowballOption stores observation and maturity coupons separately.
-                /// To edit its first annual observation coupon while preserving coupon spreads,
-                /// use the returned note's quoting operation:
+                /// The returned SnowballOption stores observation and maturity coupons
+                /// separately. To edit its first annual observation coupon while preserving
+                /// coupon spreads, use the returned note's quoting operation:
                 ///
                 /// .. code-block:: python
                 ///
@@ -839,7 +850,8 @@ snowball_preset! {
         /// autocall_observations : iterable of SnowballObservation, optional
         ///     Product-specific knock-out and coupon observations, in time order.
         /// calendar : TradingCalendar, optional
-        ///     Owned contractual observation calendar, defaulting to the instance's calendar.
+        ///     Owned contractual observation calendar, defaulting to the instance's
+        ///     calendar.
         ///
         /// Returns
         /// -------
@@ -938,7 +950,7 @@ snowball_preset! {
         knock_out_level => "Positive inclusive knock-out threshold.",
         [],
         kiyosi::instruments::SnowballPreset::Standard,
-        "Create constant knock-out coupons and levels with daily knock-in monitoring.",
+        "Create a snowball with flat knock-out terms and daily knock-in.",
         "on every trading day",
         ""
     ),
@@ -964,9 +976,7 @@ snowball_preset! {
         },
         "Create a snowball with decreasing knock-out levels.",
         "on every trading day",
-        r" Decrements apply after each observation; the first uses the initial
-value. Signed coupons and decrements are accepted if all expanded terms are
-valid."
+        "\nDecrements apply after each observation. The first uses the initial\nvalue. Signed coupons and decrements require valid expanded terms."
     ),
     (
         both_down,
@@ -983,9 +993,7 @@ valid."
         },
         "Create a snowball with decreasing coupons and knock-out levels.",
         "on every trading day",
-        r" Decrements apply after each observation; the first uses the initial
-value. Signed coupons and decrements are accepted if all expanded terms are
-valid. Maturity uses the final observation coupon."
+        "\nDecrements apply after each observation. The first uses the initial\nvalue. Signed coupons and decrements require valid expanded terms.\nMaturity uses the final observation coupon."
     ),
     (
         dual_coupon,
@@ -1047,9 +1055,7 @@ valid. Maturity uses the final observation coupon."
         kiyosi::instruments::SnowballPreset::EarlyProfit { first_stage_end_time, second_coupon_rate },
         "Create a two-stage early-profit snowball.",
         "on every trading day",
-        r" Knock-out uses the observation's stage rate over the whole holding period.
-Maturity uses the final stage rate. Cutoffs need not be observation or trading
-times, stages may have no autocall_observations, and rates need not decrease."
+        "\nKnock-out uses the observation's stage rate over the holding period.\nMaturity uses the final stage rate. Cutoffs may fall outside trading or\nobservation times. Stages can be empty and rates can increase."
     ),
     (
         butterfly,
@@ -1067,9 +1073,7 @@ times, stages may have no autocall_observations, and rates need not decrease."
         },
         "Create a three-stage butterfly snowball.",
         "on every trading day",
-        r" Knock-out uses the observation's stage rate over the whole holding period.
-Maturity uses the final stage rate. Cutoffs need not be observation or trading
-times, stages may have no autocall_observations, and rates need not decrease."
+        "\nKnock-out uses the observation's stage rate over the holding period.\nMaturity uses the final stage rate. Cutoffs may fall outside trading or\nobservation times. Stages can be empty and rates can increase."
     ),
 }
 
@@ -1084,17 +1088,19 @@ times, stages may have no autocall_observations, and rates need not decrease."
 /// expiry_time : datetime.datetime
 ///     Inclusive expiry time.
 /// autocall_observations : iterable of SnowballObservation
-///     Nonempty, strictly ordered knock-out and coupon observations within life,
-///     with at most 4,194,304 records.
+///     Nonempty, strictly ordered knock-out and coupon observations within
+///     life, with at most 4,194,304 records.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-///     Events strictly before valuation. None is unknown; no_event means no prior
-///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-///     knocked_out means settled with no remaining value. The engine handles
-///     observations at valuation using current spot. Callers supply applicable state.
+///     Events strictly before valuation. None is unknown; no_event means no
+///     prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+///     note; knocked_out means settled with no remaining value. The engine
+///     handles observations at valuation using current spot. Callers supply
+///     applicable state.
 /// principal_redemption_ratio : float, optional
 ///     Nonnegative normalized principal, independent of coupons and losses.
 /// rebate_rate : float, optional
-///     Finite nonnegative flat rebate per unit of original notional, default 0.
+///     Finite nonnegative flat rebate per unit of original notional, default
+///     0.
 /// annual_rebate_rate : float, optional
 ///     Finite nonnegative annualized rebate rate, default 0. Accrues from
 ///     effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -1103,8 +1109,8 @@ times, stages may have no autocall_observations, and rates need not decrease."
 ///     A note knocked out before valuation is settled and has zero value.
 /// calendar : TradingCalendar
 ///     Required owned observation calendar. Records carry no calendar; pass
-///     schedule.calendar when constructing from a schedule. Controls contractual
-///     observations independently of PricingContext.
+///     schedule.calendar when constructing from a schedule. Controls
+///     contractual observations independently of PricingContext.
 ///
 /// Raises
 /// ------
@@ -1155,7 +1161,8 @@ snowball_properties! {
     /// autocall_observations : iterable of SnowballObservation, optional
     ///     Product-specific knock-out and coupon observations, in time order.
     /// calendar : TradingCalendar, optional
-    ///     Owned contractual observation calendar, defaulting to the instance's calendar.
+    ///     Owned contractual observation calendar, defaulting to the instance's
+    ///     calendar.
     ///
     /// Returns
     /// -------
@@ -1226,17 +1233,19 @@ snowball_properties! {
 /// expiry_time : datetime.datetime
 ///     Inclusive expiry time.
 /// autocall_observations : iterable of SnowballObservation
-///     Nonempty, strictly ordered knock-out and coupon observations within life,
-///     with at most 4,194,304 records.
+///     Nonempty, strictly ordered knock-out and coupon observations within
+///     life, with at most 4,194,304 records.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-///     Events strictly before valuation. None is unknown; no_event means no prior
-///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-///     knocked_out means settled with no remaining value. The engine handles
-///     observations at valuation using current spot. Callers supply applicable state.
+///     Events strictly before valuation. None is unknown; no_event means no
+///     prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+///     note; knocked_out means settled with no remaining value. The engine
+///     handles observations at valuation using current spot. Callers supply
+///     applicable state.
 /// principal_redemption_ratio : float, optional
 ///     Nonnegative normalized principal, independent of coupons and losses.
 /// rebate_rate : float, optional
-///     Finite nonnegative flat rebate per unit of original notional, default 0.
+///     Finite nonnegative flat rebate per unit of original notional, default
+///     0.
 /// annual_rebate_rate : float, optional
 ///     Finite nonnegative annualized rebate rate, default 0. Accrues from
 ///     effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -1245,8 +1254,8 @@ snowball_properties! {
 ///     A note knocked out before valuation is settled and has zero value.
 /// calendar : TradingCalendar
 ///     Required owned observation calendar. Records carry no calendar; pass
-///     schedule.calendar when constructing from a schedule. Controls contractual
-///     observations independently of PricingContext.
+///     schedule.calendar when constructing from a schedule. Controls
+///     contractual observations independently of PricingContext.
 ///
 /// Raises
 /// ------
@@ -1302,7 +1311,8 @@ snowball_properties! {
     /// autocall_observations : iterable of SnowballObservation, optional
     ///     Product-specific knock-out and coupon observations, in time order.
     /// calendar : TradingCalendar, optional
-    ///     Owned contractual observation calendar, defaulting to the instance's calendar.
+    ///     Owned contractual observation calendar, defaulting to the instance's
+    ///     calendar.
     ///
     /// Returns
     /// -------
@@ -1404,16 +1414,19 @@ snowball_properties! {
 ///     Nonempty, strictly ordered knock-out observations within life.
 /// coupon_observations : iterable of CouponObservation
 ///     Independent nonempty, strictly ordered coupon observations within life.
-///     The coupon and knock-out lists can contain up to 4,194,304 records combined.
+///     The coupon and knock-out lists can contain up to 4,194,304 records
+///     combined.
 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-///     Events strictly before valuation. None is unknown; no_event means no prior
-///     knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-///     knocked_out means settled with no remaining value. The engine handles
-///     observations at valuation using current spot. Callers supply applicable state.
+///     Events strictly before valuation. None is unknown; no_event means no
+///     prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+///     note; knocked_out means settled with no remaining value. The engine
+///     handles observations at valuation using current spot. Callers supply
+///     applicable state.
 /// principal_redemption_ratio : float, optional
 ///     Nonnegative normalized principal, independent of coupons and losses.
 /// rebate_rate : float, optional
-///     Finite nonnegative flat rebate per unit of original notional, default 0.
+///     Finite nonnegative flat rebate per unit of original notional, default
+///     0.
 /// annual_rebate_rate : float, optional
 ///     Finite nonnegative annualized rebate rate, default 0. Accrues from
 ///     effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -1422,8 +1435,8 @@ snowball_properties! {
 ///     A note knocked out before valuation is settled and has zero value.
 /// calendar : TradingCalendar
 ///     Required owned observation calendar. Records carry no calendar; pass
-///     schedule.calendar when constructing from a schedule. Controls contractual
-///     observations independently of PricingContext.
+///     schedule.calendar when constructing from a schedule. Controls
+///     contractual observations independently of PricingContext.
 ///
 /// Raises
 /// ------
@@ -1436,10 +1449,11 @@ snowball_properties! {
 /// -----
 /// Periodic coupons pay once per qualifying observation, including at the
 /// effective timestamp, without time accrual. None is not a coupon value.
-/// Coupon and knock-out barriers are inclusive; knock-in is strict.
-/// Past coupons are settled. There is no coupon memory or maturity coupon.
-/// Knock-out and coupon schedules are independent; neither implies an observation
-/// in the other. Expiry adds no implicit coupon or knock-out observation.
+/// Coupon and knock-out barriers are inclusive; knock-in is strict. Past
+/// coupons are settled. There is no coupon memory or maturity coupon.
+/// Knock-out and coupon schedules are independent; neither implies an
+/// observation in the other. Expiry adds no implicit coupon or knock-out
+/// observation.
 ///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
 #[derive(Clone, PartialEq)]
@@ -1463,7 +1477,8 @@ macro_rules! phoenix_preset {
                 /// knock_in_level : float
                 ///     Positive strict knock-in threshold.
                 #[doc = concat!(stringify!($knock_out), " : float")]
-                ///     Positive inclusive threshold at the first eligible knock-out observation.
+                ///     Positive inclusive threshold at the first eligible knock-out
+                ///     observation.
                 $(
                     #[doc = concat!(stringify!($extra), " : float")]
                     #[doc = concat!("    ", $extra_doc)]
@@ -1480,17 +1495,19 @@ macro_rules! phoenix_preset {
                 ///     Inclusive expiry time.
                 /// lockout_periods : int, optional
                 ///     Initial observations excluded from knock-out; defaults to zero and must
-                ///     leave at least one eligible observation. Coupon and knock-in observations
-                ///     apply during the lockout.
+                ///     leave at least one eligible observation. Coupon and knock-in
+                ///     observations apply during the lockout.
                 /// barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-                ///     State strictly before valuation. None is unknown; no_event means no prior
-                ///     knock-in or knock-out, knocked_in means outstanding after knock-in, and
-                ///     knocked_out means settled. Current observations use current spot.
+                ///     State strictly before valuation. None is unknown; no_event means no
+                ///     prior knock-in or knock-out, knocked_in means outstanding after
+                ///     knock-in, and knocked_out means settled. Current observations use
+                ///     current spot.
                 /// principal_redemption_ratio : float, optional
                 ///     Nonnegative normalized principal, independent of coupon and loss
                 ///     components.
                 /// rebate_rate : float, optional
-                ///     Finite nonnegative flat rebate per unit of original notional, default 0.
+                ///     Finite nonnegative flat rebate per unit of original notional, default
+                ///     0.
                 /// annual_rebate_rate : float, optional
                 ///     Finite nonnegative annualized rebate rate, default 0. Accrues from
                 ///     effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -1511,7 +1528,8 @@ macro_rules! phoenix_preset {
                 /// InvalidInputError
                 ///     If numeric terms, lockout, times or observations are invalid.
                 /// TypeError
-                ///     If a supplied representation is invalid, including Boolean or fractional counts.
+                ///     If a supplied representation is invalid, including Boolean or
+                ///     fractional counts.
                 /// OverflowError
                 ///     If a count is negative or outside the native unsigned integer range.
                 ///
@@ -1625,7 +1643,8 @@ phoenix_preset! {
         /// coupon_observations : iterable of CouponObservation, optional
         ///     Independent coupon observations in time order.
         /// calendar : TradingCalendar, optional
-        ///     Owned contractual observation calendar, defaulting to the instance's calendar.
+        ///     Owned contractual observation calendar, defaulting to the instance's
+        ///     calendar.
         ///
         /// Returns
         /// -------
@@ -1698,7 +1717,8 @@ phoenix_preset! {
         /// Parameters
         /// ----------
         /// coupon_per_period : float
-        ///     Finite signed payment per observation, as a proportion of initial notional.
+        ///     Finite signed payment per observation, as a proportion of initial
+        ///     notional.
         ///
         /// Returns
         /// -------
@@ -1798,35 +1818,35 @@ phoenix_preset! {
         [],
         kiyosi::instruments::PhoenixPreset::FixedCouponNote,
         "Create a fixed coupon note with unconditional surviving coupons.",
-        "Validated owned contract with expiry-only knock-in, knock-in level as upper strike and zero lower strike."
+        "Expiry-only knock-in with the knock-in level as upper strike and\n    zero as lower strike."
     ),
     (
         digital_coupon,
         knock_out_level,
         [],
-        [coupon_barrier_level => "Finite nonnegative inclusive coupon threshold, also tested on knock-out times."],
+        [coupon_barrier_level => "Nonnegative inclusive coupon threshold, including at knock-out."],
         kiyosi::instruments::PhoenixPreset::DigitalCouponNote { coupon_barrier_level },
         "Create a digital coupon note with barrier-conditional fixed coupons.",
-        "Validated owned contract with expiry-only knock-in, knock-in level as upper strike and zero lower strike."
+        "Expiry-only knock-in with the knock-in level as upper strike and\n    zero as lower strike."
     ),
     (
         standard,
         knock_out_level,
         [knock_in_observation_clock_time],
-        [coupon_barrier_level => "Finite nonnegative inclusive coupon threshold, also tested on knock-out times."],
+        [coupon_barrier_level => "Nonnegative inclusive coupon threshold, including at knock-out."],
         kiyosi::instruments::PhoenixPreset::Standard { coupon_barrier_level },
-        "Create a standard Phoenix with a constant knock-out barrier and optional initial lockout.",
-        "Validated owned contract with daily knock-in, initial spot as upper strike and zero lower strike."
+        "Create a Phoenix with a constant knock-out barrier and optional lockout.",
+        "Daily knock-in with the initial spot as upper strike and zero as\n    lower strike."
     ),
     (
         step_down,
         initial_knock_out_level,
         [knock_in_observation_clock_time],
-        [coupon_barrier_level => "Finite nonnegative inclusive coupon threshold, also tested on knock-out times.",
-         knock_out_level_decrement => "Finite nonnegative absolute decrement after each eligible observation; lockout does not consume ladder steps."],
+        [coupon_barrier_level => "Nonnegative inclusive coupon threshold, including at knock-out.",
+         knock_out_level_decrement => "Finite nonnegative absolute decrement per eligible observation.\n    The ladder starts after lockout."],
         kiyosi::instruments::PhoenixPreset::StepDown { coupon_barrier_level, knock_out_level_decrement },
-        "Create a step-down Phoenix whose first eligible knock-out uses the initial level.",
-        "Validated owned contract with daily knock-in, initial spot as upper strike and zero lower strike."
+        "Create a Phoenix whose knock-out barrier steps down after lockout.",
+        "Daily knock-in with the initial spot as upper strike and zero as\n    lower strike."
     ),
 }
 

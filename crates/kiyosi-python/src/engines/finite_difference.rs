@@ -76,7 +76,7 @@ macro_rules! fd_engine {
         /// time_step_count : int, optional
         ///     Positive base number of time intervals. The grid includes event dates
         ///     and curve knots.
-        #[doc = concat!("    Read ``", stringify!($name), "().time_step_count`` for the engine's default.")]
+        ///     Read ``time_step_count`` on a default instance for this engine.
         /// scheme : FiniteDifferenceScheme, optional
         ///     Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         ///     "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -93,9 +93,10 @@ macro_rules! fd_engine {
         /// InvalidInputError
         ///     If asset_step_count is below 3, time_step_count is below 1, the
         ///     estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        ///     multiply to more than one billion, or an explicit upper boundary is invalid.
-        ///     Pricing checks the work limit after adding event and curve steps and
-        ///     damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        ///     multiply to more than one billion, or an explicit upper boundary is
+        ///     invalid. Pricing checks the work limit after adding event and curve
+        ///     steps and damping half-steps. It also checks boundary coverage and
+        ///     explicit-Euler stability.
         ///
         /// Notes
         /// -----
@@ -103,17 +104,17 @@ macro_rules! fd_engine {
         /// EuropeanOption and AmericanOption. The digital engine accepts
         /// CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
         /// also accepts TouchOption. The autocallable engine accepts all snowball
-        /// variants and PhoenixOption. Other engines accept their named product.
-        /// All FD product families accept deterministic rate curves and support local-volatility
-        /// price, delta and gamma, including American exercise. Other requested Greeks
-        /// are None. Autocallable coupon solvers support local volatility; implied
-        /// volatility raises UnsupportedOperationError. The local-volatility surface
-        /// stays fixed in absolute coordinates; expiry Greeks follow terminal
-        /// payoffs and are absent where their stencils cross product events. Vanilla
-        /// expiry Greeks use exact supported payoff derivatives, undefined at the
-        /// strike. Surface coverage follows remaining stochastic evolution; rate
-        /// coverage follows required future discounting. Automatic local-volatility
-        /// domains require convergence checks.
+        /// variants and PhoenixOption. Other engines accept their named product. All
+        /// FD product families accept deterministic rate curves and support
+        /// local-volatility price, delta and gamma, including American exercise. Other
+        /// requested Greeks are None. Autocallable coupon solvers support local
+        /// volatility; implied volatility raises UnsupportedOperationError. The
+        /// local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+        /// follow terminal payoffs and are absent where their stencils cross product
+        /// events. Vanilla expiry Greeks use exact supported payoff derivatives,
+        /// undefined at the strike. Surface coverage follows remaining stochastic
+        /// evolution; rate coverage follows required future discounting. Automatic
+        /// local-volatility domains require convergence checks.
         ///
         $(#[$doc])*
         #[pyclass(frozen, eq, module = "kiyosi._native")]
@@ -169,6 +170,7 @@ macro_rules! fd_engine {
                 /// Some products prepare several state layers or continuation components.
                 /// Accuracy requires grid and truncation convergence checks. Long work
                 /// releases the GIL; cancellation returns no partial solution.
+                ///
                 #[pyo3(signature = (instrument, context, *, spot_range))]
                 fn solve(
                     &self,
@@ -233,20 +235,20 @@ macro_rules! fd_engine {
 }
 
 fd_engine!(
-    /// The rollback work limit counts both layers when future purchases are possible.
-    /// Default settings integrate each fixing directly for calendar-time flat-rate
-    /// BSM contracts with no future knock-out. Custom grid controls and solve()
-    /// use a numerical grid.
+    /// The rollback work limit counts both layers when future purchases are
+    /// possible. Default settings integrate each fixing directly for calendar-time
+    /// flat-rate BSM contracts with no future knock-out. Custom grid controls and
+    /// solve() use a numerical grid.
     ///
     FiniteDifferenceAccumulatorEngine,
     PyRef<'_, accumulator::Accumulator>,
 );
 fd_engine!(
-    /// The grid uses log spot and an automatically selected positive lower boundary.
-    /// Automatic domains with non-explicit schemes concentrate nodes around the strike.
-    /// Automatic Rannacher grids for European contracts with constant volatility
-    /// shift the terminal strike by the deterministic carry and apply the
-    /// corresponding discount after rollback.
+    /// The grid uses log spot and an automatically selected positive lower
+    /// boundary. Automatic domains with non-explicit schemes concentrate nodes
+    /// around the strike. Automatic Rannacher grids for European contracts with
+    /// constant volatility shift the terminal strike by the deterministic carry
+    /// and apply the corresponding discount after rollback.
     ///
     FiniteDifferenceVanillaEngine,
     binomial::VanillaInstrument<'_>,
@@ -271,14 +273,14 @@ fd_engine!(
         ///
         /// Notes
         /// -----
-        /// Compatible BSM strikes share a rescaled solution with automatic
-        /// boundaries. European calendar-time BSM strikes with fixed boundaries
-        /// and compatible local-volatility strikes share an absolute-spot grid. Outliers can
-        /// use individual solves. Check grid convergence across the strike range.
-        /// The request caps combined work at one billion grid updates or
-        /// deterministic American exercise interval visits.
-        /// Strike inputs are bounded by the batch workspace limit.
-        /// Cancellation returns no partial result.
+        /// Compatible BSM strikes share a rescaled solution with automatic boundaries.
+        /// European calendar-time BSM strikes with fixed boundaries and compatible
+        /// local-volatility strikes share an absolute-spot grid. Outliers can use
+        /// individual solves. Check grid convergence across the strike range. The
+        /// request caps combined work at one billion grid updates or deterministic
+        /// American exercise interval visits. Strike inputs are bounded by the batch
+        /// workspace limit. Cancellation returns no partial result.
+        ///
         #[pyo3(signature = (instrument, context, *, strikes))]
         #[expect(clippy::needless_pass_by_value, reason = "PyO3 owns extracted strikes.")]
         fn price_strikes<'py>(
@@ -327,6 +329,7 @@ fd_engine!(
         /// convergence across the surface. The combined work limit, including
         /// deterministic American exercise interval visits,
         /// applies across the request. Cancellation returns no partial result.
+        ///
         #[pyo3(signature = (instrument, context, *, expiries, strikes))]
         fn price_surface<'py>(
             &self,
@@ -343,10 +346,11 @@ fd_engine!(
     }
 );
 fd_engine!(
-    /// The grid uses log spot and an automatically selected positive lower boundary.
-    /// Automatic domains with non-explicit schemes concentrate nodes around the strike.
-    /// Automatic Rannacher grids with constant volatility shift the terminal strike
-    /// by the deterministic carry and apply the corresponding discount after rollback.
+    /// The grid uses log spot and an automatically selected positive lower
+    /// boundary. Automatic domains with non-explicit schemes concentrate nodes
+    /// around the strike. Automatic Rannacher grids with constant volatility shift
+    /// the terminal strike by the deterministic carry and apply the corresponding
+    /// discount after rollback.
     ///
     FiniteDifferenceDigitalEngine,
     digital::DigitalInstrument<'_>,
@@ -361,6 +365,7 @@ fd_engine!(
     /// barrier or strike. With automatic asset bounds, these schemes use exact
     /// terminal probabilities for a sole remaining BSM fixing at expiry or a
     /// scheduled binary payoff that implies a touch at expiry.
+    ///
     FiniteDifferenceBinaryBarrierEngine,
     binary_barrier::BinaryInstrument<'_>,
     binary_barrier::with_binary,
@@ -380,6 +385,7 @@ fd_engine!(
     ///
     /// With flat BSM rates and one valuation layer, default first-order market
     /// Greeks can reuse the pricing rollback. Nondefault shifts use repricing.
+    ///
     FiniteDifferenceAutocallableEngine,
     autocallable::AutocallableInstrument<'_>,
     autocallable::with_note,

@@ -2,7 +2,8 @@
 
 Notes
 -----
-Signatures are maintained in the stub; docstrings come from the Rust bindings.
+Signatures are maintained in the stub; docstrings come from the Rust
+bindings.
 
 Examples
 --------

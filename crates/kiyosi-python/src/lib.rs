@@ -18,12 +18,13 @@ macro_rules! value_methods {
             {$($field: $value),+}, [
             /// Return a validated copy with replacement fields.
             ///
+            /// Omitted fields and fields set to ``Ellipsis`` use the instance's
+            /// values. ``None`` clears nullable fields. The class documentation
+            /// describes the accepted type and meaning of each field.
+            ///
             /// Parameters
             /// ----------
-            #[doc = concat!(stringify!($first_parameter) $(, ", ", stringify!($parameter))*, " : object, optional")]
-            ///     Constructor fields to replace; see the class documentation for field
-            ///     descriptions. Omitted fields and fields set to Ellipsis default to
-            ///     the instance's values. None clears nullable fields.
+            #[doc = concat!(stringify!($first_parameter), " : object, optional\n    Replacement field." $(, "\n", stringify!($parameter), " : object, optional\n    Replacement field.")*)]
             ///
             /// Returns
             /// -------
@@ -36,6 +37,7 @@ macro_rules! value_methods {
             ///     If fields fail constructor validation.
             /// TypeError
             ///     If a field name or representation is invalid.
+            ///
         ], {$($method)*} $(, $py => $replace)?);
     };
     (@documented $name:ident, $changes:ident, [$($parameter:ident),+],

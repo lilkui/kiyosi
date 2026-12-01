@@ -1,7 +1,8 @@
 """American contract references from refined QuantLib finite differences.
 
-Run `PYTHONPATH=python/tests python -m quantlib_reference.american` and replace
-american.json with its output to refresh the frozen reference values.
+Run `PYTHONPATH=python/tests python -m quantlib_reference.american` and
+replace american.json with its output to refresh the frozen reference
+values.
 """
 
 import json

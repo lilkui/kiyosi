@@ -40,7 +40,8 @@ def reference(
     Returns
     -------
     tuple
-        Independent price, delta and gamma, followed by the surface if requested.
+        Independent price, delta and gamma, followed by the surface if
+        requested.
     """
     start, end = ql.Date(1, 1, 2025), ql.Date(1, 1, 2026)
     ql.Settings.instance().evaluationDate = start

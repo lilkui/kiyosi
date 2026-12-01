@@ -1,9 +1,11 @@
-"""Independent high precision absorbing log-density / first-passage references.
+"""Compute independent barrier prices from densities and first passage.
 
 Uses only Python's standard library. No Kiyosi or QuantLib prices enter the
-reference. Image sums integrate the killed Brownian transition density against
-cash, asset or vanilla terminal payoffs. First passage is the finite-horizon
-Laplace transform of the inverse-Gaussian hitting density. See methodology.md#barriers-and-touches.
+reference. Image sums integrate the killed Brownian transition density
+against cash, asset or vanilla terminal payoffs. First passage is the
+finite-horizon Laplace transform of the inverse-Gaussian hitting density.
+See the barrier and touch section in
+``benchmarks/quantlib/methodology.md``.
 """
 
 from decimal import Decimal as D

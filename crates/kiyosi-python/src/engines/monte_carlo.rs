@@ -165,8 +165,8 @@ macro_rules! sampling_settings {
                 /// -----
                 /// Barrier engines use spot_shift for event-availability checks and continuous
                 /// at-hit rebate derivatives. Autocallable and accumulator engines use
-                /// numerical differences with the request's shifts. At expiry spot Greeks
-                /// use terminal-payoff stencils with those shifts. Use numerical_greeks for scalar
+                /// numerical differences with the request's shifts. At expiry spot Greeks use
+                /// terminal-payoff stencils with those shifts. Use numerical_greeks for scalar
                 /// bump calculations on supported BSM pairs.
                 ///
             ] $(, {$($extra)*})?
@@ -390,19 +390,20 @@ sampling_settings!(
         /// tuple of float
         ///     Prices in strike order, preserving duplicates.
         ///
-        /// Notes
-        /// -----
-        /// The request uses one seed and fits a separate exercise rule for each
-        /// distinct strike. Call with_resolved_seed() first to replay an unseeded engine.
-        /// Combined simulated path and exercise work is capped at one billion updates.
-        /// The strike batch has a separate 1 GiB workspace limit.
-        ///
         /// Raises
         /// ------
         /// KiyosiError
         ///     If contract, market, strike or sampling validation fails.
         /// OSError
         ///     If interrupted or entropy retrieval or worker creation fails.
+        ///
+        /// Notes
+        /// -----
+        /// The request uses one seed and fits a separate exercise rule for each
+        /// distinct strike. Call ``with_resolved_seed()`` to set a replay seed.
+        /// Simulation and exercise work share a limit of one billion updates.
+        /// The strike batch has a separate 1 GiB workspace limit.
+        ///
         #[pyo3(signature = (instrument, context, *, strikes))]
         #[expect(clippy::needless_pass_by_value, reason = "PyO3 owns the extracted inputs.")]
         fn price_strikes<'py>(
@@ -441,9 +442,10 @@ sampling_settings!(
         /// -----
         /// The engine seed determines the separate training and valuation streams.
         /// Training decides whether to exercise immediately. If the policy continues,
-        /// the estimate can fall below intrinsic value due to fitting and sampling error.
-        /// Accuracy depends on both path counts and the number of exercise dates.
-        /// Cancellation propagates without a partial price.
+        /// the estimate can fall below intrinsic value due to fitting and sampling
+        /// error. Accuracy depends on both path counts and the number of exercise
+        /// dates. Cancellation propagates without a partial price.
+        ///
         #[pyo3(signature = (instrument, context, *, training_path_count))]
         #[expect(clippy::needless_pass_by_value, reason = "PyO3 owns the extracted instrument.")]
         fn price_american_out_of_sample(
@@ -468,11 +470,12 @@ sampling_settings!(
 /// -----
 /// Standard error uses independent pseudorandom observations or even
 /// antithetic pair means. The interval is an asymptotic 95% normal confidence
-/// interval. Uncertainty is absent for Sobol, insufficient independent samples,
-/// odd antithetic counts and zero observed sampling variance. Known pseudorandom
-/// settlements have zero uncertainty. The seed property identifies the actual
-/// draws, including for unseeded engines. None means no sampling occurred. Replay requires the same
-/// inputs, engine controls and build.
+/// interval. Uncertainty is absent for Sobol, insufficient independent
+/// samples, odd antithetic counts and zero observed sampling variance. Known
+/// pseudorandom settlements have zero uncertainty. The seed property
+/// identifies the actual draws, including for unseeded engines. None means no
+/// sampling occurred. Replay requires the same inputs, engine controls and
+/// build.
 ///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
 #[derive(PartialEq)]
@@ -602,6 +605,7 @@ sampling_settings!(
         /// -----
         /// A stochastic request uses one seed. Call with_resolved_seed() to
         /// replay results from an engine configured without a seed.
+        ///
         #[pyo3(signature = (instrument, context, *, strikes))]
         #[expect(clippy::needless_pass_by_value, reason = "PyO3 owns the extracted instrument.")]
         fn price_strikes<'py>(
@@ -623,7 +627,7 @@ sampling_settings!(
 
 sampling_settings!(
     @class
-    /// Flat-rate CPU Monte Carlo pricing for single- and double-barrier vanilla options.
+    /// Flat-rate Monte Carlo pricing for single- and double-barrier options.
     MonteCarloBarrierEngine,
     [],
     [
@@ -632,9 +636,9 @@ sampling_settings!(
     ],
     [
         /// Monitoring uses continuous survival or the original
-        /// fixing dates. Dense scheduled knock-ins can integrate the terminal
-        /// payoff conditional on the first hit. Near-strike payoffs retain movements even when terminal spot
-        /// rounds to strike. Only delta and gamma are returned.
+        /// fixing dates. Dense scheduled knock-ins can integrate the terminal payoff
+        /// conditional on the first hit. Near-strike payoffs retain movements even
+        /// when terminal spot rounds to strike. Only delta and gamma are returned.
         /// Scheduled transition and sampling workspace is capped at 1 GiB per request.
     ]
 );
@@ -668,19 +672,19 @@ sampling_settings!(
     ///
     /// Parameters
     /// ----------
-    /// instruments : iterable of SnowballOption, BinarySnowballOption, TernarySnowballOption, or PhoenixOption
-    ///     Up to 1,048,576 notes of the same concrete type. Compatible
-    ///     observation grids share simulated paths within the batch workspace.
+    /// instruments : iterable of autocallable contracts
+    ///     Up to 1,048,576 notes of the same concrete type. Accepts
+    ///     SnowballOption, BinarySnowballOption, TernarySnowballOption, and
+    ///     PhoenixOption. Compatible grids share paths within the workspace.
     /// context : PricingContext
     ///     Shared market snapshot and valuation instant.
     /// shared_grid : bool, optional
-    ///     Share paths between compatible daily knock-in grids across
-    ///     cash-flow dates and maturities that fall on the grid. Defaults to False.
-    ///     Repeated references share one quote when False, or when the note has
-    ///     no daily knock-in monitoring.
-    ///     With True, seeded batch prices can differ from
-    ///     individually seeded scalar prices. Notes that differ only by
-    ///     maturity, periodic coupon or knock-in level can share cash-flow exposures.
+    ///     Share paths between compatible daily knock-in grids across cash-flow
+    ///     dates and maturities that fall on the grid. Defaults to False. Repeated
+    ///     references share one quote when False, or when the note has no daily
+    ///     knock-in monitoring. With True, seeded batch prices can differ from
+    ///     individually seeded scalar prices. Notes that differ only by maturity,
+    ///     periodic coupon or knock-in level can share cash-flow exposures.
     ///
     /// Returns
     /// -------
@@ -699,6 +703,7 @@ sampling_settings!(
     ///     If scalar pricing validation or computation fails.
     /// OSError
     ///     If interrupted or worker creation or entropy retrieval fails.
+    ///
     #[pyo3(signature = (instruments, context, *, shared_grid = false))]
     fn price_many<'py>(
         &self,

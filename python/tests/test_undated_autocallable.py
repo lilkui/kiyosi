@@ -1,4 +1,4 @@
-"""Undated autocallable state through the public pricing and replacement interfaces."""
+"""Check undated autocallable state in pricing and replacement."""
 
 import copy
 from datetime import datetime, time, timedelta

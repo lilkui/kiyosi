@@ -83,7 +83,8 @@ pub(crate) fn replace_schedule(
     }
 }
 
-// Keep raw-iterable adapters out of the standalone contract types.
+/// Adapts raw observation iterables for language bindings.
+#[doc(hidden)]
 pub mod binding {
     use crate::{
         Accumulator, AccumulatorChanges, AccumulatorTerms, BarrierOption, BarrierOptionChanges,

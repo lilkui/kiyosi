@@ -241,6 +241,7 @@ impl OptionContract for DoubleTouchOption {
 }
 
 /// Selects replacements for [`DoubleTouchOption::replace`]. Absent fields default to the source values.
+/// See [`DoubleTouchOption::cash`] for a touch history example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]

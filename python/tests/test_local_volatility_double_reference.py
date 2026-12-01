@@ -1,4 +1,4 @@
-"""Double-barrier local-volatility checks with measured monitoring uncertainty."""
+"""Check local-volatility double barriers and monitoring uncertainty."""
 
 import json
 import math

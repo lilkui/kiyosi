@@ -16,8 +16,10 @@ use pyo3::prelude::*;
 ///     Positive finite cash payment.
 /// settlement_timing : {'at_hit', 'at_expiry'}, optional
 ///     Defaults to expiry; at-hit settlement requires double one-touch.
-/// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-///     Nonempty, strictly increasing times within life; None selects continuous monitoring.
+/// observation_schedule : ObservationSchedule or iterable, optional
+///     Accepts a schedule or iterable of datetime.datetime values.
+///     Nonempty, strictly increasing times within life; None selects
+///     continuous monitoring.
 /// touch_state : {'untouched', 'touched'} or None, optional
 ///     Strictly prior touch history; defaults to unknown.
 /// calendar : TradingCalendar, optional
@@ -79,14 +81,16 @@ monitoring_properties!(
     /// effective_time, expiry_time : datetime.datetime, optional
     ///     Inclusive contract start and expiry timestamps.
     /// lower_barrier, upper_barrier : float, optional
-    ///     Positive finite lower and upper triggers, with the lower strictly smaller.
+    ///     Positive finite lower and upper triggers, with the lower strictly
+    ///     smaller.
     /// barrier_type : {'knock_in', 'knock_out'}, optional
     ///     Knock-in or knock-out activation at either boundary.
     /// settlement_timing : {'at_hit', 'at_expiry'}, optional
     ///     Payment timing; at-hit settlement requires a one-touch contract.
-    /// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-    ///     The instance's monitoring is the default. None selects continuous monitoring.
-    ///     A nonempty iterable selects scheduled monitoring.
+    /// observation_schedule : ObservationSchedule or iterable, optional
+    ///     Accepts a schedule or iterable of datetime.datetime values.
+    ///     The instance's monitoring is the default. None selects continuous
+    ///     monitoring. A nonempty iterable selects scheduled monitoring.
     /// touch_state : {'untouched', 'touched'} or None, optional
     ///     Strictly prior touch history; None clears it to unknown.
     /// payout : float, optional

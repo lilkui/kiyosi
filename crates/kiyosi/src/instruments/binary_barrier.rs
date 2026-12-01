@@ -127,6 +127,10 @@ impl BinaryBarrierOption {
     ///     Date::new(2025, 1, 1)?.start_of_day(), Date::new(2026, 1, 1)?.start_of_day(), 120.0, BarrierType::UpAndOut);
     /// let option = BinaryBarrierOption::cash(terms, 10.0)?;
     /// assert_eq!(option.payout(), Some(10.0));
+    /// let known = option.replace(BinaryBarrierOptionChanges {
+    ///     touch_state: Some(Some(BarrierTouchState::Untouched)), ..Default::default()
+    /// })?;
+    /// assert_eq!(known.touch_state(), Some(BarrierTouchState::Untouched));
     /// # Ok(()) }
     /// ```
     pub fn cash(terms: BinaryBarrierTerms, payout: f64) -> Result<Self> {
@@ -295,6 +299,10 @@ impl TouchOption {
     ///     Date::new(2026, 1, 1)?.start_of_day(), 120.0, BarrierType::UpAndIn), 10.0)?;
     /// assert_eq!(option.barrier_type(), BarrierType::UpAndIn);
     /// assert_eq!(option.settlement_timing(), SettlementTiming::AtExpiry);
+    /// let at_hit = option.replace(TouchOptionChanges {
+    ///     settlement_timing: Some(SettlementTiming::AtHit), ..Default::default()
+    /// })?;
+    /// assert_eq!(at_hit.settlement_timing(), SettlementTiming::AtHit);
     /// # Ok(()) }
     /// ```
     pub fn cash(terms: TouchOptionTerms, payout: f64) -> Result<Self> {
@@ -610,6 +618,7 @@ impl TouchOption {
 }
 
 /// Selects replacements for [`BinaryBarrierOption::replace`]. Absent fields default to the source values.
+/// See [`BinaryBarrierOption::cash`] for a touch history example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]
@@ -692,6 +701,7 @@ impl BinaryBarrierOption {
 }
 
 /// Selects replacements for [`TouchOption::replace`]. Absent fields default to the source values.
+/// See [`TouchOption::cash`] for a settlement timing example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]

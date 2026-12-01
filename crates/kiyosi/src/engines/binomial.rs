@@ -14,7 +14,7 @@ use crate::{
 
 /// Configures the number of CRR time steps for digital and barrier options.
 ///
-/// See [`CoxRossRubinsteinDigitalEngine::new`] for an example.
+/// See [`Self::validate`] for a settings example.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BinomialSettings {
     /// Sets the number of steps, from 1 through 1,000,000 inclusive. Defaults to 256.
@@ -1199,7 +1199,7 @@ impl Default for CoxRossRubinsteinDigitalEngine {
 impl CoxRossRubinsteinDigitalEngine {
     /// Creates an engine after validating the step count.
     ///
-    /// See [`CoxRossRubinsteinVanillaEngine::new`] for a settings example.
+    /// See [`BinomialSettings::validate`] for a settings example.
     ///
     /// # Errors
     ///

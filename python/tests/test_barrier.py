@@ -1,4 +1,4 @@
-"""Single-barrier public API, event history and independent QuantLib comparisons."""
+"""Check single-barrier inputs, event history, and QuantLib prices."""
 
 import math
 from datetime import datetime, timedelta

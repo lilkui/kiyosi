@@ -110,6 +110,10 @@ impl DoubleBarrierOption {
     ///     DoubleBarrierType::KnockOut))?;
     /// assert_eq!(option.upper_barrier(), 120.0);
     /// assert_eq!(option.touch_state(), None);
+    /// let wider = option.replace(DoubleBarrierOptionChanges {
+    ///     upper_barrier: Some(130.0), ..Default::default()
+    /// })?;
+    /// assert_eq!(wider.upper_barrier(), 130.0);
     /// # Ok(()) }
     /// ```
     pub fn new(terms: DoubleBarrierOptionTerms) -> Result<Self> {
@@ -300,6 +304,7 @@ impl OptionContract for DoubleBarrierOption {
 }
 
 /// Selects replacements for [`DoubleBarrierOption::replace`]. Absent fields default to the source values.
+/// See [`DoubleBarrierOption::new`] for a barrier replacement example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]

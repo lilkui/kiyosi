@@ -239,7 +239,8 @@ impl TradingCalendar {
     /// Returns
     /// -------
     /// TradingCalendar
-    ///     Calendar with normalized overrides and the selected annualization basis.
+    ///     Calendar with normalized overrides and the selected annualization
+    ///     basis.
     ///
     /// Raises
     /// ------

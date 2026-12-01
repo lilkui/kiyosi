@@ -49,8 +49,10 @@ pub(crate) fn history(value: &Bound<'_, PyAny>) -> PyResult<Option<kiyosi::Barri
 ///     Nonnegative finite cash rebate; defaults to zero.
 /// rebate_timing : {'at_hit', 'at_expiry'}, optional
 ///     Payment timing; at-hit rebates are valid only for knock-outs.
-/// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-///     Nonempty, strictly increasing times within life; None selects continuous monitoring.
+/// observation_schedule : ObservationSchedule or iterable, optional
+///     Accepts a schedule or iterable of datetime.datetime values.
+///     Nonempty, strictly increasing times within life; None selects
+///     continuous monitoring.
 /// touch_state : {'untouched', 'touched'} or None, optional
 ///     Strictly prior history. None means unknown; untouched means known no
 ///     hit.
@@ -114,15 +116,17 @@ monitoring_properties!(
     ///     Inclusive contract start and expiry timestamps.
     /// barrier_level : float, optional
     ///     Positive finite trigger level; equality counts as a touch.
-    /// barrier_type : {'up_and_in', 'up_and_out', 'down_and_in', 'down_and_out'}, optional
+    /// barrier_type : str, optional
+    ///     One of 'up_and_in', 'up_and_out', 'down_and_in', or 'down_and_out'.
     ///     Barrier direction and knock-in or knock-out behavior.
     /// rebate : float, optional
     ///     Nonnegative finite cash rebate.
     /// rebate_timing : {'at_hit', 'at_expiry'}, optional
     ///     Rebate payment timing; at-hit rebates require knock-out.
-    /// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-    ///     The instance's monitoring is the default. None selects continuous monitoring.
-    ///     A nonempty iterable selects scheduled monitoring.
+    /// observation_schedule : ObservationSchedule or iterable, optional
+    ///     Accepts a schedule or iterable of datetime.datetime values.
+    ///     The instance's monitoring is the default. None selects continuous
+    ///     monitoring. A nonempty iterable selects scheduled monitoring.
     /// touch_state : {'untouched', 'touched'} or None, optional
     ///     Strictly prior touch history; None clears it to unknown.
     /// calendar : TradingCalendar, optional

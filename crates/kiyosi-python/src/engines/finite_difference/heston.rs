@@ -29,45 +29,43 @@ use pyo3::{prelude::*, types::PyTuple};
 ///
 /// Notes
 /// -----
-/// The asset grid uses log spot and an automatically selected positive lower boundary.
-/// Uses the modified Craig-Sneyd (MCS) alternating direction implicit (ADI)
-/// scheme on nonuniform grids, with Ikonen-Toivanen splitting for American
-/// exercise. Supports HestonParameters and EuropeanOption/AmericanOption,
-/// including violations of the Feller condition, zero parameters, correlation
-/// endpoints and deterministic rate curves. European prices and batches skip the
-/// grid when a terminal spot bound fixes the payoff at perfect correlation.
-/// With automatic spatial bounds, European quotes close to the lower terminal
-/// spot bound use Fourier integration for perfectly positively correlated
-/// models that violate the Feller condition when the square root of integrated
-/// variance is at least 0.04. Saved spot batches budget for Fourier work in
-/// this region.
-/// Pricing rejects grids whose estimated
-/// workspace exceeds 1 GiB or whose spatial grid point count times the number
-/// of time intervals, including curve knots, exceeds one billion. American
-/// pricing also limits estimated exercise-boundary work to 25 million curve-knot
-/// visits. With automatic spatial bounds and absolute correlation of at least
-/// 0.9, European grids use at least 400 variance intervals if the model
-/// violates the Feller condition or the square root of expected integrated
-/// variance at the first priced maturity is at most 0.06. Models that violate
-/// the Feller condition with correlation of at least 0.95 or at most -0.98 use
-/// at least 800 asset intervals. For European scalar prices and saved spot
-/// solutions, automatic grids can retry a discounted payoff-bound failure
-/// with at least 200 variance intervals and, for narrow distributions or grids
-/// with at least 400 variance intervals, at least 800 asset intervals. If spatial
-/// refinement does not recover a payoff-bound failure, the engine tries twice
-/// the base time intervals within the rollback work budget.
-/// Narrow grids with absolute correlation below 0.9 can also retry
-/// other numerical failures with 200 variance intervals.
-/// Automatic European rollback grids remove deterministic carry and concentrate
-/// spot nodes near the payoff for low-variance models with large volatility of volatility.
-/// Check spatial and time
-/// refinement and domain enlargement separately. Non-finite or materially
-/// negative results raise ComputationFailureError. European grid prices outside
-/// discounted payoff bounds beyond roundoff raise NonConvergenceError.
-/// Requested Greeks have status "unsupported".
-/// Implied-parameter solvers raise UnsupportedOperationError. Inputs and settings
-/// are immutable; core pricing releases the GIL and permits concurrent calls
-/// with independent state.
+/// The asset grid uses log spot and an automatically selected positive lower
+/// boundary. Uses the modified Craig-Sneyd (MCS) alternating direction
+/// implicit (ADI) scheme on nonuniform grids, with Ikonen-Toivanen splitting
+/// for American exercise. Supports HestonParameters and
+/// EuropeanOption/AmericanOption, including violations of the Feller
+/// condition, zero parameters, correlation endpoints and deterministic rate
+/// curves. European prices and batches skip the grid when a terminal spot
+/// bound fixes the payoff at perfect correlation. With automatic spatial
+/// bounds, European quotes close to the lower terminal spot bound use Fourier
+/// integration for perfectly positively correlated models that violate the
+/// Feller condition when the square root of integrated variance is at least
+/// 0.04. Saved spot batches budget for Fourier work in this region. Pricing
+/// rejects grids whose estimated workspace exceeds 1 GiB or whose spatial grid
+/// point count times the number of time intervals, including curve knots,
+/// exceeds one billion. American pricing also limits estimated
+/// exercise-boundary work to 25 million curve-knot visits. With automatic
+/// spatial bounds and absolute correlation of at least 0.9, European grids use
+/// at least 400 variance intervals if the model violates the Feller condition
+/// or the square root of expected integrated variance at the first priced
+/// maturity is at most 0.06. Models that violate the Feller condition with
+/// correlation of at least 0.95 or at most -0.98 use at least 800 asset
+/// intervals. For European scalar prices and saved spot solutions, automatic
+/// grids can retry a discounted payoff-bound failure with at least 200
+/// variance intervals and, for narrow distributions or grids with at least 400
+/// variance intervals, at least 800 asset intervals. If spatial refinement
+/// does not recover a payoff-bound failure, the engine tries twice the base
+/// time intervals within the rollback work budget. Narrow grids with absolute
+/// correlation below 0.9 can also retry other numerical failures with 200
+/// variance intervals. Automatic European rollback grids remove deterministic
+/// carry and concentrate spot nodes near the payoff for low-variance models
+/// with large volatility of volatility. Check spatial and time refinement and
+/// domain enlargement separately. Non-finite or materially negative results
+/// raise ComputationFailureError. European grid prices outside discounted
+/// payoff bounds beyond roundoff raise NonConvergenceError. Requested Greeks
+/// have status "unsupported". Implied-parameter solvers raise
+/// UnsupportedOperationError. Inputs and settings are immutable; core pricing
+/// releases the GIL and permits concurrent calls with independent state.
 ///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
 #[derive(PartialEq)]
@@ -84,8 +82,8 @@ engine_methods!(
     ///     European or American call or put. European valuation may precede
     ///     effective_time; American valuation must be within contract life.
     /// context : PricingContext
-    ///     Heston market snapshot, with initial variance at valuation. Rate/dividend
-    ///     curves must cover valuation through expiry.
+    ///     Heston market snapshot, with initial variance at valuation.
+    ///     Rate/dividend curves must cover valuation through expiry.
     ///
     /// Returns
     /// -------
@@ -145,6 +143,7 @@ engine_methods!(
         /// Some products prepare several state layers or continuation components.
         /// Accuracy requires grid and truncation convergence checks. Long work
         /// releases the GIL; cancellation returns no partial solution.
+        ///
         #[pyo3(signature = (instrument, context, *, spot_range))]
         #[expect(clippy::needless_pass_by_value, reason = "PyO3 extracts the instrument enum by value.")]
         fn solve(
@@ -189,6 +188,7 @@ engine_methods!(
         /// and cancellation returns no partial result. The request caps combined
         /// rollback work at one billion grid updates and bounds strike inputs
         /// by the batch workspace limit.
+        ///
         #[pyo3(signature = (instrument, context, *, strikes))]
         #[expect(clippy::needless_pass_by_value, reason = "PyO3 owns the extracted inputs before core pricing.")]
         fn price_strikes<'py>(
@@ -220,7 +220,8 @@ engine_methods!(
         /// Returns
         /// -------
         /// tuple of tuple of float
-        ///     Rows in expiry order, with prices in strike order and duplicates preserved.
+        ///     Rows in expiry order, with prices in strike order and duplicates
+        ///     preserved.
         ///
         /// Raises
         /// ------
@@ -238,6 +239,7 @@ engine_methods!(
         /// operators in expiry tiles. Check mesh and domain convergence across
         /// the surface. The combined rollback work limit applies across the
         /// request. Cancellation returns no partial result.
+        ///
         #[pyo3(signature = (instrument, context, *, expiries, strikes))]
         fn price_surface<'py>(
             &self,

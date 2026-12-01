@@ -33,8 +33,10 @@ pub(crate) fn kind(value: &Bound<'_, PyAny>) -> PyResult<kiyosi::DoubleBarrierTy
 ///     Nonnegative finite cash rebate; defaults to zero.
 /// rebate_timing : {'at_hit', 'at_expiry'}, optional
 ///     Payment timing; at-hit rebates are valid only for knock-outs.
-/// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-///     Nonempty, strictly increasing times within life; None selects continuous monitoring.
+/// observation_schedule : ObservationSchedule or iterable, optional
+///     Accepts a schedule or iterable of datetime.datetime values.
+///     Nonempty, strictly increasing times within life; None selects
+///     continuous monitoring.
 /// touch_state : {'untouched', 'touched'} or None, optional
 ///     Strictly prior history. None means unknown; untouched means known no
 ///     hit.
@@ -98,16 +100,18 @@ monitoring_properties!(
     /// effective_time, expiry_time : datetime.datetime, optional
     ///     Inclusive contract start and expiry timestamps.
     /// lower_barrier, upper_barrier : float, optional
-    ///     Positive finite lower and upper triggers, with the lower strictly smaller.
+    ///     Positive finite lower and upper triggers, with the lower strictly
+    ///     smaller.
     /// barrier_type : {'knock_in', 'knock_out'}, optional
     ///     Knock-in or knock-out activation at either boundary.
     /// rebate : float, optional
     ///     Nonnegative finite cash rebate.
     /// rebate_timing : {'at_hit', 'at_expiry'}, optional
     ///     Rebate payment timing; at-hit rebates require knock-out.
-    /// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-    ///     The instance's monitoring is the default. None selects continuous monitoring.
-    ///     A nonempty iterable selects scheduled monitoring.
+    /// observation_schedule : ObservationSchedule or iterable, optional
+    ///     Accepts a schedule or iterable of datetime.datetime values.
+    ///     The instance's monitoring is the default. None selects continuous
+    ///     monitoring. A nonempty iterable selects scheduled monitoring.
     /// touch_state : {'untouched', 'touched'} or None, optional
     ///     Strictly prior touch history; None clears it to unknown.
     /// calendar : TradingCalendar, optional

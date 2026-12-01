@@ -58,6 +58,7 @@ impl VarianceTimeConvention {
     /// # Panics
     ///
     /// Propagates panics from a custom calendar predicate.
+    /// See [`VarianceTimeConvention`] for a business-time example.
     pub fn year_fraction(&self, start: Timestamp, end: Timestamp) -> Result<f64> {
         if end < start {
             return self.year_fraction(end, start).map(|v| -v);
@@ -94,7 +95,7 @@ impl VarianceTimeConvention {
 
     /// Borrows the business calendar, or returns `None` for A/365F.
     ///
-    /// See the type example for construction.
+    /// See [`VarianceTimeConvention`] for construction.
     pub fn calendar(&self) -> Option<&TradingCalendar> {
         match self {
             Self::Actual365Fixed => None,

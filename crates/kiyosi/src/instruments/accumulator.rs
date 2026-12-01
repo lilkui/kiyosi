@@ -763,6 +763,7 @@ impl Accumulator {
     /// quantity defaults to the source contract's quantity. See [`Accumulator::new`].
     /// A new explicit schedule supplies its calendar unless overridden.
     /// Clearing the schedule retains the current calendar unless overridden.
+    /// See [`Self::new`] for an example of replacing settlement history.
     ///
     /// # Errors
     ///

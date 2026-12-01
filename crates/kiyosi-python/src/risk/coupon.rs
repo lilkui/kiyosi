@@ -29,7 +29,7 @@ macro_rules! with_coupon_engine {
     }};
 }
 
-/// Solve the coupon that reproduces the observed price of an autocallable note.
+/// Solve for the coupon that reproduces an autocallable note's price.
 ///
 /// Parameters
 /// ----------
@@ -37,15 +37,16 @@ macro_rules! with_coupon_engine {
 ///     QuadratureAutocallableEngine, FiniteDifferenceAutocallableEngine or
 ///     MonteCarloAutocallableEngine.
 /// instrument : object
-///     SnowballOption, BinarySnowballOption, TernarySnowballOption or PhoenixOption.
+///     SnowballOption, BinarySnowballOption, TernarySnowballOption or
+///     PhoenixOption.
 /// context : PricingContext
 ///     Market snapshot.
 /// observed_price : float
 ///     Finite target price in the engine's payment units.
 /// quote_convention : CouponQuoteConvention, optional
 ///     Required for snowballs. Use shift_maturity_coupon to shift the maturity
-///     coupon with observation coupons or preserve_maturity_coupon to keep it fixed.
-///     Omit for Phoenix.
+///     coupon with observation coupons or preserve_maturity_coupon to keep it
+///     fixed. Omit for Phoenix.
 /// lower_bound : float, optional
 ///     Finite lower coupon in the contract's units; defaults to 0. Signed
 ///     bounds are accepted when the resulting contract terms are valid. For
@@ -98,11 +99,11 @@ macro_rules! with_coupon_engine {
 /// call with_resolved_seed() first; tolerances constrain the sampled price
 /// curve, not its sampling error. Snowballs shift all observation coupons
 /// relative to the first one, including past observations. The maturity
-/// convention controls the final coupon. The ternary minimum is a fixed lower bound.
-/// Rates, brackets and parameter tolerances use annual decimal units for
-/// snowballs and periodic decimal units for Phoenix.
-/// Trials use affine interpolation, then bisection.
-/// Model support follows the engine, including local volatility with finite differences.
+/// convention controls the final coupon. The ternary minimum is a fixed lower
+/// bound. Rates, brackets and parameter tolerances use annual decimal units
+/// for snowballs and periodic decimal units for Phoenix. Trials use affine
+/// interpolation, then bisection. Model support follows the engine, including
+/// local volatility with finite differences.
 ///
 #[pyfunction]
 #[pyo3(signature = (engine, instrument, context, observed_price, *, quote_convention=crate::conversions::OMITTED, lower_bound=kiyosi::ImpliedCouponSettings::default().lower_bound, upper_bound=kiyosi::ImpliedCouponSettings::default().upper_bound, price_tolerance=kiyosi::ImpliedCouponSettings::default().price_tolerance, parameter_tolerance=kiyosi::ImpliedCouponSettings::default().parameter_tolerance, max_iterations=kiyosi::ImpliedCouponSettings::default().max_iterations))]

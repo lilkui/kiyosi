@@ -241,7 +241,7 @@ def write_reference_report(destination, cases, rows, snapshots, *, operation="re
 
 
 def load_entries(path, *, contents=None):
-    """Load unique scenario/reference IDs from a file, fragments, or a file snapshot."""
+    """Load unique scenario or reference IDs from files or a file snapshot."""
     entries = {}
     files = (
         sorted(path.glob("*.json")) if contents is None and path.is_dir() else [path]

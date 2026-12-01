@@ -1,4 +1,4 @@
-"""Retain native local-volatility profile and supplied-surface agreement evidence."""
+"""Record local-volatility profiles and supplied-surface agreement."""
 
 import copy
 from pathlib import Path

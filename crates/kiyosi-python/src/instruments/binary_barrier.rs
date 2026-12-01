@@ -57,8 +57,10 @@ fn replace_payoff(
 /// payout : float or None, optional
 ///     Positive cash amount required for cash settlement; absent for asset
 ///     settlement.
-/// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-///     Nonempty, strictly increasing times within life; None selects continuous monitoring.
+/// observation_schedule : ObservationSchedule or iterable, optional
+///     Accepts a schedule or iterable of datetime.datetime values.
+///     Nonempty, strictly increasing times within life; None selects
+///     continuous monitoring.
 /// touch_state : {'untouched', 'touched'} or None, optional
 ///     Strictly prior touch history; defaults to unknown.
 /// calendar : TradingCalendar, optional
@@ -96,8 +98,10 @@ pub(crate) struct BinaryBarrierOption(pub kiyosi::BinaryBarrierOption);
 ///     settlement.
 /// settlement_timing : {'at_hit', 'at_expiry'}, optional
 ///     Defaults to expiry; at-hit settlement requires a one-touch.
-/// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-///     Nonempty, strictly increasing times within life; None selects continuous monitoring.
+/// observation_schedule : ObservationSchedule or iterable, optional
+///     Accepts a schedule or iterable of datetime.datetime values.
+///     Nonempty, strictly increasing times within life; None selects
+///     continuous monitoring.
 /// touch_state : {'untouched', 'touched'} or None, optional
 ///     Strictly prior touch history; defaults to unknown.
 /// calendar : TradingCalendar, optional
@@ -188,17 +192,20 @@ binary_properties!(
     ///     Inclusive contract start and expiry timestamps.
     /// barrier_level : float, optional
     ///     Positive finite trigger level; equality counts as a touch.
-    /// barrier_type : {'up_and_in', 'up_and_out', 'down_and_in', 'down_and_out'}, optional
+    /// barrier_type : str, optional
+    ///     One of 'up_and_in', 'up_and_out', 'down_and_in', or 'down_and_out'.
     ///     Barrier direction and knock-in or knock-out behavior.
-    /// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-    ///     The instance's monitoring is the default. None selects continuous monitoring.
-    ///     A nonempty iterable selects scheduled monitoring.
+    /// observation_schedule : ObservationSchedule or iterable, optional
+    ///     Accepts a schedule or iterable of datetime.datetime values.
+    ///     The instance's monitoring is the default. None selects continuous
+    ///     monitoring. A nonempty iterable selects scheduled monitoring.
     /// touch_state : {'untouched', 'touched'} or None, optional
     ///     Strictly prior touch history; None clears it to unknown.
     /// payoff_type : {'cash', 'asset'}, optional
     ///     Settlement kind, defaulting to the instance's kind.
     /// payout : float or None, optional
-    ///     A cash payoff requires a cash amount. Select the settlement kind with payoff_type.
+    ///     A cash payoff requires a cash amount. Select the settlement kind with
+    ///     payoff_type.
     /// calendar : TradingCalendar, optional
     ///     Explicit override. Omission or Ellipsis inherits a supplied
     ///     ObservationSchedule calendar. Otherwise, construction defaults to
@@ -297,19 +304,22 @@ binary_properties!(
     ///     Inclusive contract start and expiry timestamps.
     /// barrier_level : float, optional
     ///     Positive finite trigger level; equality counts as a touch.
-    /// barrier_type : {'up_and_in', 'up_and_out', 'down_and_in', 'down_and_out'}, optional
+    /// barrier_type : str, optional
+    ///     One of 'up_and_in', 'up_and_out', 'down_and_in', or 'down_and_out'.
     ///     Barrier direction and knock-in or knock-out behavior.
     /// settlement_timing : {'at_hit', 'at_expiry'}, optional
     ///     Payment timing; at-hit settlement requires a one-touch contract.
-    /// observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-    ///     The instance's monitoring is the default. None selects continuous monitoring.
-    ///     A nonempty iterable selects scheduled monitoring.
+    /// observation_schedule : ObservationSchedule or iterable, optional
+    ///     Accepts a schedule or iterable of datetime.datetime values.
+    ///     The instance's monitoring is the default. None selects continuous
+    ///     monitoring. A nonempty iterable selects scheduled monitoring.
     /// touch_state : {'untouched', 'touched'} or None, optional
     ///     Strictly prior touch history; None clears it to unknown.
     /// payoff_type : {'cash', 'asset'}, optional
     ///     Settlement kind, defaulting to the instance's kind.
     /// payout : float or None, optional
-    ///     A cash payoff requires a cash amount. Select the settlement kind with payoff_type.
+    ///     A cash payoff requires a cash amount. Select the settlement kind with
+    ///     payoff_type.
     /// calendar : TradingCalendar, optional
     ///     Explicit override. Omission or Ellipsis inherits a supplied
     ///     ObservationSchedule calendar. Otherwise, construction defaults to

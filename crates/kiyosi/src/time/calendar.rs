@@ -254,7 +254,7 @@ impl TradingCalendar {
     ///
     /// Returns [`Error::InvalidInput`] for dates present in both override lists,
     /// then for a nonpositive basis. Cancellation returns [`Error::Io`] with
-    /// [`std::io::ErrorKind::Interrupted`]. See [`Self::adjust`] for calendar usage.
+    /// [`std::io::ErrorKind::Interrupted`]. See [`Self::new`] for an override example.
     pub fn custom(
         mut base: Self,
         mut closed: Vec<Date>,

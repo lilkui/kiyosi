@@ -43,7 +43,7 @@ pub enum KnockInObservation {
     AtExpiry,
 }
 
-/// Records events strictly before valuation; see [`SnowballOption::replace`].
+/// Records events strictly before valuation; see [`PhoenixOption::new`] for an example.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AutocallableBarrierState {
     /// Records no prior knock-in or knock-out, distinct from unknown history.
@@ -982,7 +982,11 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
     ///     0.06, 0.02, 80.0, start, end, records, knock_in_observation, kiyosi::TradingCalendar::weekdays()))?;
     /// assert_eq!(binary.terms().principal_redemption_ratio, 1.0);
     /// assert_eq!(ternary.terms().minimum_coupon_rate, 0.02);
-    /// // Amend an already validated contract to include weekend monitoring.
+    /// let reduced = binary.replace(BinarySnowballOptionChanges {
+    ///     principal_redemption_ratio: Some(0.9), ..Default::default()
+    /// })?;
+    /// assert_eq!(reduced.terms().principal_redemption_ratio, 0.9);
+    /// // Include weekend monitoring.
     /// let daily = ternary.replace(TernarySnowballOptionChanges {
     ///     calendar: Some(kiyosi::TradingCalendar::all_days()), ..Default::default()
     /// })?;
@@ -1840,6 +1844,7 @@ impl sealed::View<'_> {
 }
 
 /// Selects replacements for [`SnowballOption::replace`]. Absent fields default to the source values.
+/// See [`SnowballPresetTerms::expand`] for a history replacement example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]
@@ -1914,6 +1919,7 @@ impl SnowballOption {
 }
 
 /// Selects replacements for [`PhoenixOption::replace`]. Absent fields default to the source values.
+/// See [`PhoenixOption::new`] for a history replacement example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]
@@ -2022,6 +2028,7 @@ impl PhoenixOption {
 }
 
 /// Selects replacements for [`BinarySnowballOption::replace`]. Absent fields default to the source values.
+/// See [`BinarySnowballOption::new`] for a principal replacement example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]
@@ -2079,6 +2086,7 @@ impl BinarySnowballOption {
 }
 
 /// Selects replacements for [`TernarySnowballOption::replace`]. Absent fields default to the source values.
+/// See [`TernarySnowballOption::new`] for a calendar replacement example.
 ///
 /// For nullable fields, `Some(None)` clears the value.
 #[derive(Clone, Debug, Default)]

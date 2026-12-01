@@ -1,15 +1,16 @@
-"""Independent QuantLib local-volatility paths and structured payoffs.
+r"""Independent QuantLib local-volatility paths and structured payoffs.
 
 Notes
 -----
-The result contains antithetic-pair standard errors, not FD acceptance budgets.
-This module never imports Kiyosi.
+The result contains antithetic-pair standard errors, not FD acceptance
+budgets. This module never imports Kiyosi.
 
 Examples
 --------
 Regenerate from the repository root::
 
-    python python/tests/quantlib_reference/local_volatility_paths.py --pairs 262144 --substeps 4
+    python python/tests/quantlib_reference/local_volatility_paths.py \
+        --pairs 262144 --substeps 4
 """
 
 import argparse

@@ -2,47 +2,51 @@
 
 Notes
 -----
-Choose an engine for the contract and model. Check grid and integration-domain
-convergence separately; Monte Carlo sampling uncertainty excludes discretization
-bias. Solver tolerances constrain the engine's price curve, not pricing accuracy.
+Choose an engine for the contract and model. Check grid and
+integration-domain convergence separately; Monte Carlo sampling uncertainty
+excludes discretization bias. Solver tolerances constrain the engine's
+price curve, not pricing accuracy.
 
-Engines with strike batches expose ``price_strikes(instrument, context, strikes=...)``.
-The instrument supplies the template terms. Each engine documents its supported
-templates and how it shares calculations across strikes.
-Use ``price_many`` on supported engines for already constructed contracts,
-``price_surface`` for a finite-difference strike–expiry grid, and ``solve``
-to keep a finite-difference solution for repeated spot queries.
+Engines with strike batches expose
+``price_strikes(instrument, context, strikes=...)``. The instrument
+supplies the template terms. Each engine documents its supported templates
+and how it shares calculations across strikes. Use ``price_many`` on
+supported engines for already constructed contracts, ``price_surface`` for
+a finite-difference strike–expiry grid, and ``solve`` to keep a
+finite-difference solution for repeated spot queries.
 
-Engines with configurable constructor fields support ``replace(**changes)`` to
-create a validated engine. Omitted controls default to the source engine's values.
+Engines with configurable constructor fields support ``replace(**changes)``
+to create a validated engine. Omitted controls default to the source
+engine's values.
 
-``price_with_greeks`` requires a ``Greek`` name, an iterable of names, or ``"all"``.
-An empty iterable requests price only. Unsupported measures are absent with
-status ``"unsupported"``, including requests with no supported measures.
-``PricingResult`` documents units;
-``result.status`` explains missing measures, and ``result.require`` rejects them.
-Use ``engine.greek_method(instrument, context)`` to inspect estimation before
+``price_with_greeks`` requires a ``Greek`` name, an iterable of names, or
+``"all"``. An empty iterable requests price only. Unsupported measures are
+absent with status ``"unsupported"``, including requests with no supported
+measures. ``PricingResult`` documents units; ``result.status`` explains
+missing measures, and ``result.require`` rejects them. Use
+``engine.greek_method(instrument, context)`` to inspect estimation before
 pricing. Its result exposes the method ``name`` and potentially
 ``active_controls``. ``numerical_greeks`` selects scalar BSM differences.
 
-Request-level shifts tune numerical fallbacks and availability checks without
-changing engine settings. Both Greek entry points use shared defaults
-when controls are omitted or Ellipsis;
-``None`` selects automatic spot, volatility and time bumps. Automatic volatility
-bumps use the smaller of 0.0001 and half the current volatility. Every supplied
-control is validated.
-A numerical rate bump that the engine rejects as unsupported leaves the
-affected Greek with status ``"stencil_unavailable"``.
-Supported expiry Greeks follow the payoff; time Greeks are absent at expiry.
+Request-level shifts tune numerical fallbacks and availability checks
+without changing engine settings. Both Greek entry points use shared
+defaults when controls are omitted or Ellipsis; ``None`` selects automatic
+spot, volatility and time bumps. Automatic volatility bumps use the smaller
+of 0.0001 and half the current volatility. Every supplied control is
+validated. A numerical rate bump that the engine rejects as unsupported
+leaves the affected Greek with status ``"stencil_unavailable"``. Supported
+expiry Greeks follow the payoff; time Greeks are absent at expiry.
 
-Monte Carlo engines support pseudo-random and scrambled Sobol draws. A fixed seed
-replays draws across thread counts within the same build. ``price_with_seed``
-returns the actual seed; ``price_with_statistics`` adds sampling uncertainty.
-Sobol estimates omit uncertainty. Implied-parameter solvers require an explicit
-seed: retain the engine returned by ``with_resolved_seed`` for solving and repricing.
+Monte Carlo engines support pseudo-random and scrambled Sobol draws. A
+fixed seed replays draws across thread counts within the same build.
+``price_with_seed`` returns the actual seed; ``price_with_statistics`` adds
+sampling uncertainty. Sobol estimates omit uncertainty. Implied-parameter
+solvers require an explicit seed: retain the engine returned by
+``with_resolved_seed`` for solving and repricing.
 
 Coupon solvers return dictionaries for ``note.with_coupon(**quote)``,
-preserving the snowball maturity convention and quoting Phoenix rates per observation.
+preserving the snowball maturity convention and quoting Phoenix rates per
+observation.
 
 Examples
 --------
@@ -54,7 +58,8 @@ Price a European call and request its delta and vega:
 >>> from kiyosi.pricing import AnalyticEuropeanEngine
 >>> option = EuropeanOption(
 ...     option_type="call", strike=100,
-...     effective_time=datetime(2025, 1, 1), expiry_time=datetime(2026, 1, 1),
+...     effective_time=datetime(2025, 1, 1),
+...     expiry_time=datetime(2026, 1, 1),
 ... )
 >>> context = PricingContext(
 ...     model_parameters=BlackScholesMertonParameters(

@@ -47,7 +47,7 @@ AMERICAN_PROBE_INPUTS = {
 
 
 def load_american_evidence(root, case, *, contents=None):
-    """Read the shared American finite-difference evidence from the reference bundle."""
+    """Read American finite-difference evidence from the reference bundle."""
     reference = load_entries(root / NUMERICAL_REFERENCE, contents=contents)[
         "crr-bsm-american-put"
     ]

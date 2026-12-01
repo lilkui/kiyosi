@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def main(argv=None):
-    """Record paired samples and check case error budgets and a 5% latency tolerance."""
+    """Record paired samples and check case accuracy and latency limits."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-executable", type=Path, required=True)
     parser.add_argument("--updated-executable", type=Path)

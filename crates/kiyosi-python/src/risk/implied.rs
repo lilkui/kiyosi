@@ -16,7 +16,8 @@ use pyo3::prelude::*;
 /// observed_price : float
 ///     Finite target price in the engine's payment units.
 /// lower_bound : float
-///     Required nonnegative finite lower annualized volatility in decimal units.
+///     Required nonnegative finite lower annualized volatility in decimal
+///     units.
 /// upper_bound : float
 ///     Required finite upper annualized volatility, above lower_bound.
 /// price_tolerance : float, optional
@@ -52,10 +53,10 @@ use pyo3::prelude::*;
 /// Pricing failures propagate. Monte Carlo solves require an explicit seed;
 /// call with_resolved_seed() first; tolerances constrain the sampled price
 /// curve, not its sampling error. Digital and barrier prices can have several
-/// volatility roots. The required bracket selects a root; CRR engines restrict it to
-/// their admissible tree domain.
-/// For American options, a matching immediate-exercise value at both bracket
-/// endpoints leaves volatility unidentified.
+/// volatility roots. The required bracket selects a root; CRR engines restrict
+/// it to their admissible tree domain. For American options, a matching
+/// immediate-exercise value at both bracket endpoints leaves volatility
+/// unidentified.
 ///
 #[pyfunction]
 #[pyo3(signature = (engine, instrument, context, observed_price, *, lower_bound, upper_bound, price_tolerance=kiyosi::ImpliedVolatilitySettings::DEFAULT_PRICE_TOLERANCE, parameter_tolerance=kiyosi::ImpliedVolatilitySettings::DEFAULT_PARAMETER_TOLERANCE, max_iterations=kiyosi::ImpliedVolatilitySettings::DEFAULT_MAX_ITERATIONS))]

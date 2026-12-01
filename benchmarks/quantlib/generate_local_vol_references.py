@@ -1,4 +1,4 @@
-"""Offline QuantLib 1.44 local-volatility references and independent refinements."""
+"""Generate QuantLib 1.44 local-volatility references and refinements."""
 
 import argparse
 import copy

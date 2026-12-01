@@ -2,10 +2,10 @@
 
 Notes
 -----
-Run from this directory or by script path. This module never imports Kiyosi.
-Each finest path is monitored on four nested grids, separating monitoring
-differences from path evolution and sampling error. No Brownian-bridge
-correction is assumed exact for local volatility.
+Run from this directory or by script path. This module never imports
+Kiyosi. Each finest path is monitored on four nested grids, separating
+monitoring differences from path evolution and sampling error. No
+Brownian-bridge correction is assumed exact for local volatility.
 """
 
 import argparse

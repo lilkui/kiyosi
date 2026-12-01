@@ -167,6 +167,11 @@ impl SnowballPresetTerms {
     ///     start, end, vec![end], Some(kiyosi::TimeOfDay::new(0, 0, 0, 0)?));
     /// let note = terms.expand(SnowballPreset::LossCapped { lower_strike: 60.0 })?;
     /// assert_eq!(note.terms().lower_strike, 60.0);
+    /// let active = note.replace(kiyosi::SnowballOptionChanges {
+    ///     barrier_state: Some(Some(kiyosi::AutocallableBarrierState::NoEvent)),
+    ///     ..Default::default()
+    /// })?;
+    /// assert_eq!(active.barrier_state(), Some(kiyosi::AutocallableBarrierState::NoEvent));
     /// let edited = note.with_coupon(0.15, kiyosi::CouponQuoteConvention::ShiftMaturityCoupon)?;
     /// assert!((edited.terms().maturity_coupon_rate - 0.15).abs() < 1e-14);
     /// assert!((edited.autocall_observations()[0].coupon_rate() - 0.15).abs() < 1e-14);

@@ -36,9 +36,10 @@ use pyo3::prelude::*;
 /// Zero parameters and violations of the Feller condition (2 * kappa * theta
 /// >= xi**2) are accepted. AnalyticHestonEuropeanEngine prices European
 /// options; FiniteDifferenceHestonVanillaEngine prices European and American
-/// options. Requested Greeks have status "unsupported"; implied-parameter solvers
-/// raise UnsupportedOperationError. Numeric conversion rejects booleans.
-/// Replacement uses Rust validation and returns a separate owned model.
+/// options. Requested Greeks have status "unsupported"; implied-parameter
+/// solvers raise UnsupportedOperationError. Numeric conversion rejects
+/// booleans. Replacement uses Rust validation and returns a separate owned
+/// model.
 ///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
 #[derive(Clone, PartialEq)]
@@ -57,6 +58,18 @@ rate_properties!(
         correlation: correlation.map(real).transpose()?,
     },
     [],
+    [
+        /// initial_variance : float, optional
+        ///     Initial instantaneous variance.
+        /// long_run_variance : float, optional
+        ///     Long-run mean variance.
+        /// mean_reversion_speed : float, optional
+        ///     Rate of mean reversion of variance.
+        /// vol_of_vol : float, optional
+        ///     Volatility of the variance process.
+        /// correlation : float, optional
+        ///     Correlation between the spot and variance shocks.
+    ],
     #[new]
     #[pyo3(signature = (*, risk_free_rate, dividend_yield, initial_variance, long_run_variance, mean_reversion_speed, vol_of_vol, correlation))]
     fn new(

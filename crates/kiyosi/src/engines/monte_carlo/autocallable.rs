@@ -77,6 +77,8 @@ impl MonteCarloAutocallableEngine {
     ///     seed: Some(42), path_count: 4096, ..Default::default()
     /// })?;
     /// let estimate = engine.price_with_statistics(&note, &context)?;
+    /// let prices = engine.price_many(&[&note, &note], &context)?;
+    /// assert_eq!(prices[0], prices[1]);
     /// assert!((estimate.price() - 1.0).abs() < 0.02);
     /// assert!(estimate.standard_error().is_some());
     /// assert_eq!(engine.settings().path_count, 4096);
@@ -104,8 +106,7 @@ impl MonteCarloAutocallableEngine {
     ///
     /// # Examples
     ///
-    /// With the note and market snapshot from [`Self::new`], pass
-    /// `&[&note]` to [`Self::price_many`] to obtain a one-price vector.
+    /// See [`Self::new`] for pricing a batch with duplicate note references.
     ///
     /// # Errors
     ///

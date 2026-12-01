@@ -1,4 +1,4 @@
-"""Generate SSE weekday closures from XSHG history and a simple holiday forecast.
+r"""Generate SSE weekday closures from XSHG history and holiday rules.
 
 Examples
 --------

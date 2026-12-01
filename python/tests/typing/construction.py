@@ -1,4 +1,4 @@
-"""Static constructor contracts; checked with unused ignores reported as errors."""
+"""Check constructor types with unused ignores treated as errors."""
 
 from datetime import datetime, time
 from typing import Literal, assert_type

@@ -1,4 +1,4 @@
-"""Explicit schedule construction uses the same timestamp types as generated schedules."""
+"""Check timestamp types for explicit and generated schedules."""
 
 from datetime import datetime
 from typing import assert_type

@@ -38,6 +38,7 @@ impl Rate {
 }
 
 /// Selects model replacements. Absent fields default to the source values.
+/// See [`BlackScholesMertonParameters::new`] for a volatility replacement example.
 ///
 /// See [`BlackScholesMertonParameters::replace`].
 #[derive(Clone, Debug, Default)]
@@ -86,7 +87,8 @@ impl BlackScholesMertonParameters {
     /// # Examples
     ///
     /// ```rust
-    /// use kiyosi::{BlackScholesMertonParameters, Date, Error, RateTermStructure};
+    /// use kiyosi::{BlackScholesMertonParameterChanges, BlackScholesMertonParameters,
+    ///     Date, Error, RateTermStructure};
     /// # fn main() -> kiyosi::Result<()> {
     /// let start = Date::new(2025, 1, 1)?.start_of_day();
     /// let end = Date::new(2026, 1, 1)?.start_of_day();
@@ -95,6 +97,10 @@ impl BlackScholesMertonParameters {
     /// assert!((model.risk_free_curve().factor(start, end)? - 0.95).abs() < 1e-14);
     /// assert_eq!(model.flat_dividend_yield()?, 0.02);
     /// assert!(matches!(model.flat_risk_free_rate(), Err(Error::UnsupportedOperation(_))));
+    /// let bumped = model.replace(BlackScholesMertonParameterChanges {
+    ///     volatility: Some(0.25), ..Default::default()
+    /// })?;
+    /// assert_eq!(bumped.volatility(), 0.25);
     /// # Ok(()) }
     /// ```
     pub fn new(
@@ -300,6 +306,7 @@ impl ModelParameters {
 }
 
 /// Selects context replacements. Absent fields default to the source values.
+/// See [`PricingContext::new`] for a spot replacement example.
 ///
 /// See [`PricingContext::replace`].
 #[derive(Clone, Debug, Default)]
@@ -341,11 +348,15 @@ impl PricingContext {
     /// # Examples
     ///
     /// ```rust
-    /// use kiyosi::{BlackScholesMertonParameters, Date, PricingContext};
+    /// use kiyosi::{BlackScholesMertonParameters, Date, PricingContext, PricingContextChanges};
     /// # fn main() -> kiyosi::Result<()> {
     /// let model = BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?;
     /// let context = PricingContext::new(model, 100.0, Date::new(2025, 1, 1)?.start_of_day().into())?;
     /// assert_eq!(context.spot_price(), 100.0);
+    /// let bumped = context.replace(PricingContextChanges {
+    ///     spot_price: Some(101.0), ..Default::default()
+    /// })?;
+    /// assert_eq!(bumped.spot_price(), 101.0);
     /// # Ok(()) }
     /// ```
     pub fn new(

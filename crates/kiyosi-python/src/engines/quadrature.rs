@@ -30,7 +30,7 @@ macro_rules! quadrature_engine {
         /// asset_step_count : int, optional
         ///     Base number of spatial intervals, at least 4; defaults to 512. Event
         ///     boundaries may add intervals; Simpson panels round up to even.
-        $(#[doc = concat!(stringify!($time), " : int, optional\n    American exercise intervals, at least 1; defaults to 200. Ignored for European pricing.")])?
+        $(#[doc = concat!(stringify!($time), " : int, optional\n    American exercise intervals, at least 1, with a default of 200.\n    European pricing ignores this setting.")])?
         /// integration_standard_deviations : float, optional
         ///     Positive finite integration extent in standard deviations; defaults to
         ///     8.
@@ -154,11 +154,10 @@ quadrature_engine!(
     /// yields use the analytic European price. With one exercise interval,
     /// American pricing takes the greater of immediate exercise and the analytic
     /// European price without using a spatial grid. With more intervals both
-    /// values are lower bounds on the rollback price. Requires flat-rate BSM parameters.
-    /// Check spatial, time and
-    /// integration-extent convergence separately; fixed-grid completion does not
-    /// estimate error. Higher Greeks near exercise boundaries also require bump
-    /// convergence checks.
+    /// values are lower bounds on the rollback price. Requires flat-rate BSM
+    /// parameters. Check spatial, time and integration-extent convergence
+    /// separately; fixed-grid completion does not estimate error. Higher Greeks
+    /// near exercise boundaries also require bump convergence checks.
     ///
     QuadratureVanillaEngine,
     VanillaInstrument<'_>,
@@ -191,6 +190,7 @@ quadrature_engine!(
         ///     If contract, market, strike or pricing validation fails.
         /// OSError
         ///     If interrupted.
+        ///
         #[pyo3(signature = (instrument, context, *, strikes))]
         #[expect(
             clippy::needless_pass_by_value,

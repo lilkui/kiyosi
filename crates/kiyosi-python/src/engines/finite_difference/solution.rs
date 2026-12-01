@@ -33,18 +33,20 @@ pub(crate) fn solve<I: kiyosi::instruments::OptionContract + Sync>(
     )?)?))
 }
 
-/// Owned fixed-time solution for repeated spot pricing without another rollback.
+/// Fixed-time solution for repeated spot queries without rollback.
 ///
 /// Notes
 /// -----
 /// Created by a finite-difference engine's ``solve`` method. The contract,
 /// model, valuation time and supplied history are fixed. Current observations
-/// use each query's spot. Queries may cross current knock-in, knock-out, coupon
-/// and settlement conditions. Source objects can be released or replaced.
-/// Shared instances permit concurrent reads; long queries release the GIL and
-/// support cancellation without partial results. The object is immutable and
-/// cannot be constructed directly. Mesh and truncation accuracy require
-/// convergence checks; there is no automatic error estimate or refinement.
+/// use each query's spot. Queries may cross current knock-in, knock-out,
+/// coupon and settlement conditions. Source objects can be released or
+/// replaced. Shared instances permit concurrent reads; long queries release
+/// the GIL and support cancellation without partial results. The object is
+/// immutable and cannot be constructed directly. Mesh and truncation accuracy
+/// require convergence checks; there is no automatic error estimate or
+/// refinement.
+///
 #[pyclass(frozen, eq, module = "kiyosi._native")]
 #[derive(PartialEq)]
 pub(crate) struct FiniteDifferenceSolution(pub(crate) kiyosi::engines::FiniteDifferenceSolution);
@@ -117,6 +119,7 @@ impl FiniteDifferenceSolution {
     ///     If numerical values or financial price checks fail.
     /// TypeError
     ///     If the numeric representation is invalid, including a bool.
+    ///
     fn price(&self, py: Python<'_>, #[pyo3(from_py_with = real)] spot_price: f64) -> PyResult<f64> {
         self.evaluate(py, 1, || self.0.price(spot_price))
     }
@@ -147,6 +150,7 @@ impl FiniteDifferenceSolution {
     /// -----
     /// Iterator exceptions propagate; consuming an iterator is not rolled back.
     /// Long core work releases the GIL and polls Python signals.
+    ///
     #[expect(
         clippy::needless_pass_by_value,
         reason = "PyO3 copies the iterable into an owned Vec before detached work."
@@ -190,6 +194,7 @@ impl FiniteDifferenceSolution {
     /// no Greeks. Other requests are unsupported. Financial discontinuities
     /// are undefined; required samples outside the interval have status
     /// "stencil_unavailable". No query extends the domain or repeats rollback.
+    ///
     #[pyo3(signature = (spot_price, greeks, *, spot_shift=crate::conversions::OMITTED))]
     fn price_with_greeks(
         &self,
@@ -236,6 +241,7 @@ impl FiniteDifferenceSolution {
     /// -----
     /// Controls are validated even for an empty batch. Iterator exceptions
     /// propagate. Long core work releases the GIL and polls Python signals.
+    ///
     #[pyo3(signature = (spot_prices, greeks, *, spot_shift=crate::conversions::OMITTED))]
     fn price_many_with_greeks<'py>(
         &self,

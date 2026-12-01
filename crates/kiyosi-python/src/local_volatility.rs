@@ -178,9 +178,10 @@ impl LocalVolatilitySurface {
 /// calendar : TradingCalendar or None, optional
 ///     Required for business time and rejected for actual_365_fixed. Business
 ///     time accumulates uniformly over each trading date's 24 hours, divided
-///     by the calendar's fixed annualization basis; closed dates contribute zero.
-///     Contract observation calendars are independent. Replacement preserves
-///     omitted volatility values without unit conversion when changing the clock.
+///     by the calendar's fixed annualization basis; closed dates contribute
+///     zero. Contract observation calendars are independent. Replacement
+///     preserves omitted volatility values without unit conversion when
+///     changing the clock.
 ///
 /// Raises
 /// ------
@@ -206,6 +207,10 @@ rate_properties!(
             .map(|value| value.0.clone())).transpose()?,
     },
     [variance_time_convention, calendar],
+    [
+        /// surface : LocalVolatilitySurface, optional
+        ///     Local volatility by absolute timestamp and spot.
+    ],
     #[new]
     #[pyo3(signature = (*, risk_free_rate, dividend_yield, surface, variance_time_convention=crate::conversions::OMITTED, calendar=None))]
     fn new(

@@ -62,7 +62,7 @@ macro_rules! engine_methods {
             ) -> pyo3::PyResult<f64> {
                 self.evaluate(py, instrument, context, $crate::engines::ScalarRequest::Price)
             }
-            /// Return the Greek estimation method and its potentially active shift controls.
+            /// Return the Greek estimation method and its potential shift controls.
             ///
             /// Checks model applicability; pricing validates life and history.
             ///

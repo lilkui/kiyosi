@@ -454,6 +454,7 @@ pub struct LocalVolatilityParameters {
 }
 
 /// Selects local-volatility replacements. Absent fields default to the source values.
+/// See [`LocalVolatilityParameters::new`] for a rate replacement example.
 ///
 /// See [`LocalVolatilityParameters::replace`].
 #[derive(Clone, Debug, Default)]
@@ -508,13 +509,18 @@ impl LocalVolatilityParameters {
     /// # Examples
     ///
     /// ```rust
-    /// use kiyosi::{Date, LocalVolatilitySurface, LocalVolatilityParameters, PricingContext};
+    /// use kiyosi::{Date, LocalVolatilityParameterChanges, LocalVolatilityParameters,
+    ///     LocalVolatilitySurface, PricingContext};
     /// # fn main() -> kiyosi::Result<()> {
     /// let start = Date::new(2025, 1, 1)?.start_of_day();
     /// let end = Date::new(2026, 1, 1)?.start_of_day();
     /// let surface = LocalVolatilitySurface::new(vec![start, end], vec![80.0, 120.0],
     ///     vec![vec![0.2, 0.2], vec![0.2, 0.2]])?;
     /// let model = LocalVolatilityParameters::new(0.05, 0.02, surface)?;
+    /// let model = model.replace(LocalVolatilityParameterChanges {
+    ///     risk_free_rate: Some(0.04.into()), ..Default::default()
+    /// })?;
+    /// assert_eq!(model.flat_risk_free_rate()?, 0.04);
     /// let context = PricingContext::new(model, 100.0, start)?;
     /// assert_eq!(context.spot_price(), 100.0);
     /// # Ok(()) }

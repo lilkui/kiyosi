@@ -1,4 +1,4 @@
-"""Caller-owned touch history at public construction, replacement and pricing seams."""
+"""Check caller-owned touch history in construction and pricing."""
 
 import copy
 from datetime import timedelta

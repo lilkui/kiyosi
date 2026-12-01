@@ -1,4 +1,4 @@
-"""Greek method metadata for deterministic and terminal finite-difference pricing."""
+"""Check Greek methods for deterministic and terminal FD pricing."""
 
 from datetime import datetime, timedelta
 

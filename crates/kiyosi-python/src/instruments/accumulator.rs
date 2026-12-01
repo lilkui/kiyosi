@@ -37,10 +37,12 @@ fn settlement(value: &Bound<'_, PyAny>) -> PyResult<Option<bool>> {
 ///     quantity before a strictly prior accumulation unless already settled.
 /// option_type : {'call', 'put'}, optional
 ///     Call accumulates purchases (the default); put accumulates sales.
-/// knock_out_observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
+/// knock_out_observation_schedule : ObservationSchedule or iterable, optional
+///     Accepts a schedule or iterable of datetime.datetime values.
 ///     Strictly increasing, unique times within the inclusive contract life.
-///     None follows the daily accumulation schedule. An empty schedule disables
-///     early knock-out. Times need not include either contract endpoint.
+///     None follows the daily accumulation schedule. An empty schedule
+///     disables early knock-out. Times need not include either contract
+///     endpoint.
 /// knock_out_settled : bool or None, optional
 ///     Prior knock-out settlement history: None (default) is unknown, False
 ///     means active, and True means settled. Required after a strictly prior
@@ -135,16 +137,19 @@ value_methods!(@documented Accumulator, AccumulatorChanges,
     /// option_type : {'call', 'put'}, optional
     ///     Call or put payoff direction.
     /// strike, knock_out_level, daily_quantity : float, optional
-    ///     Strike, inclusive knock-out threshold, and daily purchase or sale quantity.
+    ///     Strike, inclusive knock-out threshold, and daily purchase or sale
+    ///     quantity.
     /// acceleration_factor : float, optional
-    ///     Nonnegative quantity multiplier below strike for calls or above strike for puts.
+    ///     Nonnegative quantity multiplier below strike for calls or above strike
+    ///     for puts.
     /// accumulated_quantity : float or None, optional
     ///     Quantity strictly before valuation; None clears to unknown.
     /// effective_time, expiry_time : datetime.datetime, optional
     ///     Inclusive contract start and expiry timestamps.
     /// observation_clock_time : datetime.time, optional
     ///     Daily observation clock, without timezone information.
-    /// knock_out_observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
+    /// knock_out_observation_schedule : ObservationSchedule or iterable, optional
+    ///     Accepts a schedule or iterable of datetime.datetime values.
     ///     Explicit knock-out schedule. None restores the daily rule and an empty
     ///     schedule disables early knock-out.
     /// knock_out_settled : bool or None, optional

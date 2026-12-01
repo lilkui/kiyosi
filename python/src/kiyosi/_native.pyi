@@ -1,4 +1,4 @@
-"""Typed Python interfaces for the native contracts, market data, and pricing API."""
+"""Typed interfaces for the native contract, market data, and pricing API."""
 
 from collections.abc import Iterable, Iterator
 from datetime import date, datetime, time, timedelta
@@ -25,7 +25,7 @@ class UnsupportedOperationError(KiyosiError):
     """Unsupported pricing combination or unavailable result measure."""
 
 class GreekUnavailableError(UnsupportedOperationError):
-    """Unavailable Greek; greek and status attributes identify the measure and reason."""
+    """Unavailable Greek, identified by its greek and status attributes."""
 
     greek: Greek
     status: Literal["not_requested", "unsupported", "undefined", "stencil_unavailable"]
@@ -63,7 +63,7 @@ class GreekMethod:
 
     @property
     def active_controls(self) -> tuple[_pricing.GreekControl, ...]:
-        """Return potentially active shift controls. Individual requests may use fewer."""
+        """Return the shift controls that an estimation method may use."""
 
 def configure_monte_carlo_pool(*, max_workers: SupportsIndex) -> None:
     """Cap the process-wide Monte Carlo pool before its first parallel request.
@@ -112,7 +112,7 @@ def implied_coupon(
     parameter_tolerance: _Real = ...,
     max_iterations: SupportsIndex = ...,
 ) -> _pricing.SnowballCouponQuote:
-    """Solve the coupon that reproduces the observed price of an autocallable note.
+    """Solve for the coupon that reproduces an autocallable note's price.
 
     Parameters
     ----------
@@ -120,15 +120,16 @@ def implied_coupon(
         QuadratureAutocallableEngine, FiniteDifferenceAutocallableEngine or
         MonteCarloAutocallableEngine.
     instrument : object
-        SnowballOption, BinarySnowballOption, TernarySnowballOption or PhoenixOption.
+        SnowballOption, BinarySnowballOption, TernarySnowballOption or
+        PhoenixOption.
     context : PricingContext
         Market snapshot.
     observed_price : float
         Finite target price in the engine's payment units.
     quote_convention : CouponQuoteConvention, optional
         Required for snowballs. Use shift_maturity_coupon to shift the maturity
-        coupon with observation coupons or preserve_maturity_coupon to keep it fixed.
-        Omit for Phoenix.
+        coupon with observation coupons or preserve_maturity_coupon to keep it
+        fixed. Omit for Phoenix.
     lower_bound : float, optional
         Finite lower coupon in the contract's units; defaults to 0. Signed
         bounds are accepted when the resulting contract terms are valid. For
@@ -181,11 +182,11 @@ def implied_coupon(
     call with_resolved_seed() first; tolerances constrain the sampled price
     curve, not its sampling error. Snowballs shift all observation coupons
     relative to the first one, including past observations. The maturity
-    convention controls the final coupon. The ternary minimum is a fixed lower bound.
-    Rates, brackets and parameter tolerances use annual decimal units for
-    snowballs and periodic decimal units for Phoenix.
-    Trials use affine interpolation, then bisection.
-    Model support follows the engine, including local volatility with finite differences.
+    convention controls the final coupon. The ternary minimum is a fixed lower
+    bound. Rates, brackets and parameter tolerances use annual decimal units
+    for snowballs and periodic decimal units for Phoenix. Trials use affine
+    interpolation, then bisection. Model support follows the engine, including
+    local volatility with finite differences.
     """
 
 @overload
@@ -249,12 +250,20 @@ class EuropeanOption:
     ) -> EuropeanOption:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        option_type, strike, effective_time, expiry_time : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        option_type : object, optional
+            Replacement field.
+        strike : object, optional
+            Replacement field.
+        effective_time : object, optional
+            Replacement field.
+        expiry_time : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -324,12 +333,20 @@ class AmericanOption:
     ) -> AmericanOption:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        option_type, strike, effective_time, expiry_time : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        option_type : object, optional
+            Replacement field.
+        strike : object, optional
+            Replacement field.
+        effective_time : object, optional
+            Replacement field.
+        expiry_time : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -403,12 +420,22 @@ class CashOrNothingOption:
     ) -> CashOrNothingOption:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        option_type, strike, payout, effective_time, expiry_time : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        option_type : object, optional
+            Replacement field.
+        strike : object, optional
+            Replacement field.
+        payout : object, optional
+            Replacement field.
+        effective_time : object, optional
+            Replacement field.
+        expiry_time : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -482,12 +509,20 @@ class AssetOrNothingOption:
     ) -> AssetOrNothingOption:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        option_type, strike, effective_time, expiry_time : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        option_type : object, optional
+            Replacement field.
+        strike : object, optional
+            Replacement field.
+        effective_time : object, optional
+            Replacement field.
+        expiry_time : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -647,8 +682,8 @@ class RateTermStructure:
     def base_factors(self) -> tuple[float, ...]:
         """Return original node factors without parallel shifts.
 
-        Quote-based curves have no supplied factors. For factor-node curves, pass these factors with
-        reference_time and nodes to RateTermStructure, then call
+        Quote-based curves have no supplied factors. For factor-node curves, pass
+        these factors with reference_time and nodes to RateTermStructure, then call
         shifted(parallel_shift).
         """
 
@@ -758,9 +793,10 @@ class BlackScholesMertonParameters:
     calendar : TradingCalendar or None, optional
         Required for business time and rejected for actual_365_fixed. Business
         time accumulates uniformly over each trading date's 24 hours, divided
-        by the calendar's fixed annualization basis; closed dates contribute zero.
-        Contract observation calendars are independent. Replacement preserves
-        omitted volatility values without unit conversion when changing the clock.
+        by the calendar's fixed annualization basis; closed dates contribute
+        zero. Contract observation calendars are independent. Replacement
+        preserves omitted volatility values without unit conversion when
+        changing the clock.
 
     Raises
     ------
@@ -789,12 +825,20 @@ class BlackScholesMertonParameters:
     ) -> BlackScholesMertonParameters:
         """Return a validated copy with the supplied fields applied.
 
+        Omit a field or pass ``Ellipsis`` to use its instance value.
+
         Parameters
         ----------
-        **fields : object
-            Constructor fields to replace. Omitted fields and fields set to
-            Ellipsis default to the instance's values.
-            Pass calendar=None to clear the variance calendar.
+        risk_free_rate : float or RateTermStructure, optional
+            Continuously compounded risk-free rate or discount curve.
+        dividend_yield : float or RateTermStructure, optional
+            Continuously compounded dividend yield or curve.
+        volatility : float, optional
+            Nonnegative annualized log-return volatility.
+        variance_time_convention : {'actual_365_fixed', 'business'}, optional
+            Clock for accumulating variance.
+        calendar : TradingCalendar or None, optional
+            Calendar for business time. Pass ``None`` to clear it.
 
         Returns
         -------
@@ -815,8 +859,8 @@ class BlackScholesMertonParameters:
     def flat_risk_free_rate(self) -> float:
         """Return the scalar rate for dated or undated constant curves.
 
-        Use ``risk_free_curve`` to preserve coverage when passing rates to constructors
-        or replacements.
+        Use ``risk_free_curve`` to preserve coverage when passing rates to
+        constructors or replacements.
 
         Raises
         ------
@@ -828,8 +872,8 @@ class BlackScholesMertonParameters:
     def flat_dividend_yield(self) -> float:
         """Return the scalar yield for dated or undated constant curves.
 
-        Use ``dividend_curve`` to preserve coverage when passing yields to constructors
-        or replacements.
+        Use ``dividend_curve`` to preserve coverage when passing yields to
+        constructors or replacements.
 
         Raises
         ------
@@ -891,9 +935,10 @@ class HestonParameters:
     Zero parameters and violations of the Feller condition (2 * kappa * theta
     >= xi**2) are accepted. AnalyticHestonEuropeanEngine prices European
     options; FiniteDifferenceHestonVanillaEngine prices European and American
-    options. Requested Greeks have status "unsupported"; implied-parameter solvers
-    raise UnsupportedOperationError. Numeric conversion rejects booleans.
-    Replacement uses Rust validation and returns a separate owned model.
+    options. Requested Greeks have status "unsupported"; implied-parameter
+    solvers raise UnsupportedOperationError. Numeric conversion rejects
+    booleans. Replacement uses Rust validation and returns a separate owned
+    model.
     """
 
     def __init__(
@@ -920,11 +965,24 @@ class HestonParameters:
     ) -> HestonParameters:
         """Return a validated copy with the supplied fields applied.
 
+        Omit a field or pass ``Ellipsis`` to use its instance value.
+
         Parameters
         ----------
-        **fields : object
-            Constructor fields to replace. Omitted fields and fields set to
-            Ellipsis default to the instance's values.
+        risk_free_rate : float or RateTermStructure, optional
+            Continuously compounded risk-free rate or discount curve.
+        dividend_yield : float or RateTermStructure, optional
+            Continuously compounded dividend yield or curve.
+        initial_variance : float, optional
+            Initial instantaneous variance.
+        long_run_variance : float, optional
+            Long-run mean variance.
+        mean_reversion_speed : float, optional
+            Rate of mean reversion of variance.
+        vol_of_vol : float, optional
+            Volatility of the variance process.
+        correlation : float, optional
+            Correlation between the spot and variance shocks.
 
         Returns
         -------
@@ -943,8 +1001,8 @@ class HestonParameters:
     def flat_risk_free_rate(self) -> float:
         """Return the scalar rate for dated or undated constant curves.
 
-        Use ``risk_free_curve`` to preserve coverage when passing rates to constructors
-        or replacements.
+        Use ``risk_free_curve`` to preserve coverage when passing rates to
+        constructors or replacements.
 
         Raises
         ------
@@ -956,8 +1014,8 @@ class HestonParameters:
     def flat_dividend_yield(self) -> float:
         """Return the scalar yield for dated or undated constant curves.
 
-        Use ``dividend_curve`` to preserve coverage when passing yields to constructors
-        or replacements.
+        Use ``dividend_curve`` to preserve coverage when passing yields to
+        constructors or replacements.
 
         Raises
         ------
@@ -1092,9 +1150,10 @@ class LocalVolatilityParameters:
     calendar : TradingCalendar or None, optional
         Required for business time and rejected for actual_365_fixed. Business
         time accumulates uniformly over each trading date's 24 hours, divided
-        by the calendar's fixed annualization basis; closed dates contribute zero.
-        Contract observation calendars are independent. Replacement preserves
-        omitted volatility values without unit conversion when changing the clock.
+        by the calendar's fixed annualization basis; closed dates contribute
+        zero. Contract observation calendars are independent. Replacement
+        preserves omitted volatility values without unit conversion when
+        changing the clock.
 
     Raises
     ------
@@ -1129,12 +1188,20 @@ class LocalVolatilityParameters:
     ) -> LocalVolatilityParameters:
         """Return a validated copy with the supplied fields applied.
 
+        Omit a field or pass ``Ellipsis`` to use its instance value.
+
         Parameters
         ----------
-        **fields : object
-            Constructor fields to replace. Omitted fields and fields set to
-            Ellipsis default to the instance's values.
-            Pass calendar=None to clear the variance calendar.
+        risk_free_rate : float or RateTermStructure, optional
+            Continuously compounded risk-free rate or discount curve.
+        dividend_yield : float or RateTermStructure, optional
+            Continuously compounded dividend yield or curve.
+        surface : LocalVolatilitySurface, optional
+            Local volatility by absolute timestamp and spot.
+        variance_time_convention : {'actual_365_fixed', 'business'}, optional
+            Clock for accumulating variance.
+        calendar : TradingCalendar or None, optional
+            Calendar for business time. Pass ``None`` to clear it.
 
         Returns
         -------
@@ -1159,8 +1226,8 @@ class LocalVolatilityParameters:
     def flat_risk_free_rate(self) -> float:
         """Return the scalar rate for dated or undated constant curves.
 
-        Use ``risk_free_curve`` to preserve coverage when passing rates to constructors
-        or replacements.
+        Use ``risk_free_curve`` to preserve coverage when passing rates to
+        constructors or replacements.
 
         Raises
         ------
@@ -1172,8 +1239,8 @@ class LocalVolatilityParameters:
     def flat_dividend_yield(self) -> float:
         """Return the scalar yield for dated or undated constant curves.
 
-        Use ``dividend_curve`` to preserve coverage when passing yields to constructors
-        or replacements.
+        Use ``dividend_curve`` to preserve coverage when passing yields to
+        constructors or replacements.
 
         Raises
         ------
@@ -1351,7 +1418,8 @@ class TradingCalendar:
         Returns
         -------
         TradingCalendar
-            Calendar with normalized overrides and the selected annualization basis.
+            Calendar with normalized overrides and the selected annualization
+            basis.
 
         Raises
         ------
@@ -1386,15 +1454,16 @@ class ObservationSchedule:
 
     Notes
     -----
-    Construct from explicit times, or use fixed_interval or monthly. Bounds and calendar validate the input; the schedule owns
-    its times and calendar. The times property returns a
-    copy; forward and reverse iteration retrieve timestamps lazily and retain
-    the schedule owner. Integer indexing accepts
+    Construct from explicit times, or use fixed_interval or monthly. Bounds and
+    calendar validate the input; the schedule owns its times and calendar. The
+    times property returns a copy; forward and reverse iteration retrieve
+    timestamps lazily and retain the schedule owner. Integer indexing accepts
     negative indices, rejects bool, and raises IndexError outside the sequence.
     Slices return independent schedules with the same calendar. Decreasing
     selections raise InvalidInputError. Slice bounds and steps accept integers
-    excluding bool; a zero step raises ValueError. len(schedule) counts observations.
-    Long validation and slicing release the GIL and poll Python signals.
+    excluding bool; a zero step raises ValueError. len(schedule) counts
+    observations. Long validation and slicing release the GIL and poll Python
+    signals.
     """
 
     def __init__(
@@ -1438,7 +1507,8 @@ class ObservationSchedule:
         end_time : datetime.datetime
             Last timestamp of the interval.
         interval_days : int
-            Positive calendar-day spacing of unadjusted observations, up to 2**63 - 1.
+            Positive calendar-day spacing of unadjusted observations, up to 2**63 -
+            1.
         observation_clock_time : datetime.time
             Required observation time of day, without timezone information.
         calendar : TradingCalendar, optional
@@ -1516,8 +1586,9 @@ class PricingContext:
 
     Parameters
     ----------
-    model_parameters : BlackScholesMertonParameters, LocalVolatilityParameters or HestonParameters
-        Validated rates and the selected volatility or variance model.
+    model_parameters : model object
+        A BlackScholesMertonParameters, LocalVolatilityParameters, or
+        HestonParameters object with validated rates and volatility inputs.
     spot_price : float
         Positive finite underlying spot price.
     valuation_time : datetime.datetime
@@ -1552,12 +1623,18 @@ class PricingContext:
     ) -> PricingContext:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        model_parameters, spot_price, valuation_time : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        model_parameters : object, optional
+            Replacement field.
+        spot_price : object, optional
+            Replacement field.
+        valuation_time : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -1592,7 +1669,7 @@ class _PricingMethods[Instrument]:
     def greek_method(
         self, instrument: Instrument, context: PricingContext
     ) -> GreekMethod:
-        """Return the Greek estimation method and its potentially active shift controls.
+        """Return the Greek estimation method and its potential shift controls.
 
         Checks model applicability; pricing validates life and history.
 
@@ -1791,11 +1868,12 @@ class AnalyticHestonEuropeanEngine(_PricingMethods[EuropeanOption]):
     parameters and correlation endpoints. Deterministic rates may be curves.
     The target price error is absolute_tolerance + relative_tolerance *
     abs(price). Integration compares the sum of analytic bounds and four times
-    the sampled quadrature error estimate with that target. The budget counts Heston and
-    control-variate characteristic-function evaluations. Expiry and deterministic-variance
-    branches need no evaluations. Requested Greeks have status "unsupported";
-    implied-parameter solvers raise UnsupportedOperationError. Pricing releases
-    the GIL for core computation, with independent state for concurrent calls.
+    the sampled quadrature error estimate with that target. The budget counts
+    Heston and control-variate characteristic-function evaluations. Expiry and
+    deterministic-variance branches need no evaluations. Requested Greeks have
+    status "unsupported"; implied-parameter solvers raise
+    UnsupportedOperationError. Pricing releases the GIL for core computation,
+    with independent state for concurrent calls.
     """
 
     def price_strikes(
@@ -1805,7 +1883,7 @@ class AnalyticHestonEuropeanEngine(_PricingMethods[EuropeanOption]):
         *,
         strikes: Iterable[_Real],
     ) -> tuple[float, ...]:
-        """Price European calls or puts across strikes with fixed dates and market inputs.
+        """Price European calls or puts across strikes on one market snapshot.
 
         Parameters
         ----------
@@ -1826,17 +1904,18 @@ class AnalyticHestonEuropeanEngine(_PricingMethods[EuropeanOption]):
         Raises
         ------
         KiyosiError
-            If applicability, coverage, strike count, strike or numerical checks fail.
+            If applicability, coverage, strike count, strike or numerical checks
+            fail.
         TypeError, ValueError, OverflowError
             If an input representation is invalid.
 
         Notes
         -----
-        Groups of up to 16,384 distinct strikes can share a fast Fourier
-        transform with interpolation. Other quotes share transform samples and retain
+        Groups of up to 16,384 distinct strikes can share a fast Fourier transform
+        with interpolation. Other quotes share transform samples and retain
         adaptive convergence budgets. Excessive total Fourier work raises
-        InvalidInputError. Pricing releases the GIL and cancellation returns
-        no partial result.
+        InvalidInputError. Pricing releases the GIL and cancellation returns no
+        partial result.
         """
 
     def __eq__(self, other: object) -> bool: ...
@@ -1856,12 +1935,18 @@ class AnalyticHestonEuropeanEngine(_PricingMethods[EuropeanOption]):
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        absolute_tolerance, relative_tolerance, max_evaluations : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        absolute_tolerance : object, optional
+            Replacement field.
+        relative_tolerance : object, optional
+            Replacement field.
+        max_evaluations : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -2083,8 +2168,8 @@ class CoxRossRubinsteinBarrierEngine(_PricingMethods[BarrierOption]):
     Raises
     ------
     InvalidInputError
-        If step_count is outside 1 through 1,000,000.
-        Pricing paths that roll back every tree level also reject counts above 16,000.
+        If step_count is outside 1 through 1,000,000. Pricing paths that roll
+        back every tree level also reject counts above 16,000.
 
     See Also
     --------
@@ -2107,12 +2192,14 @@ class CoxRossRubinsteinBarrierEngine(_PricingMethods[BarrierOption]):
     def replace(self, *, step_count: SupportsIndex | EllipsisType = ...) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
         step_count : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+            Replacement field.
 
         Returns
         -------
@@ -2236,12 +2323,16 @@ class QuadratureBarrierEngine(_PricingMethods[BarrierOption]):
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        asset_step_count, integration_standard_deviations : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        asset_step_count : object, optional
+            Replacement field.
+        integration_standard_deviations : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -2318,12 +2409,16 @@ class QuadratureDigitalEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        asset_step_count, integration_standard_deviations : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        asset_step_count : object, optional
+            Replacement field.
+        integration_standard_deviations : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -2355,7 +2450,8 @@ class QuadratureVanillaEngine(_PricingMethods[EuropeanOption | AmericanOption]):
         Base number of spatial intervals, at least 4; defaults to 512. Event
         boundaries may add intervals; Simpson panels round up to even.
     time_step_count : int, optional
-        American exercise intervals, at least 1; defaults to 200. Ignored for European pricing.
+        American exercise intervals, at least 1, with a default of 200.
+        European pricing ignores this setting.
     integration_standard_deviations : float, optional
         Positive finite integration extent in standard deviations; defaults to
         8.
@@ -2385,11 +2481,10 @@ class QuadratureVanillaEngine(_PricingMethods[EuropeanOption | AmericanOption]):
     yields use the analytic European price. With one exercise interval,
     American pricing takes the greater of immediate exercise and the analytic
     European price without using a spatial grid. With more intervals both
-    values are lower bounds on the rollback price. Requires flat-rate BSM parameters.
-    Check spatial, time and
-    integration-extent convergence separately; fixed-grid completion does not
-    estimate error. Higher Greeks near exercise boundaries also require bump
-    convergence checks.
+    values are lower bounds on the rollback price. Requires flat-rate BSM
+    parameters. Check spatial, time and integration-extent convergence
+    separately; fixed-grid completion does not estimate error. Higher Greeks
+    near exercise boundaries also require bump convergence checks.
     """
 
     def __eq__(self, other: object) -> bool: ...
@@ -2409,12 +2504,18 @@ class QuadratureVanillaEngine(_PricingMethods[EuropeanOption | AmericanOption]):
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        asset_step_count, time_step_count, integration_standard_deviations : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        asset_step_count : object, optional
+            Replacement field.
+        time_step_count : object, optional
+            Replacement field.
+        integration_standard_deviations : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -2482,20 +2583,21 @@ class CoxRossRubinsteinVanillaEngine(_PricingMethods[EuropeanOption | AmericanOp
     ----------
     step_count : int, optional
         Number of tree time steps, from 1 through 1,000,000.
+    rollback_tolerance : float or None, optional
+        Positive absolute price tolerance for discarded lattice tails in
+        American pricing, Greeks, and implied volatility. The default,
+        ``None``, uses the full rollback.
 
     Raises
     ------
     InvalidInputError
-        If step_count is outside 1 through 1,000,000.
-        Pricing paths that roll back every tree level also reject counts above 16,000.
+        If step_count is outside 1 through 1,000,000. Pricing paths that roll
+        back every tree level also reject counts above 16,000.
 
     Notes
     -----
     Accepts EuropeanOption and AmericanOption.
     Defaults to 256 steps.
-    Set rollback_tolerance to a positive absolute tolerance in price units
-    to bound discarded lattice tails in ordinary American option pricing,
-    Greeks, and implied volatility. The default, None, uses full rollback.
     Grid discretization and rounding errors are separate. Greek stencils
     can tighten the truncation bound.
     """
@@ -2549,12 +2651,16 @@ class CoxRossRubinsteinVanillaEngine(_PricingMethods[EuropeanOption | AmericanOp
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        step_count, rollback_tolerance : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        step_count : object, optional
+            Replacement field.
+        rollback_tolerance : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -2653,8 +2759,8 @@ class CoxRossRubinsteinDigitalEngine(
     Raises
     ------
     InvalidInputError
-        If step_count is outside 1 through 1,000,000.
-        Pricing paths that roll back every tree level also reject counts above 16,000.
+        If step_count is outside 1 through 1,000,000. Pricing paths that roll
+        back every tree level also reject counts above 16,000.
 
     See Also
     --------
@@ -2663,9 +2769,10 @@ class CoxRossRubinsteinDigitalEngine(
 
     Notes
     -----
-    Defaults to 257 steps so there is no terminal node at the initial spot.
-    A digital price is sensitive to how the strike aligns with the terminal nodes.
-    Provides node delta/gamma for its product family; other Greeks are absent.
+    Defaults to 257 steps so there is no terminal node at the initial spot. A
+    digital price is sensitive to how the strike aligns with the terminal
+    nodes. Provides node delta/gamma for its product family; other Greeks are
+    absent.
     """
 
     def __eq__(self, other: object) -> bool: ...
@@ -2673,12 +2780,14 @@ class CoxRossRubinsteinDigitalEngine(
     def replace(self, *, step_count: SupportsIndex | EllipsisType = ...) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
         step_count : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+            Replacement field.
 
         Returns
         -------
@@ -2822,12 +2931,20 @@ class _FiniteDifferenceMethods[Instrument](_PricingMethods[Instrument]):
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        asset_step_count, time_step_count, scheme, asset_upper_boundary : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        asset_step_count : object, optional
+            Replacement field.
+        time_step_count : object, optional
+            Replacement field.
+        scheme : object, optional
+            Replacement field.
+        asset_upper_boundary : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -2935,7 +3052,7 @@ class FiniteDifferenceAccumulatorEngine(_FiniteDifferenceMethods[Accumulator]):
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceAccumulatorEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -2952,9 +3069,10 @@ class FiniteDifferenceAccumulatorEngine(_FiniteDifferenceMethods[Accumulator]):
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -2962,22 +3080,22 @@ class FiniteDifferenceAccumulatorEngine(_FiniteDifferenceMethods[Accumulator]):
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
 
-    The rollback work limit counts both layers when future purchases are possible.
-    Default settings integrate each fixing directly for calendar-time flat-rate
-    BSM contracts with no future knock-out. Custom grid controls and solve()
-    use a numerical grid.
+    The rollback work limit counts both layers when future purchases are
+    possible. Default settings integrate each fixing directly for calendar-time
+    flat-rate BSM contracts with no future knock-out. Custom grid controls and
+    solve() use a numerical grid.
     """
 
 class FiniteDifferenceBarrierEngine(_FiniteDifferenceMethods[BarrierOption]):
@@ -2991,7 +3109,7 @@ class FiniteDifferenceBarrierEngine(_FiniteDifferenceMethods[BarrierOption]):
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceBarrierEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -3008,9 +3126,10 @@ class FiniteDifferenceBarrierEngine(_FiniteDifferenceMethods[BarrierOption]):
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -3018,17 +3137,17 @@ class FiniteDifferenceBarrierEngine(_FiniteDifferenceMethods[BarrierOption]):
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
     """
 
 class FiniteDifferenceDoubleBarrierEngine(
@@ -3044,7 +3163,7 @@ class FiniteDifferenceDoubleBarrierEngine(
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceDoubleBarrierEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -3061,9 +3180,10 @@ class FiniteDifferenceDoubleBarrierEngine(
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -3071,17 +3191,17 @@ class FiniteDifferenceDoubleBarrierEngine(
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
     """
 
 class FiniteDifferenceAutocallableEngine(
@@ -3099,7 +3219,7 @@ class FiniteDifferenceAutocallableEngine(
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceAutocallableEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -3116,9 +3236,10 @@ class FiniteDifferenceAutocallableEngine(
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -3126,17 +3247,17 @@ class FiniteDifferenceAutocallableEngine(
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
 
     When daily knock-in is active, implicit schemes subdivide the gaps between
     mandatory dates to place the base time intervals. With calendar-time BSM,
@@ -3157,7 +3278,7 @@ class FiniteDifferenceDoubleTouchEngine(_FiniteDifferenceMethods[DoubleTouchOpti
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceDoubleTouchEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -3174,9 +3295,10 @@ class FiniteDifferenceDoubleTouchEngine(_FiniteDifferenceMethods[DoubleTouchOpti
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -3184,17 +3306,17 @@ class FiniteDifferenceDoubleTouchEngine(_FiniteDifferenceMethods[DoubleTouchOpti
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
     """
 
 class FiniteDifferenceBinaryBarrierEngine(
@@ -3210,7 +3332,7 @@ class FiniteDifferenceBinaryBarrierEngine(
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceBinaryBarrierEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -3227,9 +3349,10 @@ class FiniteDifferenceBinaryBarrierEngine(
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -3237,17 +3360,17 @@ class FiniteDifferenceBinaryBarrierEngine(
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
 
     Non-explicit schemes concentrate spatial nodes when needed to resolve the
     barrier or strike. With automatic asset bounds, these schemes use exact
@@ -3284,45 +3407,43 @@ class FiniteDifferenceHestonVanillaEngine(
 
     Notes
     -----
-    The asset grid uses log spot and an automatically selected positive lower boundary.
-    Uses the modified Craig-Sneyd (MCS) alternating direction implicit (ADI)
-    scheme on nonuniform grids, with Ikonen-Toivanen splitting for American
-    exercise. Supports HestonParameters and EuropeanOption/AmericanOption,
-    including violations of the Feller condition, zero parameters, correlation
-    endpoints and deterministic rate curves. European prices and batches skip the
-    grid when a terminal spot bound fixes the payoff at perfect correlation.
-    With automatic spatial bounds, European quotes close to the lower terminal
-    spot bound use Fourier integration for perfectly positively correlated
-    models that violate the Feller condition when the square root of integrated
-    variance is at least 0.04. Saved spot batches budget for Fourier work in
-    this region.
-    Pricing rejects grids whose estimated
-    workspace exceeds 1 GiB or whose spatial grid point count times the number
-    of time intervals, including curve knots, exceeds one billion. American
-    pricing also limits estimated exercise-boundary work to 25 million curve-knot
-    visits. With automatic spatial bounds and absolute correlation of at least
-    0.9, European grids use at least 400 variance intervals if the model
-    violates the Feller condition or the square root of expected integrated
-    variance at the first priced maturity is at most 0.06. Models that violate
-    the Feller condition with correlation of at least 0.95 or at most -0.98 use
-    at least 800 asset intervals. For European scalar prices and saved spot
-    solutions, automatic grids can retry a discounted payoff-bound failure
-    with at least 200 variance intervals and, for narrow distributions or grids
-    with at least 400 variance intervals, at least 800 asset intervals. If spatial
-    refinement does not recover a payoff-bound failure, the engine tries twice
-    the base time intervals within the rollback work budget.
-    Narrow grids with absolute correlation below 0.9 can also retry
-    other numerical failures with 200 variance intervals.
-    Automatic European rollback grids remove deterministic carry and concentrate
-    spot nodes near the payoff for low-variance models with large volatility of volatility.
-    Check spatial and time
-    refinement and domain enlargement separately. Non-finite or materially
-    negative results raise ComputationFailureError. European grid prices outside
-    discounted payoff bounds beyond roundoff raise NonConvergenceError.
-    Requested Greeks have status "unsupported".
-    Implied-parameter solvers raise UnsupportedOperationError. Inputs and settings
-    are immutable; core pricing releases the GIL and permits concurrent calls
-    with independent state.
+    The asset grid uses log spot and an automatically selected positive lower
+    boundary. Uses the modified Craig-Sneyd (MCS) alternating direction
+    implicit (ADI) scheme on nonuniform grids, with Ikonen-Toivanen splitting
+    for American exercise. Supports HestonParameters and
+    EuropeanOption/AmericanOption, including violations of the Feller
+    condition, zero parameters, correlation endpoints and deterministic rate
+    curves. European prices and batches skip the grid when a terminal spot
+    bound fixes the payoff at perfect correlation. With automatic spatial
+    bounds, European quotes close to the lower terminal spot bound use Fourier
+    integration for perfectly positively correlated models that violate the
+    Feller condition when the square root of integrated variance is at least
+    0.04. Saved spot batches budget for Fourier work in this region. Pricing
+    rejects grids whose estimated workspace exceeds 1 GiB or whose spatial grid
+    point count times the number of time intervals, including curve knots,
+    exceeds one billion. American pricing also limits estimated
+    exercise-boundary work to 25 million curve-knot visits. With automatic
+    spatial bounds and absolute correlation of at least 0.9, European grids use
+    at least 400 variance intervals if the model violates the Feller condition
+    or the square root of expected integrated variance at the first priced
+    maturity is at most 0.06. Models that violate the Feller condition with
+    correlation of at least 0.95 or at most -0.98 use at least 800 asset
+    intervals. For European scalar prices and saved spot solutions, automatic
+    grids can retry a discounted payoff-bound failure with at least 200
+    variance intervals and, for narrow distributions or grids with at least 400
+    variance intervals, at least 800 asset intervals. If spatial refinement
+    does not recover a payoff-bound failure, the engine tries twice the base
+    time intervals within the rollback work budget. Narrow grids with absolute
+    correlation below 0.9 can also retry other numerical failures with 200
+    variance intervals. Automatic European rollback grids remove deterministic
+    carry and concentrate spot nodes near the payoff for low-variance models
+    with large volatility of volatility. Check spatial and time refinement and
+    domain enlargement separately. Non-finite or materially negative results
+    raise ComputationFailureError. European grid prices outside discounted
+    payoff bounds beyond roundoff raise NonConvergenceError. Requested Greeks
+    have status "unsupported". Implied-parameter solvers raise
+    UnsupportedOperationError. Inputs and settings are immutable; core pricing
+    releases the GIL and permits concurrent calls with independent state.
     """
 
     def price_strikes(
@@ -3391,7 +3512,8 @@ class FiniteDifferenceHestonVanillaEngine(
         Returns
         -------
         tuple of tuple of float
-            Rows in expiry order, with prices in strike order and duplicates preserved.
+            Rows in expiry order, with prices in strike order and duplicates
+            preserved.
 
         Raises
         ------
@@ -3472,12 +3594,22 @@ class FiniteDifferenceHestonVanillaEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        asset_step_count, variance_step_count, time_step_count, asset_upper_boundary, variance_upper_boundary : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        asset_step_count : object, optional
+            Replacement field.
+        variance_step_count : object, optional
+            Replacement field.
+        time_step_count : object, optional
+            Replacement field.
+        asset_upper_boundary : object, optional
+            Replacement field.
+        variance_upper_boundary : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -3523,8 +3655,8 @@ class FiniteDifferenceHestonVanillaEngine(
             European or American call or put. European valuation may precede
             effective_time; American valuation must be within contract life.
         context : PricingContext
-            Heston market snapshot, with initial variance at valuation. Rate/dividend
-            curves must cover valuation through expiry.
+            Heston market snapshot, with initial variance at valuation.
+            Rate/dividend curves must cover valuation through expiry.
 
         Returns
         -------
@@ -3617,7 +3749,7 @@ class FiniteDifferenceVanillaEngine(
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceVanillaEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -3634,9 +3766,10 @@ class FiniteDifferenceVanillaEngine(
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -3644,23 +3777,23 @@ class FiniteDifferenceVanillaEngine(
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
 
-    The grid uses log spot and an automatically selected positive lower boundary.
-    Automatic domains with non-explicit schemes concentrate nodes around the strike.
-    Automatic Rannacher grids for European contracts with constant volatility
-    shift the terminal strike by the deterministic carry and apply the
-    corresponding discount after rollback.
+    The grid uses log spot and an automatically selected positive lower
+    boundary. Automatic domains with non-explicit schemes concentrate nodes
+    around the strike. Automatic Rannacher grids for European contracts with
+    constant volatility shift the terminal strike by the deterministic carry
+    and apply the corresponding discount after rollback.
     """
 
     def price_strikes(
@@ -3688,14 +3821,13 @@ class FiniteDifferenceVanillaEngine(
 
         Notes
         -----
-        Compatible BSM strikes share a rescaled solution with automatic
-        boundaries. European calendar-time BSM strikes with fixed boundaries
-        and compatible local-volatility strikes share an absolute-spot grid. Outliers can
-        use individual solves. Check grid convergence across the strike range.
-        The request caps combined work at one billion grid updates or
-        deterministic American exercise interval visits.
-        Strike inputs are bounded by the batch workspace limit.
-        Cancellation returns no partial result.
+        Compatible BSM strikes share a rescaled solution with automatic boundaries.
+        European calendar-time BSM strikes with fixed boundaries and compatible
+        local-volatility strikes share an absolute-spot grid. Outliers can use
+        individual solves. Check grid convergence across the strike range. The
+        request caps combined work at one billion grid updates or deterministic
+        American exercise interval visits. Strike inputs are bounded by the batch
+        workspace limit. Cancellation returns no partial result.
         """
 
     def price_surface(
@@ -3756,7 +3888,7 @@ class FiniteDifferenceDigitalEngine(
     time_step_count : int, optional
         Positive base number of time intervals. The grid includes event dates
         and curve knots.
-        Read ``FiniteDifferenceDigitalEngine().time_step_count`` for the engine's default.
+        Read ``time_step_count`` on a default instance for this engine.
     scheme : FiniteDifferenceScheme, optional
         Time-marching scheme; defaults to "rannacher" (damped Crank-Nicolson).
         "crank_nicolson" uses standard Crank-Nicolson without time-step
@@ -3773,9 +3905,10 @@ class FiniteDifferenceDigitalEngine(
     InvalidInputError
         If asset_step_count is below 3, time_step_count is below 1, the
         estimated grid workspace exceeds 1 GiB, the asset and time step counts
-        multiply to more than one billion, or an explicit upper boundary is invalid.
-        Pricing checks the work limit after adding event and curve steps and
-        damping half-steps. It also checks boundary coverage and explicit-Euler stability.
+        multiply to more than one billion, or an explicit upper boundary is
+        invalid. Pricing checks the work limit after adding event and curve
+        steps and damping half-steps. It also checks boundary coverage and
+        explicit-Euler stability.
 
     Notes
     -----
@@ -3783,22 +3916,23 @@ class FiniteDifferenceDigitalEngine(
     EuropeanOption and AmericanOption. The digital engine accepts
     CashOrNothingOption and AssetOrNothingOption. The binary-barrier engine
     also accepts TouchOption. The autocallable engine accepts all snowball
-    variants and PhoenixOption. Other engines accept their named product.
-    All FD product families accept deterministic rate curves and support local-volatility
-    price, delta and gamma, including American exercise. Other requested Greeks
-    are None. Autocallable coupon solvers support local volatility; implied
-    volatility raises UnsupportedOperationError. The local-volatility surface
-    stays fixed in absolute coordinates; expiry Greeks follow terminal
-    payoffs and are absent where their stencils cross product events. Vanilla
-    expiry Greeks use exact supported payoff derivatives, undefined at the
-    strike. Surface coverage follows remaining stochastic evolution; rate
-    coverage follows required future discounting. Automatic local-volatility
-    domains require convergence checks.
+    variants and PhoenixOption. Other engines accept their named product. All
+    FD product families accept deterministic rate curves and support
+    local-volatility price, delta and gamma, including American exercise. Other
+    requested Greeks are None. Autocallable coupon solvers support local
+    volatility; implied volatility raises UnsupportedOperationError. The
+    local-volatility surface stays fixed in absolute coordinates; expiry Greeks
+    follow terminal payoffs and are absent where their stencils cross product
+    events. Vanilla expiry Greeks use exact supported payoff derivatives,
+    undefined at the strike. Surface coverage follows remaining stochastic
+    evolution; rate coverage follows required future discounting. Automatic
+    local-volatility domains require convergence checks.
 
-    The grid uses log spot and an automatically selected positive lower boundary.
-    Automatic domains with non-explicit schemes concentrate nodes around the strike.
-    Automatic Rannacher grids with constant volatility shift the terminal strike
-    by the deterministic carry and apply the corresponding discount after rollback.
+    The grid uses log spot and an automatically selected positive lower
+    boundary. Automatic domains with non-explicit schemes concentrate nodes
+    around the strike. Automatic Rannacher grids with constant volatility shift
+    the terminal strike by the deterministic carry and apply the corresponding
+    discount after rollback.
     """
 
 class _MonteCarloMethods[Instrument, StatisticsInstrument](_PricingMethods[Instrument]):
@@ -3992,8 +4126,8 @@ class _MonteCarloMethods[Instrument, StatisticsInstrument](_PricingMethods[Instr
         -----
         Barrier engines use spot_shift for event-availability checks and continuous
         at-hit rebate derivatives. Autocallable and accumulator engines use
-        numerical differences with the request's shifts. At expiry spot Greeks
-        use terminal-payoff stencils with those shifts. Use numerical_greeks for scalar
+        numerical differences with the request's shifts. At expiry spot Greeks use
+        terminal-payoff stencils with those shifts. Use numerical_greeks for scalar
         bump calculations on supported BSM pairs.
         """
 
@@ -4083,12 +4217,24 @@ class MonteCarloVanillaEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        path_count, step_count, seed, max_active_workers, sampling, antithetic : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        path_count : object, optional
+            Replacement field.
+        step_count : object, optional
+            Replacement field.
+        seed : object, optional
+            Replacement field.
+        max_active_workers : object, optional
+            Replacement field.
+        sampling : object, optional
+            Replacement field.
+        antithetic : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -4185,19 +4331,19 @@ class MonteCarloVanillaEngine(
         tuple of float
             Prices in strike order, preserving duplicates.
 
-        Notes
-        -----
-        The request uses one seed and fits a separate exercise rule for each
-        distinct strike. Call with_resolved_seed() first to replay an unseeded engine.
-        Combined simulated path and exercise work is capped at one billion updates.
-        The strike batch has a separate 1 GiB workspace limit.
-
         Raises
         ------
         KiyosiError
             If contract, market, strike or sampling validation fails.
         OSError
             If interrupted or entropy retrieval or worker creation fails.
+
+        Notes
+        -----
+        The request uses one seed and fits a separate exercise rule for each
+        distinct strike. Call ``with_resolved_seed()`` to set a replay seed.
+        Simulation and exercise work share a limit of one billion updates.
+        The strike batch has a separate 1 GiB workspace limit.
         """
 
     def price_american_out_of_sample(
@@ -4228,9 +4374,9 @@ class MonteCarloVanillaEngine(
         -----
         The engine seed determines the separate training and valuation streams.
         Training decides whether to exercise immediately. If the policy continues,
-        the estimate can fall below intrinsic value due to fitting and sampling error.
-        Accuracy depends on both path counts and the number of exercise dates.
-        Cancellation propagates without a partial price.
+        the estimate can fall below intrinsic value due to fitting and sampling
+        error. Accuracy depends on both path counts and the number of exercise
+        dates. Cancellation propagates without a partial price.
         """
 
 class MonteCarloEstimate:
@@ -4240,11 +4386,12 @@ class MonteCarloEstimate:
     -----
     Standard error uses independent pseudorandom observations or even
     antithetic pair means. The interval is an asymptotic 95% normal confidence
-    interval. Uncertainty is absent for Sobol, insufficient independent samples,
-    odd antithetic counts and zero observed sampling variance. Known pseudorandom
-    settlements have zero uncertainty. The seed property identifies the actual
-    draws, including for unseeded engines. None means no sampling occurred. Replay requires the same
-    inputs, engine controls and build.
+    interval. Uncertainty is absent for Sobol, insufficient independent
+    samples, odd antithetic counts and zero observed sampling variance. Known
+    pseudorandom settlements have zero uncertainty. The seed property
+    identifies the actual draws, including for unseeded engines. None means no
+    sampling occurred. Replay requires the same inputs, engine controls and
+    build.
     """
 
     def __eq__(self, other: object) -> bool: ...
@@ -4341,12 +4488,22 @@ class MonteCarloDigitalEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        path_count, seed, max_active_workers, sampling, antithetic : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        path_count : object, optional
+            Replacement field.
+        seed : object, optional
+            Replacement field.
+        max_active_workers : object, optional
+            Replacement field.
+        sampling : object, optional
+            Replacement field.
+        antithetic : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -4430,7 +4587,7 @@ class MonteCarloBarrierEngine(
         BarrierOption | DoubleBarrierOption, BarrierOption | DoubleBarrierOption
     ]
 ):
-    """Flat-rate CPU Monte Carlo pricing for single- and double-barrier vanilla options.
+    """Flat-rate Monte Carlo pricing for single- and double-barrier options.
 
     Parameters
     ----------
@@ -4472,9 +4629,9 @@ class MonteCarloBarrierEngine(
     Parallel pricing raises UnsupportedOperationError in a child forked after
     the parent's first parallel request. Use spawn or max_active_workers=1.
     Monitoring uses continuous survival or the original
-    fixing dates. Dense scheduled knock-ins can integrate the terminal
-    payoff conditional on the first hit. Near-strike payoffs retain movements even when terminal spot
-    rounds to strike. Only delta and gamma are returned.
+    fixing dates. Dense scheduled knock-ins can integrate the terminal payoff
+    conditional on the first hit. Near-strike payoffs retain movements even
+    when terminal spot rounds to strike. Only delta and gamma are returned.
     Scheduled transition and sampling workspace is capped at 1 GiB per request.
     """
 
@@ -4499,12 +4656,22 @@ class MonteCarloBarrierEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        path_count, seed, max_active_workers, sampling, antithetic : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        path_count : object, optional
+            Replacement field.
+        seed : object, optional
+            Replacement field.
+        max_active_workers : object, optional
+            Replacement field.
+        sampling : object, optional
+            Replacement field.
+        antithetic : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -4597,19 +4764,19 @@ class MonteCarloAutocallableEngine(
 
         Parameters
         ----------
-        instruments : iterable of SnowballOption, BinarySnowballOption, TernarySnowballOption, or PhoenixOption
-            Up to 1,048,576 notes of the same concrete type. Compatible
-            observation grids share simulated paths within the batch workspace.
+        instruments : iterable of autocallable contracts
+            Up to 1,048,576 notes of the same concrete type. Accepts
+            SnowballOption, BinarySnowballOption, TernarySnowballOption, and
+            PhoenixOption. Compatible grids share paths within the workspace.
         context : PricingContext
             Shared market snapshot and valuation instant.
         shared_grid : bool, optional
-            Share paths between compatible daily knock-in grids across
-            cash-flow dates and maturities that fall on the grid. Defaults to False.
-            Repeated references share one quote when False, or when the note has
-            no daily knock-in monitoring.
-            With True, seeded batch prices can differ from
-            individually seeded scalar prices. Notes that differ only by
-            maturity, periodic coupon or knock-in level can share cash-flow exposures.
+            Share paths between compatible daily knock-in grids across cash-flow
+            dates and maturities that fall on the grid. Defaults to False. Repeated
+            references share one quote when False, or when the note has no daily
+            knock-in monitoring. With True, seeded batch prices can differ from
+            individually seeded scalar prices. Notes that differ only by maturity,
+            periodic coupon or knock-in level can share cash-flow exposures.
 
         Returns
         -------
@@ -4641,12 +4808,22 @@ class MonteCarloAutocallableEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        path_count, seed, max_active_workers, sampling, antithetic : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        path_count : object, optional
+            Replacement field.
+        seed : object, optional
+            Replacement field.
+        max_active_workers : object, optional
+            Replacement field.
+        sampling : object, optional
+            Replacement field.
+        antithetic : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -4730,12 +4907,22 @@ class MonteCarloAccumulatorEngine(_MonteCarloMethods[Accumulator, Accumulator]):
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        path_count, seed, max_active_workers, sampling, antithetic : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        path_count : object, optional
+            Replacement field.
+        seed : object, optional
+            Replacement field.
+        max_active_workers : object, optional
+            Replacement field.
+        sampling : object, optional
+            Replacement field.
+        antithetic : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -4871,12 +5058,24 @@ class MonteCarloAsianEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        path_count, step_count, seed, max_active_workers, sampling, antithetic : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        path_count : object, optional
+            Replacement field.
+        step_count : object, optional
+            Replacement field.
+        seed : object, optional
+            Replacement field.
+        max_active_workers : object, optional
+            Replacement field.
+        sampling : object, optional
+            Replacement field.
+        antithetic : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -4982,13 +5181,13 @@ class PricingResult:
     Unavailable or unrequested Greeks are None. All derivatives are unscaled:
     spot uses spot units, volatility and rates use decimal values, and forward
     valuation time uses years (Actual/365 Fixed). Other inputs, including
-    expiry, are held fixed. With price V, spot S, volatility σ and valuation time
-    t: delta = ∂V/∂S, gamma = ∂²V/∂S², speed = ∂³V/∂S³, theta = ∂V/∂t, charm =
-    ∂²V/(∂S∂t), color = ∂³V/(∂S²∂t), vega = ∂V/∂σ, volga = ∂²V/∂σ², vanna =
-    ∂²V/(∂S∂σ), and zomma = ∂³V/(∂S²∂σ). Rho shifts the risk-free curve in
-    parallel; dividend rho shifts the dividend-yield curve in parallel: rho =
-    ∂V/∂r and dividend_rho = ∂V/∂q, with decimal continuously compounded shifts
-    r and q. Time derivatives hold market curves fixed. Positive time
+    expiry, are held fixed. With price V, spot S, volatility σ and valuation
+    time t: delta = ∂V/∂S, gamma = ∂²V/∂S², speed = ∂³V/∂S³, theta = ∂V/∂t,
+    charm = ∂²V/(∂S∂t), color = ∂³V/(∂S²∂t), vega = ∂V/∂σ, volga = ∂²V/∂σ²,
+    vanna = ∂²V/(∂S∂σ), and zomma = ∂³V/(∂S²∂σ). Rho shifts the risk-free curve
+    in parallel; dividend rho shifts the dividend-yield curve in parallel: rho
+    = ∂V/∂r and dividend_rho = ∂V/∂q, with decimal continuously compounded
+    shifts r and q. Time derivatives hold market curves fixed. Positive time
     increments advance valuation.
     """
 
@@ -5137,7 +5336,8 @@ def implied_volatility(
     observed_price : float
         Finite target price in the engine's payment units.
     lower_bound : float
-        Required nonnegative finite lower annualized volatility in decimal units.
+        Required nonnegative finite lower annualized volatility in decimal
+        units.
     upper_bound : float
         Required finite upper annualized volatility, above lower_bound.
     price_tolerance : float, optional
@@ -5173,10 +5373,10 @@ def implied_volatility(
     Pricing failures propagate. Monte Carlo solves require an explicit seed;
     call with_resolved_seed() first; tolerances constrain the sampled price
     curve, not its sampling error. Digital and barrier prices can have several
-    volatility roots. The required bracket selects a root; CRR engines restrict it to
-    their admissible tree domain.
-    For American options, a matching immediate-exercise value at both bracket
-    endpoints leaves volatility unidentified.
+    volatility roots. The required bracket selects a root; CRR engines restrict
+    it to their admissible tree domain. For American options, a matching
+    immediate-exercise value at both bracket endpoints leaves volatility
+    unidentified.
     """
 
 @overload
@@ -5381,14 +5581,17 @@ def numerical_greeks(
         Positive absolute spot bump. Omission, Ellipsis or None selects the
         automatic engine/product bump.
     volatility_shift : float or None, optional
-        Positive decimal volatility bump. None selects the smaller of 0.0001 and
-        half the current volatility. Omission or Ellipsis uses shared defaults.
+        Positive decimal volatility bump. None selects the smaller of 0.0001
+        and half the current volatility. Omission or Ellipsis uses shared
+        defaults.
     rate_shift : float, optional
-        Positive decimal rate bump; defaults to 0.0001. Ellipsis uses the default.
+        Positive decimal rate bump; defaults to 0.0001. Ellipsis uses the
+        default.
     time_shift : datetime.timedelta or None, optional
         Positive whole-microsecond bump. Omission, Ellipsis or None selects an
-        automatic bump up to one day, shortened to avoid observations. Use smaller durations to check
-        convergence for intraday valuations and between observations.
+        automatic bump up to one day, shortened to avoid observations. Use
+        smaller durations to check convergence for intraday valuations and
+        between observations.
 
     Returns
     -------
@@ -5619,12 +5822,24 @@ class GeometricAveragePriceOption:
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        option_type, strike, effective_time, averaging_start_time, expiry_time, realized_average : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        option_type : object, optional
+            Replacement field.
+        strike : object, optional
+            Replacement field.
+        effective_time : object, optional
+            Replacement field.
+        averaging_start_time : object, optional
+            Replacement field.
+        expiry_time : object, optional
+            Replacement field.
+        realized_average : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -5726,12 +5941,24 @@ class ArithmeticAveragePriceOption:
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        option_type, strike, effective_time, averaging_start_time, expiry_time, realized_average : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        option_type : object, optional
+            Replacement field.
+        strike : object, optional
+            Replacement field.
+        effective_time : object, optional
+            Replacement field.
+        averaging_start_time : object, optional
+            Replacement field.
+        expiry_time : object, optional
+            Replacement field.
+        realized_average : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -5817,8 +6044,10 @@ class BarrierOption:
         Nonnegative finite cash rebate; defaults to zero.
     rebate_timing : {'at_hit', 'at_expiry'}, optional
         Payment timing; at-hit rebates are valid only for knock-outs.
-    observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-        Nonempty, strictly increasing times within life; None selects continuous monitoring.
+    observation_schedule : ObservationSchedule or iterable, optional
+        Accepts a schedule or iterable of datetime.datetime values.
+        Nonempty, strictly increasing times within life; None selects
+        continuous monitoring.
     touch_state : {'untouched', 'touched'} or None, optional
         Strictly prior history. None means unknown; untouched means known no
         hit.
@@ -5869,15 +6098,17 @@ class BarrierOption:
             Inclusive contract start and expiry timestamps.
         barrier_level : float, optional
             Positive finite trigger level; equality counts as a touch.
-        barrier_type : {'up_and_in', 'up_and_out', 'down_and_in', 'down_and_out'}, optional
+        barrier_type : str, optional
+            One of 'up_and_in', 'up_and_out', 'down_and_in', or 'down_and_out'.
             Barrier direction and knock-in or knock-out behavior.
         rebate : float, optional
             Nonnegative finite cash rebate.
         rebate_timing : {'at_hit', 'at_expiry'}, optional
             Rebate payment timing; at-hit rebates require knock-out.
-        observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-            The instance's monitoring is the default. None selects continuous monitoring.
-            A nonempty iterable selects scheduled monitoring.
+        observation_schedule : ObservationSchedule or iterable, optional
+            Accepts a schedule or iterable of datetime.datetime values.
+            The instance's monitoring is the default. None selects continuous
+            monitoring. A nonempty iterable selects scheduled monitoring.
         touch_state : {'untouched', 'touched'} or None, optional
             Strictly prior touch history; None clears it to unknown.
         calendar : TradingCalendar, optional
@@ -6003,8 +6234,10 @@ class DoubleBarrierOption:
         Nonnegative finite cash rebate; defaults to zero.
     rebate_timing : {'at_hit', 'at_expiry'}, optional
         Payment timing; at-hit rebates are valid only for knock-outs.
-    observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-        Nonempty, strictly increasing times within life; None selects continuous monitoring.
+    observation_schedule : ObservationSchedule or iterable, optional
+        Accepts a schedule or iterable of datetime.datetime values.
+        Nonempty, strictly increasing times within life; None selects
+        continuous monitoring.
     touch_state : {'untouched', 'touched'} or None, optional
         Strictly prior history. None means unknown; untouched means known no
         hit.
@@ -6054,16 +6287,18 @@ class DoubleBarrierOption:
         effective_time, expiry_time : datetime.datetime, optional
             Inclusive contract start and expiry timestamps.
         lower_barrier, upper_barrier : float, optional
-            Positive finite lower and upper triggers, with the lower strictly smaller.
+            Positive finite lower and upper triggers, with the lower strictly
+            smaller.
         barrier_type : {'knock_in', 'knock_out'}, optional
             Knock-in or knock-out activation at either boundary.
         rebate : float, optional
             Nonnegative finite cash rebate.
         rebate_timing : {'at_hit', 'at_expiry'}, optional
             Rebate payment timing; at-hit rebates require knock-out.
-        observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-            The instance's monitoring is the default. None selects continuous monitoring.
-            A nonempty iterable selects scheduled monitoring.
+        observation_schedule : ObservationSchedule or iterable, optional
+            Accepts a schedule or iterable of datetime.datetime values.
+            The instance's monitoring is the default. None selects continuous
+            monitoring. A nonempty iterable selects scheduled monitoring.
         touch_state : {'untouched', 'touched'} or None, optional
             Strictly prior touch history; None clears it to unknown.
         calendar : TradingCalendar, optional
@@ -6225,12 +6460,30 @@ class RangeAccrualOption:
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        notional, annual_coupon_rate, lower_bound, upper_bound, effective_time, expiry_time, observation_clock_time, realized_hit_count, calendar : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        notional : object, optional
+            Replacement field.
+        annual_coupon_rate : object, optional
+            Replacement field.
+        lower_bound : object, optional
+            Replacement field.
+        upper_bound : object, optional
+            Replacement field.
+        effective_time : object, optional
+            Replacement field.
+        expiry_time : object, optional
+            Replacement field.
+        observation_clock_time : object, optional
+            Replacement field.
+        realized_hit_count : object, optional
+            Replacement field.
+        calendar : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -6333,7 +6586,8 @@ class AnalyticDoubleTouchEngine(_PricingMethods[DoubleTouchOption]):
     See Also
     --------
     DoubleTouchOption : Supported cash contract.
-    FiniteDifferenceDoubleTouchEngine : Supports schedules and nonconstant rate curves.
+    FiniteDifferenceDoubleTouchEngine :
+        Supports schedules and nonconstant rate curves.
     """
 
     def __eq__(self, other: object) -> bool: ...
@@ -6359,8 +6613,10 @@ class BinaryBarrierOption:
     payout : float or None, optional
         Positive cash amount required for cash settlement; absent for asset
         settlement.
-    observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-        Nonempty, strictly increasing times within life; None selects continuous monitoring.
+    observation_schedule : ObservationSchedule or iterable, optional
+        Accepts a schedule or iterable of datetime.datetime values.
+        Nonempty, strictly increasing times within life; None selects
+        continuous monitoring.
     touch_state : {'untouched', 'touched'} or None, optional
         Strictly prior touch history; defaults to unknown.
     calendar : TradingCalendar, optional
@@ -6444,17 +6700,20 @@ class BinaryBarrierOption:
             Inclusive contract start and expiry timestamps.
         barrier_level : float, optional
             Positive finite trigger level; equality counts as a touch.
-        barrier_type : {'up_and_in', 'up_and_out', 'down_and_in', 'down_and_out'}, optional
+        barrier_type : str, optional
+            One of 'up_and_in', 'up_and_out', 'down_and_in', or 'down_and_out'.
             Barrier direction and knock-in or knock-out behavior.
-        observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-            The instance's monitoring is the default. None selects continuous monitoring.
-            A nonempty iterable selects scheduled monitoring.
+        observation_schedule : ObservationSchedule or iterable, optional
+            Accepts a schedule or iterable of datetime.datetime values.
+            The instance's monitoring is the default. None selects continuous
+            monitoring. A nonempty iterable selects scheduled monitoring.
         touch_state : {'untouched', 'touched'} or None, optional
             Strictly prior touch history; None clears it to unknown.
         payoff_type : {'cash', 'asset'}, optional
             Settlement kind, defaulting to the instance's kind.
         payout : float or None, optional
-            A cash payoff requires a cash amount. Select the settlement kind with payoff_type.
+            A cash payoff requires a cash amount. Select the settlement kind with
+            payoff_type.
         calendar : TradingCalendar, optional
             Explicit override. Omission or Ellipsis inherits a supplied
             ObservationSchedule calendar. Otherwise, construction defaults to
@@ -6541,8 +6800,10 @@ class TouchOption:
         settlement.
     settlement_timing : {'at_hit', 'at_expiry'}, optional
         Defaults to expiry; at-hit settlement requires a one-touch.
-    observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-        Nonempty, strictly increasing times within life; None selects continuous monitoring.
+    observation_schedule : ObservationSchedule or iterable, optional
+        Accepts a schedule or iterable of datetime.datetime values.
+        Nonempty, strictly increasing times within life; None selects
+        continuous monitoring.
     touch_state : {'untouched', 'touched'} or None, optional
         Strictly prior touch history; defaults to unknown.
     calendar : TradingCalendar, optional
@@ -6621,19 +6882,22 @@ class TouchOption:
             Inclusive contract start and expiry timestamps.
         barrier_level : float, optional
             Positive finite trigger level; equality counts as a touch.
-        barrier_type : {'up_and_in', 'up_and_out', 'down_and_in', 'down_and_out'}, optional
+        barrier_type : str, optional
+            One of 'up_and_in', 'up_and_out', 'down_and_in', or 'down_and_out'.
             Barrier direction and knock-in or knock-out behavior.
         settlement_timing : {'at_hit', 'at_expiry'}, optional
             Payment timing; at-hit settlement requires a one-touch contract.
-        observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-            The instance's monitoring is the default. None selects continuous monitoring.
-            A nonempty iterable selects scheduled monitoring.
+        observation_schedule : ObservationSchedule or iterable, optional
+            Accepts a schedule or iterable of datetime.datetime values.
+            The instance's monitoring is the default. None selects continuous
+            monitoring. A nonempty iterable selects scheduled monitoring.
         touch_state : {'untouched', 'touched'} or None, optional
             Strictly prior touch history; None clears it to unknown.
         payoff_type : {'cash', 'asset'}, optional
             Settlement kind, defaulting to the instance's kind.
         payout : float or None, optional
-            A cash payoff requires a cash amount. Select the settlement kind with payoff_type.
+            A cash payoff requires a cash amount. Select the settlement kind with
+            payoff_type.
         calendar : TradingCalendar, optional
             Explicit override. Omission or Ellipsis inherits a supplied
             ObservationSchedule calendar. Otherwise, construction defaults to
@@ -6731,8 +6995,10 @@ class DoubleTouchOption:
         Positive finite cash payment.
     settlement_timing : {'at_hit', 'at_expiry'}, optional
         Defaults to expiry; at-hit settlement requires double one-touch.
-    observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-        Nonempty, strictly increasing times within life; None selects continuous monitoring.
+    observation_schedule : ObservationSchedule or iterable, optional
+        Accepts a schedule or iterable of datetime.datetime values.
+        Nonempty, strictly increasing times within life; None selects
+        continuous monitoring.
     touch_state : {'untouched', 'touched'} or None, optional
         Strictly prior touch history; defaults to unknown.
     calendar : TradingCalendar, optional
@@ -6794,14 +7060,16 @@ class DoubleTouchOption:
         effective_time, expiry_time : datetime.datetime, optional
             Inclusive contract start and expiry timestamps.
         lower_barrier, upper_barrier : float, optional
-            Positive finite lower and upper triggers, with the lower strictly smaller.
+            Positive finite lower and upper triggers, with the lower strictly
+            smaller.
         barrier_type : {'knock_in', 'knock_out'}, optional
             Knock-in or knock-out activation at either boundary.
         settlement_timing : {'at_hit', 'at_expiry'}, optional
             Payment timing; at-hit settlement requires a one-touch contract.
-        observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
-            The instance's monitoring is the default. None selects continuous monitoring.
-            A nonempty iterable selects scheduled monitoring.
+        observation_schedule : ObservationSchedule or iterable, optional
+            Accepts a schedule or iterable of datetime.datetime values.
+            The instance's monitoring is the default. None selects continuous
+            monitoring. A nonempty iterable selects scheduled monitoring.
         touch_state : {'untouched', 'touched'} or None, optional
             Strictly prior touch history; None clears it to unknown.
         payout : float, optional
@@ -6923,12 +7191,16 @@ class QuadratureAutocallableEngine(
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        asset_step_count, integration_standard_deviations : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        asset_step_count : object, optional
+            Replacement field.
+        integration_standard_deviations : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -7020,8 +7292,9 @@ class SnowballObservation:
 
     Notes
     -----
-    Numeric terms are validated in Rust; the note validates ordering, life bounds
-    and calendar compatibility. Phoenix uses KnockOutObservation and CouponObservation.
+    Numeric terms are validated in Rust; the note validates ordering, life
+    bounds and calendar compatibility. Phoenix uses KnockOutObservation and
+    CouponObservation.
     """
 
     def replace(
@@ -7084,8 +7357,8 @@ class SnowballObservation:
         Parameters
         ----------
         autocall_times : iterable of datetime.datetime
-            Knock-out and coupon observation times; the note checks ordering and life
-            bounds.
+            Knock-out and coupon observation times; the note checks ordering and
+            life bounds.
         knock_out_levels : iterable of float
             Positive inclusive knock-out levels, one per observation timestamp.
         knock_out_coupon_rates : iterable of float
@@ -7106,12 +7379,13 @@ class SnowballObservation:
 
         Notes
         -----
-        The note constructor validates ordering, life bounds and calendar compatibility.
+        The note constructor validates ordering, life bounds and calendar
+        compatibility.
 
-        Passing an ObservationSchedule copies its timestamps into the records;
-        the records carry no calendar. Pass calendar=schedule.calendar to the note
-        constructor to preserve its observation calendar. Raw note constructors require
-        an explicit calendar, including for daily knock-in monitoring.
+        Passing an ObservationSchedule copies its timestamps into the records; the
+        records carry no calendar. Pass calendar=schedule.calendar to the note
+        constructor to preserve its observation calendar. Raw note constructors
+        require an explicit calendar, including for daily knock-in monitoring.
 
         Examples
         --------
@@ -7130,11 +7404,12 @@ class SnowballObservation:
         >>> records = ins.SnowballObservation.from_columns(
         ...     schedule, [110], knock_out_coupon_rates=[0.1],
         ... )
+        >>> daily = ins.KnockInObservation.every_trading_day(time(15))
         >>> note = ins.SnowballOption(
         ...     maturity_coupon_rate=0.1, initial_spot=100, knock_in_level=80,
         ...     upper_strike=100, lower_strike=0,
-        ...     knock_in_observation=ins.KnockInObservation.every_trading_day(time(15)),
-        ...     effective_time=start, expiry_time=end, autocall_observations=records,
+        ...     knock_in_observation=daily, effective_time=start, expiry_time=end,
+        ...     autocall_observations=records,
         ...     calendar=schedule.calendar,
         ... )
         >>> note.calendar == schedule.calendar
@@ -7165,17 +7440,19 @@ class SnowballOption:
     expiry_time : datetime.datetime
         Inclusive expiry time.
     autocall_observations : iterable of SnowballObservation
-        Nonempty, strictly ordered knock-out and coupon observations within life,
-        with at most 4,194,304 records.
+        Nonempty, strictly ordered knock-out and coupon observations within
+        life, with at most 4,194,304 records.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-        Events strictly before valuation. None is unknown; no_event means no prior
-        knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-        knocked_out means settled with no remaining value. The engine handles
-        observations at valuation using current spot. Callers supply applicable state.
+        Events strictly before valuation. None is unknown; no_event means no
+        prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+        note; knocked_out means settled with no remaining value. The engine
+        handles observations at valuation using current spot. Callers supply
+        applicable state.
     principal_redemption_ratio : float, optional
         Nonnegative normalized principal, independent of coupons and losses.
     rebate_rate : float, optional
-        Finite nonnegative flat rebate per unit of original notional, default 0.
+        Finite nonnegative flat rebate per unit of original notional, default
+        0.
     annual_rebate_rate : float, optional
         Finite nonnegative annualized rebate rate, default 0. Accrues from
         effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7184,8 +7461,8 @@ class SnowballOption:
         A note knocked out before valuation is settled and has zero value.
     calendar : TradingCalendar
         Required owned observation calendar. Records carry no calendar; pass
-        schedule.calendar when constructing from a schedule. Controls contractual
-        observations independently of PricingContext.
+        schedule.calendar when constructing from a schedule. Controls
+        contractual observations independently of PricingContext.
 
     Raises
     ------
@@ -7256,7 +7533,8 @@ class SnowballOption:
         autocall_observations : iterable of SnowballObservation, optional
             Product-specific knock-out and coupon observations, in time order.
         calendar : TradingCalendar, optional
-            Owned contractual observation calendar, defaulting to the instance's calendar.
+            Owned contractual observation calendar, defaulting to the instance's
+            calendar.
 
         Returns
         -------
@@ -7407,7 +7685,7 @@ class SnowballOption:
         annual_rebate_rate: _Real = ...,
         calendar: TradingCalendar | EllipsisType = ...,
     ) -> SnowballOption:
-        """Create constant knock-out coupons and levels with daily knock-in monitoring.
+        """Create a snowball with flat knock-out terms and daily knock-in.
 
         Parameters
         ----------
@@ -7428,14 +7706,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7460,9 +7740,9 @@ class SnowballOption:
         -----
         Knock-in is observed on every trading day.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -7511,14 +7791,16 @@ class SnowballOption:
         expiry_time : datetime.datetime
             Inclusive expiry time.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7543,9 +7825,9 @@ class SnowballOption:
         -----
         Knock-in is observed only at expiry.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -7600,14 +7882,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7630,13 +7914,13 @@ class SnowballOption:
 
         Notes
         -----
-        Knock-in is observed on every trading day. Decrements apply after each observation; the first uses the initial
-        value. Signed coupons and decrements are accepted if all expanded terms are
-        valid.
+        Knock-in is observed on every trading day.
+        Decrements apply after each observation. The first uses the initial
+        value. Signed coupons and decrements require valid expanded terms.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -7694,14 +7978,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7724,13 +8010,14 @@ class SnowballOption:
 
         Notes
         -----
-        Knock-in is observed on every trading day. Decrements apply after each observation; the first uses the initial
-        value. Signed coupons and decrements are accepted if all expanded terms are
-        valid. Maturity uses the final observation coupon.
+        Knock-in is observed on every trading day.
+        Decrements apply after each observation. The first uses the initial
+        value. Signed coupons and decrements require valid expanded terms.
+        Maturity uses the final observation coupon.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -7785,14 +8072,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7817,9 +8106,9 @@ class SnowballOption:
         -----
         Knock-in is observed on every trading day.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -7874,14 +8163,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7906,9 +8197,9 @@ class SnowballOption:
         -----
         Knock-in is observed on every trading day.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -7963,14 +8254,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -7995,9 +8288,9 @@ class SnowballOption:
         -----
         Knock-in is observed on every trading day.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -8052,14 +8345,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -8084,9 +8379,9 @@ class SnowballOption:
         -----
         Knock-in is observed on every trading day.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -8144,14 +8439,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -8174,13 +8471,14 @@ class SnowballOption:
 
         Notes
         -----
-        Knock-in is observed on every trading day. Knock-out uses the observation's stage rate over the whole holding period.
-        Maturity uses the final stage rate. Cutoffs need not be observation or trading
-        times, stages may have no autocall_observations, and rates need not decrease.
+        Knock-in is observed on every trading day.
+        Knock-out uses the observation's stage rate over the holding period.
+        Maturity uses the final stage rate. Cutoffs may fall outside trading or
+        observation times. Stages can be empty and rates can increase.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -8244,14 +8542,16 @@ class SnowballOption:
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            Events strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-            knocked_out means settled with no remaining value. The engine handles
-            observations at valuation using current spot. Callers supply applicable state.
+            Events strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+            note; knocked_out means settled with no remaining value. The engine
+            handles observations at valuation using current spot. Callers supply
+            applicable state.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupons and losses.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -8274,13 +8574,14 @@ class SnowballOption:
 
         Notes
         -----
-        Knock-in is observed on every trading day. Knock-out uses the observation's stage rate over the whole holding period.
-        Maturity uses the final stage rate. Cutoffs need not be observation or trading
-        times, stages may have no autocall_observations, and rates need not decrease.
+        Knock-in is observed on every trading day.
+        Knock-out uses the observation's stage rate over the holding period.
+        Maturity uses the final stage rate. Cutoffs may fall outside trading or
+        observation times. Stages can be empty and rates can increase.
 
-        The returned SnowballOption stores observation and maturity coupons separately.
-        To edit its first annual observation coupon while preserving coupon spreads,
-        use the returned note's quoting operation:
+        The returned SnowballOption stores observation and maturity coupons
+        separately. To edit its first annual observation coupon while preserving
+        coupon spreads, use the returned note's quoting operation:
 
         .. code-block:: python
 
@@ -8302,8 +8603,8 @@ class KnockOutObservation:
     time : datetime.datetime
         Exact timezone-free observation timestamp.
     knock_out_level : float
-        Finite observation threshold; knock-out levels are positive and
-        coupon barriers are nonnegative. A zero coupon barrier is unconditional.
+        Finite observation threshold; knock-out levels are positive and coupon
+        barriers are nonnegative. A zero coupon barrier is unconditional.
 
     Raises
     ------
@@ -8360,8 +8661,8 @@ class CouponObservation:
     time : datetime.datetime
         Exact timezone-free observation timestamp.
     coupon_barrier_level : float
-        Finite observation threshold; knock-out levels are positive and
-        coupon barriers are nonnegative. A zero coupon barrier is unconditional.
+        Finite observation threshold; knock-out levels are positive and coupon
+        barriers are nonnegative. A zero coupon barrier is unconditional.
 
     Raises
     ------
@@ -8436,16 +8737,19 @@ class PhoenixOption:
         Nonempty, strictly ordered knock-out observations within life.
     coupon_observations : iterable of CouponObservation
         Independent nonempty, strictly ordered coupon observations within life.
-        The coupon and knock-out lists can contain up to 4,194,304 records combined.
+        The coupon and knock-out lists can contain up to 4,194,304 records
+        combined.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-        Events strictly before valuation. None is unknown; no_event means no prior
-        knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-        knocked_out means settled with no remaining value. The engine handles
-        observations at valuation using current spot. Callers supply applicable state.
+        Events strictly before valuation. None is unknown; no_event means no
+        prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+        note; knocked_out means settled with no remaining value. The engine
+        handles observations at valuation using current spot. Callers supply
+        applicable state.
     principal_redemption_ratio : float, optional
         Nonnegative normalized principal, independent of coupons and losses.
     rebate_rate : float, optional
-        Finite nonnegative flat rebate per unit of original notional, default 0.
+        Finite nonnegative flat rebate per unit of original notional, default
+        0.
     annual_rebate_rate : float, optional
         Finite nonnegative annualized rebate rate, default 0. Accrues from
         effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -8454,8 +8758,8 @@ class PhoenixOption:
         A note knocked out before valuation is settled and has zero value.
     calendar : TradingCalendar
         Required owned observation calendar. Records carry no calendar; pass
-        schedule.calendar when constructing from a schedule. Controls contractual
-        observations independently of PricingContext.
+        schedule.calendar when constructing from a schedule. Controls
+        contractual observations independently of PricingContext.
 
     Raises
     ------
@@ -8468,10 +8772,11 @@ class PhoenixOption:
     -----
     Periodic coupons pay once per qualifying observation, including at the
     effective timestamp, without time accrual. None is not a coupon value.
-    Coupon and knock-out barriers are inclusive; knock-in is strict.
-    Past coupons are settled. There is no coupon memory or maturity coupon.
-    Knock-out and coupon schedules are independent; neither implies an observation
-    in the other. Expiry adds no implicit coupon or knock-out observation.
+    Coupon and knock-out barriers are inclusive; knock-in is strict. Past
+    coupons are settled. There is no coupon memory or maturity coupon.
+    Knock-out and coupon schedules are independent; neither implies an
+    observation in the other. Expiry adds no implicit coupon or knock-out
+    observation.
     """
 
     def with_coupon(self, *, coupon_per_period: _Real) -> Self:
@@ -8482,7 +8787,8 @@ class PhoenixOption:
         Parameters
         ----------
         coupon_per_period : float
-            Finite signed payment per observation, as a proportion of initial notional.
+            Finite signed payment per observation, as a proportion of initial
+            notional.
 
         Returns
         -------
@@ -8561,7 +8867,8 @@ class PhoenixOption:
         coupon_observations : iterable of CouponObservation, optional
             Independent coupon observations in time order.
         calendar : TradingCalendar, optional
-            Owned contractual observation calendar, defaulting to the instance's calendar.
+            Owned contractual observation calendar, defaulting to the instance's
+            calendar.
 
         Returns
         -------
@@ -8690,7 +8997,7 @@ class PhoenixOption:
         annual_rebate_rate: _Real = ...,
         calendar: TradingCalendar | EllipsisType = ...,
     ) -> PhoenixOption:
-        """Create a standard Phoenix with a constant knock-out barrier and optional initial lockout.
+        """Create a Phoenix with a constant knock-out barrier and optional lockout.
 
         Parameters
         ----------
@@ -8702,9 +9009,10 @@ class PhoenixOption:
         knock_in_level : float
             Positive strict knock-in threshold.
         knock_out_level : float
-            Positive inclusive threshold at the first eligible knock-out observation.
+            Positive inclusive threshold at the first eligible knock-out
+            observation.
         coupon_barrier_level : float
-            Finite nonnegative inclusive coupon threshold, also tested on knock-out times.
+            Nonnegative inclusive coupon threshold, including at knock-out.
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         autocall_times : iterable of datetime.datetime
@@ -8715,17 +9023,19 @@ class PhoenixOption:
             Inclusive expiry time.
         lockout_periods : int, optional
             Initial observations excluded from knock-out; defaults to zero and must
-            leave at least one eligible observation. Coupon and knock-in observations
-            apply during the lockout.
+            leave at least one eligible observation. Coupon and knock-in
+            observations apply during the lockout.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            State strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out, knocked_in means outstanding after knock-in, and
-            knocked_out means settled. Current observations use current spot.
+            State strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out, knocked_in means outstanding after
+            knock-in, and knocked_out means settled. Current observations use
+            current spot.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupon and loss
             components.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -8739,14 +9049,16 @@ class PhoenixOption:
         Returns
         -------
         PhoenixOption
-            Validated owned contract with daily knock-in, initial spot as upper strike and zero lower strike.
+            Daily knock-in with the initial spot as upper strike and zero as
+            lower strike.
 
         Raises
         ------
         InvalidInputError
             If numeric terms, lockout, times or observations are invalid.
         TypeError
-            If a supplied representation is invalid, including Boolean or fractional counts.
+            If a supplied representation is invalid, including Boolean or
+            fractional counts.
         OverflowError
             If a count is negative or outside the native unsigned integer range.
 
@@ -8780,7 +9092,7 @@ class PhoenixOption:
         annual_rebate_rate: _Real = ...,
         calendar: TradingCalendar | EllipsisType = ...,
     ) -> PhoenixOption:
-        """Create a step-down Phoenix whose first eligible knock-out uses the initial level.
+        """Create a Phoenix whose knock-out barrier steps down after lockout.
 
         Parameters
         ----------
@@ -8792,11 +9104,13 @@ class PhoenixOption:
         knock_in_level : float
             Positive strict knock-in threshold.
         initial_knock_out_level : float
-            Positive inclusive threshold at the first eligible knock-out observation.
+            Positive inclusive threshold at the first eligible knock-out
+            observation.
         coupon_barrier_level : float
-            Finite nonnegative inclusive coupon threshold, also tested on knock-out times.
+            Nonnegative inclusive coupon threshold, including at knock-out.
         knock_out_level_decrement : float
-            Finite nonnegative absolute decrement after each eligible observation; lockout does not consume ladder steps.
+            Finite nonnegative absolute decrement per eligible observation.
+            The ladder starts after lockout.
         knock_in_observation_clock_time : datetime.time
             Daily knock-in observation clock on trading days.
         autocall_times : iterable of datetime.datetime
@@ -8807,17 +9121,19 @@ class PhoenixOption:
             Inclusive expiry time.
         lockout_periods : int, optional
             Initial observations excluded from knock-out; defaults to zero and must
-            leave at least one eligible observation. Coupon and knock-in observations
-            apply during the lockout.
+            leave at least one eligible observation. Coupon and knock-in
+            observations apply during the lockout.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            State strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out, knocked_in means outstanding after knock-in, and
-            knocked_out means settled. Current observations use current spot.
+            State strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out, knocked_in means outstanding after
+            knock-in, and knocked_out means settled. Current observations use
+            current spot.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupon and loss
             components.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -8831,14 +9147,16 @@ class PhoenixOption:
         Returns
         -------
         PhoenixOption
-            Validated owned contract with daily knock-in, initial spot as upper strike and zero lower strike.
+            Daily knock-in with the initial spot as upper strike and zero as
+            lower strike.
 
         Raises
         ------
         InvalidInputError
             If numeric terms, lockout, times or observations are invalid.
         TypeError
-            If a supplied representation is invalid, including Boolean or fractional counts.
+            If a supplied representation is invalid, including Boolean or
+            fractional counts.
         OverflowError
             If a count is negative or outside the native unsigned integer range.
 
@@ -8881,7 +9199,8 @@ class PhoenixOption:
         knock_in_level : float
             Positive strict knock-in threshold.
         knock_out_level : float
-            Positive inclusive threshold at the first eligible knock-out observation.
+            Positive inclusive threshold at the first eligible knock-out
+            observation.
         autocall_times : iterable of datetime.datetime
             Strictly increasing observation and payment times within life.
         effective_time : datetime.datetime
@@ -8890,17 +9209,19 @@ class PhoenixOption:
             Inclusive expiry time.
         lockout_periods : int, optional
             Initial observations excluded from knock-out; defaults to zero and must
-            leave at least one eligible observation. Coupon and knock-in observations
-            apply during the lockout.
+            leave at least one eligible observation. Coupon and knock-in
+            observations apply during the lockout.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            State strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out, knocked_in means outstanding after knock-in, and
-            knocked_out means settled. Current observations use current spot.
+            State strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out, knocked_in means outstanding after
+            knock-in, and knocked_out means settled. Current observations use
+            current spot.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupon and loss
             components.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -8914,14 +9235,16 @@ class PhoenixOption:
         Returns
         -------
         PhoenixOption
-            Validated owned contract with expiry-only knock-in, knock-in level as upper strike and zero lower strike.
+            Expiry-only knock-in with the knock-in level as upper strike and
+            zero as lower strike.
 
         Raises
         ------
         InvalidInputError
             If numeric terms, lockout, times or observations are invalid.
         TypeError
-            If a supplied representation is invalid, including Boolean or fractional counts.
+            If a supplied representation is invalid, including Boolean or
+            fractional counts.
         OverflowError
             If a count is negative or outside the native unsigned integer range.
 
@@ -8965,9 +9288,10 @@ class PhoenixOption:
         knock_in_level : float
             Positive strict knock-in threshold.
         knock_out_level : float
-            Positive inclusive threshold at the first eligible knock-out observation.
+            Positive inclusive threshold at the first eligible knock-out
+            observation.
         coupon_barrier_level : float
-            Finite nonnegative inclusive coupon threshold, also tested on knock-out times.
+            Nonnegative inclusive coupon threshold, including at knock-out.
         autocall_times : iterable of datetime.datetime
             Strictly increasing observation and payment times within life.
         effective_time : datetime.datetime
@@ -8976,17 +9300,19 @@ class PhoenixOption:
             Inclusive expiry time.
         lockout_periods : int, optional
             Initial observations excluded from knock-out; defaults to zero and must
-            leave at least one eligible observation. Coupon and knock-in observations
-            apply during the lockout.
+            leave at least one eligible observation. Coupon and knock-in
+            observations apply during the lockout.
         barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-            State strictly before valuation. None is unknown; no_event means no prior
-            knock-in or knock-out, knocked_in means outstanding after knock-in, and
-            knocked_out means settled. Current observations use current spot.
+            State strictly before valuation. None is unknown; no_event means no
+            prior knock-in or knock-out, knocked_in means outstanding after
+            knock-in, and knocked_out means settled. Current observations use
+            current spot.
         principal_redemption_ratio : float, optional
             Nonnegative normalized principal, independent of coupon and loss
             components.
         rebate_rate : float, optional
-            Finite nonnegative flat rebate per unit of original notional, default 0.
+            Finite nonnegative flat rebate per unit of original notional, default
+            0.
         annual_rebate_rate : float, optional
             Finite nonnegative annualized rebate rate, default 0. Accrues from
             effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -9000,14 +9326,16 @@ class PhoenixOption:
         Returns
         -------
         PhoenixOption
-            Validated owned contract with expiry-only knock-in, knock-in level as upper strike and zero lower strike.
+            Expiry-only knock-in with the knock-in level as upper strike and
+            zero as lower strike.
 
         Raises
         ------
         InvalidInputError
             If numeric terms, lockout, times or observations are invalid.
         TypeError
-            If a supplied representation is invalid, including Boolean or fractional counts.
+            If a supplied representation is invalid, including Boolean or
+            fractional counts.
         OverflowError
             If a count is negative or outside the native unsigned integer range.
 
@@ -9033,17 +9361,19 @@ class BinarySnowballOption:
     expiry_time : datetime.datetime
         Inclusive expiry time.
     autocall_observations : iterable of SnowballObservation
-        Nonempty, strictly ordered knock-out and coupon observations within life,
-        with at most 4,194,304 records.
+        Nonempty, strictly ordered knock-out and coupon observations within
+        life, with at most 4,194,304 records.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-        Events strictly before valuation. None is unknown; no_event means no prior
-        knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-        knocked_out means settled with no remaining value. The engine handles
-        observations at valuation using current spot. Callers supply applicable state.
+        Events strictly before valuation. None is unknown; no_event means no
+        prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+        note; knocked_out means settled with no remaining value. The engine
+        handles observations at valuation using current spot. Callers supply
+        applicable state.
     principal_redemption_ratio : float, optional
         Nonnegative normalized principal, independent of coupons and losses.
     rebate_rate : float, optional
-        Finite nonnegative flat rebate per unit of original notional, default 0.
+        Finite nonnegative flat rebate per unit of original notional, default
+        0.
     annual_rebate_rate : float, optional
         Finite nonnegative annualized rebate rate, default 0. Accrues from
         effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -9052,8 +9382,8 @@ class BinarySnowballOption:
         A note knocked out before valuation is settled and has zero value.
     calendar : TradingCalendar
         Required owned observation calendar. Records carry no calendar; pass
-        schedule.calendar when constructing from a schedule. Controls contractual
-        observations independently of PricingContext.
+        schedule.calendar when constructing from a schedule. Controls
+        contractual observations independently of PricingContext.
 
     Raises
     ------
@@ -9114,7 +9444,8 @@ class BinarySnowballOption:
         autocall_observations : iterable of SnowballObservation, optional
             Product-specific knock-out and coupon observations, in time order.
         calendar : TradingCalendar, optional
-            Owned contractual observation calendar, defaulting to the instance's calendar.
+            Owned contractual observation calendar, defaulting to the instance's
+            calendar.
 
         Returns
         -------
@@ -9241,17 +9572,19 @@ class TernarySnowballOption:
     expiry_time : datetime.datetime
         Inclusive expiry time.
     autocall_observations : iterable of SnowballObservation
-        Nonempty, strictly ordered knock-out and coupon observations within life,
-        with at most 4,194,304 records.
+        Nonempty, strictly ordered knock-out and coupon observations within
+        life, with at most 4,194,304 records.
     barrier_state : {'no_event', 'knocked_in', 'knocked_out'} or None, optional
-        Events strictly before valuation. None is unknown; no_event means no prior
-        knock-in or knock-out; knocked_in means an outstanding knocked-in note;
-        knocked_out means settled with no remaining value. The engine handles
-        observations at valuation using current spot. Callers supply applicable state.
+        Events strictly before valuation. None is unknown; no_event means no
+        prior knock-in or knock-out; knocked_in means an outstanding knocked-in
+        note; knocked_out means settled with no remaining value. The engine
+        handles observations at valuation using current spot. Callers supply
+        applicable state.
     principal_redemption_ratio : float, optional
         Nonnegative normalized principal, independent of coupons and losses.
     rebate_rate : float, optional
-        Finite nonnegative flat rebate per unit of original notional, default 0.
+        Finite nonnegative flat rebate per unit of original notional, default
+        0.
     annual_rebate_rate : float, optional
         Finite nonnegative annualized rebate rate, default 0. Accrues from
         effective time to actual knock-out or expiry using Actual/365 Fixed,
@@ -9260,8 +9593,8 @@ class TernarySnowballOption:
         A note knocked out before valuation is settled and has zero value.
     calendar : TradingCalendar
         Required owned observation calendar. Records carry no calendar; pass
-        schedule.calendar when constructing from a schedule. Controls contractual
-        observations independently of PricingContext.
+        schedule.calendar when constructing from a schedule. Controls
+        contractual observations independently of PricingContext.
 
     Raises
     ------
@@ -9327,7 +9660,8 @@ class TernarySnowballOption:
         autocall_observations : iterable of SnowballObservation, optional
             Product-specific knock-out and coupon observations, in time order.
         calendar : TradingCalendar, optional
-            Owned contractual observation calendar, defaulting to the instance's calendar.
+            Owned contractual observation calendar, defaulting to the instance's
+            calendar.
 
         Returns
         -------
@@ -9477,10 +9811,12 @@ class Accumulator:
         quantity before a strictly prior accumulation unless already settled.
     option_type : {'call', 'put'}, optional
         Call accumulates purchases (the default); put accumulates sales.
-    knock_out_observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
+    knock_out_observation_schedule : ObservationSchedule or iterable, optional
+        Accepts a schedule or iterable of datetime.datetime values.
         Strictly increasing, unique times within the inclusive contract life.
-        None follows the daily accumulation schedule. An empty schedule disables
-        early knock-out. Times need not include either contract endpoint.
+        None follows the daily accumulation schedule. An empty schedule
+        disables early knock-out. Times need not include either contract
+        endpoint.
     knock_out_settled : bool or None, optional
         Prior knock-out settlement history: None (default) is unknown, False
         means active, and True means settled. Required after a strictly prior
@@ -9562,16 +9898,19 @@ class Accumulator:
         option_type : {'call', 'put'}, optional
             Call or put payoff direction.
         strike, knock_out_level, daily_quantity : float, optional
-            Strike, inclusive knock-out threshold, and daily purchase or sale quantity.
+            Strike, inclusive knock-out threshold, and daily purchase or sale
+            quantity.
         acceleration_factor : float, optional
-            Nonnegative quantity multiplier below strike for calls or above strike for puts.
+            Nonnegative quantity multiplier below strike for calls or above strike
+            for puts.
         accumulated_quantity : float or None, optional
             Quantity strictly before valuation; None clears to unknown.
         effective_time, expiry_time : datetime.datetime, optional
             Inclusive contract start and expiry timestamps.
         observation_clock_time : datetime.time, optional
             Daily observation clock, without timezone information.
-        knock_out_observation_schedule : ObservationSchedule or iterable of datetime.datetime or None, optional
+        knock_out_observation_schedule : ObservationSchedule or iterable, optional
+            Accepts a schedule or iterable of datetime.datetime values.
             Explicit knock-out schedule. None restores the daily rule and an empty
             schedule disables early knock-out.
         knock_out_settled : bool or None, optional
@@ -9701,12 +10040,16 @@ class QuadratureAccumulatorEngine(_PricingMethods[Accumulator]):
     ) -> Self:
         """Return a validated copy with replacement fields.
 
+        Omitted fields and fields set to ``Ellipsis`` use the instance's
+        values. ``None`` clears nullable fields. The class documentation
+        describes the accepted type and meaning of each field.
+
         Parameters
         ----------
-        asset_step_count, integration_standard_deviations : object, optional
-            Constructor fields to replace; see the class documentation for field
-            descriptions. Omitted fields and fields set to Ellipsis default to
-            the instance's values. None clears nullable fields.
+        asset_step_count : object, optional
+            Replacement field.
+        integration_standard_deviations : object, optional
+            Replacement field.
 
         Returns
         -------
@@ -9730,18 +10073,19 @@ class QuadratureAccumulatorEngine(_PricingMethods[Accumulator]):
         """Return the integration extent in standard deviations."""
 
 class FiniteDifferenceSolution:
-    """Owned fixed-time solution for repeated spot pricing without another rollback.
+    """Fixed-time solution for repeated spot queries without rollback.
 
     Notes
     -----
     Created by a finite-difference engine's ``solve`` method. The contract,
     model, valuation time and supplied history are fixed. Current observations
-    use each query's spot. Queries may cross current knock-in, knock-out, coupon
-    and settlement conditions. Source objects can be released or replaced.
-    Shared instances permit concurrent reads; long queries release the GIL and
-    support cancellation without partial results. The object is immutable and
-    cannot be constructed directly. Mesh and truncation accuracy require
-    convergence checks; there is no automatic error estimate or refinement.
+    use each query's spot. Queries may cross current knock-in, knock-out,
+    coupon and settlement conditions. Source objects can be released or
+    replaced. Shared instances permit concurrent reads; long queries release
+    the GIL and support cancellation without partial results. The object is
+    immutable and cannot be constructed directly. Mesh and truncation accuracy
+    require convergence checks; there is no automatic error estimate or
+    refinement.
     """
 
     def __eq__(self, other: object) -> bool: ...

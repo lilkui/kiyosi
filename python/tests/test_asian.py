@@ -1,4 +1,4 @@
-"""Asian public contracts and independent geometric/Levy approximation references."""
+"""Check Asian contracts against independent geometric and Lévy prices."""
 
 import importlib
 import math

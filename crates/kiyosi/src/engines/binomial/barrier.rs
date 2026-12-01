@@ -28,7 +28,7 @@ pub struct CoxRossRubinsteinBarrierEngine {
 impl CoxRossRubinsteinBarrierEngine {
     /// Creates an engine after validating its step count.
     ///
-    /// See [`CoxRossRubinsteinVanillaEngine::new`][crate::CoxRossRubinsteinVanillaEngine::new] for a settings example.
+    /// See [`BinomialSettings::validate`] for a settings example.
     ///
     /// # Errors
     ///
