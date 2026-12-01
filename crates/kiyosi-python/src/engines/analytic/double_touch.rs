@@ -57,7 +57,7 @@ mod tests {
     };
 
     #[test]
-    fn only_bounded_double_touch_scalar_prices_dispatch_inline() -> kiyosi::Result<()> {
+    fn bounded_double_touch_price_only_requests_dispatch_inline() -> kiyosi::Result<()> {
         let start = Date::new(2025, 1, 1)?.start_of_day();
         let end = start.add_days(365)?;
         let context = |volatility| {
@@ -76,7 +76,12 @@ mod tests {
             request: kiyosi::GreeksRequest::all(),
             settings: Default::default(),
         };
+        let price_only = NativeGreeksRequest {
+            request: kiyosi::GreeksRequest::new([]),
+            ..greeks
+        };
         assert!(policy.allows_inline(ScalarRequest::Price, &market));
+        assert!(policy.allows_inline(price_only, &market));
         assert!(!policy.allows_inline(greeks, &market));
         let deterministic = context(0.0)?;
         assert!(
@@ -90,6 +95,7 @@ mod tests {
             10.0,
         )?;
         assert!(!short(&at_hit, &market).allows_inline(ScalarRequest::Price, &market));
+        assert!(!short(&at_hit, &market).allows_inline(price_only, &market));
         let scheduled = kiyosi::DoubleTouchOption::cash(
             DoubleTouchOptionTerms {
                 observation_schedule: Some(kiyosi::ObservationSchedule::new(

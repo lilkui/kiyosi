@@ -338,6 +338,10 @@ impl NativeGreeksRequest {
 }
 
 impl PricingRequest<kiyosi::PricingResult> for NativeGreeksRequest {
+    fn is_single_price(self) -> bool {
+        self.request == kiyosi::GreeksRequest::new([])
+    }
+
     fn is_short(self, short_pricing: bool) -> bool {
         short_pricing
     }
