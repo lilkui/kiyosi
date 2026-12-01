@@ -6,6 +6,33 @@ use kiyosi::engines::BinomialSettings;
 use kiyosi::*;
 
 #[test]
+fn implied_volatility_accepts_the_analytic_fallback_domain() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let option = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Call,
+        130.0,
+        start,
+        start.add_days(365)?,
+        99.999,
+        BarrierType::DownAndOut,
+    ))?;
+    let engine = CoxRossRubinsteinBarrierEngine::new(BinomialSettings { step_count: 256 })?;
+    let context = market(start, 100.0, 0.30, 0.01);
+    let quote = AnalyticBarrierEngine.price(&option, &context)?;
+    for lower in [0.0, 0.005] {
+        let recovered = implied_volatility(
+            &engine,
+            &option,
+            &context,
+            quote,
+            ImpliedVolatilitySettings::new(lower, 0.015),
+        )?;
+        assert!((recovered - 0.01).abs() < 1e-8, "{recovered}");
+    }
+    Ok(())
+}
+
+#[test]
 fn near_continuous_barriers_match_independent_prices_across_step_counts() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_days(365)?;

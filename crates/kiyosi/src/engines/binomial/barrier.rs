@@ -42,6 +42,12 @@ impl CoxRossRubinsteinBarrierEngine {
         self.settings
     }
 
+    fn aligns(self, option: &BarrierOption) -> bool {
+        option.observation_mode() == crate::ObservationMode::Continuous
+            && (256..=BinomialSettings::MAX_FULL_ROLLBACK_STEPS).contains(&self.settings.step_count)
+            && option.touch_state() != Some(crate::BarrierTouchState::Touched)
+    }
+
     #[expect(
         clippy::cast_possible_truncation,
         reason = "The aligned count is floored and bounded above."
@@ -52,10 +58,7 @@ impl CoxRossRubinsteinBarrierEngine {
         context: &PricingContext,
     ) -> Result<Option<BinomialSettings>> {
         let settings = self.settings;
-        if option.observation_mode() != crate::ObservationMode::Continuous
-            || !(256..=BinomialSettings::MAX_FULL_ROLLBACK_STEPS).contains(&settings.step_count)
-            || option.touch_state() == Some(crate::BarrierTouchState::Touched)
-        {
+        if !self.aligns(option) {
             return Ok(Some(settings));
         }
         let time = context.valuation_time().years_until(option.expiry_time());
@@ -1045,7 +1048,7 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
         &self,
         option: &BarrierOption,
         context: &PricingContext,
-        settings: ImpliedVolatilitySettings,
+        mut settings: ImpliedVolatilitySettings,
     ) -> Result<ImpliedVolatilitySettings> {
         crate::instruments::monitoring::validate_life(option, context)?;
         if monitoring_resolved(
@@ -1054,6 +1057,53 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
             option.payoff_requires_touch(),
         ) {
             return Ok(settings);
+        }
+        if self.aligns(option) {
+            let model = context.bsm_parameters()?;
+            let admissible = |volatility| -> Result<bool> {
+                if volatility == 0.0 {
+                    return Ok(false);
+                }
+                let model = model.replace(crate::BlackScholesMertonParameterChanges {
+                    volatility: Some(volatility),
+                    ..Default::default()
+                })?;
+                let trial = context.replace(crate::PricingContextChanges {
+                    model_parameters: Some(model.into()),
+                    ..Default::default()
+                })?;
+                let Some(tree) = self.aligned_settings(option, &trial)? else {
+                    return Ok(true);
+                };
+                let dt = time_step(option, &trial, tree)?;
+                Ok(parameters(&trial, dt).is_ok())
+            };
+            if admissible(settings.lower_bound)? {
+                return Ok(settings);
+            }
+            // Cap the search at the ordinary tree's lower bound when it lies
+            // inside the bracket. Aligned trees and the analytic fallback can
+            // admit lower volatilities without evaluating any prices here.
+            let nominal = prepare_implied(option, context, self.settings, settings);
+            let ceiling = nominal
+                .as_ref()
+                .map_or(settings.upper_bound, |s| s.lower_bound);
+            if admissible(ceiling)? {
+                let (mut low, mut high) =
+                    (settings.lower_bound.max(0.0).to_bits(), ceiling.to_bits());
+                while high - low > 1 {
+                    crate::cancellation::check()?;
+                    let mid = low.midpoint(high);
+                    if admissible(f64::from_bits(mid))? {
+                        high = mid;
+                    } else {
+                        low = mid;
+                    }
+                }
+                settings.lower_bound = f64::from_bits(high);
+                return Ok(settings);
+            }
+            return nominal;
         }
         prepare_implied(option, context, self.settings, settings)
     }
