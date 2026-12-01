@@ -11,7 +11,7 @@ use crate::engines::analytic::heston::{integrated_variance, strike_outside_termi
 use crate::engines::deterministic::{
     self, AmericanExercise, AmericanExerciseMarket, ExerciseBoundaries,
 };
-use crate::engines::rollback_pool;
+use crate::engines::{StrikeGroups, rollback_pool};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{checked_with_scale, discounted_product, log_ratio, scaled_cash};
 use crate::{
@@ -309,8 +309,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         expiries: &[Timestamp],
         strikes: &[f64],
     ) -> Result<Vec<Vec<f64>>> {
-        let model = context.model_parameters().as_heston()?;
-        let valuation = context.valuation_time();
+        context.model_parameters().as_heston()?;
         let Some(super::SurfaceAxes {
             ordered,
             end,
@@ -325,6 +324,35 @@ impl FiniteDifferenceHestonVanillaEngine {
         else {
             return Ok(vec![Vec::new(); expiries.len()]);
         };
+        quote_surface_strikes(strikes, |strikes| {
+            self.european_surface_rows(
+                template,
+                context,
+                expiries,
+                strikes,
+                &ordered,
+                end,
+                strike_range,
+            )
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Validates the original axes before compressing strikes."
+    )]
+    fn european_surface_rows(
+        &self,
+        template: &EuropeanOption,
+        context: &PricingContext,
+        expiries: &[Timestamp],
+        strikes: &[f64],
+        ordered: &[Timestamp],
+        end: Timestamp,
+        strike_range: [f64; 2],
+    ) -> Result<Vec<Vec<f64>>> {
+        let model = context.model_parameters().as_heston()?;
+        let valuation = context.valuation_time();
         let first = strikes[0];
         let rest = &strikes[1..];
         let contract = |expiry, strike| {
@@ -423,7 +451,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         }
         super::assemble_surface_rows(
             expiries,
-            &ordered,
+            ordered,
             live,
             strikes,
             |strike| {
@@ -481,6 +509,24 @@ macro_rules! pricing {
 }
 pricing!(EuropeanOption, false);
 pricing!(AmericanOption, true);
+
+fn quote_surface_strikes(
+    strikes: &[f64],
+    quote: impl FnOnce(&[f64]) -> Result<Vec<Vec<f64>>>,
+) -> Result<Vec<Vec<f64>>> {
+    if strikes.len() <= 1 {
+        return quote(strikes);
+    }
+    let groups = StrikeGroups::new(strikes)?;
+    let unique = groups.unique()?;
+    if unique.len() == strikes.len() {
+        return quote(strikes);
+    }
+    quote(&unique)?
+        .into_iter()
+        .map(|row| groups.restore(row))
+        .collect()
+}
 
 fn variance_at(model: &HestonParameters, time: f64) -> f64 {
     let x = model.mean_reversion_speed() * time;
@@ -3204,6 +3250,17 @@ fn factor(rows: &mut [[f64; 3]]) -> Result<()> {
 #[cfg(test)]
 mod adjoint_tests {
     use super::*;
+
+    #[test]
+    fn surface_prices_each_strike_once_and_restores_every_row() -> Result<()> {
+        let strikes = [110.0, 90.0, 110.0, 100.0];
+        let rows = quote_surface_strikes(&strikes, |unique| {
+            assert_eq!(unique, [90.0, 100.0, 110.0]);
+            Ok(vec![vec![3.0, 2.0, 1.0], vec![6.0, 5.0, 4.0]])
+        })?;
+        assert_eq!(rows, [[1.0, 3.0, 1.0, 2.0], [4.0, 6.0, 4.0, 5.0]]);
+        Ok(())
+    }
 
     #[test]
     fn heston_asset_solve_keeps_pivots_when_a_reciprocal_overflows() -> Result<()> {

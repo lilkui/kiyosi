@@ -19,8 +19,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         expiries: &[Timestamp],
         strikes: &[f64],
     ) -> Result<Vec<Vec<f64>>> {
-        let model = context.model_parameters().as_heston()?;
-        let valuation = context.valuation_time();
+        context.model_parameters().as_heston()?;
         let Some(SurfaceAxes { ordered, end, .. }) = surface_axes(
             template,
             context,
@@ -32,6 +31,22 @@ impl FiniteDifferenceHestonVanillaEngine {
             return Ok(vec![Vec::new(); expiries.len()]);
         };
 
+        super::quote_surface_strikes(strikes, |strikes| {
+            self.american_surface_rows(template, context, expiries, strikes, &ordered, end)
+        })
+    }
+
+    fn american_surface_rows(
+        &self,
+        template: &AmericanOption,
+        context: &PricingContext,
+        expiries: &[Timestamp],
+        strikes: &[f64],
+        ordered: &[Timestamp],
+        end: Timestamp,
+    ) -> Result<Vec<Vec<f64>>> {
+        let model = context.model_parameters().as_heston()?;
+        let valuation = context.valuation_time();
         let spot = context.spot_price();
         let payoff = Payoff::vanilla(template.option_type(), spot, true);
         let active = ordered.partition_point(|&expiry| expiry <= valuation);
@@ -137,7 +152,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         };
         super::super::assemble_surface_rows(
             expiries,
-            &ordered,
+            ordered,
             active,
             strikes,
             |strike| Payoff { strike, ..payoff }.value(spot),
