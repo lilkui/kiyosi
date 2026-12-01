@@ -66,15 +66,17 @@ def main():
     }
     for backend, executable in executables.items():
         profiles = [
-            ("baseline", {}),
-            ("pricing_paths", {"path_count": 131072, "step_count": 50}),
-            ("coarser_exercise", {"path_count": 131072, "step_count": 25}),
-            ("finer_exercise", {"path_count": 131072, "step_count": 100}),
+            ("baseline", case, {}),
+            ("baseline", parallel_case, {}),
+            ("pricing_paths", case, {"path_count": 131072, "step_count": 50}),
+            ("coarser_exercise", case, {"path_count": 131072, "step_count": 25}),
+            ("finer_exercise", case, {"path_count": 131072, "step_count": 100}),
         ]
         if backend == "quantlib":
             profiles.append(
                 (
                     "calibration_paths",
+                    case,
                     {
                         "path_count": 131072,
                         "step_count": 50,
@@ -83,28 +85,29 @@ def main():
                 )
             )
         baseline = None
-        for dimension, refinement in profiles:
-            experiment = copy.deepcopy(case)
+        for dimension, scenario, refinement in profiles:
+            experiment = copy.deepcopy(scenario)
             experiment["profiles"][backend].update(refinement)
             ensemble = seed_ensemble(experiment, reference, executable, backend)
             timing = native(executable, experiment, backend, 1)
             row = {
+                "case_id": experiment["id"],
                 "backend": backend,
                 "dimension": dimension,
                 "profile": experiment["profiles"][backend],
                 "seed_ensemble": ensemble,
                 "timing_seed_accuracy": accuracy(
-                    timing["price"], reference, case["error_budget"]
+                    timing["price"], reference, experiment["error_budget"]
                 ),
             }
             if dimension == "baseline":
                 if not ensemble["passed"]:
                     raise RuntimeError(
-                        f"selected {backend} profile failed the seed ensemble"
+                        f"selected {experiment['id']}/{backend} profile failed the seed ensemble"
                     )
                 if not row["timing_seed_accuracy"]["passed"]:
                     raise RuntimeError(
-                        f"selected {backend} profile failed the timing seed"
+                        f"selected {experiment['id']}/{backend} profile failed the timing seed"
                     )
             if dimension == "pricing_paths":
                 baseline = ensemble
@@ -123,6 +126,7 @@ def main():
                 }
             document["experiments"].append(row)
             print(
+                experiment["id"],
                 backend,
                 dimension,
                 "RMSE",

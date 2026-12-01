@@ -2049,11 +2049,20 @@ class ReportWriteTests(unittest.TestCase):
             "cases": [reference],
             "calibration": {"experiments": []},
         }
+        parallel = {
+            **case,
+            "id": "mc-american-put-8-workers",
+            "error_budget": 0.05,
+            "profiles": {
+                **case["profiles"],
+                "kiyosi": {**case["profiles"]["kiyosi"], "workers": 8},
+            },
+        }
         write_report(
             cases,
             {
                 "schema_version": 1,
-                "cases": [case, {**case, "id": "mc-american-put-8-workers"}],
+                "cases": [case, parallel],
             },
         )
         write_report(references, previous)
@@ -2061,8 +2070,11 @@ class ReportWriteTests(unittest.TestCase):
         previous_references = references.read_bytes()
         expected_files = set(root.rglob("*.json"))
 
-        def is_selected(experiment, backend):
-            return experiment["profiles"][backend] == case["profiles"][backend]
+        def is_selected(experiment, backend, scenario):
+            return (
+                experiment["id"] == scenario["id"]
+                and experiment["profiles"][backend] == scenario["profiles"][backend]
+            )
 
         replace = Path.replace
         dump = json.dump
@@ -2072,7 +2084,13 @@ class ReportWriteTests(unittest.TestCase):
             "numerical reference edited": root
             / calibrate_numerical.NUMERICAL_REFERENCE,
         }
-        for failed_gate in ("ensemble", "timing seed", "publication", *inputs, None):
+        gates = {
+            "ensemble": (case, "ensemble"),
+            "timing seed": (case, "timing seed"),
+            "parallel ensemble": (parallel, "ensemble"),
+            "parallel timing seed": (parallel, "timing seed"),
+        }
+        for failed_gate in (*gates, "publication", *inputs, None):
             with self.subTest(gate=failed_gate):
                 edited_path = inputs.get(failed_gate)
                 original = edited_path.read_bytes() if edited_path else None
@@ -2101,15 +2119,23 @@ class ReportWriteTests(unittest.TestCase):
                         "max_absolute_error": 0.0,
                         "passed": True,
                     }
-                    if gate == "ensemble" and is_selected(experiment, backend):
+                    scenario, check = gates.get(gate, (None, None))
+                    if check == "ensemble" and is_selected(
+                        experiment, backend, scenario
+                    ):
                         result.update(rmse=1.0, max_absolute_error=1.0, passed=False)
                     return result
 
                 def price(
                     _executable, experiment, backend, _iterations, gate=failed_gate
                 ):
-                    failed = gate == "timing seed" and is_selected(experiment, backend)
-                    return {"price": 8.0 if failed else 7.0}
+                    scenario, check = gates.get(gate, (None, None))
+                    failed = check == "timing seed" and is_selected(
+                        experiment, backend, scenario
+                    )
+                    if not failed:
+                        return {"price": 7.0}
+                    return {"price": 7.075 if scenario is parallel else 8.0}
 
                 with (
                     patch.multiple(
@@ -2143,13 +2169,28 @@ class ReportWriteTests(unittest.TestCase):
                         ):
                             calibrate_american_monte_carlo.main()
                     else:
-                        with self.assertRaisesRegex(RuntimeError, failed_gate):
+                        scenario, check = gates[failed_gate]
+                        with self.assertRaisesRegex(
+                            RuntimeError, f"{scenario['id']}/.*{check}"
+                        ):
                             calibrate_american_monte_carlo.main()
                 if failed_gate is None:
                     bundle = json.loads(references.read_text())
                     document = bundle["calibration"]
                     self.assertEqual(document["selected_profiles"], case["profiles"])
-                    self.assertEqual(len(document["experiments"]), 9)
+                    self.assertEqual(len(document["experiments"]), 11)
+                    parallel_trials = {
+                        row["backend"]: row
+                        for row in document["experiments"]
+                        if row["case_id"] == parallel["id"]
+                    }
+                    self.assertEqual(
+                        parallel_trials.keys(), parallel["profiles"].keys()
+                    )
+                    for backend, trial in parallel_trials.items():
+                        self.assertEqual(trial["profile"], parallel["profiles"][backend])
+                        self.assertTrue(trial["seed_ensemble"]["passed"])
+                        self.assertTrue(trial["timing_seed_accuracy"]["passed"])
                     self.assertEqual(
                         document["experiments"][0]["seed_ensemble"]["samples"],
                         [{"price": 7.0}] * 2,
