@@ -1564,26 +1564,33 @@ fn path_samples<const N: usize>(
         statistics,
         dimensions,
         false,
-        |draws, normals, paired| {
-            for_each_path_chunk(normals, |chunk| {
-                for normal in chunk {
-                    *normal = draws.normal();
-                }
-            })?;
-            let positive = payoff(normals)?;
-            let negative = if paired {
-                for_each_path_chunk(normals, |chunk| {
-                    for normal in chunk {
-                        *normal = -*normal;
-                    }
-                })?;
-                Some(payoff(normals)?)
-            } else {
-                None
-            };
-            Ok((positive, negative))
-        },
+        |draws, normals, paired| sample_normal_pair(draws, normals, paired, &payoff),
     )
+}
+
+fn sample_normal_pair<T>(
+    draws: &mut NormalDraws<'_>,
+    normals: &mut [f64],
+    paired: bool,
+    payoff: impl Fn(&[f64]) -> Result<T>,
+) -> Result<(T, Option<T>)> {
+    for_each_path_chunk(normals, |chunk| {
+        for normal in chunk {
+            *normal = draws.normal();
+        }
+    })?;
+    let positive = payoff(normals)?;
+    let negative = if paired {
+        for_each_path_chunk(normals, |chunk| {
+            for normal in chunk {
+                *normal = -*normal;
+            }
+        })?;
+        Some(payoff(normals)?)
+    } else {
+        None
+    };
+    Ok((positive, negative))
 }
 
 fn path_samples_lazy<const N: usize>(

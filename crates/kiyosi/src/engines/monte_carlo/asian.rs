@@ -1,3 +1,4 @@
+use super::{BLOCK_SIZE, BlockRunner, Moments, PathBlocks, sample_normal_pair, scaled_value};
 use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
 use crate::numerics::{Sum, checked, log_add, log_mean_exponential, log_ratio, scaled_cash};
@@ -8,6 +9,7 @@ use crate::{
 };
 
 const STRIKE_TILE: usize = 32;
+const STRIKE_PATH_BLOCKS: usize = 16;
 
 /// Prices geometric and arithmetic continuous averages using CPU Monte Carlo.
 ///
@@ -247,17 +249,14 @@ impl MonteCarloAsianEngine {
         let shared = stochastic && option.period() > 0.0;
         let remaining_strike = |strike| option.strike_residual(valuation, strike, 0.0);
         let mut first = None;
-        let mut active_tiles = 0;
-        for chunk in strikes.chunks(STRIKE_TILE) {
-            let mut active = false;
-            for &strike in chunk {
+        if shared {
+            for &strike in strikes {
                 crate::cancellation::check()?;
-                if shared && remaining_strike(strike) > 0.0 {
-                    first.get_or_insert(strike);
-                    active = true;
+                if remaining_strike(strike) > 0.0 {
+                    first = Some(strike);
+                    break;
                 }
             }
-            active_tiles += usize::from(active);
         }
         let contract = |strike| {
             template.replace(AveragePriceOptionChanges {
@@ -302,37 +301,76 @@ impl MonteCarloAsianEngine {
         else {
             return Err(super::unstable());
         };
-        settings.validate_path_steps(
-            active_tiles
-                .saturating_mul(grid.dimensions)
-                .saturating_add(strikes.len()),
-        )?;
-        let engine = self.with_resolved_seed()?;
-        let settings = engine.settings.sampling;
+        settings.validate_path_steps(grid.dimensions.saturating_add(strikes.len()))?;
+        let blocks = PathBlocks::new(settings, grid.dimensions)?;
+        let runner = BlockRunner::new(blocks.count(), settings.max_active_workers)?;
+        let workers = runner.parallel.as_ref().map_or(1, |&(_, workers)| workers);
+        let wave_size = blocks.count().min(STRIKE_PATH_BLOCKS.max(workers));
         let distribution = grid.payoff.geometric_distribution(&grid.interval_drifts)?;
-        for chunk in strikes.chunks(STRIKE_TILE) {
-            crate::cancellation::check()?;
-            let mut payoffs = [None; STRIKE_TILE];
-            for (lane, &strike) in payoffs.iter_mut().zip(chunk) {
-                let remaining = remaining_strike(strike);
-                if remaining > 0.0 {
-                    *lane = Some(ArithmeticParameters {
-                        strike: remaining,
-                        baseline: -option.strike_residual(valuation, strike, context.spot_price())
-                            / context.spot_price(),
-                        ..grid.payoff
-                    });
+        let paths_per_block = BLOCK_SIZE * if settings.antithetic { 2 } else { 1 };
+        let mut paths: Vec<_> = (0..wave_size)
+            .map(|_| Vec::with_capacity(paths_per_block))
+            .collect();
+        let mut partials = vec![[Moments::default(); STRIKE_TILE]; wave_size];
+        // Multiple waves imply enough paths for the work limit to bound strike storage.
+        let mut totals = if wave_size < blocks.count() {
+            vec![Moments::default(); strikes.len()]
+        } else {
+            Vec::new()
+        };
+        for start in (0..blocks.count()).step_by(wave_size) {
+            let count = wave_size.min(blocks.count() - start);
+            let last = start + count == blocks.count();
+            runner.run(&mut paths[..count], |index, paths| {
+                paths.clear();
+                let mut normals = vec![0.0; grid.dimensions];
+                blocks.sample(start + index, false, |draws, paired| {
+                    let (positive, negative) =
+                        sample_normal_pair(draws, &mut normals, paired, |z| {
+                            grid.path(z, distribution.is_some())
+                        })?;
+                    paths.push(positive);
+                    paths.extend(negative);
+                    Ok(())
+                })
+            })?;
+            for (tile, chunk) in strikes.chunks(STRIKE_TILE).enumerate() {
+                crate::cancellation::check()?;
+                let mut payoffs = [None; STRIKE_TILE];
+                for (lane, &strike) in payoffs.iter_mut().zip(chunk) {
+                    let remaining = remaining_strike(strike);
+                    if remaining > 0.0 {
+                        *lane = Some(ArithmeticParameters {
+                            strike: remaining,
+                            baseline: -option.strike_residual(
+                                valuation,
+                                strike,
+                                context.spot_price(),
+                            ) / context.spot_price(),
+                            ..grid.payoff
+                        });
+                    }
                 }
-            }
-            let mut values = [None; STRIKE_TILE];
-            if payoffs.iter().any(Option::is_some) {
-                grid.sample_strikes(settings, &payoffs, distribution, &mut values)?;
-            }
-            for (value, &strike) in values.into_iter().zip(chunk) {
-                prices.push(match value {
-                    Some(price) => checked(price)?,
-                    None => scalar(&engine, strike)?,
-                });
+                let offset = tile * STRIKE_TILE;
+                let mut local = [Moments::default(); STRIKE_TILE];
+                let sums = totals
+                    .get_mut(offset..offset + chunk.len())
+                    .unwrap_or(&mut local[..chunk.len()]);
+                let values = grid.sample_strikes(
+                    (&runner, &paths[..count], &mut partials[..count]),
+                    &payoffs[..chunk.len()],
+                    distribution,
+                    sums,
+                    last,
+                )?;
+                if last {
+                    for (value, &strike) in values.into_iter().zip(chunk) {
+                        prices.push(match value {
+                            Some(price) => checked(price)?,
+                            None => scalar(self, strike)?,
+                        });
+                    }
+                }
             }
         }
         Ok(prices)
@@ -563,11 +601,20 @@ struct ArithmeticGrid {
 impl ArithmeticGrid {
     fn sample_strikes(
         &self,
-        settings: MonteCarloSettings,
-        payoffs: &[Option<ArithmeticParameters>; STRIKE_TILE],
+        (runner, paths, partials): (
+            &BlockRunner,
+            &[Vec<ArithmeticPath>],
+            &mut [[Moments; STRIKE_TILE]],
+        ),
+        payoffs: &[Option<ArithmeticParameters>],
         distribution: Option<GeometricControlDistribution>,
-        prices: &mut [Option<f64>; STRIKE_TILE],
-    ) -> Result<()> {
+        totals: &mut [Moments],
+        last: bool,
+    ) -> Result<[Option<f64>; STRIKE_TILE]> {
+        let mut prices = [None; STRIKE_TILE];
+        if payoffs.iter().all(Option::is_none) {
+            return Ok(prices);
+        }
         let request = GreeksRequest::new([]);
         let mut controls = [None; STRIKE_TILE];
         for (control, payoff) in controls.iter_mut().zip(payoffs) {
@@ -575,24 +622,39 @@ impl ArithmeticGrid {
                 *control = payoff.geometric_control(distribution, request);
             }
         }
-        let geometric = controls.iter().any(Option::is_some);
         let flat = self.interval_drifts.is_empty();
-        let (means, _, _) = super::path_means(settings, self.dimensions, false, |normals| {
-            let path = self.path(normals, geometric)?;
-            let mut values = [0.0; STRIKE_TILE];
-            for ((value, payoff), control) in values.iter_mut().zip(payoffs).zip(&controls) {
-                if let Some(payoff) = payoff {
-                    *value = payoff.arithmetic(path, flat, request, control.as_ref())?[0];
+        runner.run(partials, |block, moments| {
+            moments.fill(Moments::default());
+            for (index, &path) in paths[block].iter().enumerate() {
+                if index % 64 == 0 {
+                    crate::cancellation::check()?;
+                }
+                for ((moment, payoff), control) in moments.iter_mut().zip(payoffs).zip(&controls) {
+                    if let Some(payoff) = payoff {
+                        let value = payoff.arithmetic(path, flat, request, control.as_ref())?[0];
+                        moment.add(value, false);
+                    }
                 }
             }
-            Ok(values)
+            Ok(())
         })?;
-        for (((price, payoff), mean), control) in
-            prices.iter_mut().zip(payoffs).zip(means).zip(controls)
-        {
-            *price = payoff.map(|_| mean + control.map_or(0.0, |c| c.expected[0]));
+        // Merge the original block sequence, including across wave boundaries.
+        for partial in partials {
+            for (total, &moment) in totals.iter_mut().zip(partial.iter()) {
+                total.merge(moment, false);
+            }
         }
-        Ok(())
+        if last {
+            for (((price, payoff), total), control) in
+                prices.iter_mut().zip(payoffs).zip(totals).zip(controls)
+            {
+                if payoff.is_some() {
+                    let mean = scaled_value(total.scale, total.mean, 0.0)?;
+                    *price = Some(mean + control.map_or(0.0, |c| c.expected[0]));
+                }
+            }
+        }
+        Ok(prices)
     }
 
     fn sample(

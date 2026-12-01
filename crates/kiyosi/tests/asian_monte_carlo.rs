@@ -192,6 +192,42 @@ fn duplicate_arithmetic_strikes_share_the_path_work_budget() -> Result<()> {
 }
 
 #[test]
+fn arithmetic_strike_batches_charge_path_steps_once_across_tiles() -> Result<()> {
+    let start = date(1, 1);
+    let option = ArithmeticAveragePriceOption::new(
+        OptionType::Call,
+        100.0,
+        start,
+        start,
+        start.add_days(365)?,
+        None,
+    )?;
+    let context = market(100.0, 0.2, start);
+    let engine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
+        sampling: MonteCarloSettings {
+            path_count: 4097,
+            seed: Some(7),
+            max_active_workers: 2,
+            ..Default::default()
+        },
+        step_count: 10_000,
+    })?;
+    let strikes = (0..769)
+        .map(|i| 80.0 + f64::from(i) / 32.0)
+        .collect::<Vec<_>>();
+    let prices = engine.price_strikes(&option, &context, &strikes)?;
+    assert_eq!(prices.len(), strikes.len());
+    for index in [0, 32, strikes.len() - 1] {
+        let individual = option.replace(AveragePriceOptionChanges {
+            strike: Some(strikes[index]),
+            ..Default::default()
+        })?;
+        assert_eq!(prices[index], engine.price(&individual, &context)?);
+    }
+    Ok(())
+}
+
+#[test]
 fn single_fixing_preserves_quoted_forward() -> Result<()> {
     let start = date(1, 1);
     let end = start.add_days(365)?;
