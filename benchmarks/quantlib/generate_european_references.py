@@ -8,7 +8,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 
-from run import write_report
+from run import reference_snapshots, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 PI = Decimal(
@@ -83,7 +83,10 @@ def validated_price(
 
 def main():
     """Write versioned reference evidence with a precision refinement check."""
-    cases = json.loads((HERE / "cases/european.json").read_text())["cases"]
+    manifest = HERE / "cases/european.json"
+    destination = HERE / "references/european.json"
+    snapshots = reference_snapshots(manifest, destination)
+    cases = json.loads(snapshots[manifest])["cases"]
     references = []
     for case in cases:
         coarse = price(case["inputs"], 50)
@@ -108,9 +111,7 @@ def main():
                 },
             }
         )
-    write_report(
-        HERE / "references/european.json", {"schema_version": 1, "cases": references}
-    )
+    write_reference_report(destination, references, snapshots)
 
 
 if __name__ == "__main__":

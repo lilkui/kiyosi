@@ -12,7 +12,7 @@ from decimal import localcontext
 from pathlib import Path
 
 from generate_european_references import normal_cdf, validated_price
-from run import check_file_snapshots, read_if_present, write_report
+from run import reference_snapshots, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -128,10 +128,7 @@ def reference(case, images=8):
 def main():
     manifest = HERE / "cases/barriers.json"
     destination = HERE / "references/barriers.json"
-    snapshots = {
-        manifest: manifest.read_bytes(),
-        destination: read_if_present(destination),
-    }
+    snapshots = reference_snapshots(manifest, destination)
     cases = json.loads(snapshots[manifest])["cases"]
     rows = []
     for case in cases:
@@ -171,11 +168,7 @@ def main():
                 },
             }
         )
-    write_report(
-        destination,
-        {"schema_version": 1, "cases": rows},
-        before_publish=lambda: check_file_snapshots(snapshots, "barrier reference"),
-    )
+    write_reference_report(destination, rows, snapshots)
 
 
 if __name__ == "__main__":

@@ -4,16 +4,13 @@ from decimal import localcontext
 
 from generate_barrier_references import reference
 from generate_european_references import price, validated_price
-from run import HERE, check_file_snapshots, load_entries, read_if_present, write_report
+from run import HERE, load_entries, reference_snapshots, write_reference_report
 
 
 def main():
     manifest = HERE / "cases/monte_carlo.json"
     destination = HERE / "references/monte_carlo.json"
-    snapshots = {
-        manifest: manifest.read_bytes(),
-        destination: read_if_present(destination),
-    }
+    snapshots = reference_snapshots(manifest, destination)
     cases = load_entries(manifest, contents=snapshots[manifest])
     rows = []
     for case in cases.values():
@@ -43,11 +40,7 @@ def main():
                 },
             }
         )
-    write_report(
-        destination,
-        {"schema_version": 1, "cases": rows},
-        before_publish=lambda: check_file_snapshots(snapshots, "Monte Carlo reference"),
-    )
+    write_reference_report(destination, rows, snapshots)
 
 
 if __name__ == "__main__":

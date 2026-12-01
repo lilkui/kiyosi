@@ -7,7 +7,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 
 from generate_european_references import normal_cdf, validated_price
-from run import write_report
+from run import reference_snapshots, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -71,7 +71,10 @@ def price(case, precision):
 
 def main():
     """Write precision refinement and provenance outside measured benchmark work."""
-    cases = json.loads((HERE / "cases/digitals_asian.json").read_text())["cases"]
+    manifest = HERE / "cases/digitals_asian.json"
+    destination = HERE / "references/digitals_asian.json"
+    snapshots = reference_snapshots(manifest, destination)
+    cases = json.loads(snapshots[manifest])["cases"]
     references = []
     for case in cases:
         coarse, fine = price(case, 50), price(case, 80)
@@ -95,10 +98,7 @@ def main():
                 },
             }
         )
-    write_report(
-        HERE / "references/digitals_asian.json",
-        {"schema_version": 1, "cases": references},
-    )
+    write_reference_report(destination, references, snapshots)
 
 
 if __name__ == "__main__":

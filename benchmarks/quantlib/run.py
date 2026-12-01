@@ -100,10 +100,11 @@ def write_report(path, report, *, before_publish=None):
     """Stage the JSON report, run any final check, and publish it atomically."""
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with atomic_text_writer(path) as output:
+    with ExitStack() as locks, atomic_text_writer(path) as output:
         json.dump(report, output, indent=2, allow_nan=False)
         output.write("\n")
         if before_publish is not None:
+            locks.enter_context(lock_directories(path.parent, operation="report publication"))
             before_publish()
 
 
@@ -222,11 +223,23 @@ def read_if_present(path):
         return None
 
 
+def reference_snapshots(manifest, destination):
+    return {manifest: manifest.read_bytes(), destination: read_if_present(destination)}
+
+
 def check_file_snapshots(snapshots, operation):
     """Reject publication when a captured input or destination changes."""
     for path, original in snapshots.items():
         if read_if_present(path) != original:
             raise RuntimeError(f"{operation} input changed: {path}")
+
+
+def write_reference_report(destination, rows, snapshots):
+    write_report(
+        destination,
+        {"schema_version": 1, "cases": rows},
+        before_publish=lambda: check_file_snapshots(snapshots, "reference"),
+    )
 
 
 def load_entries(path, *, contents=None):
@@ -410,8 +423,8 @@ def lock_reference_probe(executable, name, *, on_busy=None):
 
 
 @contextmanager
-def lock_build_directories(*directories):
-    """Keep concurrent benchmark builds from replacing shared artifacts."""
+def lock_directories(*directories, operation):
+    """Keep concurrent operations from replacing shared artifacts."""
     import fcntl
 
     with ExitStack() as locks:
@@ -423,7 +436,7 @@ def lock_build_directories(*directories):
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise RuntimeError(
-                    f"another benchmark build is using {directory}"
+                    f"another {operation} is using {directory}"
                 ) from error
         yield
 
@@ -450,7 +463,7 @@ def build(args, parser):
     expected_rust = cargo_rust_executable()
     cargo_target = expected_rust.parent.parent
     destination = args.quantlib_executable.resolve()
-    with lock_build_directories(cargo_target, destination.parent):
+    with lock_directories(cargo_target, destination.parent, operation="benchmark build"):
         protect_cargo_outputs(parser, args, expected_rust)
         source = source_state()
         rust_executable, rust = build_rust()

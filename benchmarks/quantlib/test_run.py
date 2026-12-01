@@ -22,6 +22,8 @@ import calibrate_local_vol
 import calibrate_monte_carlo
 import calibrate_numerical
 import generate_barrier_references
+import generate_digitals_asian_references
+import generate_european_references
 import generate_fd_references
 import generate_heston_references
 import generate_mc_references
@@ -1038,6 +1040,32 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_guarded_publication_excludes_second_writer_until_replacement(self):
+        replace = Path.replace
+        snapshots = {self.path: self.previous}
+        competing = {"status": "competing"}
+
+        def check_snapshot():
+            run.check_file_snapshots(snapshots, "reference")
+
+        def replace_with_competing_writer(source, destination):
+            with (
+                patch.object(Path, "replace", replace),
+                self.assertRaisesRegex(RuntimeError, "another report publication"),
+            ):
+                write_report(destination, competing, before_publish=check_snapshot)
+            replace(source, destination)
+
+        with patch.object(
+            Path, "replace", autospec=True, side_effect=replace_with_competing_writer
+        ):
+            write_report(self.path, self.report, before_publish=check_snapshot)
+        with self.assertRaisesRegex(RuntimeError, "reference input changed"):
+            write_report(self.path, competing, before_publish=check_snapshot)
+
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), self.report)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
     @unittest.skipUnless(
         os.name == "posix", "creating symlinks requires POSIX permissions"
     )
@@ -1111,6 +1139,18 @@ class ReportWriteTests(unittest.TestCase):
     def test_reference_generators_preserve_concurrent_edits(self):
         edit = b'{"schema_version": 1, "cases": []}\n'
         for generator, file, case_id, pricing_function in (
+            (
+                generate_european_references,
+                "european.json",
+                "european-bsm-atm-call",
+                "price",
+            ),
+            (
+                generate_digitals_asian_references,
+                "digitals_asian.json",
+                "digital-bsm-cash-call",
+                "price",
+            ),
             (
                 generate_barrier_references,
                 "barriers.json",
