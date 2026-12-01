@@ -41,7 +41,10 @@ def generate(executable):
         "vol_of_vol": 0.3,
         "correlation": -0.7,
     }
-    for case in run.load_entries(HERE / "cases/heston.json").values():
+    manifest = HERE / "cases/heston.json"
+    snapshot = manifest.read_bytes()
+    cases = run.load_entries(manifest)
+    for case in cases.values():
         if case["inputs"] != {
             **expected,
             "option": "put" if case["family"] == "heston_fd_american" else "call",
@@ -154,9 +157,7 @@ def generate(executable):
             "damping_steps": 0,
             "mesher": "standard FdHestonVanillaEngine automatic domains",
         },
-        "inputs": run.load_entries(HERE / "cases/heston.json")["heston-analytic-call"][
-            "inputs"
-        ],
+        "inputs": cases["heston-analytic-call"]["inputs"],
     }
     references = []
     for identifier in ("heston-analytic-call", "heston-fd-european-call"):
@@ -193,8 +194,14 @@ def generate(executable):
             },
         }
     )
+    def check_inputs():
+        if manifest.read_bytes() != snapshot:
+            raise RuntimeError(f"Heston reference input changed: {manifest}")
+
     run.write_report(
-        HERE / "references/heston.json", {"schema_version": 1, "cases": references}
+        HERE / "references/heston.json",
+        {"schema_version": 1, "cases": references},
+        before_publish=check_inputs,
     )
 
 

@@ -254,9 +254,11 @@ class CoverageTests(unittest.TestCase):
             )
 
     def test_concurrent_heston_reference_generation_preserves_progress(self):
-        cases = load_entries(HERE / "cases/heston.json")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            manifest = root / "cases/heston.json"
+            manifest.parent.mkdir()
+            manifest.write_bytes((HERE / "cases/heston.json").read_bytes())
             progress = root / "build/heston-refinements.jsonl"
             completed = []
             attempted_overlap = False
@@ -278,7 +280,6 @@ class CoverageTests(unittest.TestCase):
 
             with (
                 patch.object(generate_heston_references, "HERE", root),
-                patch("run.load_entries", return_value=cases),
                 patch("run.command", side_effect=command),
                 patch("sys.stdout", new_callable=io.StringIO),
             ):
@@ -292,7 +293,12 @@ class CoverageTests(unittest.TestCase):
                 ],
                 completed,
             )
-            self.assertTrue((root / "references/heston.json").is_file())
+            references = load_entries(root / "references/heston.json")
+            cases = load_entries(manifest)
+            self.assertEqual(
+                {key: row["provenance"]["inputs"] for key, row in references.items()},
+                {key: case["inputs"] for key, case in cases.items()},
+            )
 
     def test_inaccurate_local_vol_reference_preserves_existing_report(self):
         cases = load_entries(HERE / "cases/fd_local_vol.json")
