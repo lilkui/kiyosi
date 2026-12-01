@@ -39,7 +39,7 @@ def main():
                 },
             }
         )
-    write_reference_report(destination, rows, snapshots)
+    write_reference_report(destination, cases, rows, snapshots)
 
 
 if __name__ == "__main__":

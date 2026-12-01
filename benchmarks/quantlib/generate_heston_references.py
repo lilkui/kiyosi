@@ -196,7 +196,7 @@ def generate(executable):
     )
 
     run.write_reference_report(
-        destination, references, snapshots, operation="Heston reference"
+        destination, cases, references, snapshots, operation="Heston reference"
     )
 
 

@@ -1218,6 +1218,23 @@ class ReportWriteTests(unittest.TestCase):
                     generator.main()
                 self.assertEqual(output.read_bytes(), self.previous)
 
+    def test_reference_generator_preserves_destination_when_budget_is_exceeded(self):
+        root = self.path.parent
+        filename = "european.json"
+        case_id = "european-bsm-atm-call"
+        manifest = root / "cases" / filename
+        output = root / "references" / filename
+        case = run.load_entries(run.HERE / "cases" / filename)[case_id]
+        with patch.object(generate_european_references, "HERE", root):
+            write_report(manifest, {"schema_version": 1, "cases": [case]})
+            generate_european_references.main()
+            previous = output.read_bytes()
+            case["error_budget"] = 1e-13
+            write_report(manifest, {"schema_version": 1, "cases": [case]})
+            with self.assertRaisesRegex(ValueError, "uncertainty must be <= 10%"):
+                generate_european_references.main()
+        self.assertEqual(output.read_bytes(), previous)
+
     def test_reference_generators_reject_duplicate_cases_before_pricing(self):
         root = self.path.parent
         for generator, file, case_id, pricing_function in self.REFERENCE_GENERATORS:

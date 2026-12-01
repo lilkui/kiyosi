@@ -230,7 +230,9 @@ def check_file_snapshots(snapshots, operation):
             raise RuntimeError(f"{operation} input changed: {path}")
 
 
-def write_reference_report(destination, rows, snapshots, *, operation="reference"):
+def write_reference_report(destination, cases, rows, snapshots, *, operation="reference"):
+    for row in rows:
+        validate_reference(cases[row["id"]], row)
     write_report(
         destination,
         {"schema_version": 1, "cases": rows},

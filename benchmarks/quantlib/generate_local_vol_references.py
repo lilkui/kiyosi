@@ -35,6 +35,7 @@ def main():
 
         run.write_reference_report(
             destination,
+            cases,
             [rows[key] for key in cases if key in rows],
             snapshots,
             operation="local-volatility reference",
