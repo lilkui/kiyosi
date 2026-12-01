@@ -253,7 +253,7 @@ def test_numerical_controls_native_conversions_and_failure_state(subtests):
             engine.relative_tolerance,
             engine.max_evaluations,
         )
-    ) == ((1e-8, 1e-8, 100_000))
+    ) == ((1e-8, 1e-8, 150_000))
     for name in ("absolute_tolerance", "relative_tolerance"):
         assert (
             inspect.signature(AnalyticHestonEuropeanEngine).parameters[name].kind

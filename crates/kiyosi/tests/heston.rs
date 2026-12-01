@@ -571,6 +571,40 @@ fn default_heston_budget_prices_deep_out_of_money_call() -> Result<()> {
 }
 
 #[test]
+fn default_heston_budget_prices_low_variance_call_with_high_correlation() -> Result<()> {
+    let (start, end) = dates();
+    let call = EuropeanOption::new(OptionType::Call, 150.0, start, end)?;
+    let market = context(HestonParameters::new(HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.01.into(),
+        initial_variance: 0.0001,
+        long_run_variance: 0.0025,
+        mean_reversion_speed: 0.1,
+        vol_of_vol: 0.5,
+        correlation: 0.99,
+    })?);
+    let limited = AnalyticHestonEuropeanEngine::new(HestonIntegrationSettings {
+        max_evaluations: 100_000,
+        ..Default::default()
+    })?;
+    assert!(matches!(
+        limited.price(&call, &market),
+        Err(Error::NonConvergence(_))
+    ));
+
+    // QuantLib 1.44 Gatheral with adaptive integration at 1e-10.
+    let expected = 0.010_756_158_527_251_366;
+    let engine = AnalyticHestonEuropeanEngine::default();
+    let price = engine.price(&call, &market)?;
+    let batch = engine.price_strikes(&call, &market, &[150.0])?;
+    assert_eq!(batch.len(), 1);
+    for actual in [price, batch[0]] {
+        assert!((actual - expected).abs() < 1e-8, "{actual} != {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn default_heston_refines_near_zero_call_prices() -> Result<()> {
     let start = dates().0;
     let call = EuropeanOption::new(OptionType::Call, 160.0, start, start.add_days(30)?)?;
