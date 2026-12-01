@@ -36,14 +36,10 @@ def main():
         rows.update(generate(cases, args.case, executable))
 
         def check_inputs():
-            for path, original in (
-                (manifest, manifest_contents),
-                (destination, previous),
-            ):
-                if read_if_present(path) != original:
-                    raise RuntimeError(
-                        f"local-volatility reference input changed: {path}"
-                    )
+            run.check_file_snapshots(
+                {manifest: manifest_contents, destination: previous},
+                "local-volatility reference",
+            )
 
         run.write_report(
             destination,

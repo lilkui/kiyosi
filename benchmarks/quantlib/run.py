@@ -222,6 +222,13 @@ def read_if_present(path):
         return None
 
 
+def check_file_snapshots(snapshots, operation):
+    """Reject publication when a captured input or destination changes."""
+    for path, original in snapshots.items():
+        if read_if_present(path) != original:
+            raise RuntimeError(f"{operation} input changed: {path}")
+
+
 def load_entries(path, *, contents=None):
     """Load unique scenario/reference IDs from a file, fragments, or a file snapshot."""
     entries = {}

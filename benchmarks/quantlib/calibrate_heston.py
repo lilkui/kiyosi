@@ -167,12 +167,11 @@ def main():
                 print(json.dumps(record), flush=True)
                 if not check["passed"]:
                     raise RuntimeError(f"calibration failed: {record}")
+
     def check_inputs():
         if run.executable_fingerprints_changed(artifacts, fingerprints):
             raise RuntimeError("native executables changed during Heston calibration")
-        for path, contents in snapshots.items():
-            if path.read_bytes() != contents:
-                raise RuntimeError(f"Heston calibration input changed: {path}")
+        run.check_file_snapshots(snapshots, "Heston calibration")
 
     run.write_report(
         case_path,

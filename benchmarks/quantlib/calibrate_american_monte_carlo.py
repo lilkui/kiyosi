@@ -9,6 +9,7 @@ from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
 from run import (
     HERE,
     accuracy,
+    check_file_snapshots,
     command,
     executable_fingerprints,
     executable_fingerprints_changed,
@@ -17,7 +18,6 @@ from run import (
     native,
     prebuilt_rust_executable,
     read_build_evidence,
-    read_if_present,
     seed_ensemble,
     validate_reference,
     write_report,
@@ -150,11 +150,7 @@ def main():
             raise RuntimeError(
                 "native executables changed during American Monte Carlo calibration"
             )
-        for path, original in snapshots.items():
-            if read_if_present(path) != original:
-                raise RuntimeError(
-                    f"American Monte Carlo calibration input changed: {path}"
-                )
+        check_file_snapshots(snapshots, "American Monte Carlo calibration")
 
     write_report(
         output,

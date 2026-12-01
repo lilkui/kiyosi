@@ -198,9 +198,9 @@ def generate(executable):
     )
 
     def check_inputs():
-        for path, original in ((manifest, snapshot), (destination, previous)):
-            if run.read_if_present(path) != original:
-                raise RuntimeError(f"Heston reference input changed: {path}")
+        run.check_file_snapshots(
+            {manifest: snapshot, destination: previous}, "Heston reference"
+        )
 
     run.write_report(
         destination,

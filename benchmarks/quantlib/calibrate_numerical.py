@@ -16,6 +16,7 @@ from run import (
     ROOT,
     build_rust,
     check_executable_fingerprints,
+    check_file_snapshots,
     command,
     executable_fingerprints,
     load_entries,
@@ -295,9 +296,9 @@ def calibrate(executable):
 
     def check_inputs():
         check_executable_fingerprints(binaries, fingerprints, "numerical calibration")
-        for path, original in ((case_path, case_contents), (output, previous)):
-            if read_if_present(path) != original:
-                raise RuntimeError(f"numerical calibration input changed: {path}")
+        check_file_snapshots(
+            {case_path: case_contents, output: previous}, "numerical calibration"
+        )
 
     write_report(
         output,
