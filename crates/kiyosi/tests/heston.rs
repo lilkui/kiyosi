@@ -531,6 +531,26 @@ fn default_heston_budget_prices_high_correlation_call() -> Result<()> {
 }
 
 #[test]
+fn short_dated_heston_call_uses_higher_moments_at_perfect_negative_correlation() -> Result<()> {
+    let start = dates().0;
+    let option = EuropeanOption::new(OptionType::Call, 90.0, start, start.add_days(1)?)?;
+    let market = context(HestonParameters::new(HestonParameterInputs {
+        risk_free_rate: 0.05.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.04,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 0.01,
+        vol_of_vol: 0.03,
+        correlation: -1.0,
+    })?);
+    // QuantLib 1.44 analytic integration with 144 Gauss-Laguerre nodes.
+    let expected = 10.006_848_620_790_182;
+    let actual = AnalyticHestonEuropeanEngine::default().price(&option, &market)?;
+    assert!((actual - expected).abs() < 1e-8, "{actual} != {expected}");
+    Ok(())
+}
+
+#[test]
 fn default_heston_budget_prices_near_perfect_correlation_call() -> Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 120.0, start, end)?;

@@ -465,10 +465,10 @@ fn negligible_wing(
     if !variance.is_finite() {
         return false;
     }
-    // Minimize the quadratic log bound over integer orders up to 128.
+    // Short expiries can require high orders even when the Riccati bound is valid.
     let mut upper = (0.5 * (distance / variance - 1.0))
         .round()
-        .clamp(1.0, 128.0);
+        .clamp(1.0, 1024.0);
     let target = tolerance.ln() - scale.ln() - 4.0_f64.ln();
     if upper * distance < -target {
         return false;
