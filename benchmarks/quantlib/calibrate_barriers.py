@@ -11,7 +11,7 @@ from run import (
     load_entries,
     native,
     prebuilt_rust_executable,
-    validate_reference_inputs,
+    validate_references,
     write_report,
 )
 
@@ -19,6 +19,7 @@ from run import (
 def main():
     cases = load_entries(HERE / "cases/barriers.json")
     references = load_entries(HERE / "references/barriers.json")
+    validate_references(cases, references)
     executables = {
         "kiyosi": prebuilt_rust_executable(),
         "quantlib": DEFAULT_QUANTLIB_EXECUTABLE,
@@ -32,7 +33,6 @@ def main():
     rows = []
     for case in cases.values():
         reference = references[case["id"]]
-        validate_reference_inputs(case, reference)
         evidence = {}
         for backend, executable in executables.items():
             refinements = []

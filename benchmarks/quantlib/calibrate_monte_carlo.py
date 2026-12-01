@@ -16,17 +16,17 @@ from run import (
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
-    validate_reference_inputs,
+    validate_references,
     write_report,
 )
 
 
 def analytic_checks(cases, references, executables):
     """Check independent references with both native analytic counterparts."""
+    validate_references(cases, references)
     rows = []
     for case in cases.values():
         reference = references[case["id"]]
-        validate_reference_inputs(case, reference)
         analytic = {
             **case,
             "family": "european_bsm"

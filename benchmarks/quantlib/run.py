@@ -515,10 +515,30 @@ def validate_reference_inputs(case, reference):
         raise ValueError(f"reference inputs differ from benchmark case {case['id']}")
 
 
+def reference_values(reference):
+    """Return a finite reference price and finite nonnegative uncertainty."""
+    value = reference.get("value")
+    uncertainty = reference.get("uncertainty")
+    if not finite_number(value):
+        raise ValueError("reference value must be finite")
+    if not finite_number(uncertainty) or uncertainty < 0:
+        raise ValueError("reference uncertainty must be finite and nonnegative")
+    return value, uncertainty
+
+
+def validate_references(cases, references):
+    """Validate calibration references before pricing any of the cases."""
+    for identifier, case in cases.items():
+        reference = references[identifier]
+        validate_reference_inputs(case, reference)
+        reference_values(reference)
+
+
 def accuracy(price, reference, budget):
     """Apply the same conservative absolute error budget to both libraries."""
-    error = abs(price - reference["value"])
-    total = error + reference["uncertainty"]
+    value, uncertainty = reference_values(reference)
+    error = abs(price - value)
+    total = error + uncertainty
     finite_total = finite_number(total)
     result = {
         "price": price,
@@ -533,6 +553,7 @@ def accuracy(price, reference, budget):
 
 def seed_ensemble(case, reference, executable, backend, *, warmup=True):
     """Measure empirical error and sampling dispersion outside timing."""
+    value, uncertainty = reference_values(reference)
     policy = case["mc_validation"]
     seeds = policy["seeds"]
     timing_seed = policy["timing_seed"]
@@ -574,7 +595,7 @@ def seed_ensemble(case, reference, executable, backend, *, warmup=True):
             validation_profile["calibration_seed"] = seed + offset
         validation_case = {**case, "profiles": {backend: validation_profile}}
         batch = native(executable, validation_case, backend, 1, warmup=warmup)
-        signed_error = batch["price"] - reference["value"]
+        signed_error = batch["price"] - value
         if not finite_number(signed_error):
             raise ValueError(f"price error overflowed for {backend} seed {seed}")
         rows.append(
@@ -596,7 +617,6 @@ def seed_ensemble(case, reference, executable, backend, *, warmup=True):
     dispersion = statistics.stdev(errors)
     if not all(finite_number(metric) for metric in (rmse, bias, dispersion)):
         raise ValueError(f"Monte Carlo error metrics overflowed for {backend}")
-    uncertainty = reference["uncertainty"]
     accuracy_passed = (
         rmse + uncertainty <= policy["max_rmse"]
         and abs(bias) + uncertainty <= policy["max_abs_bias"]
@@ -630,11 +650,8 @@ def measure(case, reference, executables, args, info):
         budget = case["error_budget"]
         if not finite_number(budget) or budget <= 0:
             raise ValueError("error_budget must be finite and positive")
-        if (
-            not finite_number(reference["value"])
-            or not finite_number(reference["uncertainty"])
-            or not 0 <= reference["uncertainty"] <= budget * 0.1
-        ):
+        _, uncertainty = reference_values(reference)
+        if uncertainty > budget * 0.1:
             raise ValueError("reference uncertainty must be <= 10% of case budget")
         missing = [
             f"{backend}/{case['family']}"

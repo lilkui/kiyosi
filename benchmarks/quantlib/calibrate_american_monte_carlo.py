@@ -17,6 +17,7 @@ from run import (
     native,
     prebuilt_rust_executable,
     read_build_evidence,
+    reference_values,
     seed_ensemble,
     validate_reference_inputs,
     write_report,
@@ -36,6 +37,7 @@ def main():
     reference["provenance"]["inputs"] = case["inputs"]
     reference["provenance"]["source"] = NUMERICAL_REFERENCE
     reference["provenance"]["evidence"] = american
+    reference_values(reference)
     quantlib = HERE / "build/quantlib_bench"
     evidence = read_build_evidence(quantlib)
     executables = {

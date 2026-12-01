@@ -39,6 +39,39 @@ RUNNER = Path(__file__).with_name("run.py")
 
 
 class CommandTests(unittest.TestCase):
+    def test_accuracy_checks_reject_invalid_reference_numbers(self):
+        case = run.load_entries(run.HERE / "cases/monte_carlo.json")["mc-european-call"]
+        valid_case = {**case, "id": "valid-reference"}
+        executables = {"kiyosi": Path("rust")}
+        reference = {
+            "value": 10.0,
+            "uncertainty": 0.0,
+            "provenance": {"inputs": case["inputs"]},
+        }
+        for field, value, message in (
+            ("uncertainty", -1.0, "reference uncertainty"),
+            ("uncertainty", float("inf"), "reference uncertainty"),
+            ("value", float("nan"), "reference value"),
+        ):
+            with self.subTest(field=field, value=value):
+                invalid = {**reference, field: value}
+                with self.assertRaisesRegex(ValueError, message):
+                    run.accuracy(11.0, invalid, 0.01)
+                with patch.object(run, "native") as native:
+                    with self.assertRaisesRegex(ValueError, message):
+                        run.seed_ensemble(
+                            case, invalid, executables["kiyosi"], "kiyosi"
+                        )
+                    native.assert_not_called()
+                with patch.object(calibrate_monte_carlo, "native") as native:
+                    with self.assertRaisesRegex(ValueError, message):
+                        calibrate_monte_carlo.analytic_checks(
+                            {valid_case["id"]: valid_case, case["id"]: case},
+                            {valid_case["id"]: reference, case["id"]: invalid},
+                            executables,
+                        )
+                    native.assert_not_called()
+
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "native calibration uses Linux"
     )

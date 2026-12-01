@@ -13,6 +13,7 @@ def main():
     """Check separately refined native profiles against independent references."""
     cases = run.load_entries(HERE / "cases/fd_local_vol.json")
     references = run.load_entries(HERE / "references/fd_local_vol.json")
+    run.validate_references(cases, references)
     executables = {
         "kiyosi": run.prebuilt_rust_executable(),
         "quantlib": HERE / "build/quantlib_bench",
@@ -58,7 +59,6 @@ def main():
         evidence["surface_points"].append(row)
     for case in cases.values():
         reference = references[case["id"]]
-        run.validate_reference_inputs(case, reference)
         row = {"id": case["id"], "error_budget": case["error_budget"], "backends": {}}
         for backend, executable in executables.items():
             profile = case["profiles"][backend]

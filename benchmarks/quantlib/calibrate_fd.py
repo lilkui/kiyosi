@@ -75,6 +75,7 @@ def main():
     """Check declared budgets against independent references and refined grids."""
     cases = run.load_entries(HERE / "cases/fd_bsm.json")
     references = run.load_entries(HERE / "references/fd_bsm.json")
+    run.validate_references(cases, references)
     executables = {
         "kiyosi": run.prebuilt_rust_executable(),
         "quantlib": HERE / "build/quantlib_bench",
@@ -89,7 +90,6 @@ def main():
     }
     for case in cases.values():
         reference = references[case["id"]]
-        run.validate_reference_inputs(case, reference)
         row = {"id": case["id"], "error_budget": case["error_budget"], "backends": {}}
         for backend, executable in executables.items():
             profile = case["profiles"][backend]

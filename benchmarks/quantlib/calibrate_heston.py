@@ -42,8 +42,7 @@ def main():
     snapshots = {path: path.read_bytes() for path in (case_path, reference_path)}
     cases = run.load_entries(case_path)
     references = run.load_entries(reference_path)
-    for identifier, case in cases.items():
-        run.validate_reference_inputs(case, references[identifier])
+    run.validate_references(cases, references)
     executables = {
         "kiyosi": run.prebuilt_rust_executable(),
         "quantlib": HERE / "build/quantlib_bench",
