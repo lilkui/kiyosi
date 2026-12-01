@@ -269,7 +269,11 @@ binomial_engine!(
     /// Defaults to 256 steps.
     /// Reflected trees and sparse schedules can exceed 16,000 steps when
     /// their rollback fits the work budget.
-    /// Provides node delta/gamma for its product family; other Greeks are absent.
+    /// A continuous barrier within two tree moves can refine the time grid
+    /// for requests from 256 through 16,000 steps. Analytic pricing covers
+    /// near barriers when alignment exceeds the refinement budget.
+    /// Delta and gamma use tree nodes or scalar differences on the analytic
+    /// path. Other Greeks are absent.
     ///
     CoxRossRubinsteinBarrierEngine,
     PyRef<'_, BarrierOption>,

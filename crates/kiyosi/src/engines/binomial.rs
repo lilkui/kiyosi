@@ -29,6 +29,8 @@ impl Default for BinomialSettings {
 }
 
 impl BinomialSettings {
+    const MAX_FULL_ROLLBACK_STEPS: i32 = 16_000;
+
     /// Validates the step count.
     ///
     /// # Errors
@@ -55,7 +57,7 @@ impl BinomialSettings {
 
     fn validate_rollback(self) -> Result<()> {
         // A 16,000-step rollback visits just over 128 million nodes per layer.
-        if self.step_count > 16_000 {
+        if self.step_count > Self::MAX_FULL_ROLLBACK_STEPS {
             return Err(Error::InvalidInput(
                 "binomial rollback requires step_count at most 16000".into(),
             ));

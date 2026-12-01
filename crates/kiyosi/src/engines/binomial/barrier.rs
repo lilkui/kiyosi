@@ -1,18 +1,22 @@
 use super::{
     BinomialSettings, Error, Greek, GreeksRequest, ImpliedVolatilitySettings, OptionContract,
-    OptionType, PricingContext, PricingEngine, PricingResult, Result, european_levels, flat_rates,
-    parameters, prepare_implied, scaled, time_step, unstable,
+    OptionType, PricingContext, PricingEngine, PricingResult, Result, StepDiscount,
+    european_levels, flat_rates, parameters, prepare_implied, scaled, time_step, unstable,
 };
-use crate::{AnalyticEuropeanEngine, BarrierOption, RebateTiming};
+use crate::{AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOption, RebateTiming};
 use rustfft::{FftPlanner, num_complex::Complex64};
 use std::ops::Range;
 
 const GAP_ROLLBACK_BUDGET: usize = 128_000_000;
+const MAX_BARRIER_ALIGNMENT_STEPS: i32 = 20_000;
 
 /// Prices single-barrier vanilla contracts with a flat-rate CRR tree.
 ///
-/// Continuous monitoring checks every tree level. Scheduled fixings must align exactly
-/// with time steps; dates are never moved. Only node delta/gamma are returned.
+/// Continuous monitoring checks every tree level. For requests from 256 through
+/// 16,000 steps, a barrier within two log-price moves can refine the time grid
+/// to align a node with the barrier. Analytic pricing covers near barriers
+/// when alignment exceeds the refinement budget. Scheduled fixings must align
+/// exactly with the configured time steps.
 /// Values own their settings and shared instances support concurrent pricing.
 /// See [`Self::price`] for an example.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +43,62 @@ impl CoxRossRubinsteinBarrierEngine {
     }
 
     #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The aligned count is floored and bounded above."
+    )]
+    fn aligned_settings(
+        self,
+        option: &BarrierOption,
+        context: &PricingContext,
+    ) -> Result<Option<BinomialSettings>> {
+        let settings = self.settings;
+        if option.observation_mode() != crate::ObservationMode::Continuous
+            || !(256..=BinomialSettings::MAX_FULL_ROLLBACK_STEPS).contains(&settings.step_count)
+            || option.touch_state() == Some(crate::BarrierTouchState::Touched)
+        {
+            return Ok(Some(settings));
+        }
+        let time = context.valuation_time().years_until(option.expiry_time());
+        let spot = context.spot_price();
+        let barrier = option.barrier_level();
+        let live = if option.barrier_type().is_up() {
+            spot < barrier
+        } else {
+            spot > barrier
+        };
+        if time <= 0.0 || !live {
+            return Ok(Some(settings));
+        }
+        let deviation = context.bsm_parameters()?.volatility() * time.sqrt();
+        let distance = crate::numerics::log_ratio(spot, barrier).abs();
+        let jumps = distance / (deviation / f64::from(settings.step_count).sqrt());
+        if !(0.0 < jumps && jumps < 2.0) {
+            return Ok(Some(settings));
+        }
+        // Boyle–Lau alignment. Round down so the aligned node reaches the barrier.
+        let aligned = (jumps.ceil() / distance * deviation).powi(2).floor();
+        if aligned <= f64::from(settings.step_count) {
+            return Ok(Some(settings));
+        }
+        if aligned > f64::from(MAX_BARRIER_ALIGNMENT_STEPS) {
+            return Ok(None);
+        }
+        let aligned = BinomialSettings {
+            step_count: aligned as i32,
+        };
+        if aligned.step_count > BinomialSettings::MAX_FULL_ROLLBACK_STEPS
+            && !parameters(context, time / f64::from(aligned.step_count)).is_ok_and(
+                |(width, _, _, discount, p)| {
+                    can_reflect(option, spot, aligned.step_count, width, discount, p)
+                },
+            )
+        {
+            return Ok(None);
+        }
+        Ok(Some(aligned))
+    }
+
+    #[expect(
         clippy::cast_precision_loss,
         clippy::cast_sign_loss,
         reason = "Validated step counts and aligned in-life observations bound indices to the tree and fit exactly in f64."
@@ -48,23 +108,21 @@ impl CoxRossRubinsteinBarrierEngine {
         option: &BarrierOption,
         context: &PricingContext,
         request: GreeksRequest,
+        shifts: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
         let (rate, _) = flat_rates(context)?;
         if crate::engines::deterministic::enabled(context) {
             return PricingResult::new(crate::engines::deterministic::barrier(option, context)?);
         }
         crate::instruments::monitoring::validate_life(option, context)?;
-        let steps = self.settings.step_count as usize;
         let request = if context.valuation_time() == option.expiry_time()
             || option.at_spot_discontinuity(context, 0.0)
         {
             GreeksRequest::new([])
         } else {
-            GreeksRequest::new(
-                [Greek::Delta, Greek::Gamma]
-                    .into_iter()
-                    .filter(|&g| request.has(g) && (g != Greek::Gamma || steps >= 2)),
-            )
+            GreeksRequest::new([Greek::Delta, Greek::Gamma].into_iter().filter(|&g| {
+                request.has(g) && (g != Greek::Gamma || self.settings.step_count >= 2)
+            }))
         };
         if let Some(value) = crate::engines::analytic::barrier::resolved_price(option, context)? {
             if option.volatility_affects_price(context)
@@ -82,6 +140,11 @@ impl CoxRossRubinsteinBarrierEngine {
             return Ok(result);
         }
         context.validate_curve_horizon(option.expiry_time())?;
+        let Some(settings) = self.aligned_settings(option, context)? else {
+            return AnalyticBarrierEngine
+                .price_with_greeks_with_settings(option, context, request, shifts);
+        };
+        let steps = settings.step_count as usize;
         let time = context.valuation_time();
         let observations = option.observation_times().unwrap_or(&[]);
         let first_future = observations.partition_point(|&at| at <= time);
@@ -112,7 +175,7 @@ impl CoxRossRubinsteinBarrierEngine {
                 observed[(scaled / i128::from(duration)) as usize] = true;
             }
         }
-        let dt = time_step(option, context, self.settings)?;
+        let dt = time_step(option, context, settings)?;
         let (width, up, down, discount, p) = parameters(context, dt)?;
         let spot = context.spot_price();
         let log_barrier = crate::numerics::log_ratio(spot, option.barrier_level());
@@ -135,21 +198,15 @@ impl CoxRossRubinsteinBarrierEngine {
             }
         };
         // Use the spot-Greek crossover so the center price is independent of the request.
-        let reflection = continuous
-            && steps >= 768
-            && (1e-6..=1.0 - 1e-6).contains(&p)
-            && (discount.log_factor * f64::from(self.settings.step_count)).abs() < 100.0
-            && width * f64::from(self.settings.step_count) < 100.0
-            && (1e-100..=1e100).contains(&spot)
-            && (1e-100..=1e100).contains(&option.strike())
-            && option.rebate() <= 1e100;
+        let reflection =
+            continuous && can_reflect(option, spot, settings.step_count, width, discount, p);
         let scheduled_gaps =
             sparse && (discount.log_factor * f64::from(self.settings.step_count)).abs() < 100.0;
         let band = (!continuous && !terminal_only && !scheduled_gaps && steps >= 2048)
             .then(|| ScheduledBand::new(steps, width, p, discount.log_factor))
             .flatten();
         if !terminal_only && !reflection && !scheduled_gaps && band.is_none() {
-            self.settings.validate_rollback()?;
+            settings.validate_rollback()?;
         }
         let mut values = vec![0.0; steps + 1];
         let mut vanilla = if knock_in && !reflection && !direct {
@@ -431,6 +488,23 @@ impl CoxRossRubinsteinBarrierEngine {
         }
         Ok(result)
     }
+}
+
+fn can_reflect(
+    option: &BarrierOption,
+    spot: f64,
+    steps: i32,
+    width: f64,
+    discount: StepDiscount,
+    probability: f64,
+) -> bool {
+    steps >= 768
+        && (1e-6..=1.0 - 1e-6).contains(&probability)
+        && (discount.log_factor * f64::from(steps)).abs() < 100.0
+        && width * f64::from(steps) < 100.0
+        && (1e-100..=1e100).contains(&spot)
+        && (1e-100..=1e100).contains(&option.strike())
+        && option.rebate() <= 1e100
 }
 
 #[derive(Clone, Copy)]
@@ -888,15 +962,14 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
         context: &PricingContext,
     ) -> Result<crate::GreekMethod> {
         <Self as PricingEngine<BarrierOption>>::validate_applicability(self, context)?;
-        Ok(crate::GreekMethod::for_valuation(
-            option,
-            context,
-            if crate::engines::deterministic::enabled(context) {
-                crate::GreekMethod::NativeWithSpotControl
-            } else {
-                crate::GreekMethod::Native
-            },
-        ))
+        let method = if crate::engines::deterministic::enabled(context) {
+            crate::GreekMethod::NativeWithSpotControl
+        } else if self.aligned_settings(option, context)?.is_none() {
+            crate::GreekMethod::NumericalWithSpotControl
+        } else {
+            crate::GreekMethod::Native
+        };
+        Ok(crate::GreekMethod::for_valuation(option, context, method))
     }
 
     fn validate_applicability(&self, context: &PricingContext) -> Result<()> {
@@ -939,11 +1012,12 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
     fn price(&self, option: &BarrierOption, context: &PricingContext) -> Result<f64> {
         context.natural_bsm_parameters()?;
         Ok(self
-            .native(option, context, GreeksRequest::new([]))?
+            .native(option, context, GreeksRequest::new([]), Default::default())?
             .price())
     }
 
-    /// Returns requested node delta/gamma; other Greeks are absent.
+    /// Returns requested node delta/gamma, or scalar differences when the
+    /// continuous barrier uses analytic pricing. Other Greeks are absent.
     ///
     /// Terminal stencils use the request's spot shift. See [`Self::price_with_greeks`]
     /// for estimation with default shifts.
@@ -964,7 +1038,7 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
         settings: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
         super::super::greeks(self, option, context, request, settings, || {
-            self.native(option, context, request)
+            self.native(option, context, request, settings)
         })
     }
     fn prepare_implied_volatility(

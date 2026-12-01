@@ -6,6 +6,58 @@ use kiyosi::engines::BinomialSettings;
 use kiyosi::*;
 
 #[test]
+fn near_continuous_barriers_match_independent_prices_across_step_counts() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.02, 0.65)?,
+        100.0,
+        start,
+    )?;
+    // QuantLib 1.44 analytic barrier prices.
+    for (barrier, expected, tolerance, method) in [
+        (101.0, 1.120_829_868_500_792, 2e-4, GreekMethod::Native),
+        (
+            100.01,
+            0.011_383_238_698_713,
+            1e-10,
+            GreekMethod::NumericalWithSpotControl,
+        ),
+    ] {
+        let option = BarrierOption::new(BarrierOptionTerms::new(
+            OptionType::Put,
+            115.0,
+            start,
+            end,
+            barrier,
+            BarrierType::UpAndOut,
+        ))?;
+        for step_count in [256, 4_096, 8_192] {
+            let engine = CoxRossRubinsteinBarrierEngine::new(BinomialSettings { step_count })?;
+            assert_eq!(engine.greek_method(&option, &context)?, method);
+            let price = engine.price(&option, &context)?;
+            assert!(
+                (price - expected).abs() < tolerance,
+                "{step_count}: {price}"
+            );
+            let result = engine.price_with_greeks_with_settings(
+                &option,
+                &context,
+                GreeksRequest::new([Greek::Delta, Greek::Gamma]),
+                NumericalShiftSettings {
+                    spot_shift: Some(0.001),
+                    ..Default::default()
+                },
+            )?;
+            assert_eq!(price.to_bits(), result.price().to_bits());
+            assert!(result.require(Greek::Delta)? < 0.0);
+            assert!(result.require(Greek::Gamma)?.is_finite());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn barrier_rollback_budget_preserves_resolved_settlement() -> Result<()> {
     let option = BarrierOption::new(BarrierOptionTerms {
         rebate: 2.0,
