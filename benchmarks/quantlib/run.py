@@ -223,10 +223,6 @@ def read_if_present(path):
         return None
 
 
-def reference_snapshots(manifest, destination):
-    return {manifest: manifest.read_bytes(), destination: read_if_present(destination)}
-
-
 def check_file_snapshots(snapshots, operation):
     """Reject publication when a captured input or destination changes."""
     for path, original in snapshots.items():
@@ -269,6 +265,12 @@ def load_entries(path, *, contents=None):
     if not entries:
         raise ValueError(f"no cases found: {path}")
     return entries
+
+
+def load_reference_cases(manifest, destination):
+    """Validate the same manifest bytes checked again before publication."""
+    snapshots = {manifest: manifest.read_bytes(), destination: read_if_present(destination)}
+    return load_entries(manifest, contents=snapshots[manifest]), snapshots
 
 
 def build_rust(binary="quantlib_bench", *, timeout=None):

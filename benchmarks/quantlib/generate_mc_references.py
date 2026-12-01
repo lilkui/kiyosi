@@ -4,14 +4,13 @@ from decimal import localcontext
 
 from generate_barrier_references import reference
 from generate_european_references import price, validated_price
-from run import HERE, load_entries, reference_snapshots, write_reference_report
+from run import HERE, load_reference_cases, write_reference_report
 
 
 def main():
     manifest = HERE / "cases/monte_carlo.json"
     destination = HERE / "references/monte_carlo.json"
-    snapshots = reference_snapshots(manifest, destination)
-    cases = load_entries(manifest, contents=snapshots[manifest])
+    cases, snapshots = load_reference_cases(manifest, destination)
     rows = []
     for case in cases.values():
         values = []

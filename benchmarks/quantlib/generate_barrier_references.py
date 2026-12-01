@@ -6,13 +6,12 @@ cash, asset or vanilla terminal payoffs. First passage is the finite-horizon
 Laplace transform of the inverse-Gaussian hitting density. See methodology.md#barriers-and-touches.
 """
 
-import json
 from decimal import Decimal as D
 from decimal import localcontext
 from pathlib import Path
 
 from generate_european_references import normal_cdf, validated_price
-from run import reference_snapshots, write_reference_report
+from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -128,10 +127,9 @@ def reference(case, images=8):
 def main():
     manifest = HERE / "cases/barriers.json"
     destination = HERE / "references/barriers.json"
-    snapshots = reference_snapshots(manifest, destination)
-    cases = json.loads(snapshots[manifest])["cases"]
+    cases, snapshots = load_reference_cases(manifest, destination)
     rows = []
-    for case in cases:
+    for case in cases.values():
         identifier = case["id"]
         uncertainty = 1e-12
         values = []

@@ -957,6 +957,39 @@ class NativeRustTests(unittest.TestCase):
 
 
 class ReportWriteTests(unittest.TestCase):
+    REFERENCE_GENERATORS = (
+        (
+            generate_european_references,
+            "european.json",
+            "european-bsm-atm-call",
+            "price",
+        ),
+        (
+            generate_digitals_asian_references,
+            "digitals_asian.json",
+            "digital-bsm-cash-call",
+            "price",
+        ),
+        (
+            generate_barrier_references,
+            "barriers.json",
+            "barrier-down-out-call-rebate",
+            "reference",
+        ),
+        (
+            generate_fd_references,
+            "fd_bsm.json",
+            "fd-bsm-european-call",
+            "analytic",
+        ),
+        (
+            generate_mc_references,
+            "monte_carlo.json",
+            "mc-european-call",
+            "price",
+        ),
+    )
+
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(directory) / "report.json"
@@ -1136,40 +1169,30 @@ class ReportWriteTests(unittest.TestCase):
                     generator.main()
                 self.assertEqual(output.read_bytes(), self.previous)
 
+    def test_reference_generators_reject_duplicate_cases_before_pricing(self):
+        root = self.path.parent
+        for generator, file, case_id, pricing_function in self.REFERENCE_GENERATORS:
+            with self.subTest(file=file):
+                case = run.load_entries(run.HERE / "cases" / file)[case_id]
+                write_report(
+                    root / "cases" / file,
+                    {"schema_version": 1, "cases": [case, case]},
+                )
+                output = root / "references" / file
+                output.parent.mkdir(exist_ok=True)
+                output.write_bytes(self.previous)
+                with (
+                    patch.object(generator, "HERE", root),
+                    patch.object(generator, pricing_function) as price,
+                    self.assertRaisesRegex(ValueError, "duplicate case"),
+                ):
+                    generator.main()
+                price.assert_not_called()
+                self.assertEqual(output.read_bytes(), self.previous)
+
     def test_reference_generators_preserve_concurrent_edits(self):
         edit = b'{"schema_version": 1, "cases": []}\n'
-        for generator, file, case_id, pricing_function in (
-            (
-                generate_european_references,
-                "european.json",
-                "european-bsm-atm-call",
-                "price",
-            ),
-            (
-                generate_digitals_asian_references,
-                "digitals_asian.json",
-                "digital-bsm-cash-call",
-                "price",
-            ),
-            (
-                generate_barrier_references,
-                "barriers.json",
-                "barrier-down-out-call-rebate",
-                "reference",
-            ),
-            (
-                generate_fd_references,
-                "fd_bsm.json",
-                "fd-bsm-european-call",
-                "analytic",
-            ),
-            (
-                generate_mc_references,
-                "monte_carlo.json",
-                "mc-european-call",
-                "price",
-            ),
-        ):
+        for generator, file, case_id, pricing_function in self.REFERENCE_GENERATORS:
             case = run.load_entries(run.HERE / "cases" / file)[case_id]
             for changed in ("manifest", "destination"):
                 with (

@@ -81,7 +81,9 @@ class CoverageTests(unittest.TestCase):
             root = Path(directory)
             (root / "cases").mkdir()
             (root / "references").mkdir()
-            (root / "cases/barriers.json").write_text(json.dumps({"cases": [case]}))
+            (root / "cases/barriers.json").write_text(
+                json.dumps({"schema_version": 1, "cases": [case]})
+            )
             reference = root / "references/barriers.json"
             reference.write_text("previous reference")
             with (
@@ -118,7 +120,7 @@ class CoverageTests(unittest.TestCase):
                 with self.subTest(strike=strike):
                     case["inputs"]["strike"] = strike
                     (root / "cases/european.json").write_text(
-                        json.dumps({"cases": [case]})
+                        json.dumps({"schema_version": 1, "cases": [case]})
                     )
                     with (
                         patch.object(generate_european_references, "HERE", root),

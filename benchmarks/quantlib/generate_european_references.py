@@ -2,13 +2,12 @@
 """Regenerate independent Decimal BSM references outside benchmark timing."""
 
 import datetime
-import json
 import math
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 
-from run import reference_snapshots, write_reference_report
+from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 PI = Decimal(
@@ -85,10 +84,9 @@ def main():
     """Write versioned reference evidence with a precision refinement check."""
     manifest = HERE / "cases/european.json"
     destination = HERE / "references/european.json"
-    snapshots = reference_snapshots(manifest, destination)
-    cases = json.loads(snapshots[manifest])["cases"]
+    cases, snapshots = load_reference_cases(manifest, destination)
     references = []
-    for case in cases:
+    for case in cases.values():
         coarse = price(case["inputs"], 50)
         fine = price(case["inputs"], 80)
         uncertainty = 1e-13

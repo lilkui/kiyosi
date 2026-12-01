@@ -2,12 +2,11 @@
 """Evaluate independent high-precision digital and continuous Asian formulas."""
 
 import datetime
-import json
 from decimal import Decimal, localcontext
 from pathlib import Path
 
 from generate_european_references import normal_cdf, validated_price
-from run import reference_snapshots, write_reference_report
+from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -73,10 +72,9 @@ def main():
     """Write precision refinement and provenance outside measured benchmark work."""
     manifest = HERE / "cases/digitals_asian.json"
     destination = HERE / "references/digitals_asian.json"
-    snapshots = reference_snapshots(manifest, destination)
-    cases = json.loads(snapshots[manifest])["cases"]
+    cases, snapshots = load_reference_cases(manifest, destination)
     references = []
-    for case in cases:
+    for case in cases.values():
         coarse, fine = price(case, 50), price(case, 80)
         uncertainty = 1e-12
         references.append(

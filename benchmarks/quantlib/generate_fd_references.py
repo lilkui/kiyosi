@@ -1,7 +1,6 @@
 """Regenerate independent BSM FD references outside measured work."""
 
 import copy
-import json
 from decimal import localcontext
 from pathlib import Path
 
@@ -10,7 +9,7 @@ from generate_barrier_references import reference as barrier_price
 from generate_digitals_asian_references import price as digital_price
 from generate_european_references import price as vanilla_price
 from generate_european_references import validated_price
-from run import reference_snapshots, write_reference_report
+from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -48,13 +47,12 @@ def main():
     """Retain precision refinement and independent American FD evidence."""
     manifest = HERE / "cases/fd_bsm.json"
     destination = HERE / "references/fd_bsm.json"
-    snapshots = reference_snapshots(manifest, destination)
-    cases = json.loads(snapshots[manifest])["cases"]
+    cases, snapshots = load_reference_cases(manifest, destination)
     evidence_path = HERE / NUMERICAL_REFERENCE
-    if any(case["inputs"].get("exercise") == "american" for case in cases):
+    if any(case["inputs"].get("exercise") == "american" for case in cases.values()):
         snapshots[evidence_path] = evidence_path.read_bytes()
     rows = []
-    for case in cases:
+    for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             evidence = load_american_evidence(
                 HERE, case, contents=snapshots[evidence_path]
