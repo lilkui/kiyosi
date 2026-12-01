@@ -6,7 +6,7 @@ use super::super::deterministic::{self, AmericanExerciseMarket};
 use super::super::validate_rollback_work;
 use super::{
     AmericanOption, CoxRossRubinsteinVanillaEngine, EuropeanOption, Payoff, PricingContext, Result,
-    RollbackWork, flat_rates, parameters, rollback_nodes, time_step, unstable,
+    RollbackWork, flat_rates, full_american, parameters, rollback_nodes, time_step, unstable,
 };
 use crate::instruments::monitoring::validate_life;
 
@@ -356,67 +356,19 @@ impl CoxRossRubinsteinVanillaEngine {
         }
         self.settings.validate_rollback()?;
         let (_, up, down, discount, probability) = parameters(context, dt)?;
-        let spot = context.spot_price();
-        let step_count = self.settings.step_count;
-        let steps = step_count.unsigned_abs() as usize;
-        let mut asset = spot * down.powi(step_count);
-        let up_squared = up * up;
-        if !discount.factor.is_normal() || !asset.is_normal() || !up_squared.is_finite() {
+        if !discount.factor.is_normal() {
             return Ok(None);
         }
-        budget.charge(rollback_nodes(steps) * N as u64)?;
-        let payoff =
+        let payoffs =
             options.map(|option| Payoff::vanilla(option.option_type(), option.strike(), true));
-        let exercise =
-            |asset: f64| payoff.map(|payoff| (payoff.sign * (asset - payoff.strike)).max(0.0));
-        let mut values = Vec::with_capacity(steps + 1);
-        for node in 0..=steps {
-            if node % 256 == 0 {
-                crate::cancellation::check()?;
-            }
-            if !asset.is_finite() {
-                return Err(unstable());
-            }
-            values.push(exercise(asset));
-            asset *= up_squared;
-        }
-        let rollback = |lower: [f64; N], upper: [f64; N]| -> [f64; N] {
-            std::array::from_fn(|lane| {
-                discount.rollback_normal(lower[lane], upper[lane], probability)
-            })
-        };
-        let mut first_asset = spot * down.powi(step_count - 1);
-        for level in (1..steps).rev() {
-            crate::cancellation::check()?;
-            if level < steps - 1 {
-                first_asset *= up;
-            }
-            let mut asset = first_asset;
-            for node in 0..=level {
-                let continuation = rollback(values[node], values[node + 1]);
-                let intrinsic = exercise(asset);
-                values[node] = std::array::from_fn(|lane| continuation[lane].max(intrinsic[lane]));
-                if values[node].iter().any(|v| !v.is_finite()) {
-                    return Err(unstable());
-                }
-                asset *= up_squared;
-            }
-        }
-        crate::cancellation::check()?;
-        let continuation = rollback(values[0], values[1]);
-        let intrinsic = exercise(spot);
-        let lattice_intrinsic = exercise(first_asset * up);
-        let prices = std::array::from_fn(|lane| {
-            if intrinsic[lane] > continuation[lane] {
-                intrinsic[lane]
-            } else {
-                continuation[lane].max(lattice_intrinsic[lane])
-            }
-        });
-        if prices.iter().any(|v| !v.is_finite()) {
-            return Err(unstable());
-        }
-        Ok(Some(prices))
+        let values = full_american(
+            payoffs,
+            [context.spot_price(), up, down],
+            self.settings.step_count,
+            |lower, upper| discount.rollback_normal(lower, upper, probability),
+            Some(budget),
+        )?;
+        Ok(Some(values.map(|value| value.price)))
     }
 }
 

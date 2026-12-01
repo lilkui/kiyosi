@@ -261,30 +261,12 @@ impl CoxRossRubinsteinVanillaEngine {
                 + f64::from(self.settings.step_count) * log_step_discount.max(0.0)
                 - tolerance.ln(),
         ];
-        let Some(BandedValues {
-            price,
-            first,
-            second,
-            exercised,
-        }) = banded_american(steps, payoff, [spot, width, up, p], discount, band, budget)?
+        let Some(values) =
+            banded_american(steps, payoff, [spot, width, up, p], discount, band, budget)?
         else {
             return exact();
         };
-        if exercised {
-            let mut result = PricingResult::new(price)?;
-            result.set(request, Greek::Delta, payoff.sign)?;
-            result.set(request, Greek::Gamma, 0.0)?;
-            return Ok(result);
-        }
-        tree_result(
-            price,
-            first,
-            second,
-            spot,
-            [up, down, up * up],
-            request,
-            steps,
-        )
+        values.with_greeks(payoff.sign, spot, [up, down, up * up], request, steps)
     }
 
     fn price_vanilla(
@@ -358,11 +340,38 @@ fn stencil_tolerance(
     Ok(tolerance * scale)
 }
 
-struct BandedValues {
+struct AmericanTreeValues {
     price: f64,
     first: [f64; 2],
     second: [f64; 3],
     exercised: bool,
+}
+
+impl AmericanTreeValues {
+    fn with_greeks(
+        self,
+        sign: f64,
+        spot: f64,
+        jumps: [f64; 3],
+        request: GreeksRequest,
+        steps: usize,
+    ) -> Result<PricingResult> {
+        if self.exercised {
+            let mut result = PricingResult::new(self.price)?;
+            result.set(request, Greek::Delta, sign)?;
+            result.set(request, Greek::Gamma, 0.0)?;
+            return Ok(result);
+        }
+        tree_result(
+            self.price,
+            self.first,
+            self.second,
+            spot,
+            jumps,
+            request,
+            steps,
+        )
+    }
 }
 
 #[expect(
@@ -378,7 +387,7 @@ fn banded_american(
     discount: StepDiscount,
     [center, log_bound]: [f64; 2],
     budget: Option<&RollbackWork>,
-) -> Result<Option<BandedValues>> {
+) -> Result<Option<AmericanTreeValues>> {
     // Each side of the centered walk has a maximal Hoeffding bound of
     // exp(-2*r²/steps). Two extra nodes cover the first two Greek levels.
     let radius = (0.5 * steps as f64 * log_bound.max(0.0)).sqrt().ceil() + 2.0;
@@ -449,7 +458,7 @@ fn banded_american(
         std::mem::swap(&mut values, &mut next);
         later = current;
     }
-    Ok(Some(BandedValues {
+    Ok(Some(AmericanTreeValues {
         price: values[0],
         first,
         second,
@@ -812,7 +821,6 @@ fn native(
         )?);
     }
     let spot = context.spot_price();
-    let exercise = |s: f64| (payoff.sign * (s - payoff.strike)).max(0.0);
     if dt == 0.0 {
         return PricingResult::new(payoff.value(spot));
     }
@@ -888,7 +896,7 @@ fn native(
             [second[0], second[1]]
         };
         let price = if payoff.is_american() {
-            price.max(exercise(spot))
+            price.max(payoff.value(spot))
         } else {
             price
         };
@@ -902,68 +910,91 @@ fn native(
             steps,
         );
     }
+    let [values] = full_american(
+        [payoff],
+        [spot, up, down],
+        settings.step_count,
+        |lower, upper| discount.rollback(lower, upper, p),
+        budget,
+    )?;
+    values.with_greeks(payoff.sign, spot, [up, down, up * up], request, steps)
+}
+
+fn full_american<const N: usize>(
+    payoffs: [Payoff; N],
+    [spot, up, down]: [f64; 3],
+    step_count: i32,
+    rollback: impl Fn(f64, f64) -> f64,
+    budget: Option<&RollbackWork>,
+) -> Result<[AmericanTreeValues; N]> {
+    let steps = step_count.unsigned_abs() as usize;
     let up_squared = up * up;
-    let mut node_spot = spot * down.powi(settings.step_count);
-    if !up_squared.is_finite() || !node_spot.is_normal() {
+    let mut asset = spot * down.powi(step_count);
+    if !up_squared.is_finite() || !asset.is_normal() {
         return Err(unstable());
     }
+    let exercise =
+        |asset: f64| payoffs.map(|payoff| (payoff.sign * (asset - payoff.strike)).max(0.0));
     let mut values = Vec::with_capacity(steps + 1);
     for node in 0..=steps {
         if node % 256 == 0 {
             crate::cancellation::check()?;
         }
-        if !node_spot.is_finite() {
+        if !asset.is_finite() {
             return Err(unstable());
         }
-        values.push(exercise(node_spot));
-        node_spot *= up_squared;
+        values.push(exercise(asset));
+        asset *= up_squared;
     }
-    let mut first = [0.0; 2];
-    let mut second = [0.0; 3];
     if let Some(budget) = budget {
-        budget.charge(rollback_nodes(steps))?;
+        budget.charge(rollback_nodes(steps) * N as u64)?;
     }
-    node_spot = spot * down.powi(settings.step_count - 1);
-    for level in (0..steps).rev() {
+
+    let mut second = [[0.0; N]; 3];
+    let mut lowest = spot * down.powi(step_count - 1);
+    for level in (1..steps).rev() {
         crate::cancellation::check()?;
-        if level + 1 == 1 {
-            first.copy_from_slice(&values[..2]);
-        }
-        if level + 1 == 2 {
+        if level == 1 {
             second.copy_from_slice(&values[..3]);
         }
-        if level < steps - 1 {
-            node_spot *= up;
-        }
-        if level == 0 {
-            let continuation = discount.rollback(values[0], values[1], p);
-            if exercise(spot) > 0.0 && exercise(spot) > continuation {
-                let mut result = PricingResult::new(exercise(spot))?;
-                result.set(request, Greek::Delta, payoff.sign)?;
-                result.set(request, Greek::Gamma, 0.0)?;
-                return Ok(result);
-            }
-        }
-        let mut asset = node_spot;
-        for index in 0..=level {
-            let continuation = discount.rollback(values[index], values[index + 1], p);
-            let value = continuation.max(exercise(asset));
-            if !value.is_finite() {
+        let mut asset = lowest;
+        for node in 0..=level {
+            let intrinsic = exercise(asset);
+            let value = std::array::from_fn(|lane| {
+                rollback(values[node][lane], values[node + 1][lane]).max(intrinsic[lane])
+            });
+            if value.iter().any(|v| !v.is_finite()) {
                 return Err(unstable());
             }
-            values[index] = value;
+            values[node] = value;
             asset *= up_squared;
         }
+        lowest *= up;
     }
-    tree_result(
-        values[0],
-        first,
-        second,
-        spot,
-        [up, down, up_squared],
-        request,
-        steps,
-    )
+
+    crate::cancellation::check()?;
+    let first = [values[0], values[1]];
+    let intrinsic = exercise(spot);
+    let lattice_intrinsic = exercise(lowest);
+    let result: [_; N] = std::array::from_fn(|lane| {
+        let continuation = rollback(first[0][lane], first[1][lane]);
+        // Test immediate exercise against the original spot before using the rounded lattice root.
+        let exercised = intrinsic[lane] > 0.0 && intrinsic[lane] > continuation;
+        AmericanTreeValues {
+            price: if exercised {
+                intrinsic[lane]
+            } else {
+                continuation.max(lattice_intrinsic[lane])
+            },
+            first: first.map(|row| row[lane]),
+            second: second.map(|row| row[lane]),
+            exercised,
+        }
+    });
+    if result.iter().any(|value| !value.price.is_finite()) {
+        return Err(unstable());
+    }
+    Ok(result)
 }
 
 fn rollback_nodes(steps: usize) -> u64 {
