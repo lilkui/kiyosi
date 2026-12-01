@@ -31,6 +31,8 @@ const CORRELATED_EUROPEAN_VARIANCE_STEPS: i32 = 400;
 const EUROPEAN_RETRY_ASSET_STEPS: i32 = 800;
 const EUROPEAN_RETRY_VARIANCE_STEPS: i32 = 200;
 const NEGATIVE_EUROPEAN_GRID_QUOTE: &str = "Heston finite-difference price is negative";
+const EUROPEAN_GRID_PAYOFF_BOUNDS: &str =
+    "Heston finite-difference price falls outside its discounted payoff bounds";
 
 fn violates_feller_condition(model: &HestonParameters) -> bool {
     2.0 * model.mean_reversion_speed() * model.long_run_variance() < model.vol_of_vol().powi(2)
@@ -179,9 +181,10 @@ impl HestonFiniteDifferenceSettings {
 /// spatial bounds, European quotes close to the lower terminal spot bound use
 /// Fourier integration for perfectly positively correlated models that violate
 /// the Feller condition when the square root of integrated variance is at least
-/// 0.04. Saved spot batches that can reach this region budget for Fourier work.
-/// Scalar European quotes and strike batches with automatic domains use
-/// Fourier integration when grid retries cannot recover a negative quote.
+/// 0.04. On automatic domains, scalar European quotes and strike batches use
+/// Fourier integration when grid retries cannot recover a payoff-bound failure.
+/// Saved European solutions use Fourier integration for unusable grid quotes,
+/// including at interior spots. Spot batches charge each integration to their work limit.
 /// Requested Greeks have [`crate::GreekStatus::Unsupported`];
 /// implied-parameter solvers return [`crate::Error::UnsupportedOperation`].
 ///
@@ -216,8 +219,8 @@ impl HestonFiniteDifferenceSettings {
 /// more than one billion spatial grid points times time intervals, or American
 /// exercise-boundary work estimated above 25 million curve-knot visits, and
 /// [`crate::Error::ComputationFailure`] for unrepresentable grids, intermediates or
-/// invalid prices. Returns [`crate::Error::NonConvergence`] when a European
-/// grid price falls outside its discounted payoff bounds by more than roundoff.
+/// invalid prices. A European grid quote outside its discounted payoff bounds
+/// returns [`crate::Error::NonConvergence`] when the explicit domain rules out recovery.
 ///
 /// # Batch pricing
 ///
@@ -728,7 +731,7 @@ fn price(
         context.spot_price(),
         price_on_grid,
     );
-    if matches!(&quote, Err(Error::NonConvergence(reason)) if reason == NEGATIVE_EUROPEAN_GRID_QUOTE)
+    if quote.as_ref().is_err_and(european_payoff_bound_failure)
         && !payoff.is_american()
         && settings.asset_upper_boundary.is_none()
         && settings.variance_upper_boundary.is_none()
@@ -1472,8 +1475,7 @@ fn prepare_batch(
             payoff: payoffs[0],
             spline,
             parity: false,
-            upper_quote: None,
-            fourier_band: None,
+            recovery: None,
         }),
         prices,
     ))
@@ -1970,10 +1972,16 @@ enum HestonState {
         payoff: Payoff,
         spline: Spline,
         parity: bool,
-        upper_quote: Option<(f64, f64)>,
-        fourier_band: Option<[f64; 2]>,
+        recovery: Option<EuropeanRecovery>,
     },
 }
+
+#[derive(PartialEq)]
+struct EuropeanRecovery {
+    payoff: Payoff,
+    band: Option<[f64; 2]>,
+}
+
 impl HestonState {
     fn with_parity(mut self, recover: bool) -> Self {
         if let Self::Grid { parity, .. } = &mut self {
@@ -2003,14 +2011,8 @@ impl HestonState {
                 payoff,
                 spline,
                 parity,
-                upper_quote,
-                fourier_band,
+                recovery,
             } => {
-                if let Some((_, price)) =
-                    upper_quote.filter(|(upper, _)| spot.to_bits() == upper.to_bits())
-                {
-                    return Ok(price);
-                }
                 if payoff.is_american() {
                     return grid_price(asset, spline, *payoff, *scale, spot);
                 }
@@ -2021,20 +2023,20 @@ impl HestonState {
                     model.risk_free_curve().log_factor(start, end)?,
                     model.dividend_curve().log_factor(start, end)?,
                 ];
-                if let Some([low, high]) = fourier_band {
-                    let original = Payoff {
-                        strike: payoff.strike * scale,
-                        sign: if *parity { -payoff.sign } else { payoff.sign },
-                        ..*payoff
-                    };
-                    let moneyness = context.log_forward_moneyness(
-                        end,
-                        original.strike,
-                        discounts[1] - discounts[0],
-                    );
-                    if (*low..*high).contains(&moneyness) {
-                        budget.charge(HestonIntegrationSettings::default().max_evaluations)?;
-                        return fourier_price(option, context, original);
+                let integrate = |payoff| {
+                    budget.charge(HestonIntegrationSettings::default().max_evaluations)?;
+                    fourier_price(option, context, payoff)
+                };
+                if let Some(recovery) = recovery {
+                    if recovery.band.is_some_and(|[low, high]| {
+                        let moneyness = context.log_forward_moneyness(
+                            end,
+                            recovery.payoff.strike,
+                            discounts[1] - discounts[0],
+                        );
+                        (low..high).contains(&moneyness)
+                    }) {
+                        return integrate(recovery.payoff);
                     }
                 }
                 let bounds_for = |payoff| {
@@ -2047,16 +2049,19 @@ impl HestonState {
                         start.years_until(end),
                     )
                 };
-                let (bounds, certain) = bounds_for(*payoff)?;
-                let value = if certain {
-                    bounds[0]
-                } else {
-                    checked_european_grid_price(
-                        grid_price(asset, spline, *payoff, *scale, spot)?,
-                        bounds,
-                    )?
-                };
-                if *parity {
+                let grid_quote = (|| {
+                    let (bounds, certain) = bounds_for(*payoff)?;
+                    let value = if certain {
+                        bounds[0]
+                    } else {
+                        checked_european_grid_price(
+                            grid_price(asset, spline, *payoff, *scale, spot)?,
+                            bounds,
+                        )?
+                    };
+                    if !parity {
+                        return Ok(value);
+                    }
                     let (requested, _) = bounds_for(Payoff {
                         sign: -payoff.sign,
                         ..*payoff
@@ -2065,9 +2070,16 @@ impl HestonState {
                         crate::numerics::checked(value + requested[0])?,
                         requested,
                     )
-                } else {
-                    Ok(value)
+                })();
+                if let Some(recovery) = recovery {
+                    if grid_quote.as_ref().is_err_and(|error| {
+                        european_payoff_bound_failure(error)
+                            || matches!(error, Error::ComputationFailure(_))
+                    }) {
+                        return integrate(recovery.payoff);
+                    }
                 }
+                grid_quote
             }
         }
     }
@@ -2117,11 +2129,16 @@ fn checked_european_grid_price(price: f64, [lower, upper]: [f64; 2]) -> Result<f
         let message = if price < 0.0 {
             NEGATIVE_EUROPEAN_GRID_QUOTE
         } else {
-            "Heston finite-difference price falls outside its discounted payoff bounds"
+            EUROPEAN_GRID_PAYOFF_BOUNDS
         };
         return Err(Error::NonConvergence(message.into()));
     }
     Ok(price.max(lower).min(upper))
+}
+
+fn european_payoff_bound_failure(error: &Error) -> bool {
+    matches!(error, Error::NonConvergence(reason)
+        if reason == NEGATIVE_EUROPEAN_GRID_QUOTE || reason == EUROPEAN_GRID_PAYOFF_BOUNDS)
 }
 
 fn grid_price(
@@ -2159,8 +2176,7 @@ impl<I: OptionContract> super::solution::Backend<I> for HestonState {
     fn extra_query_work(&self) -> usize {
         match self {
             Self::Grid {
-                fourier_band: Some(_),
-                ..
+                recovery: Some(_), ..
             } => HestonIntegrationSettings::default().max_evaluations,
             _ => 0,
         }
@@ -2225,8 +2241,13 @@ macro_rules! heston_solution {
                         Some(&budget),
                     )?
                     .with_parity(parity);
-                    if let HestonState::Grid { fourier_band, .. } = &mut state {
-                        *fourier_band = band;
+                    if !$american
+                        && settings.asset_upper_boundary.is_none()
+                        && settings.variance_upper_boundary.is_none()
+                    {
+                        if let HestonState::Grid { recovery, .. } = &mut state {
+                            *recovery = Some(EuropeanRecovery { payoff, band });
+                        }
                     }
                     state.price(option, &low)?;
                     if !$american {
@@ -2234,21 +2255,7 @@ macro_rules! heston_solution {
                         if *range.start() < spot && spot < *range.end() {
                             state.price(option, context)?;
                         }
-                        match state.price(option, &anchor) {
-                            Err(Error::ComputationFailure(_) | Error::NonConvergence(_))
-                                if settings.asset_upper_boundary.is_none()
-                                    && settings.variance_upper_boundary.is_none() =>
-                            {
-                                // Validate the closed range without making future queries roll back.
-                                let price = fourier_price(option, &anchor, payoff)?;
-                                if let HestonState::Grid { upper_quote, .. } = &mut state {
-                                    *upper_quote = Some((anchor.spot_price(), price));
-                                }
-                            }
-                            result => {
-                                result?;
-                            }
-                        }
+                        state.price(option, &anchor)?;
                     }
                     Ok(state)
                 };

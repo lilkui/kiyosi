@@ -416,6 +416,38 @@ fn saved_heston_batch_charges_only_queries_that_integrate() -> kiyosi::Result<()
 }
 
 #[test]
+fn automatic_heston_recovers_payoff_bound_failures_at_scalar_and_saved_spots() -> kiyosi::Result<()>
+{
+    let (start, _) = dates();
+    let expiry = start.add_days(7)?;
+    let model = HestonParameters::new(kiyosi::HestonParameterInputs {
+        risk_free_rate: 0.04.into(),
+        dividend_yield: 0.02.into(),
+        initial_variance: 0.01,
+        long_run_variance: 0.04,
+        mean_reversion_speed: 1.5,
+        vol_of_vol: 1.1,
+        correlation: -0.95,
+    })?;
+    let market = PricingContext::new(model.clone(), 100.0, start)?;
+    let option = EuropeanOption::new(OptionType::Put, 105.0, start, expiry)?;
+    let engine = FiniteDifferenceHestonVanillaEngine::default();
+    // QuantLib 1.44 analytic Heston with integration tolerance 1e-11.
+    let expected = 4.957_831_751_345_477;
+    let scalar = engine.price(&option, &market)?;
+    let narrow = engine.solve(&option, &market, 99.0..=101.0)?;
+    let wide = engine.solve(
+        &option,
+        &PricingContext::new(model, 90.0, start)?,
+        90.0..=130.0,
+    )?;
+    for quote in [scalar, narrow.price(100.0)?, wide.price_many(&[100.0])?[0]] {
+        assert!((quote - expected).abs() < 1e-8, "{quote} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn short_perfect_correlation_heston_grid_keeps_near_floor_quotes() -> kiyosi::Result<()> {
     let (start, _) = dates();
     let market = PricingContext::new(
@@ -1557,7 +1589,7 @@ fn coarse_wide_asset_grid_keeps_heston_price_within_payoff_bounds() {
 }
 
 #[test]
-fn heston_grid_rejects_calls_above_discounted_spot() -> kiyosi::Result<()> {
+fn explicit_heston_grid_rejects_calls_above_discounted_spot() -> kiyosi::Result<()> {
     use kiyosi::engines::FiniteDifferenceEngine;
 
     let (start, _) = dates();
@@ -1579,6 +1611,7 @@ fn heston_grid_rejects_calls_above_discounted_spot() -> kiyosi::Result<()> {
         asset_step_count: 40,
         variance_step_count: 20,
         time_step_count: 40,
+        asset_upper_boundary: Some(10_000.0),
         ..Default::default()
     })?;
     let saved_price = engine
