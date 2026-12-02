@@ -1298,6 +1298,7 @@ fn vanilla_time_analysis(
     settings: FiniteDifferenceSettings,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
+    allow_repricing: bool,
 ) -> Result<Option<PricingResult>> {
     // An explicit time shift retains the scalar repricing contract and its grids.
     if shifts.time_shift.is_some()
@@ -1420,6 +1421,9 @@ fn vanilla_time_analysis(
         .enumerate()
     {
         result.set(request, greek, (high[index] - low[index]) / duration)?;
+    }
+    if !allow_repricing {
+        return Ok(Some(result));
     }
     let bumped_settings = FiniteDifferenceSettings {
         asset_upper_boundary: Some(saved.grid.space.upper),
@@ -1793,7 +1797,29 @@ engine_settings!(
 );
 
 macro_rules! vanilla_pricing {
-    ($option:ty, $american:literal) => {
+    ($option:ty, $american:literal, $grid_greeks:ident) => {
+        impl FiniteDifferenceVanillaEngine {
+            /// Returns Greeks from one grid rollback with time slices for native benchmarks.
+            ///
+            /// # Errors
+            ///
+            /// Returns an unsupported-operation error if a time-slice quote is unavailable.
+            /// Propagates contract validation, cancellation and quote errors.
+            #[doc(hidden)]
+            pub fn $grid_greeks(
+                &self,
+                option: &$option,
+                context: &PricingContext,
+                request: GreeksRequest,
+            ) -> Result<PricingResult> {
+                let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
+                vanilla_time_analysis(option, payoff, context, self.settings, request, Default::default(), false)?
+                    .ok_or_else(|| Error::UnsupportedOperation(
+                        "finite-difference Greeks require a single grid rollback with time slices for this benchmark".into(),
+                    ))
+            }
+        }
+
         impl PricingEngine<$option> for FiniteDifferenceVanillaEngine {
             fn greek_method(
                 &self,
@@ -1849,7 +1875,7 @@ macro_rules! vanilla_pricing {
                 }
                 let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
                 if let Some(result) =
-                    vanilla_time_analysis(option, payoff, context, self.settings, request, shifts)?
+                    vanilla_time_analysis(option, payoff, context, self.settings, request, shifts, true)?
                 {
                     return Ok(result);
                 }
@@ -1876,8 +1902,8 @@ macro_rules! vanilla_pricing {
         }
     };
 }
-vanilla_pricing!(EuropeanOption, false);
-vanilla_pricing!(AmericanOption, true);
+vanilla_pricing!(EuropeanOption, false, benchmark_european_grid_greeks);
+vanilla_pricing!(AmericanOption, true, benchmark_american_grid_greeks);
 
 impl PricingEngine<DigitalOption> for FiniteDifferenceDigitalEngine {
     fn greek_method(

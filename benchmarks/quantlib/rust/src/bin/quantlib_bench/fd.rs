@@ -1,14 +1,14 @@
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Quote, Request, prepare_vanilla};
 use kiyosi::{
     AmericanOption, BarrierOption, BarrierOptionTerms, BarrierType, BinaryBarrierOption,
     BinaryBarrierTerms, BlackScholesMertonParameters, DigitalOption, EuropeanOption,
     FiniteDifferenceBarrierEngine, FiniteDifferenceBinaryBarrierEngine,
-    FiniteDifferenceDigitalEngine, FiniteDifferenceVanillaEngine, PricingContext, PricingEngine,
-    SettlementTiming, Timestamp, TouchOption, TouchOptionTerms,
+    FiniteDifferenceDigitalEngine, FiniteDifferenceVanillaEngine, Greek, PricingContext,
+    PricingEngine, SettlementTiming, Timestamp, TouchOption, TouchOptionTerms,
     engines::{FiniteDifferenceScheme, FiniteDifferenceSettings},
 };
 
-pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
+pub fn prepare(request: &mut Request, greeks: Option<&'static [Greek]>) -> Result<Quote, Failure> {
     let valuation = request.date("valuation")?;
     let expiry = request.date("expiry")?;
     let spot: f64 = request.number("spot")?;
@@ -25,7 +25,7 @@ pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
         spot,
         valuation,
     )?;
-    prepare_product(request, context, valuation, expiry)
+    prepare_product(request, context, valuation, expiry, greeks)
 }
 
 pub fn prepare_product(
@@ -33,7 +33,8 @@ pub fn prepare_product(
     context: PricingContext,
     valuation: Timestamp,
     expiry: Timestamp,
-) -> Result<Price, Failure> {
+    greeks: Option<&'static [Greek]>,
+) -> Result<Quote, Failure> {
     if expiry <= valuation {
         return Err("benchmark expiry must follow valuation".into());
     }
@@ -59,14 +60,29 @@ pub fn prepare_product(
         return match request.take("exercise")?.as_str() {
             "european" => {
                 let option = EuropeanOption::new(option_type, strike, valuation, expiry)?;
-                Ok(Box::new(move || engine.price(&option, &context)))
+                Ok(prepare_vanilla(
+                    engine,
+                    option,
+                    context,
+                    greeks,
+                    FiniteDifferenceVanillaEngine::benchmark_european_grid_greeks,
+                ))
             }
             "american" => {
                 let option = AmericanOption::new(option_type, strike, valuation, expiry)?;
-                Ok(Box::new(move || engine.price(&option, &context)))
+                Ok(prepare_vanilla(
+                    engine,
+                    option,
+                    context,
+                    greeks,
+                    FiniteDifferenceVanillaEngine::benchmark_american_grid_greeks,
+                ))
             }
             value => Err(format!("invalid exercise: {value}").into()),
         };
+    }
+    if greeks.is_some() {
+        return Err("FD Greeks require a vanilla product".into());
     }
     let payout = if product == "barrier" {
         "vanilla".to_owned()
@@ -87,7 +103,9 @@ pub fn prepare_product(
             DigitalOption::asset_or_nothing(option_type, strike, valuation, expiry)?
         };
         let engine = FiniteDifferenceDigitalEngine::new(settings)?;
-        return Ok(Box::new(move || engine.price(&option, &context)));
+        return Ok(Quote::Price(Box::new(move || {
+            engine.price(&option, &context)
+        })));
     }
     let barrier: f64 = request.number("barrier")?;
     let barrier_type = match request.take("barrier_type")?.as_str() {
@@ -127,7 +145,9 @@ pub fn prepare_product(
             TouchOption::asset(terms)?
         };
         let engine = FiniteDifferenceBinaryBarrierEngine::new(settings)?;
-        return Ok(Box::new(move || engine.price(&option, &context)));
+        return Ok(Quote::Price(Box::new(move || {
+            engine.price(&option, &context)
+        })));
     }
     let option_type = request.option()?;
     let strike = request.number("strike")?;
@@ -142,7 +162,9 @@ pub fn prepare_product(
                 barrier_type,
             ))?;
             let engine = FiniteDifferenceBarrierEngine::new(settings)?;
-            Ok(Box::new(move || engine.price(&option, &context)))
+            Ok(Quote::Price(Box::new(move || {
+                engine.price(&option, &context)
+            })))
         }
         "binary_barrier" => {
             let terms = BinaryBarrierTerms::new(
@@ -159,7 +181,9 @@ pub fn prepare_product(
                 BinaryBarrierOption::asset(terms)?
             };
             let engine = FiniteDifferenceBinaryBarrierEngine::new(settings)?;
-            Ok(Box::new(move || engine.price(&option, &context)))
+            Ok(Quote::Price(Box::new(move || {
+                engine.price(&option, &context)
+            })))
         }
         value => Err(format!("invalid FD product: {value}").into()),
     }

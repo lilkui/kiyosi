@@ -43,7 +43,7 @@ BSM 普通欧式自动网格以扣除确定性持有成本后的行权价加密�
 
 `calibration/fd_bsm.json` 与 `calibration/fd_local_vol.json` 记录 `selected` 主配置，主配置使用自动域时另记录 `explicit_boundary` 显式上界对照。`domain_constant_spacing` 扩大上界，并以整数区间数保持主网格近似相同的平均 `Δln S`。例如下障碍 80 的 `[80,400]`、800 区间扩展为 `[80,600]`、1002 区间。上障碍固定主网格上界时，仅在扩域会改变延续价值网格的情况下记录扩域对照。合约价位附近加密的节点间距取决于求解域。
 
-局部波动率的 Kiyosi 主配置使用 800 个空间步和 100 个时间步。美式看跌和向上资产不触碰使用 200 个时间步，以保留误差余量。`initial_time_400` 保留 400 个时间步的对照。局部波动率敲入另有 `continuation_constant_spacing` 探针，用于控制全域延续价值网格的平均对数步长。两个网格共用区间数，因此扩域会同时影响另一网格的空间误差。
+局部波动率的 Kiyosi 主配置使用 800 个空间步。美式看跌和向上资产不触碰使用 200 个时间步，以留出误差余量。其余用例使用 100 个时间步。`initial_time_400` 对照配置使用 400 个时间步。局部波动率敲入使用 `continuation_constant_spacing` 探针控制全域延续价值网格的平均对数步长。两个网格共用区间数，因此扩域会同时影响另一网格的空间误差。
 
 固定网格规模的计时不代表达到任意误差预算的最低耗时；不同网格策略的相同节点数也不代表相同局部分辨率。
 
@@ -55,6 +55,24 @@ BSM 用例的误差预算为 `0.003`。欧式参考值复用独立 Decimal 公�
 
 局部波动率参考值通过独立的 QuantLib 收敛驱动程序生成，分别调整时间步数、空间网格和网格器求解域。资产数字期权与资产到期二元障碍期权需要格外细密的空间网格；后者使用隐式欧拉格式生成参考值，以避免终端跳变振荡。不确定度取观测到的时间、空间与求解域偏移量之和的两倍再加 `1e-10`（经验估计），上限为用例误差预算的 10%。未通过的收敛方案保留在 `calibration/local_vol_rejected_references.json` 中；资产数字与资产二元障碍的检查还对 Rust 的网格与求解域做了独立收敛验证。
 
+## Greeks
+
+每次计时迭代执行一次原生请求。Kiyosi 解析用例调用 `price_with_greeks`，有限差分用例从同一次网格回推提取价格和 Greeks。有限差分配置须支持时间切片才能通过校验。QuantLib 调用一次 `recalculate()`，从该次计算的结果读取价格和各项 Greeks。
+
+两端均采用 Actual/365 Fixed。Theta 沿估值时间前进的方向计算，估值时间以年计。Vega 按十进制波动率报告，Rho 和 Dividend Rho 按十进制利率报告。
+
+解析欧式用例的价格和各项 Greek 的误差预算均为 `1e-9`。BSM 有限差分欧式看涨和美式看跌的价格预算为 `0.003`，Delta、Gamma 和 Theta 的预算分别为 `5e-4`、`1e-4` 和 `0.02`。
+
+在有限差分用例中，Kiyosi 从同一次回推中提取时间切片。欧式 Theta 使用估值日前后各一天的切片。美式期权的行权期从估值日开始，Theta 使用向前一天的切片。QuantLib 在同一次回推中使用向前 0.99 天的快照。
+
+[generate_greek_references.py](generate_greek_references.py) 读取相同场景的独立价格参考值，并为每项 Greek 生成参考值。欧式 Greeks 使用闭式导数，分别以 50 位和 80 位 Decimal 精度计算。
+
+美式 Greeks 的参考值来自 QuantLib 1.44 的 QdFp 行权边界算法。校准分别细化积分配置、现货步长和估值时间步长。有限差分交叉校验分别细化时间和空间网格，并用延续区 PDE 计算瞬时 Theta。美式 Greek 的经验不确定度等于细化和交叉校验所得最大差值的两倍加 `1e-12`。各次校准计算的原始结果和对照数据见 [references/greeks.json](references/greeks.json)。
+
+```sh
+python3 benchmarks/quantlib/generate_greek_references.py
+```
+
 ## Heston
 
 用例涵盖解析欧式看涨期权，以及有限差分欧式看涨期权和美式看跌期权，误差预算分别为 `1e-7` 和 `0.005`。这些常规平值（ATM）用例并非尾部或稳定性普查。Kiyosi 的自适应傅里叶积分使用确定性方差控制变量；QuantLib 使用 Gatheral 表示配合自适应 Lobatto 积分。欧式参考值由独立的 Lobatto 与 exp-sinh 积分收敛计算提供。
@@ -63,11 +81,13 @@ Kiyosi 有限差分采用改进 Craig–Sneyd ADI 格式与 Ikonen–Toivanen �
 
 ## 蒙特卡洛
 
-两个后端均使用伪随机抽样，关闭对偶路径与控制变量。随机种子为非零 32 位整数；两个后端以相同种子生成各自的路径。验证使用 32 个预设种子 `1009 + 97*i`（`i=0..31`），计时使用独立种子 `1729`。种子集在计时前运行（含 `--price-only` 模式），门限依据这组种子的经验结果。每次新调用都会重新生成样本。
+两个后端均使用伪随机抽样，关闭对偶路径和控制变量。随机种子为非零 32 位整数。两个后端用相同种子生成各自的路径，每次调用均生成样本。
 
-欧式看涨、下敲出看涨和美式看跌各有一对工作线程配置。基线的两个后端各使用一个工作线程，`-8-workers` 用例把 Kiyosi 的工作线程数设为 8，沿用基线的路径数、种子、参考价格及精度门限。QuantLib 1.44 内置引擎逐条生成并处理路径，在两组配置中均使用一个工作线程。[QuantLib 1.44 的路径采样循环](https://github.com/lballabio/QuantLib/blob/v1.44/ql/methods/montecarlo/montecarlomodel.hpp#L82-L113)
+精度校验使用 32 个预设种子 `1009 + 97*i`（`i=0..31`），并用这组种子的经验结果判断是否通过门限。计时前完成这项校验，`--validate-only` 模式也执行同一项校验。计时使用独立种子 `1729`。
 
-Kiyosi 的基准适配器在定价前检查可用 CPU 并设置专用线程池的上限。首次并行预热创建线程池，计时测量复用该线程池的定价延迟。工作线程配置沿用单工作线程用例的路径数校准，两个配置均独立运行精度校验。
+欧式看涨、下敲出看涨和美式看跌各有一对工作线程配置。每对配置使用相同的路径数、种子、参考价格和精度门限。基线中的 Kiyosi 使用一个工作线程，`-8-workers` 用例中的 Kiyosi 使用 8 个工作线程。QuantLib 1.44 内置引擎在两组配置中均使用一个工作线程，逐条生成并处理路径。[QuantLib 1.44 的路径采样循环](https://github.com/lballabio/QuantLib/blob/v1.44/ql/methods/montecarlo/montecarlomodel.hpp#L82-L113)
+
+Kiyosi 的基准适配器在定价前检查可用 CPU 并设置专用线程池的上限。首次并行预热创建线程池，计时测量复用该线程池的定价延迟。两种线程配置使用按单工作线程校准的路径数，各自校验精度。
 
 欧式与障碍用例要求绝对误差加参考值不确定度不超过 `0.10`、RMSE 不超过 `0.05`、有符号偏差绝对值不超过 `0.025`、样本标准差不超过 `0.05`。参考值复用独立的 Decimal BSM 公式与吸收密度公式。路径数与时间步数的收敛结果与逐种子结果一并记录在 `calibration/monte_carlo.json` 中。
 
@@ -81,7 +101,7 @@ Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶
 
 ## 维护
 
-执行原生参考值生成或校准前，先用 `run.py` 构建配套程序。应先确定误差预算与验证种子，再选择后端参数配置。场景变更后，先重新生成相应参考值、校准参数配置，再运行精度门限与测试，最后解读计时结果。脚本会覆盖已提交的产物文件，请审阅生成的差异。收敛计算可能耗时数分钟。
+先用 `run.py` 构建原生适配器，再执行原生参考值生成或校准。每个场景先确定误差预算和验证种子，再选择后端参数。生成参考值并校准参数后，运行精度校验和测试，通过后再解读计时结果。生成脚本覆盖仓库中的产物文件，请审阅文件差异。收敛计算可能耗时数分钟。
 
 | 用例文件 | 参考值生成 | 校准证据 |
 | --- | --- | --- |
@@ -95,4 +115,4 @@ Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶
 | `monte_carlo.json` | `generate_mc_references.py` | `calibrate_monte_carlo.py` |
 | `american_monte_carlo.json` | `calibrate_american_monte_carlo.py`，复用共用的美式有限差分证据 | 同一文件的 `calibration` 字段 |
 
-请在仓库根目录下运行脚本，例如 `python3 benchmarks/quantlib/generate_fd_references.py`。刷新依赖美式有限差分结果的 FD/CRR/LSM 参考值前，需先刷新共用的美式有限差分证据。Python 美式 Heston 测试复用 `references/heston.json`；Heston 生成脚本的增量探针输出为 `build/heston-refinements.jsonl`。部分离线驱动程序会直接调用 `quantlib-config`，因此除配置运行时链接器外，还需将目标安装路径加入 `PATH`。
+请在仓库根目录下运行脚本，例如 `python3 benchmarks/quantlib/generate_fd_references.py`。相关 FD/CRR/LSM 参考值依赖共用的美式有限差分证据。先生成共用证据，再生成这些参考值。Python 美式 Heston 测试读取 `references/heston.json`。Heston 生成脚本将增量探针输出写入 `build/heston-refinements.jsonl`。部分离线驱动程序直接调用 `quantlib-config`，需要配置运行时链接器，并将目标安装路径加入 `PATH`。

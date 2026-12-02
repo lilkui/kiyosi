@@ -249,7 +249,7 @@ class MonteCarloNativeTests(unittest.TestCase):
                     sys.executable,
                     str(HERE / "run.py"),
                     "--no-build",
-                    "--price-only",
+                    "--validate-only",
                     *(
                         argument
                         for identifier in case_ids

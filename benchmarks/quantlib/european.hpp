@@ -2,7 +2,7 @@
 #include "common.hpp"
 
 namespace bench {
-inline Price european(Request& request) {
+inline AssetOption european(Request& request) {
     using namespace QuantLib;
     const auto type = request.option();
     const auto valuation = request.date("valuation");
@@ -15,9 +15,6 @@ inline Price european(Request& request) {
     auto process = flat_bsm_process(valuation, spot, rate, dividend, volatility);
     auto option = ext::make_shared<VanillaOption>(ext::make_shared<PlainVanillaPayoff>(type, strike), ext::make_shared<EuropeanExercise>(expiry));
     option->setPricingEngine(ext::make_shared<AnalyticEuropeanEngine>(process));
-    return [option]() {
-        option->recalculate();
-        return option->NPV();
-    };
+    return option;
 }
 }

@@ -1,11 +1,11 @@
-use kiyosi::PricingEngine;
 use kiyosi::{
-    AnalyticEuropeanEngine, BlackScholesMertonParameters, EuropeanOption, PricingContext,
+    AnalyticEuropeanEngine, BlackScholesMertonParameters, EuropeanOption, Greek, PricingContext,
+    PricingEngine,
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Quote, Request, prepare_vanilla};
 
-pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
+pub fn prepare(request: &mut Request, greeks: Option<&'static [Greek]>) -> Result<Quote, Failure> {
     let option_type = request.option()?;
     let valuation = request.date("valuation")?;
     let expiry = request.date("expiry")?;
@@ -20,11 +20,11 @@ pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
     let option = EuropeanOption::new(option_type, strike, valuation, expiry)?;
     let model = BlackScholesMertonParameters::new(rate, dividend, volatility)?;
     let context = PricingContext::new(model, spot, valuation)?;
-    let engine = AnalyticEuropeanEngine;
-    Ok(Box::new(move || {
-        engine.price(
-            std::hint::black_box(&option),
-            std::hint::black_box(&context),
-        )
-    }))
+    Ok(prepare_vanilla(
+        AnalyticEuropeanEngine,
+        option,
+        context,
+        greeks,
+        PricingEngine::price_with_greeks,
+    ))
 }

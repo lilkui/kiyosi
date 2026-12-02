@@ -5,9 +5,19 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace bench {
 using Price = std::function<double()>;
+using AssetOption = QuantLib::ext::shared_ptr<QuantLib::OneAssetOption>;
+
+inline Price option_price(AssetOption option) {
+    return [option = std::move(option)]() {
+        option->recalculate();
+        return option->NPV();
+    };
+}
+
 struct Request {
     std::map<std::string, std::string> values;
     Request(int argc, char** argv) {

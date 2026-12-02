@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and compare fresh native Kiyosi and QuantLib price requests."""
+"""Build and compare fresh native Kiyosi and QuantLib pricing requests."""
 
 import argparse
 import datetime
@@ -19,7 +19,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from suite_coverage import REQUIRED, audit, matches
+from suite_coverage import GREEK_BUNDLES, REQUIRED, audit, matches
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -565,6 +565,20 @@ def native(executable, case, backend, iterations, *, warmup=True):
         or result["warmup_iterations"] != (3 if warmup else 0)
     ):
         raise ValueError(f"invalid native result: {backend}/{case['id']}: {result}")
+    requested = GREEK_BUNDLES.get(case["family"], ())
+    if requested:
+        greeks = result.get("greeks")
+        if not isinstance(greeks, dict):
+            raise ValueError(
+                f"missing native Greeks ({', '.join(requested)}): {backend}/{case['id']}"
+            )
+        for greek in requested:
+            if not finite_number(greeks.get(greek)):
+                raise ValueError(
+                    f"missing or invalid native {greek}: {backend}/{case['id']}"
+                )
+        if set(greeks) != set(requested):
+            raise ValueError(f"unexpected native Greeks: {backend}/{case['id']}")
     return result
 
 
@@ -581,7 +595,7 @@ def validate_reference_inputs(case, reference):
 
 
 def reference_values(reference):
-    """Return a finite reference price and finite nonnegative uncertainty."""
+    """Return a finite reference value and finite nonnegative uncertainty."""
     value = reference.get("value")
     uncertainty = reference.get("uncertainty")
     if not finite_number(value):
@@ -600,6 +614,29 @@ def validate_reference(case, reference):
     _, uncertainty = reference_values(reference)
     if uncertainty > budget * 0.1:
         raise ValueError("reference uncertainty must be <= 10% of case budget")
+    requested = GREEK_BUNDLES.get(case.get("family"))
+    if requested:
+        budgets = case.get("greek_error_budgets")
+        greeks = reference.get("greeks")
+        if not isinstance(budgets, dict) or set(budgets) != set(requested):
+            raise ValueError("Greek error budgets must match the requested Greeks")
+        if not isinstance(greeks, dict):
+            raise ValueError("missing Greek references")
+        for greek in requested:
+            if not finite_number(budgets[greek]) or budgets[greek] <= 0:
+                raise ValueError(f"{greek} error budget must be finite and positive")
+            if not isinstance(greeks.get(greek), dict):
+                raise TypeError(f"missing or invalid {greek} reference")
+            try:
+                _, uncertainty = reference_values(greeks[greek])
+            except ValueError as error:
+                raise ValueError(f"{greek}: {error}") from error
+            if uncertainty > budgets[greek] * 0.1:
+                raise ValueError(
+                    f"{greek} reference uncertainty must be <= 10% of its budget"
+                )
+        if set(greeks) != set(requested):
+            raise ValueError("unexpected Greek references")
     return budget
 
 
@@ -609,21 +646,65 @@ def validate_references(cases, references):
         validate_reference(case, references[identifier])
 
 
-def accuracy(price, reference, budget):
+def accuracy(value, reference, budget, *, metric="price"):
     """Apply the same conservative absolute error budget to both libraries."""
-    value, uncertainty = reference_values(reference)
-    error = abs(price - value)
+    expected, uncertainty = reference_values(reference)
+    error = abs(value - expected)
     total = error + uncertainty
     finite_total = finite_number(total)
     result = {
-        "price": price,
+        metric: value,
         "absolute_error": error if finite_number(error) else None,
         "error_including_reference_uncertainty": total if finite_total else None,
         "passed": finite_total and total <= budget,
     }
     if not finite_total:
-        result["error"] = "price error including reference uncertainty overflowed"
+        result["error"] = f"{metric} error including reference uncertainty overflowed"
     return result
+
+
+def batch_accuracy(batch, case, reference, budget):
+    """Check the price and every requested Greek from the same native batch."""
+    result = accuracy(batch["price"], reference, budget)
+    requested = GREEK_BUNDLES.get(case["family"], ())
+    if requested:
+        greeks = {
+            greek: accuracy(
+                batch["greeks"][greek],
+                reference["greeks"][greek],
+                case["greek_error_budgets"][greek],
+                metric="value",
+            )
+            for greek in requested
+        }
+        result["greeks"] = greeks
+        result["price_passed"] = result["passed"]
+        result["passed"] = result["price_passed"] and all(
+            check["passed"] for check in greeks.values()
+        )
+    return result
+
+
+def merge_accuracy(previous, current):
+    """Keep the worst observed price and each Greek for a bundled request."""
+    if "greeks" not in current:
+        return previous if current["passed"] else current
+
+    def error(check):
+        total = check["error_including_reference_uncertainty"]
+        return math.inf if total is None else total
+
+    greeks = {
+        name: max(previous["greeks"][name], check, key=error)
+        for name, check in current["greeks"].items()
+    }
+    price = max(previous, current, key=error)
+    return {
+        **price,
+        "greeks": greeks,
+        "passed": price["price_passed"]
+        and all(check["passed"] for check in greeks.values()),
+    }
 
 
 def seed_ensemble(case, reference, executable, backend, *, warmup=True):
@@ -711,6 +792,19 @@ def seed_ensemble(case, reference, executable, backend, *, warmup=True):
     }
 
 
+def native_family_error(family, backend, metadata):
+    """Return the reason a native adapter cannot benchmark a family."""
+    if family not in metadata["families"]:
+        return f"missing native family {backend}/{family}"
+    if (
+        family == "fd_bsm_greeks"
+        and backend == "kiyosi"
+        and metadata.get("fd_greeks_single_rollback") is not True
+    ):
+        return f"{backend}/{family} requires single-rollback Greeks support. Rebuild the Rust adapter."
+    return None
+
+
 def measure(case, reference, executables, args, info):
     """Check accuracy, independently adapt batches, then collect 15 pairs."""
     result = {
@@ -722,14 +816,15 @@ def measure(case, reference, executables, args, info):
     }
     try:
         budget = validate_reference(case, reference)
-        missing = [
-            f"{backend}/{case['family']}"
+        unsupported = [
+            error
             for backend in BACKENDS
-            if case["family"] not in info[backend]["families"]
+            if (error := native_family_error(case["family"], backend, info[backend]))
+            is not None
         ]
-        if missing:
+        if unsupported:
             result["status"] = "unsupported"
-            raise ValueError("missing native family " + ", ".join(missing))
+            raise ValueError(", ".join(unsupported))
         for backend in BACKENDS:
             batch = native(
                 executables[backend],
@@ -739,7 +834,7 @@ def measure(case, reference, executables, args, info):
                 warmup=info[backend].get("skip_warmup") is not True,
             )
             result["backends"][backend] = {
-                "accuracy": accuracy(batch["price"], reference, budget),
+                "accuracy": batch_accuracy(batch, case, reference, budget),
                 "warmup": batch,
             }
         if not all(
@@ -774,16 +869,17 @@ def measure(case, reference, executables, args, info):
         for backend in BACKENDS:
             iterations = 1
             adaptation = []
-            result["backends"][backend]["timing"] = {
+            data = result["backends"][backend]
+            data["timing"] = {
                 "adaptation": adaptation,
                 "samples": [],
             }
             for _ in range(12):
                 batch = native(executables[backend], case, backend, iterations)
                 adaptation.append(batch)
-                check = accuracy(batch["price"], reference, budget)
+                check = batch_accuracy(batch, case, reference, budget)
+                data["accuracy"] = merge_accuracy(data["accuracy"], check)
                 if not check["passed"]:
-                    result["backends"][backend]["accuracy"] = check
                     result["status"] = "accuracy_failed"
                     return result
                 if batch["elapsed_ns"] >= args.target_ms * 1e6:
@@ -810,10 +906,10 @@ def measure(case, reference, executables, args, info):
             result["sample_order"].append(list(order))
             for backend in order:
                 batch = native(executables[backend], case, backend, counts[backend])
-                result["backends"][backend]["timing"]["samples"].append(batch)
-                check = accuracy(batch["price"], reference, budget)
-                if not check["passed"]:
-                    result["backends"][backend]["accuracy"] = check
+                data = result["backends"][backend]
+                data["timing"]["samples"].append(batch)
+                check = batch_accuracy(batch, case, reference, budget)
+                data["accuracy"] = merge_accuracy(data["accuracy"], check)
         for backend in BACKENDS:
             timing = result["backends"][backend]["timing"]
             latencies = [
@@ -871,6 +967,16 @@ def table(cases):
         )
         if "error" in case:
             print(f"  {case['error']}")
+        for backend, data in case["backends"].items():
+            for greek, check in data.get("accuracy", {}).get("greeks", {}).items():
+                if not check["passed"]:
+                    total = check["error_including_reference_uncertainty"]
+                    budget = case["greek_error_budgets"][greek]
+                    detail = (
+                        check.get("error")
+                        or f"error including uncertainty {total:.6g} exceeds {budget:.6g}"
+                    )
+                    print(f"  {backend} {greek} failed: {detail}")
 
 
 def main(argv=None):
@@ -899,9 +1005,10 @@ def main(argv=None):
         "--case", action="append", help="select an ID; repeat for multiple cases"
     )
     parser.add_argument(
-        "--price-only",
+        "--validate-only",
+        dest="price_only",
         action="store_true",
-        help="check prices without collecting timing pairs",
+        help="check requested prices and Greeks without collecting timing pairs",
     )
     parser.add_argument(
         "--target-ms", type=float, default=20, help="minimum adaptive batch duration"
@@ -1055,7 +1162,8 @@ def main(argv=None):
                 )
         for cell in report["coverage"]["cells"]:
             cell["native_support"] = {
-                backend: cell["family"] in info[backend]["families"]
+                backend: native_family_error(cell["family"], backend, info[backend])
+                is None
                 for backend in BACKENDS
             }
         report["runtime_linkage"] = optional_command(

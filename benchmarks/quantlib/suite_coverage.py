@@ -3,6 +3,29 @@
 # Keep this inventory independent of cases/: deleting a scenario must expose a gap.
 REQUIRED = []
 
+GREEK_BUNDLES = {
+    "european_bsm_greeks": ("delta", "gamma", "theta", "vega", "rho", "dividend_rho"),
+    "fd_bsm_greeks": ("delta", "gamma", "theta"),
+}
+BSM_GREEK_INPUTS = {
+    "option",
+    "valuation",
+    "expiry",
+    "spot",
+    "strike",
+    "rate",
+    "dividend",
+    "volatility",
+}
+FD_GREEK_INPUTS = BSM_GREEK_INPUTS | {"product", "exercise"}
+GREEK_PROFILE_KEYS = {
+    "european_bsm_greeks": {"kiyosi": set(), "quantlib": set()},
+    "fd_bsm_greeks": {
+        "kiyosi": {"space", "time", "scheme", "upper"},
+        "quantlib": {"space", "time", "scheme", "domain", "damping"},
+    },
+}
+
 
 def require(engine, family, product, *, model="bsm", exercise="european", **terms):
     """Declare one required semantic cell, independent of scenario IDs."""
@@ -19,6 +42,11 @@ def require(engine, family, product, *, model="bsm", exercise="european", **term
 
 
 require("AnalyticEuropeanEngine", "european_bsm", "vanilla")
+require("AnalyticEuropeanEngine", "european_bsm_greeks", "vanilla")
+for exercise in ("european", "american"):
+    require(
+        "FiniteDifferenceVanillaEngine", "fd_bsm_greeks", "vanilla", exercise=exercise
+    )
 for payout in ("cash", "asset"):
     require("AnalyticDigitalEngine", "digital_bsm", "digital", payout=payout)
 require("AnalyticGeometricAveragePriceEngine", "geometric_asian_bsm", "geometric_asian")
@@ -114,6 +142,7 @@ require("MonteCarloBarrierEngine", "mc_barrier_bsm", "barrier")
 # Implicit semantics follow the native adapters, not case ID spelling.
 PRODUCTS = {
     "european_bsm": "vanilla",
+    "european_bsm_greeks": "vanilla",
     "digital_bsm": "digital",
     "geometric_asian_bsm": "geometric_asian",
     "arithmetic_asian_bsm": "arithmetic_asian",
@@ -143,6 +172,20 @@ def matches(case, cell):
     inputs = case.get("inputs")
     if not isinstance(inputs, dict):
         return False
+    if family in GREEK_BUNDLES:
+        budgets = case.get("greek_error_budgets")
+        if not isinstance(budgets, dict) or set(budgets) != set(GREEK_BUNDLES[family]):
+            return False
+        required_inputs = (
+            FD_GREEK_INPUTS if family == "fd_bsm_greeks" else BSM_GREEK_INPUTS
+        )
+        profiles = case.get("profiles")
+        if not required_inputs <= inputs.keys() or not isinstance(profiles, dict):
+            return False
+        for backend, allowed_keys in GREEK_PROFILE_KEYS[family].items():
+            profile = profiles.get(backend)
+            if not isinstance(profile, dict) or not profile.keys() <= allowed_keys:
+                return False
     semantics = {
         "product": PRODUCTS.get(family),
         "exercise": "american"

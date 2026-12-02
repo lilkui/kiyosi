@@ -1,9 +1,66 @@
 use std::{collections::BTreeMap, error::Error, str::FromStr};
 
-use kiyosi::{Date, OptionType, Timestamp};
+use kiyosi::{
+    Date, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine, PricingResult,
+    Timestamp, instruments::OptionContract,
+};
 
 pub type Price = Box<dyn Fn() -> Result<f64, kiyosi::Error>>;
 pub type Failure = Box<dyn Error>;
+
+pub const FD_GREEKS: [Greek; 3] = [Greek::Delta, Greek::Gamma, Greek::Theta];
+pub const EUROPEAN_GREEKS: [Greek; 6] = [
+    Greek::Delta,
+    Greek::Gamma,
+    Greek::Theta,
+    Greek::Vega,
+    Greek::Rho,
+    Greek::DividendRho,
+];
+
+type GreekValues = (f64, [f64; EUROPEAN_GREEKS.len()]);
+type GreekQuote = Box<dyn Fn() -> kiyosi::Result<GreekValues>>;
+
+pub enum Quote {
+    Price(Price),
+    Greeks(&'static [Greek], GreekQuote),
+}
+
+pub fn prepare_vanilla<I: OptionContract + 'static, E: PricingEngine<I> + 'static>(
+    engine: E,
+    option: I,
+    context: PricingContext,
+    greeks: Option<&'static [Greek]>,
+    quote_greeks: impl Fn(&E, &I, &PricingContext, GreeksRequest) -> kiyosi::Result<PricingResult>
+    + 'static,
+) -> Quote {
+    if let Some(greeks) = greeks {
+        let request = GreeksRequest::new(greeks.iter().copied());
+        Quote::Greeks(
+            greeks,
+            Box::new(move || {
+                let result = quote_greeks(
+                    &engine,
+                    std::hint::black_box(&option),
+                    std::hint::black_box(&context),
+                    request,
+                )?;
+                let mut values = [0.0; EUROPEAN_GREEKS.len()];
+                for (index, &greek) in greeks.iter().enumerate() {
+                    values[index] = result.require(greek)?;
+                }
+                Ok((result.price(), values))
+            }),
+        )
+    } else {
+        Quote::Price(Box::new(move || {
+            engine.price(
+                std::hint::black_box(&option),
+                std::hint::black_box(&context),
+            )
+        }))
+    }
+}
 
 pub struct Request(BTreeMap<String, String>);
 

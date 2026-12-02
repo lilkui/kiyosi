@@ -21,7 +21,7 @@ class NumericalNativeTests(unittest.TestCase):
                 [
                     sys.executable,
                     str(ROOT / "benchmarks/quantlib/run.py"),
-                    "--price-only",
+                    "--validate-only",
                     "--case",
                     "european-bsm-atm-call",
                     "--report",
@@ -60,7 +60,7 @@ class NumericalNativeTests(unittest.TestCase):
                     "--no-build",
                     "--rust-executable",
                     str(self.executable),
-                    "--price-only",
+                    "--validate-only",
                     "--cases",
                     str(ROOT / "benchmarks/quantlib/cases/numerical.json"),
                     *(arg for identifier in case_ids for arg in ("--case", identifier)),

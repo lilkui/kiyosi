@@ -21,6 +21,7 @@ from benchmark_test_support import write_python_adapter
 from calibrate_fd import domain_probes
 from compare_fd_accuracy import main as compare_fd_accuracy
 from run import load_entries, validate_reference_inputs
+from suite_coverage import GREEK_BUNDLES
 
 HERE = Path(__file__).resolve().parent
 
@@ -637,7 +638,13 @@ class CoverageTests(unittest.TestCase):
         )
 
     def run_suite(
-        self, *, remove=(), patch=None, missing_family=None, missing_reference=None
+        self,
+        *,
+        remove=(),
+        patch=None,
+        missing_family=None,
+        missing_reference=None,
+        single_rollback=True,
     ):
         cases = [
             case
@@ -658,14 +665,23 @@ class CoverageTests(unittest.TestCase):
                 supported = [
                     family for family in families if (backend, family) != missing_family
                 ]
+                registry = {
+                    "library": library,
+                    "version": "1.44",
+                    "families": supported,
+                }
+                if backend == "kiyosi" and single_rollback:
+                    registry["fd_greeks_single_rollback"] = True
                 write_python_adapter(
                     binary,
                     "import json,sys\n"
                     "if sys.argv[1:] == ['--info']:\n"
-                    f" print(json.dumps({{'library':{library!r},'version':'1.44','families':{supported!r}}}))\n"
+                    f" print(json.dumps({registry!r}))\n"
                     "else:\n"
                     # Deliberately inaccurate: this coverage test never runs ensembles/timing.
-                    " print(json.dumps({'price':-10000,'elapsed_ns':1,'iterations':1,'warmup_iterations':3}))\n",
+                    " family = dict(arg.split('=', 1) for arg in sys.argv[1:])['family']\n"
+                    f" greeks = dict.fromkeys({GREEK_BUNDLES!r}.get(family, ()), 0)\n"
+                    " print(json.dumps({'price':-10000,'elapsed_ns':1,'iterations':1,'warmup_iterations':3,'greeks':greeks}))\n",
                 )
                 binaries.append(binary)
             manifest = root / "cases.json"
@@ -680,6 +696,10 @@ class CoverageTests(unittest.TestCase):
                                 "id": case["id"],
                                 "value": 0,
                                 "uncertainty": 0,
+                                "greeks": {
+                                    name: {"value": 0, "uncertainty": 0}
+                                    for name in GREEK_BUNDLES.get(case["family"], ())
+                                },
                                 "provenance": {
                                     "inputs": case["inputs"],
                                     "method": "command fixture",
@@ -697,7 +717,7 @@ class CoverageTests(unittest.TestCase):
                     sys.executable,
                     str(HERE / "run.py"),
                     "--no-build",
-                    "--price-only",
+                    "--validate-only",
                     "--rust-executable",
                     str(binaries[0]),
                     "--quantlib-executable",
@@ -720,12 +740,12 @@ class CoverageTests(unittest.TestCase):
 
     def test_required_inventory_matches_all_committed_semantics(self):
         report = self.run_suite()
-        self.assertEqual(report["coverage"]["required_cells"], 51)
-        self.assertEqual(report["coverage"]["covered_cells"], 51)
+        self.assertEqual(report["coverage"]["required_cells"], 54)
+        self.assertEqual(report["coverage"]["covered_cells"], 54)
         self.assertEqual(len(report["coverage"]["eligible_engines"]), 20)
-        self.assertEqual(len(report["cases"]), 62)
+        self.assertEqual(len(report["cases"]), 67)
         cells = report["coverage"]["cells"]
-        self.assertEqual(len(cells), 51)
+        self.assertEqual(len(cells), 54)
         for cell in cells:
             with self.subTest(cell=cell):
                 self.assertEqual(
@@ -736,7 +756,7 @@ class CoverageTests(unittest.TestCase):
         report = self.run_suite(
             remove=("arithmetic-asian-bsm-call", "arithmetic-asian-bsm-put")
         )
-        self.assertEqual(report["coverage"]["covered_cells"], 50)
+        self.assertEqual(report["coverage"]["covered_cells"], 53)
         missing = [
             row for row in report["cases"] if row["status"] == "missing_coverage"
         ]
@@ -745,6 +765,87 @@ class CoverageTests(unittest.TestCase):
             missing[0]["engine"], "TurnbullWakemanArithmeticAveragePriceEngine"
         )
         self.assertIsNone(missing[0]["ratio"])
+
+    def test_price_case_cannot_cover_missing_greeks_request(self):
+        report = self.run_suite(remove=("fd-bsm-american-put-greeks",))
+        cells = {cell["id"]: cell["cases"] for cell in report["coverage"]["cells"]}
+        self.assertIn("fd-bsm-american-put", cells["fd_bsm/vanilla/american"])
+        self.assertEqual(cells["fd_bsm_greeks/vanilla/american"], [])
+        rows = {row["id"]: row for row in report["cases"]}
+        self.assertEqual(
+            rows["required:fd_bsm_greeks/vanilla/american"]["status"],
+            "missing_coverage",
+        )
+
+    def test_american_greek_exercise_in_profiles_cannot_cover_european_cell(self):
+        american = "fd-bsm-american-put-greeks"
+        european = "fd-bsm-european-call-greeks"
+
+        def move_exercise(case):
+            if case["id"] == american:
+                exercise = case["inputs"].pop("exercise")
+                for profile in case["profiles"].values():
+                    profile["exercise"] = exercise
+
+        report = self.run_suite(remove=(european,), patch=move_exercise)
+        rows = {row["id"]: row for row in report["cases"]}
+        self.assertEqual(report["coverage"]["covered_cells"], 52)
+        self.assertEqual(
+            rows["required:fd_bsm_greeks/vanilla/european"]["status"],
+            "missing_coverage",
+        )
+        self.assertEqual(rows[american]["status"], "unsupported")
+        self.assertEqual(rows[american]["backends"], {})
+        self.assertIsNone(rows[american]["ratio"])
+
+    def test_analytic_greeks_require_shared_inputs_and_empty_profiles(self):
+        mismatched = "european-bsm-atm-call-greeks"
+        missing_input = "european-bsm-itm-call-greeks"
+        extra_setting = "european-bsm-otm-put-greeks"
+
+        def change_arguments(case):
+            if case["id"] == mismatched:
+                case["inputs"].pop("option")
+                case["inputs"].pop("spot")
+                case["inputs"]["volatility"] = 0.01
+                case["profiles"]["kiyosi"] = {"option": "call", "spot": 80}
+                case["profiles"]["quantlib"] = {"option": "put", "spot": 120}
+            elif case["id"] == missing_input:
+                case["inputs"].pop("rate")
+            elif case["id"] == extra_setting:
+                case["profiles"]["kiyosi"]["time"] = 400
+
+        report = self.run_suite(patch=change_arguments)
+        rows = {row["id"]: row for row in report["cases"]}
+        for case_id in (mismatched, missing_input, extra_setting):
+            with self.subTest(case_id=case_id):
+                self.assertEqual(rows[case_id]["status"], "unsupported")
+                self.assertEqual(rows[case_id]["backends"], {})
+                self.assertIsNone(rows[case_id]["ratio"])
+        self.assertEqual(
+            rows["required:european_bsm_greeks/vanilla/european"]["status"],
+            "missing_coverage",
+        )
+
+    def test_reused_rust_adapter_requires_single_rollback_support_for_fd_greeks(self):
+        report = self.run_suite(single_rollback=False)
+        rows = {row["id"]: row for row in report["cases"]}
+        for case_id in ("fd-bsm-european-call-greeks", "fd-bsm-american-put-greeks"):
+            with self.subTest(case_id=case_id):
+                row = rows[case_id]
+                self.assertEqual(row["status"], "unsupported")
+                self.assertIn("requires single-rollback Greeks support", row["error"])
+                self.assertEqual(row["backends"], {})
+                self.assertIsNone(row["ratio"])
+        for cell in report["coverage"]["cells"]:
+            if cell["family"] == "fd_bsm_greeks":
+                self.assertEqual(
+                    cell["native_support"], {"kiyosi": False, "quantlib": True}
+                )
+        self.assertEqual(rows["fd-bsm-european-call"]["status"], "accuracy_failed")
+        self.assertEqual(
+            rows["european-bsm-atm-call-greeks"]["status"], "accuracy_failed"
+        )
 
     def test_labels_cannot_hide_wrong_model_engine_product_exercise_or_settlement(self):
         def patch(case):
@@ -760,7 +861,7 @@ class CoverageTests(unittest.TestCase):
                 case["inputs"]["settlement"] = "expiry"
 
         report = self.run_suite(patch=patch)
-        self.assertEqual(report["coverage"]["covered_cells"], 46)
+        self.assertEqual(report["coverage"]["covered_cells"], 49)
         self.assertEqual(
             sum(row["status"] == "missing_coverage" for row in report["cases"]), 5
         )
@@ -780,13 +881,13 @@ class CoverageTests(unittest.TestCase):
                 self.assertEqual(
                     rows["crr-bsm-down-out-call"]["status"], "accuracy_failed"
                 )
-                self.assertEqual(len(rows), 62)
+                self.assertEqual(len(rows), 67)
 
     def test_missing_reference_keeps_row_and_later_results(self):
         report = self.run_suite(missing_reference="mc-american-put")
         self.assertEqual(report["cases"][0]["error"], "missing reference")
         self.assertEqual(report["cases"][-1]["status"], "accuracy_failed")
-        self.assertEqual(len(report["cases"]), 62)
+        self.assertEqual(len(report["cases"]), 67)
 
 
 if __name__ == "__main__":

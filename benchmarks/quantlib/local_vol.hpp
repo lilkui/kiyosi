@@ -37,6 +37,6 @@ inline Price local_vol(Request& request) {
         Handle<YieldTermStructure>(ext::make_shared<FlatForward>(valuation, rate, dc)),
         Handle<BlackVolTermStructure>(ext::make_shared<BlackConstantVol>(valuation, NullCalendar(), mesher_vol, dc)),
         Handle<LocalVolTermStructure>(surface));
-    return fd_product(request, process, valuation, expiry, spot, true);
+    return option_price(fd_product(request, process, valuation, expiry, spot, true));
 }
 }

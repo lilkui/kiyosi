@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "european-bsm-atm-call-greeks",
+      "family": "european_bsm_greeks",
+      "engine": "AnalyticEuropeanEngine",
+      "model": "bsm",
+      "inputs": {
+        "option": "call",
+        "valuation": "2025-01-01",
+        "expiry": "2026-01-01",
+        "spot": 100,
+        "strike": 100,
+        "rate": 0.05,
+        "dividend": 0.02,
+        "volatility": 0.2
+      },
+      "profiles": {
+        "kiyosi": {},
+        "quantlib": {}
+      },
+      "error_budget": 1e-09,
+      "conventions": {
+        "day_count": "Actual/365 Fixed",
+        "rates": "continuously compounded",
+        "workers": 1,
+        "algorithm": "analytic closed form; no numerical controls",
+        "theta": "derivative advancing valuation; per Actual/365 Fixed year"
+      },
+      "greek_error_budgets": {
+        "delta": 1e-09,
+        "gamma": 1e-09,
+        "theta": 1e-09,
+        "vega": 1e-09,
+        "rho": 1e-09,
+        "dividend_rho": 1e-09
+      }
+    },
+    {
+      "id": "european-bsm-itm-call-greeks",
+      "family": "european_bsm_greeks",
+      "engine": "AnalyticEuropeanEngine",
+      "model": "bsm",
+      "inputs": {
+        "option": "call",
+        "valuation": "2025-01-01",
+        "expiry": "2027-01-01",
+        "spot": 115,
+        "strike": 100,
+        "rate": 0.05,
+        "dividend": 0.02,
+        "volatility": 0.2
+      },
+      "profiles": {
+        "kiyosi": {},
+        "quantlib": {}
+      },
+      "error_budget": 1e-09,
+      "conventions": {
+        "day_count": "Actual/365 Fixed",
+        "rates": "continuously compounded",
+        "workers": 1,
+        "algorithm": "analytic closed form; no numerical controls",
+        "theta": "derivative advancing valuation; per Actual/365 Fixed year"
+      },
+      "greek_error_budgets": {
+        "delta": 1e-09,
+        "gamma": 1e-09,
+        "theta": 1e-09,
+        "vega": 1e-09,
+        "rho": 1e-09,
+        "dividend_rho": 1e-09
+      }
+    },
+    {
+      "id": "european-bsm-otm-put-greeks",
+      "family": "european_bsm_greeks",
+      "engine": "AnalyticEuropeanEngine",
+      "model": "bsm",
+      "inputs": {
+        "option": "put",
+        "valuation": "2025-01-01",
+        "expiry": "2026-01-01",
+        "spot": 110,
+        "strike": 100,
+        "rate": 0.05,
+        "dividend": 0.02,
+        "volatility": 0.2
+      },
+      "profiles": {
+        "kiyosi": {},
+        "quantlib": {}
+      },
+      "error_budget": 1e-09,
+      "conventions": {
+        "day_count": "Actual/365 Fixed",
+        "rates": "continuously compounded",
+        "workers": 1,
+        "algorithm": "analytic closed form; no numerical controls",
+        "theta": "derivative advancing valuation; per Actual/365 Fixed year"
+      },
+      "greek_error_budgets": {
+        "delta": 1e-09,
+        "gamma": 1e-09,
+        "theta": 1e-09,
+        "vega": 1e-09,
+        "rho": 1e-09,
+        "dividend_rho": 1e-09
+      }
+    },
+    {
+      "id": "fd-bsm-european-call-greeks",
+      "family": "fd_bsm_greeks",
+      "engine": "FiniteDifferenceVanillaEngine",
+      "model": "bsm",
+      "counterpart": "FdBlackScholesVanillaEngine",
+      "inputs": {
+        "valuation": "2025-01-01",
+        "expiry": "2026-01-01",
+        "spot": 100,
+        "rate": 0.05,
+        "dividend": 0.02,
+        "volatility": 0.2,
+        "product": "vanilla",
+        "option": "call",
+        "strike": 100,
+        "exercise": "european"
+      },
+      "profiles": {
+        "kiyosi": {
+          "space": 800,
+          "time": 400,
+          "scheme": "rannacher",
+          "upper": "automatic"
+        },
+        "quantlib": {
+          "space": 800,
+          "time": 400,
+          "scheme": "crank_nicolson",
+          "damping": 2,
+          "domain": "automatic"
+        }
+      },
+      "error_budget": 0.003,
+      "conventions": {
+        "day_count": "Actual/365 Fixed",
+        "rates": "continuously compounded",
+        "workers": 1,
+        "kiyosi_grid": "automatic log-spot domain with intervals concentrated at the carry-adjusted strike and cell-averaged payoff; Rannacher first two intervals replaced by implicit half-steps",
+        "quantlib_grid": "automatic log-space mesher nodes; two damping steps; domains differ",
+        "quantlib_extra_work": "native FD calculates sensitivities; retained in timing",
+        "theta": "derivative advancing valuation; per Actual/365 Fixed year",
+        "theta_stencils": "Kiyosi one-day time shift; QuantLib 0.99-day forward snapshot"
+      },
+      "greek_error_budgets": {
+        "delta": 0.0005,
+        "gamma": 0.0001,
+        "theta": 0.02
+      }
+    },
+    {
+      "id": "fd-bsm-american-put-greeks",
+      "family": "fd_bsm_greeks",
+      "engine": "FiniteDifferenceVanillaEngine",
+      "model": "bsm",
+      "counterpart": "FdBlackScholesVanillaEngine",
+      "inputs": {
+        "valuation": "2025-01-01",
+        "expiry": "2026-01-01",
+        "spot": 100,
+        "rate": 0.05,
+        "dividend": 0.02,
+        "volatility": 0.2,
+        "product": "vanilla",
+        "option": "put",
+        "strike": 100,
+        "exercise": "american"
+      },
+      "profiles": {
+        "kiyosi": {
+          "space": 800,
+          "time": 400,
+          "scheme": "rannacher",
+          "upper": 400
+        },
+        "quantlib": {
+          "space": 800,
+          "time": 400,
+          "scheme": "crank_nicolson",
+          "damping": 2,
+          "domain": "automatic"
+        }
+      },
+      "error_budget": 0.003,
+      "conventions": {
+        "day_count": "Actual/365 Fixed",
+        "rates": "continuously compounded",
+        "workers": 1,
+        "kiyosi_grid": "log-spot intervals; Rannacher first two intervals replaced by implicit half-steps",
+        "quantlib_grid": "automatic log-space mesher nodes; two damping steps; domains differ",
+        "quantlib_extra_work": "native FD calculates sensitivities; retained in timing",
+        "theta": "derivative advancing valuation; per Actual/365 Fixed year",
+        "theta_stencils": "Kiyosi one-day time shift; QuantLib 0.99-day forward snapshot"
+      },
+      "greek_error_budgets": {
+        "delta": 0.0005,
+        "gamma": 0.0001,
+        "theta": 0.02
+      }
+    }
+  ]
+}

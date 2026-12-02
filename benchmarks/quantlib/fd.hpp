@@ -7,8 +7,9 @@ inline QuantLib::Size fd_count(Request& request, const std::string& key) {
     if (value < 2 || value > 1000000 || value != std::floor(value)) throw std::runtime_error("invalid FD count: " + key);
     return static_cast<QuantLib::Size>(value);
 }
-inline Price fd_product(Request& request, const QuantLib::ext::shared_ptr<QuantLib::GeneralizedBlackScholesProcess>& process,
-                        QuantLib::Date valuation, QuantLib::Date expiry, double spot, bool local_vol = false) {
+inline AssetOption fd_product(Request& request, const QuantLib::ext::shared_ptr<QuantLib::GeneralizedBlackScholesProcess>& process,
+                              QuantLib::Date valuation, QuantLib::Date expiry, double spot, bool local_vol = false,
+                              bool vanilla_only = false) {
     using namespace QuantLib;
     if (expiry <= valuation) throw std::runtime_error("benchmark expiry must follow valuation");
     const Size space = fd_count(request, "space"), time = fd_count(request, "time");
@@ -20,6 +21,7 @@ inline Price fd_product(Request& request, const QuantLib::ext::shared_ptr<QuantL
     const auto scheme = scheme_name == "implicit_euler" ? FdmSchemeDesc::ImplicitEuler() : FdmSchemeDesc::CrankNicolson();
     if (request.take("domain") != "automatic") throw std::runtime_error("QuantLib FD domain must be automatic");
     const auto product = request.take("product");
+    if (vanilla_only && product != "vanilla") throw std::runtime_error("FD Greeks require a vanilla product");
     ext::shared_ptr<StrikedTypePayoff> payoff;
     ext::shared_ptr<Exercise> exercise = ext::make_shared<EuropeanExercise>(expiry);
     auto payout = product == "vanilla" || product == "barrier" ? "vanilla" : request.take("payout");
@@ -42,7 +44,7 @@ inline Price fd_product(Request& request, const QuantLib::ext::shared_ptr<QuantL
         }
         auto option = ext::make_shared<VanillaOption>(payoff, exercise);
         option->setPricingEngine(ext::make_shared<FdBlackScholesVanillaEngine>(process, time, space, damping, scheme, local_vol));
-        return [option]() { option->recalculate(); return option->NPV(); };
+        return option;
     }
     const double barrier = request.number("barrier");
     const auto name = request.take("barrier_type");
@@ -69,14 +71,14 @@ inline Price fd_product(Request& request, const QuantLib::ext::shared_ptr<QuantL
     } else throw std::runtime_error("invalid FD product: " + product);
     auto option = ext::make_shared<BarrierOption>(type, barrier, rebate, payoff, exercise);
     option->setPricingEngine(ext::make_shared<FdBlackScholesBarrierEngine>(process, time, space, damping, scheme, local_vol));
-    return [option]() { option->recalculate(); return option->NPV(); };
+    return option;
 }
-inline Price fd(Request& request) {
+inline AssetOption fd(Request& request, bool vanilla_only = false) {
     using namespace QuantLib;
     const auto valuation = request.date("valuation"), expiry = request.date("expiry");
     const double spot = request.number("spot"), rate = request.number("rate"), dividend = request.number("dividend"), volatility = request.number("volatility");
     if (spot <= 0 || volatility <= 0) throw std::runtime_error("positive spot and volatility required");
     auto process = flat_bsm_process(valuation, spot, rate, dividend, volatility);
-    return fd_product(request, process, valuation, expiry, spot);
+    return fd_product(request, process, valuation, expiry, spot, false, vanilla_only);
 }
 }

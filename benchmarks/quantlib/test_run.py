@@ -46,6 +46,157 @@ RUNNER = Path(__file__).with_name("run.py")
 
 
 class CommandTests(unittest.TestCase):
+    def test_greek_gates_cover_validation_adaptation_and_timed_batches(self):
+        identifier = "fd-bsm-european-call-greeks"
+        case = run.load_entries(run.HERE / "cases/greeks.json")[identifier]
+        reference = run.load_entries(run.HERE / "references/greeks.json")[identifier]
+        reference["greeks"]["theta"]["uncertainty"] = 0.001
+        executables = {backend: Path(backend) for backend in run.BACKENDS}
+        info = {
+            backend: {"families": [case["family"]], "skip_warmup": True}
+            for backend in executables
+        }
+        info["kiyosi"]["fd_greeks_single_rollback"] = True
+        for failing_call, expected_calls in ((0, 2), (2, 3), (4, 34), (None, 34)):
+            with self.subTest(failing_call=failing_call):
+                call_count = 0
+
+                def batch(argv, *, fail_at=failing_call, **_):
+                    nonlocal call_count
+                    greeks = {
+                        name: quote["value"]
+                        for name, quote in reference["greeks"].items()
+                    }
+                    if call_count == fail_at:
+                        greeks["theta"] += 0.0195
+                    call_count += 1
+                    return json.dumps(
+                        {
+                            "price": reference["value"],
+                            "greeks": greeks,
+                            "elapsed_ns": 1_000_000
+                            if argv[0] == "kiyosi"
+                            else 2_000_000,
+                            "iterations": 1,
+                            "warmup_iterations": 0 if "skip_warmup=true" in argv else 3,
+                        }
+                    )
+
+                with patch.object(run, "command", side_effect=batch):
+                    row = measure(
+                        case,
+                        reference,
+                        executables,
+                        SimpleNamespace(price_only=False, target_ms=1),
+                        info,
+                    )
+                self.assertEqual(call_count, expected_calls)
+                accuracy = row["backends"]["kiyosi"]["accuracy"]
+                self.assertTrue(accuracy["price_passed"])
+                self.assertTrue(accuracy["greeks"]["gamma"]["passed"])
+                if failing_call is None:
+                    self.assertEqual(row["status"], "passed")
+                    self.assertEqual(row["ratio"], 2)
+                    self.assertTrue(accuracy["greeks"]["theta"]["passed"])
+                else:
+                    self.assertEqual(row["status"], "accuracy_failed")
+                    self.assertIsNone(row["ratio"])
+                    theta = accuracy["greeks"]["theta"]
+                    self.assertFalse(theta["passed"])
+                    self.assertLess(theta["absolute_error"], 0.02)
+                    self.assertGreater(
+                        theta["error_including_reference_uncertainty"], 0.02
+                    )
+                    with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                        run.table([row])
+                    self.assertIn(
+                        "kiyosi theta failed: error including uncertainty 0.0205 exceeds 0.02",
+                        stdout.getvalue(),
+                    )
+
+    def test_timing_summary_keeps_worst_batch_for_each_metric(self):
+        case_id = "fd-bsm-european-call-greeks"
+        case = run.load_entries(run.HERE / "cases/greeks.json")[case_id]
+        reference = run.load_entries(run.HERE / "references/greeks.json")[case_id]
+        greeks = {name: quote["value"] for name, quote in reference["greeks"].items()}
+        kiyosi_offsets = iter(
+            (
+                {},
+                {},
+                {"price": 0.004, "theta": 0.04},
+                {"gamma": 0.001},
+                {"theta": 0.03},
+                {"delta": 0.0001},
+            )
+        )
+
+        def batch(_, __, backend, iterations, **_kwargs):
+            offsets = next(kiyosi_offsets, {}) if backend == "kiyosi" else {}
+            return {
+                "price": reference["value"] + offsets.get("price", 0),
+                "greeks": {
+                    name: value + offsets.get(name, 0) for name, value in greeks.items()
+                },
+                "elapsed_ns": 1_000_000,
+                "iterations": iterations,
+            }
+
+        executables = {backend: Path(backend) for backend in run.BACKENDS}
+        info = {backend: {"families": [case["family"]]} for backend in executables}
+        info["kiyosi"]["fd_greeks_single_rollback"] = True
+        with patch.object(run, "native", side_effect=batch):
+            row = measure(
+                case,
+                reference,
+                executables,
+                SimpleNamespace(price_only=False, target_ms=1),
+                info,
+            )
+        self.assertEqual(row["status"], "accuracy_failed")
+        self.assertIsNone(row["ratio"])
+        accuracy = row["backends"]["kiyosi"]["accuracy"]
+        self.assertFalse(accuracy["price_passed"])
+        self.assertAlmostEqual(accuracy["absolute_error"], 0.004, delta=1e-12)
+        for name, budget_passed, error in (
+            ("theta", False, 0.04),
+            ("gamma", False, 0.001),
+            ("delta", True, 0.0001),
+        ):
+            with self.subTest(greek=name):
+                check = accuracy["greeks"][name]
+                self.assertEqual(check["passed"], budget_passed)
+                self.assertAlmostEqual(check["absolute_error"], error, delta=1e-12)
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            run.table([row])
+        self.assertIn("kiyosi theta failed", stdout.getvalue())
+        self.assertIn("kiyosi gamma failed", stdout.getvalue())
+
+    def test_missing_native_greek_is_reported_by_name(self):
+        case_id = "fd-bsm-american-put-greeks"
+        case = run.load_entries(run.HERE / "cases/greeks.json")[case_id]
+        reference = run.load_entries(run.HERE / "references/greeks.json")[case_id]
+        response = {
+            "price": reference["value"],
+            "greeks": {"delta": -0.42, "theta": -2.69},
+            "elapsed_ns": 1,
+            "iterations": 1,
+            "warmup_iterations": 0,
+        }
+        executables = {backend: Path(backend) for backend in run.BACKENDS}
+        info = {
+            backend: {"families": [case["family"]], "skip_warmup": True}
+            for backend in executables
+        }
+        info["kiyosi"]["fd_greeks_single_rollback"] = True
+        with patch.object(run, "command", return_value=json.dumps(response)) as invoke:
+            row = measure(
+                case, reference, executables, SimpleNamespace(price_only=True), info
+            )
+        self.assertEqual(row["status"], "failed")
+        self.assertIsNone(row["ratio"])
+        self.assertIn("missing or invalid native gamma: kiyosi", row["error"])
+        invoke.assert_called_once()
+
     def test_down_out_reference_converges_for_low_volatility(self):
         case = run.load_entries(run.HERE / "cases/numerical.json")[
             "crr-bsm-down-out-call"
@@ -692,7 +843,7 @@ class CommandTests(unittest.TestCase):
                         "european-bsm-atm-call",
                         "--quantlib-executable",
                         str(quantlib),
-                        "--price-only",
+                        "--validate-only",
                         "--report",
                         str(report),
                     ]
@@ -794,7 +945,7 @@ class CommandTests(unittest.TestCase):
             data = json.loads(report.read_text())
             self.assertEqual(data["status"], "failed")
             self.assertEqual(data["error"], f"missing executable: {missing.resolve()}")
-            self.assertEqual(len(data["cases"]), 62)
+            self.assertEqual(len(data["cases"]), 67)
             self.assertTrue(
                 all(row["status"] == "prerequisite_failed" for row in data["cases"])
             )
@@ -818,7 +969,7 @@ class CommandTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stderr)
             data = json.loads(report.read_text())
-            self.assertEqual(len(data["cases"]), 62)
+            self.assertEqual(len(data["cases"]), 67)
             self.assertTrue(
                 all(row["status"] == "prerequisite_failed" for row in data["cases"])
             )
@@ -2719,7 +2870,7 @@ class ReportTests(unittest.TestCase):
 
     def test_relative_executables_use_the_callers_directory(self):
         result, report = self.run_fixture(
-            extra=("--price-only",), relative_executables=True
+            extra=("--validate-only",), relative_executables=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(report["cases"][0]["status"], "passed")
@@ -2727,7 +2878,7 @@ class ReportTests(unittest.TestCase):
     def test_no_build_retains_the_binary_build_revision(self):
         build_source = {"revision": "build-revision", "dirty_state": " M Cargo.toml"}
         result, report = self.run_fixture(
-            extra=("--price-only",), build_source=build_source
+            extra=("--validate-only",), build_source=build_source
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(report["source"]["revision"], "checkout-revision")
@@ -2736,7 +2887,7 @@ class ReportTests(unittest.TestCase):
     def test_no_build_uses_the_recorded_target_specific_artifact(self):
         source = {"revision": "build-revision", "dirty_state": ""}
         result, report = self.run_fixture(
-            extra=("--price-only",), build_source=source, rust_from_build=True
+            extra=("--validate-only",), build_source=source, rust_from_build=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(report["cases"][0]["status"], "passed")
@@ -2744,7 +2895,7 @@ class ReportTests(unittest.TestCase):
 
     def test_no_build_allows_an_explicit_replaced_adapter_without_build_evidence(self):
         result, report = self.run_fixture(
-            extra=("--price-only",),
+            extra=("--validate-only",),
             build_source={"revision": "build-revision", "dirty_state": ""},
             rust_from_build=True,
             rebuild_rust=True,
@@ -2775,10 +2926,10 @@ class ReportTests(unittest.TestCase):
     def test_default_rejects_incomplete_manifest_with_explicit_required_rows(self):
         result, report = self.run_fixture(complete=True)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(report["coverage"]["required_cells"], 51)
+        self.assertEqual(report["coverage"]["required_cells"], 54)
         self.assertEqual(report["coverage"]["covered_cells"], 1)
         missing = [c for c in report["cases"] if c["status"] == "missing_coverage"]
-        self.assertEqual(len(missing), 50)
+        self.assertEqual(len(missing), 53)
         self.assertTrue(all(c["ratio"] is None for c in missing))
         self.assertEqual(report["cases"][0]["status"], "passed")
 
@@ -2862,7 +3013,7 @@ class ReportTests(unittest.TestCase):
 
     def test_quantlib_cannot_fill_the_kiyosi_role(self):
         result, report = self.run_fixture(
-            duplicate_quantlib=True, extra=("--price-only",)
+            duplicate_quantlib=True, extra=("--validate-only",)
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("wrong native library for kiyosi", report["error"])
@@ -2905,7 +3056,7 @@ class ReportTests(unittest.TestCase):
     def test_overflowing_price_error_still_writes_accuracy_report(self):
         result, report = self.run_fixture(
             reference=-1e308,
-            extra=("--price-only",),
+            extra=("--validate-only",),
             patch={"error_budget": 1e308},
             batch={
                 "price": 1e308,

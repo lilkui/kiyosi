@@ -1,0 +1,426 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "european-bsm-atm-call-greeks",
+      "value": 9.227005508154047,
+      "uncertainty": 1e-13,
+      "greeks": {
+        "delta": {
+          "value": 0.586851146134764,
+          "uncertainty": 1e-13
+        },
+        "gamma": {
+          "value": 0.018950578755008714,
+          "uncertainty": 1e-13
+        },
+        "theta": {
+          "value": -5.089318913998333,
+          "uncertainty": 1e-13
+        },
+        "vega": {
+          "value": 37.90115751001743,
+          "uncertainty": 1e-13
+        },
+        "rho": {
+          "value": 49.45810910532235,
+          "uncertainty": 1e-13
+        },
+        "dividend_rho": {
+          "value": -58.6851146134764,
+          "uncertainty": 1e-13
+        }
+      },
+      "provenance": {
+        "inputs": {
+          "option": "call",
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
+        "price_reference": {
+          "source": "references/european.json",
+          "id": "european-bsm-atm-call"
+        },
+        "greek_evidence": {
+          "method": "Independent BSM closed-form derivatives with Decimal Gaussian integration",
+          "precision_digits": [
+            50,
+            80
+          ],
+          "decimal_values": {
+            "delta": "0.58685114613476399313748124316691650254144911610376757184778239915501316772398650",
+            "gamma": "0.01895057875500871451459514644788544297277278394803433996782573466270288202109584",
+            "theta": "-5.0893189139983325051204200381623215925881431253910315478796912327922698316355918",
+            "vega": "37.901157510017429029190292895770885945545567896068679935651469325405764042191680",
+            "rho": "49.458109105322351769527064698381320062329691359833973960202181971234395257287935",
+            "dividend_rho": "-58.685114613476399313748124316691650254144911610376757184778239915501316772398650"
+          },
+          "precision_differences": {
+            "delta": "7.57184778239915501316772398650E-51",
+            "gamma": "3.3996782573466270288202109584E-52",
+            "theta": "6.84521203087672077301683644082E-50",
+            "vega": "3.20064348530674594235957808320E-49",
+            "rho": "2.6039797818028765604742712065E-50",
+            "dividend_rho": "7.57184778239915501316772398650E-49"
+          }
+        }
+      }
+    },
+    {
+      "id": "european-bsm-itm-call-greeks",
+      "value": 23.982520213145463,
+      "uncertainty": 1e-13,
+      "greeks": {
+        "delta": {
+          "value": 0.7702588405421068,
+          "uncertainty": 1e-13
+        },
+        "gamma": {
+          "value": 0.008227340029427146,
+          "uncertainty": 1e-13
+        },
+        "theta": {
+          "value": -3.6343984269964755,
+          "uncertainty": 1e-13
+        },
+        "vega": {
+          "value": 43.52262875566961,
+          "uncertainty": 1e-13
+        },
+        "rho": {
+          "value": 129.19449289839363,
+          "uncertainty": 1e-13
+        },
+        "dividend_rho": {
+          "value": -177.15953332468456,
+          "uncertainty": 1e-13
+        }
+      },
+      "provenance": {
+        "inputs": {
+          "option": "call",
+          "valuation": "2025-01-01",
+          "expiry": "2027-01-01",
+          "spot": 115,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
+        "price_reference": {
+          "source": "references/european.json",
+          "id": "european-bsm-itm-call"
+        },
+        "greek_evidence": {
+          "method": "Independent BSM closed-form derivatives with Decimal Gaussian integration",
+          "precision_digits": [
+            50,
+            80
+          ],
+          "decimal_values": {
+            "delta": "0.77025884054210681562728087321938011361840414485175254160845223379189281812817309",
+            "gamma": "0.0082273400294271468122927916909536829558573043018817770948211770137597730367019950",
+            "theta": "-3.6343984269964757090727399727484285720382102312863601152203921996548324118366980",
+            "vega": "43.522628755669606637028868045144982836485139756954600831604026402789199364153553",
+            "rho": "129.19449289839364212656170315583014766145131106390643677358524068946903701295273",
+            "dividend_rho": "-177.15953332468456759427460084045742613223295331590308456994401377213534816947981"
+          },
+          "precision_differences": {
+            "delta": "1.745839154776620810718187182691E-50",
+            "gamma": "2.229051788229862402269632980050E-52",
+            "theta": "3.98847796078003451675881633020E-50",
+            "vega": "1.600831604026402789199364153553E-48",
+            "rho": "3.56322641475931053096298704727E-48",
+            "dividend_rho": "6.91543005598622786465183052019E-48"
+          }
+        }
+      }
+    },
+    {
+      "id": "european-bsm-otm-put-greeks",
+      "value": 3.2623834038885056,
+      "uncertainty": 1e-13,
+      "greeks": {
+        "delta": {
+          "value": -0.22912198703232575,
+          "uncertainty": 1e-13
+        },
+        "gamma": {
+          "value": 0.013651319559504313,
+          "uncertainty": 1e-13
+        },
+        "theta": {
+          "value": -2.3843976059989433,
+          "uncertainty": 1e-13
+        },
+        "vega": {
+          "value": 33.03619333400044,
+          "uncertainty": 1e-13
+        },
+        "rho": {
+          "value": -28.465801977444336,
+          "uncertainty": 1e-13
+        },
+        "dividend_rho": {
+          "value": 25.203418573555833,
+          "uncertainty": 1e-13
+        }
+      },
+      "provenance": {
+        "inputs": {
+          "option": "put",
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 110,
+          "strike": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2
+        },
+        "price_reference": {
+          "source": "references/european.json",
+          "id": "european-bsm-otm-put"
+        },
+        "greek_evidence": {
+          "method": "Independent BSM closed-form derivatives with Decimal Gaussian integration",
+          "precision_digits": [
+            50,
+            80
+          ],
+          "decimal_values": {
+            "delta": "-0.22912198703232574713301632439977324717062210987126258715547568402490828986369238",
+            "gamma": "0.013651319559504312702293229873250826749760093780841218902052922945952921967686165",
+            "theta": "-2.3843976059989434274886873074915855345718806505494407376997525756213731385834460",
+            "vega": "33.036193334000436739549616293267000734419426949635749742968073529206071161800518",
+            "rho": "-28.465801977444337803178204710292313652908613722618238566782025643080644305934581",
+            "dividend_rho": "25.203418573555832184631795683975057188768432085838884587102325242739911885006162"
+          },
+          "precision_differences": {
+            "delta": "2.58715547568402490828986369238E-51",
+            "gamma": "2.18902052922945952921967686165E-52",
+            "theta": "1.592623002474243786268614165540E-49",
+            "vega": "2.250257031926470793928838199482E-48",
+            "rho": "7.61433217974356919355694065419E-49",
+            "dividend_rho": "1.15412897674757260088114993838E-49"
+          }
+        }
+      }
+    },
+    {
+      "id": "fd-bsm-european-call-greeks",
+      "value": 9.227005508154047,
+      "uncertainty": 1e-12,
+      "greeks": {
+        "delta": {
+          "value": 0.586851146134764,
+          "uncertainty": 1e-13
+        },
+        "gamma": {
+          "value": 0.018950578755008714,
+          "uncertainty": 1e-13
+        },
+        "theta": {
+          "value": -5.089318913998333,
+          "uncertainty": 1e-13
+        }
+      },
+      "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "vanilla",
+          "option": "call",
+          "strike": 100,
+          "exercise": "european"
+        },
+        "price_reference": {
+          "source": "references/fd_bsm.json",
+          "id": "fd-bsm-european-call"
+        },
+        "greek_evidence": {
+          "method": "Independent BSM closed-form derivatives with Decimal Gaussian integration",
+          "precision_digits": [
+            50,
+            80
+          ],
+          "decimal_values": {
+            "delta": "0.58685114613476399313748124316691650254144911610376757184778239915501316772398650",
+            "gamma": "0.01895057875500871451459514644788544297277278394803433996782573466270288202109584",
+            "theta": "-5.0893189139983325051204200381623215925881431253910315478796912327922698316355918"
+          },
+          "precision_differences": {
+            "delta": "7.57184778239915501316772398650E-51",
+            "gamma": "3.3996782573466270288202109584E-52",
+            "theta": "6.84521203087672077301683644082E-50"
+          }
+        }
+      }
+    },
+    {
+      "id": "fd-bsm-american-put-greeks",
+      "value": 6.660684545893456,
+      "uncertainty": 5e-05,
+      "greeks": {
+        "delta": {
+          "value": -0.4230162917785078,
+          "uncertainty": 5.47236226879902e-06
+        },
+        "gamma": {
+          "value": 0.021476886064382875,
+          "uncertainty": 6.915860428216622e-08
+        },
+        "theta": {
+          "value": -2.693294078272434,
+          "uncertainty": 1.0689950738740267e-05
+        }
+      },
+      "provenance": {
+        "inputs": {
+          "valuation": "2025-01-01",
+          "expiry": "2026-01-01",
+          "spot": 100,
+          "rate": 0.05,
+          "dividend": 0.02,
+          "volatility": 0.2,
+          "product": "vanilla",
+          "option": "put",
+          "strike": 100,
+          "exercise": "american"
+        },
+        "price_reference": {
+          "source": "references/fd_bsm.json",
+          "id": "fd-bsm-american-put"
+        },
+        "greek_evidence": {
+          "method": "QuantLib 1.44 QdFp exercise boundary, second-order spot and forward valuation-time stencils with Richardson extrapolation, cross-checked against independently refined QuantLib FD",
+          "probe": "calibration/american_greeks_reference.cpp",
+          "fd_theta": "instantaneous continuation PDE evaluated with FD price, delta and gamma",
+          "uncertainty_policy": "twice the largest refinement or cross-check difference plus 1e-12",
+          "probes": [
+            {
+              "scheme": "accurate",
+              "spot_step": 0.4,
+              "days": 4,
+              "price": 6.660684051486073,
+              "delta": -0.42303280505402774,
+              "gamma": 0.021476613970944355,
+              "theta": -2.69316843450605
+            },
+            {
+              "scheme": "accurate",
+              "spot_step": 0.2,
+              "days": 2,
+              "price": 6.660684051486073,
+              "delta": -0.4230202561028462,
+              "gamma": 0.021476802253794777,
+              "theta": -2.6932604197830057
+            },
+            {
+              "scheme": "accurate",
+              "spot_step": 0.1,
+              "days": 1,
+              "price": 6.660684051486073,
+              "delta": -0.4230171187502174,
+              "gamma": 0.021476849325541277,
+              "theta": -2.693283138995437
+            },
+            {
+              "scheme": "high_precision",
+              "spot_step": 0.4,
+              "days": 4,
+              "price": 6.660686230722923,
+              "delta": -0.42303302392279973,
+              "gamma": 0.021476635022593667,
+              "theta": -2.6931718008575793
+            },
+            {
+              "scheme": "high_precision",
+              "spot_step": 0.2,
+              "days": 2,
+              "price": 6.660686230722923,
+              "delta": -0.42302047492942085,
+              "gamma": 0.0214768233030016,
+              "theta": -2.6932637860262574
+            },
+            {
+              "scheme": "high_precision",
+              "spot_step": 0.1,
+              "days": 1,
+              "price": 6.660686230722923,
+              "delta": -0.42301733756623605,
+              "gamma": 0.021476870374037556,
+              "theta": -2.69328650521089
+            },
+            {
+              "space": 1600,
+              "time": 3200,
+              "price": 6.6605396134371375,
+              "delta": -0.42301068230226124,
+              "gamma": 0.021476832266915793,
+              "theta": -2.693307425804519
+            },
+            {
+              "space": 3200,
+              "time": 3200,
+              "price": 6.660545643820549,
+              "delta": -0.42301076300477775,
+              "gamma": 0.021476808501235355,
+              "theta": -2.6933021290417116
+            },
+            {
+              "space": 1600,
+              "time": 6400,
+              "price": 6.660609862343994,
+              "delta": -0.42301341902339684,
+              "gamma": 0.021476867078429364,
+              "theta": -2.6933026654984835
+            },
+            {
+              "space": 3200,
+              "time": 6400,
+              "price": 6.660615958552998,
+              "delta": -0.42301349918541215,
+              "gamma": 0.021476843080037496,
+              "theta": -2.693297320523614
+            }
+          ],
+          "comparisons": {
+            "delta": {
+              "stencil_refinement": 1.5312007217715973e-10,
+              "scheme_refinement": 2.1881250000799213e-07,
+              "fd_space_refinement": 8.016201530347544e-08,
+              "fd_time_refinement": 2.73618063439951e-06,
+              "fd_extrapolated_difference": 5.6412461257870916e-08,
+              "fd_extrapolated": -0.42301623536604654
+            },
+            "gamma": {
+              "stencil_refinement": 1.2452990028055666e-12,
+              "scheme_refinement": 2.104825943052835e-08,
+              "fd_space_refinement": 2.3998391867480207e-08,
+              "fd_time_refinement": 3.457880214108311e-08,
+              "fd_extrapolated_difference": 8.405543237138824e-09,
+              "fd_extrapolated": 0.021476877658839637
+            },
+            "theta": {
+              "stencil_refinement": 3.6947671588904996e-07,
+              "scheme_refinement": 3.3662061866834847e-06,
+              "fd_space_refinement": 5.344974869370134e-06,
+              "fd_time_refinement": 4.808518097476622e-06,
+              "fd_extrapolated_difference": 1.566266917496506e-06,
+              "fd_extrapolated": -2.6932925120055167
+            }
+          }
+        }
+      }
+    }
+  ]
+}

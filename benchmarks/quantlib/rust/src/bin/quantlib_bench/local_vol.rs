@@ -1,7 +1,7 @@
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Quote, Request};
 use kiyosi::{LocalVolatilityParameters, LocalVolatilitySurface, PricingContext};
 
-pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
+pub fn prepare(request: &mut Request) -> Result<Quote, Failure> {
     let valuation = request.date("valuation")?;
     let expiry = request.date("expiry")?;
     let surface = LocalVolatilitySurface::new(
@@ -26,7 +26,9 @@ pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
             let time = request.date("query_date")?;
             let spot = request.number("query_spot")?;
             surface.volatility(time, spot)?;
-            Ok(Box::new(move || surface.volatility(time, spot)))
+            Ok(Quote::Price(Box::new(move || {
+                surface.volatility(time, spot)
+            })))
         }
         "price" => {
             let context = PricingContext::new(
@@ -38,7 +40,7 @@ pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
                 request.number("spot")?,
                 valuation,
             )?;
-            super::fd::prepare_product(request, context, valuation, expiry)
+            super::fd::prepare_product(request, context, valuation, expiry, None)
         }
         value => Err(format!("invalid local volatility operation: {value}").into()),
     }

@@ -1,4 +1,4 @@
-"""Native finite-difference contract and report checks."""
+"""Native finite-difference and Greeks contract checks."""
 
 import json
 import os
@@ -12,8 +12,10 @@ from typing import ClassVar
 from run import (
     DEFAULT_QUANTLIB_EXECUTABLE,
     ROOT,
+    batch_accuracy,
     build_rust,
     load_entries,
+    native,
     prebuilt_rust_executable,
 )
 
@@ -75,6 +77,26 @@ class FiniteDifferenceTests(unittest.TestCase):
         self.assertAlmostEqual(
             json.loads(result.stdout)["price"], 9.227005508154036, delta=0.0001
         )
+
+    def test_native_greek_bundles_against_independent_references(self):
+        cases = load_entries(ROOT / "benchmarks/quantlib/cases/greeks.json")
+        references = load_entries(ROOT / "benchmarks/quantlib/references/greeks.json")
+        for case_id, expected in (
+            (
+                "european-bsm-otm-put-greeks",
+                ("delta", "gamma", "theta", "vega", "rho", "dividend_rho"),
+            ),
+            ("fd-bsm-european-call-greeks", ("delta", "gamma", "theta")),
+            ("fd-bsm-american-put-greeks", ("delta", "gamma", "theta")),
+        ):
+            with self.subTest(case=case_id):
+                case = cases[case_id]
+                quote = native(self.executable, case, self.backend, 2)
+                self.assertCountEqual(quote["greeks"], expected)
+                check = batch_accuracy(
+                    quote, case, references[case_id], case["error_budget"]
+                )
+                self.assertTrue(check["passed"], check)
 
     def test_invalid_domain_is_rejected(self):
         key = "upper" if self.backend == "kiyosi" else "domain"
@@ -170,6 +192,42 @@ class QuantLibFiniteDifferenceTests(FiniteDifferenceTests):
     def setUpClass(cls):
         cls.executable = DEFAULT_QUANTLIB_EXECUTABLE
         cls.rust_executable = prebuilt_rust_executable()
+
+    def test_custom_greek_grid_requiring_repricing_has_no_ratio(self):
+        case_id = "fd-bsm-european-call-greeks"
+        case = load_entries(ROOT / "benchmarks/quantlib/cases/greeks.json")[case_id]
+        case["profiles"]["kiyosi"]["time"] = 6000
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "cases.json"
+            manifest.write_text(json.dumps({"schema_version": 1, "cases": [case]}))
+            report = Path(directory) / "report.json"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "benchmarks/quantlib/run.py"),
+                    "--no-build",
+                    "--rust-executable",
+                    str(self.rust_executable),
+                    "--quantlib-executable",
+                    str(self.executable),
+                    "--cases",
+                    str(manifest),
+                    "--case",
+                    case_id,
+                    "--report",
+                    str(report),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            row = json.loads(report.read_text())["cases"][0]
+            self.assertEqual(row["status"], "failed")
+            self.assertIn("require a single grid rollback", row["error"])
+            self.assertIsNone(row["ratio"])
+            self.assertEqual(row["backends"], {})
 
     def test_failed_reference_suppresses_timing_and_ratio(self):
         with tempfile.TemporaryDirectory() as directory:
