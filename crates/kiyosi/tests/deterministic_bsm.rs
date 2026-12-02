@@ -327,7 +327,8 @@ fn deterministic_american_and_asian_rate_bumps_preserve_the_payoff_branch() -> R
     let tail = averaging.years_until(expiry);
     let model = BlackScholesMertonParameters::new(rate, 0.0, 0.0)?;
     let context = PricingContext::new(model, spot, start)?;
-    let strike = |mean: f64| mean * (1.0 - 1e-6);
+    // Keep the base price below the test bound with room for rounding.
+    let strike = |mean: f64| mean * (1.0 - 5e-7);
     let american = AmericanOption::new(OptionType::Call, strike(spot * rate.exp()), start, expiry)?;
     let geometric = GeometricAveragePriceOption::new(
         OptionType::Call,
@@ -367,7 +368,11 @@ fn deterministic_american_and_asian_rate_bumps_preserve_the_payoff_branch() -> R
                 settings,
             )?,
         ] {
-            assert!(result.price() > 0.0 && result.price() < 1e-4);
+            let price = result.price();
+            assert!(
+                price > 0.0 && price < 1e-4,
+                "base price {price} at rate bump {rate_shift}"
+            );
             for greek in greeks {
                 assert_eq!(
                     result.status(greek),
