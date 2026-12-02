@@ -20,8 +20,10 @@ classifiers = [
 ]
 
 [project.urls]
+Documentation = "https://lilkui.github.io/kiyosi/"
 Repository = "https://github.com/lilkui/kiyosi"
 Issues = "https://github.com/lilkui/kiyosi/issues"
+Benchmarks = "https://lilkui.github.io/kiyosi/reports/quantlib-benchmark.html"
 
 [project.optional-dependencies]
 test = ["pytest>=9,<10", "pytest-xdist>=3.8,<4", "QuantLib==1.44"]
