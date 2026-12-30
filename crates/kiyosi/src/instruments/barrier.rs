@@ -332,6 +332,11 @@ impl OptionContract for BarrierOption {
         self.expiry_time()
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
+        if context.valuation_time() == self.expiry_time()
+            && self.impossible_expiry_knock_in(context.valuation_time())
+        {
+            return false;
+        }
         self.monitoring.payoff_discontinuity(
             context,
             radius,

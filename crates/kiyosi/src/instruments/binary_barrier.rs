@@ -423,6 +423,11 @@ macro_rules! monitoring_accessors {
             }
             fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
                 let contract = self.contract();
+                if context.valuation_time() == self.expiry_time()
+                    && contract.impossible_expiry_knock_in(context.valuation_time())
+                {
+                    return false;
+                }
                 self.monitoring.payoff_discontinuity(
                     context,
                     radius,
@@ -572,16 +577,19 @@ impl Contract<'_> {
 
     pub(crate) fn volatility_affects_pending_price(&self, valuation: Timestamp) -> bool {
         if self.monitoring.barrier_type().is_knock_in() {
-            self.digital.is_none_or(|digital| {
-                !self.monitoring.expiry_knock_in_payoff_is_impossible(
-                    valuation,
-                    digital.option_type(),
-                    digital.strike(),
-                )
-            })
+            !self.impossible_expiry_knock_in(valuation)
         } else {
             !self.payoff_requires_touch()
         }
+    }
+    fn impossible_expiry_knock_in(&self, valuation: Timestamp) -> bool {
+        self.digital.is_some_and(|digital| {
+            self.monitoring.expiry_knock_in_payoff_is_impossible(
+                valuation,
+                digital.option_type(),
+                digital.strike(),
+            )
+        })
     }
     pub(crate) fn state(&self, context: &PricingContext) -> Result<(bool, bool, bool)> {
         self.monitoring.state(context, self.upper_barrier)

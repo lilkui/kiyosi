@@ -321,8 +321,15 @@ impl Monitoring {
         option_type: OptionType,
         strike: f64,
     ) -> bool {
+        // At expiry the current fixing can activate the payoff only on the
+        // nonpaying side of the strike. A prior touch leaves the payoff live.
+        let expiry_only = if valuation == self.expiry_time() {
+            self.touch_state() != Some(BarrierTouchState::Touched)
+        } else {
+            self.future_observation_times(valuation) == [self.expiry_time()]
+        };
         self.barrier_type().is_knock_in()
-            && self.future_observation_times(valuation) == [self.expiry_time()]
+            && expiry_only
             && if self.barrier_type().is_up() {
                 option_type == OptionType::Put && strike <= self.barrier_level()
             } else {

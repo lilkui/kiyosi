@@ -93,6 +93,39 @@ fn resolved_barriers_have_zero_spot_greeks_at_inactive_strikes() -> Result<()> {
 }
 
 #[test]
+fn impossible_expiry_knock_ins_have_zero_spot_greeks_at_the_barrier() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(365)?;
+    let fixing = ObservationSchedule::new(vec![end], start, end, &TradingCalendar::weekdays())?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    for (direction, kind, level) in [
+        (OptionType::Call, BarrierType::DownAndIn, 90.0),
+        (OptionType::Put, BarrierType::UpAndIn, 110.0),
+    ] {
+        let market = context(level)?;
+        let mut terms = BarrierOptionTerms::new(direction, 100.0, start, end, level, kind);
+        terms.observation_schedule = Some(fixing.clone());
+        let plain = BarrierOption::new(terms.clone())?;
+        let mut binary = BinaryBarrierTerms::new(direction, 100.0, start, end, level, kind);
+        binary.observation_schedule = Some(fixing.clone());
+        let cash = BinaryBarrierOption::cash(binary, 1.0)?;
+        for result in [
+            AnalyticBarrierEngine.price_with_greeks(&plain, &market, request)?,
+            AnalyticBinaryBarrierEngine.price_with_greeks(&cash, &market, request)?,
+        ] {
+            assert_eq!(result.price(), 0.0);
+            assert_eq!(result.require(Greek::Delta)?, 0.0);
+            assert_eq!(result.require(Greek::Gamma)?, 0.0);
+        }
+        terms.rebate = 1.0;
+        let rebate = BarrierOption::new(terms)?;
+        let result = AnalyticBarrierEngine.price_with_greeks(&rebate, &market, request)?;
+        assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+    }
+    Ok(())
+}
+
+#[test]
 fn finite_difference_terminal_greeks_are_exact_for_bsm_and_local_volatility() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = Date::new(2026, 1, 1)?.start_of_day();
