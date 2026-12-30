@@ -1175,6 +1175,24 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.previous)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_benchmark_preserves_a_report_published_during_the_run(self):
+        args = [
+            "--no-build",
+            "--rust-executable",
+            str(self.path.parent / "absent"),
+            "--report",
+            str(self.path),
+        ]
+        with (
+            patch.object(
+                run, "table", side_effect=lambda _: write_report(self.path, self.report)
+            ),
+            patch("sys.stderr", new_callable=io.StringIO) as errors,
+        ):
+            self.assertEqual(run.main(args), 1)
+        self.assertEqual(json.loads(self.path.read_text()), self.report)
+        self.assertIn("benchmark input changed", errors.getvalue())
+
     def test_fd_comparison_preserves_report_when_inputs_change(self):
         dump = json.dump
         for changed_file in (

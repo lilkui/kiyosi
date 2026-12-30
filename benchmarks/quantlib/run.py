@@ -1035,6 +1035,10 @@ def main(argv=None):
     )
     if not args.no_build:
         protect_build_paths(parser, args)
+    try:
+        snapshots = {report_path: read_if_present(report_path)}
+    except OSError as error:
+        parser.error(f"cannot read existing report: {error}")
     start = time.monotonic()
     report = {
         "schema_version": 1,
@@ -1231,7 +1235,15 @@ def main(argv=None):
                 row.update(status="prerequisite_failed", error=str(error))
     table(report["cases"])
     report["wall_seconds"] = time.monotonic() - start
-    write_report(report_path, report)
+    try:
+        write_report(
+            report_path,
+            report,
+            before_publish=lambda: check_file_snapshots(snapshots, "benchmark"),
+        )
+    except (OSError, RuntimeError) as error:
+        print(f"cannot publish benchmark report: {error}", file=sys.stderr)
+        return 1
     return 0 if report["status"] == "passed" else 1
 
 
