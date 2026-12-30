@@ -74,6 +74,37 @@ fn monte_carlo_engine() -> MonteCarloAccumulatorEngine {
 }
 
 #[test]
+fn settled_accumulator_time_shifts_respect_the_first_knock_out() -> Result<()> {
+    let clock = TimeOfDay::new(15, 0, 0, 0)?;
+    let option = Accumulator::new(AccumulatorTerms {
+        knock_out_settled: Some(true),
+        ..AccumulatorTerms::new(100.0, 110.0, 1.0, 2.0, day(1), day(6), clock)
+    })?;
+    let valuation = day(1).date().at_time(TimeOfDay::new(16, 0, 0, 0)?);
+    let context = market(100.0, valuation, 0.2);
+    let request = GreeksRequest::new([Greek::Theta, Greek::Delta]);
+    for engine in engines() {
+        let result = engine.price_with_greeks(&option, &context, request)?;
+        assert_eq!(result.require(Greek::Theta)?, 0.0);
+        let explicit = engine.price_with_greeks_with_settings(
+            &option,
+            &context,
+            request,
+            NumericalShiftSettings {
+                time_shift: Some(std::time::Duration::from_secs(3600)),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(
+            explicit.status(Greek::Theta),
+            GreekStatus::StencilUnavailable
+        );
+        assert_eq!(explicit.require(Greek::Delta)?, 0.0);
+    }
+    Ok(())
+}
+
+#[test]
 fn current_accumulator_knock_out_preserves_settlement_greeks() -> Result<()> {
     let valuation = day(2);
     let option = Accumulator::new(AccumulatorTerms {

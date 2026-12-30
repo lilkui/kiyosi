@@ -704,7 +704,7 @@ impl OptionContract for Accumulator {
         after: Timestamp,
     ) -> bool {
         if self.knock_out_settled() == Some(true) {
-            return true;
+            return self.validate_history(before).is_ok();
         }
         let schedule = self.knock_out_observation_times();
         let times = schedule.unwrap_or(&[]);
