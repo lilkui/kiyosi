@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use super::monitoring::replace_schedule;
 use crate::{
     Error, ObservationSchedule, OptionType, PricingContext, PricingContextChanges, Result,
@@ -668,34 +670,38 @@ impl OptionContract for Accumulator {
                 return false;
             }
         }
-        if context
-            .deterministic_until(self.expiry_time())
-            .is_ok_and(|end| {
-                end > context.valuation_time()
-                    && self
-                        .observation_times_between(context.valuation_time(), end)
-                        .is_ok_and(|times| {
-                            times
-                                .into_iter()
-                                .take_while(|_| crate::cancellation::check().is_ok())
-                                .any(|time| {
-                                    let accumulates = self.accumulates_at(time, self.calendar());
-                                    self.knock_out_changes_payoff(time, accumulates)
-                                        && context.forward_crosses(
-                                            time,
-                                            self.knock_out_level(),
-                                            radius,
-                                        )
-                                        || strike_changes_purchase
-                                            && accumulates
-                                            && context.forward_crosses(time, self.strike(), radius)
-                                })
-                        })
-            })
-        {
+        if accumulates && strike_changes_purchase && crosses(self.strike()) {
             return true;
         }
-        accumulates && strike_changes_purchase && crosses(self.strike())
+        let Ok(times) = context
+            .deterministic_until(self.expiry_time())
+            .and_then(|end| self.observation_times_between(context.valuation_time(), end))
+        else {
+            return false;
+        };
+        for time in times {
+            if crate::cancellation::check().is_err() {
+                return false;
+            }
+            let accumulates = self.accumulates_at(time, self.calendar());
+            if self.knock_out_changes_payoff(time, accumulates) {
+                let side = context.forward_range_cmp(time, self.knock_out_level(), radius);
+                match (self.option_type(), side) {
+                    (_, Some(Ordering::Equal)) => return true,
+                    // Knock-out settles the outstanding units before any purchase.
+                    (OptionType::Call, Some(Ordering::Greater))
+                    | (OptionType::Put, Some(Ordering::Less)) => return false,
+                    _ => {}
+                }
+            }
+            if strike_changes_purchase
+                && accumulates
+                && context.forward_crosses(time, self.strike(), radius)
+            {
+                return true;
+            }
+        }
+        false
     }
     fn time_stencil_available(
         &self,

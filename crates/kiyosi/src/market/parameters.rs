@@ -501,14 +501,26 @@ impl PricingContext {
         })
     }
 
+    // Equal means the level lies inside the closed interval of bumped forwards.
+    pub(crate) fn forward_range_cmp(
+        &self,
+        time: Timestamp,
+        level: f64,
+        radius: f64,
+    ) -> Option<Ordering> {
+        let carry = self.forward_carry(time).ok()?;
+        let compare = |spot| self.forward_spot_cmp(time, spot, level, carry);
+        if compare((self.spot_price - radius).max(0.0))?.is_gt() {
+            Some(Ordering::Greater)
+        } else if compare(self.spot_price + radius)?.is_lt() {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+
     pub(crate) fn forward_crosses(&self, time: Timestamp, level: f64, radius: f64) -> bool {
-        self.forward_carry(time).is_ok_and(|carry| {
-            let lower = (self.spot_price - radius).max(0.0);
-            let upper = self.spot_price + radius;
-            let compare = |spot| self.forward_spot_cmp(time, spot, level, carry);
-            compare(lower).is_some_and(Ordering::is_le)
-                && compare(upper).is_some_and(Ordering::is_ge)
-        })
+        self.forward_range_cmp(time, level, radius) == Some(Ordering::Equal)
     }
 
     pub(crate) fn natural_bsm_parameters(&self) -> Result<&BlackScholesMertonParameters> {

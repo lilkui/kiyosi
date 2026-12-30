@@ -91,6 +91,58 @@ fn accumulator_calendar_queries_scale_with_observations() -> Result<()> {
 }
 
 #[test]
+fn deterministic_knock_out_excludes_unreachable_purchases_from_accumulator_delta() -> Result<()> {
+    let valuation = day(1, 1).date().at_time(TimeOfDay::new(12, 0, 0, 0)?);
+    let first = day(1, 2);
+    let expiry = day(1, 3);
+    let engine = FiniteDifferenceAccumulatorEngine::default();
+    let request = GreeksRequest::new([Greek::Delta]);
+    for (direction, barrier, factor, delta) in [
+        (OptionType::Call, 100.01, 0.9998, 1.0),
+        (OptionType::Put, 99.99, 1.0002, -1.0),
+        (OptionType::Call, 99.99, 1.0, 1.0),
+    ] {
+        let option = Accumulator::new(AccumulatorTerms {
+            option_type: direction,
+            accumulated_quantity: Some(1.0),
+            knock_out_settled: Some(false),
+            ..AccumulatorTerms::new(
+                100.0,
+                barrier,
+                1.0,
+                2.0,
+                day(1, 1),
+                expiry,
+                first.time_of_day(),
+            )
+        })?;
+        // The forward hits the barrier at the first fixing and equals the strike at expiry.
+        let curve = RateTermStructure::new(valuation, vec![first, expiry], vec![factor, 1.0])?;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(curve, 0.0, 0.0)?,
+            100.0,
+            valuation,
+        )?;
+        let saved = engine.solve(&option, &context, 99.0..=101.0)?;
+        for result in [
+            engine.price_with_greeks_with_settings(
+                &option,
+                &context,
+                request,
+                NumericalShiftSettings {
+                    spot_shift: Some(0.001),
+                    ..Default::default()
+                },
+            )?,
+            saved.price_with_greeks(100.0, request, Some(0.001))?,
+        ] {
+            assert!((result.require(Greek::Delta)? - delta).abs() < 1e-9);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn weekend_accumulator_knock_out_precedes_stochastic_pricing() -> Result<()> {
     let start = Date::new(2026, 11, 14)?.start_of_day();
     let knock_out = start.date().at_time(TimeOfDay::new(15, 0, 0, 0)?);
