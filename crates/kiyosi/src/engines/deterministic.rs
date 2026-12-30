@@ -1313,12 +1313,15 @@ pub(super) fn autocallable_with_work_check<T: AutocallableTerms>(
     charge: impl Fn(u64) -> Result<()>,
 ) -> Result<f64> {
     validate_with_work_check(note, context, &charge)?;
-    let state = autocallable_through_checked(note, context, note.expiry_time(), None, || {
-        // Fixed-flow detection, schedule construction, and replay can each visit the dates.
-        charge(
-            3 * note.future_schedule_visits(context.valuation_time(), note.view().daily_knock_in()),
-        )
-    })?;
+    let state =
+        autocallable_through_prepared(note, context, note.expiry_time(), None, |knocked_in| {
+            // Fixed-flow detection, schedule construction, and replay can each visit the dates.
+            charge(
+                3 * note
+                    .future_schedule_visits(context.valuation_time(), note.view().daily_knock_in()),
+            )?;
+            Ok(fixed_value(note, context, knocked_in))
+        })?;
     finite(state.settlement.ok_or_else(invalid)?)
 }
 
@@ -1327,7 +1330,9 @@ pub(super) fn autocallable_through<T: AutocallableTerms>(
     context: &PricingContext,
     horizon: Timestamp,
 ) -> Result<Initial> {
-    autocallable_through_prepared(note, context, horizon, None)
+    autocallable_through_prepared(note, context, horizon, None, |knocked_in| {
+        Ok(fixed_value(note, context, knocked_in))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1526,24 +1531,14 @@ pub(super) fn autocallable_through_prepared<T: AutocallableTerms>(
     context: &PricingContext,
     horizon: Timestamp,
     prepared: Option<&[AutocallableFixing]>,
-) -> Result<Initial> {
-    autocallable_through_checked(note, context, horizon, prepared, || Ok(()))
-}
-
-fn autocallable_through_checked<T: AutocallableTerms>(
-    note: &AutocallableNote<T>,
-    context: &PricingContext,
-    horizon: Timestamp,
-    prepared: Option<&[AutocallableFixing]>,
-    check_work: impl FnOnce() -> Result<()>,
+    fixed_at_expiry: impl FnOnce(bool) -> Result<Option<f64>>,
 ) -> Result<Initial> {
     let mut state = initial(note, context);
     if state.settlement.is_some() || horizon == context.valuation_time() {
         return Ok(state);
     }
-    check_work()?;
     if horizon == note.expiry_time() {
-        if let Some(value) = fixed_value(note, context, state.knocked_in) {
+        if let Some(value) = fixed_at_expiry(state.knocked_in)? {
             state.settlement = Some(finite(state.coupon + value)?);
             return Ok(state);
         }

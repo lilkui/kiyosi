@@ -471,6 +471,85 @@ fn autocallable_queries_select_current_knockin_coupon_and_knockout() {
 }
 
 #[test]
+fn saved_snowball_uses_the_fixed_coupon_only_for_knocked_in_spots() -> Result<()> {
+    let (start, end) = dates();
+    let note = TernarySnowballOption::new(TernarySnowballTerms::new(
+        0.12,
+        0.03,
+        90.0,
+        start,
+        end,
+        vec![SnowballObservation::new(end, 110.0, 0.03)?],
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: start.time_of_day(),
+        },
+        TradingCalendar::weekdays(),
+    ))?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    for volatility in [0.0, 0.2] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, volatility)?,
+            100.0,
+            start,
+        )?;
+        let saved = engine.solve(&note, &context, 80.0..=100.0)?;
+        let prices = saved.price_many(&[80.0, 100.0, 85.0])?;
+        close(prices[0], 1.03, 1e-14);
+        close(prices[1], engine.price(&note, &context)?, 1e-6);
+        assert!(prices[1] > 1.03);
+        close(prices[2], 1.03, 1e-14);
+    }
+    Ok(())
+}
+
+#[test]
+fn saved_autocallable_batches_charge_only_replayed_observations() -> Result<()> {
+    let start = dates().0;
+    let end = start.add_days(1_000)?;
+    let note = BinarySnowballOption::new(BinarySnowballTerms::new(
+        0.0,
+        start,
+        end,
+        (1..=1_000)
+            .map(|day| SnowballObservation::new(start.add_days(day)?, 110.0, 0.0))
+            .collect::<Result<_>>()?,
+        TradingCalendar::all_days(),
+    ))?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    let spots: Vec<_> = (0..=100_000)
+        .map(|i| 90.0 + f64::from(i) / 5_000.0)
+        .collect();
+    for volatility in [0.0, 0.2] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, volatility)?,
+            100.0,
+            start,
+        )?;
+        let saved = engine.solve(&note, &context, 90.0..=120.0)?;
+        assert_eq!(saved.price_many(&spots)?, vec![1.0; spots.len()]);
+        if volatility == 0.0 {
+            // Discontinuity checks for Greeks still inspect deterministic fixings.
+            assert!(matches!(
+                saved.price_many_with_greeks(&spots, GreeksRequest::new([Greek::Delta]), None),
+                Err(Error::InvalidInput(message)) if message.contains("estimated replay visits")
+            ));
+        }
+    }
+
+    let deterministic = PricingContext::new(
+        BlackScholesMertonParameters::new(0.03, 0.0, 0.0)?,
+        100.0,
+        start,
+    )?;
+    let saved = engine.solve(&note, &deterministic, 90.0..=120.0)?;
+    assert!(matches!(
+        saved.price_many(&spots),
+        Err(Error::InvalidInput(message)) if message.contains("estimated replay visits")
+    ));
+    Ok(())
+}
+
+#[test]
 fn saved_autocallable_batch_reuses_closed_variance_horizon() -> Result<()> {
     let (start, end) = dates();
     let visits = Arc::new(AtomicUsize::new(0));

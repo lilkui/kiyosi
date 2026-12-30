@@ -334,8 +334,9 @@ fn native<T: AutocallableTerms>(
         start,
         grid,
         prefix: None,
+        fixed: [fixed; 2],
     }
-    .evaluate_after_observations(note, context, &state, fixed, request, shifts)?;
+    .evaluate_after_observations(note, context, &state, request, shifts)?;
     Ok((result, upper))
 }
 
@@ -978,14 +979,30 @@ struct AutocallableState {
     start: Timestamp,
     grid: Option<AutocallableGrid>,
     prefix: Option<Vec<deterministic::AutocallableFixing>>,
+    // Continuation values by knock-in state. A fully deterministic horizon
+    // checks fixed payments at valuation, before replaying any fixings.
+    fixed: [Option<f64>; 2],
 }
 impl AutocallableState {
+    fn through<T: AutocallableTerms>(
+        &self,
+        note: &AutocallableNote<T>,
+        context: &PricingContext,
+    ) -> Result<Initial> {
+        deterministic::autocallable_through_prepared(
+            note,
+            context,
+            self.start,
+            self.prefix.as_deref(),
+            |knocked_in| Ok(self.fixed[usize::from(knocked_in)]),
+        )
+    }
+
     fn evaluate_after_observations<T: AutocallableTerms>(
         &self,
         note: &AutocallableNote<T>,
         context: &PricingContext,
         state: &Initial,
-        fixed: Option<f64>,
         request: GreeksRequest,
         shifts: NumericalShiftSettings,
     ) -> Result<PricingResult> {
@@ -997,7 +1014,7 @@ impl AutocallableState {
             request.has(Greek::Delta) || request.has(Greek::Gamma) || request.has(Greek::Speed);
         let spot_greeks = spot_greeks && !note.at_spot_discontinuity(context, h);
         crate::cancellation::check()?;
-        if let Some(value) = fixed {
+        if let Some(value) = self.fixed[usize::from(state.knocked_in)] {
             let discount = deterministic::discount(context, self.start)?;
             let mut result =
                 PricingResult::new(scaled_signed_cash(value, discount) + state.coupon)?;
@@ -1052,23 +1069,29 @@ impl AutocallableState {
 
 impl<T: AutocallableTerms> Backend<AutocallableNote<T>> for AutocallableState {
     fn query_work(&self, note: &AutocallableNote<T>, context: &PricingContext) -> usize {
-        if context.valuation_time() == note.expiry_time()
+        let valuation = context.valuation_time();
+        if self.start <= valuation
             || note.barrier_state() == Some(AutocallableBarrierState::KnockedOut)
         {
             return 0;
         }
+        // Greek stencils can revisit even the dates skipped by a fixed payment.
         let days = if note.view().daily_knock_in() {
-            usize::try_from(
-                context
-                    .valuation_time()
-                    .date()
-                    .days_until(note.expiry_time().date()),
-            )
-            .unwrap_or(usize::MAX)
+            usize::try_from(valuation.date().days_until(self.start.date()))
+                .unwrap_or(usize::MAX)
+                .saturating_add(1)
         } else {
             0
         };
-        days.saturating_add(note.events().len())
+        let events = note.events();
+        let replayed = events.partition_point(|r| r.time() <= self.start)
+            - events.partition_point(|r| r.time() <= valuation);
+        days.saturating_add(replayed)
+            .max(self.prefix.as_ref().map_or(0, Vec::len))
+    }
+
+    fn price_query_work(&self) -> Option<usize> {
+        self.prefix.as_ref().map(Vec::len)
     }
 
     fn evaluate(
@@ -1078,17 +1101,11 @@ impl<T: AutocallableTerms> Backend<AutocallableNote<T>> for AutocallableState {
         request: GreeksRequest,
         shifts: NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        let state = deterministic::autocallable_through_prepared(
-            note,
-            context,
-            self.start,
-            self.prefix.as_deref(),
-        )?;
+        let state = self.through(note, context)?;
         if let Some(value) = state.settlement {
             return PricingResult::new(value);
         }
-        let fixed = fixed_value_at(note, context, self.start, state.knocked_in);
-        self.evaluate_after_observations(note, context, &state, fixed, request, shifts)
+        self.evaluate_after_observations(note, context, &state, request, shifts)
     }
 }
 impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
@@ -1106,17 +1123,38 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
         let anchor = super::solution::at_spot(context, *range.end())?;
         validate(note, &anchor)?;
         let start = context.deterministic_until(note.expiry_time())?;
-        let prefix = deterministic::prepare_autocallable_prefix(note, context, start)?;
-        let through = |context: &PricingContext| {
-            deterministic::autocallable_through_prepared(note, context, start, prefix.as_deref())
+        let valuation = context.valuation_time();
+        let deterministic = start == note.expiry_time();
+        let fixed_at = if deterministic { valuation } else { start };
+        let mut fixed = [None; 2];
+        if valuation < note.expiry_time()
+            && note.barrier_state() != Some(AutocallableBarrierState::KnockedOut)
+        {
+            fixed[0] = fixed_value_at(note, context, fixed_at, false);
+            fixed[1] = if note.knock_in_affects_payoff() {
+                fixed_value_at(note, context, fixed_at, true)
+            } else {
+                fixed[0]
+            };
+        }
+        let prefix = if start == valuation || deterministic && fixed.iter().all(Option::is_some) {
+            Some(Vec::new())
+        } else {
+            deterministic::prepare_autocallable_prefix(note, context, start)?
+        };
+        let mut solution = AutocallableState {
+            start,
+            fixed,
+            prefix,
+            grid: None,
         };
         let mut pending = false;
         let mut starting_knocked = true;
         if start < note.expiry_time() {
             let low = super::solution::at_spot(context, *range.start())?;
-            let state = through(&low)?;
+            let state = solution.through(note, &low)?;
             if state.settlement.is_none() {
-                pending = fixed_value_at(note, &low, start, state.knocked_in).is_none();
+                pending = fixed[usize::from(state.knocked_in)].is_none();
                 starting_knocked = state.knocked_in;
                 if starting_knocked
                     && note.knock_in_affects_payoff()
@@ -1130,13 +1168,13 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
                     while bits > lo {
                         crate::cancellation::check()?;
                         let probe = super::solution::at_spot(context, f64::from_bits(bits))?;
-                        let state = through(&probe)?;
+                        let state = solution.through(note, &probe)?;
                         if state.settlement.is_some() {
                             hi = bits - 1;
                         } else if state.knocked_in {
                             lo = bits;
                         } else {
-                            if fixed_value_at(note, &probe, start, false).is_none() {
+                            if fixed[0].is_none() {
                                 pending = true;
                                 starting_knocked = false;
                             }
@@ -1147,10 +1185,10 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
                 }
             }
         }
-        let grid = if pending {
+        if pending {
             let (rolled, carry, _) = continuation_context(&anchor, start)?;
             let rolled = rolled.as_ref();
-            Some(diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
+            solution.grid = Some(diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
                 note,
                 rolled,
                 self.settings,
@@ -1158,16 +1196,9 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
                 starting_knocked,
                 super::scaled(*range.start(), carry),
                 [None; 3],
-            ))?)
-        } else {
-            None
-        };
-        let state = AutocallableState {
-            start,
-            grid,
-            prefix,
-        };
-        super::FiniteDifferenceSolution::with_anchor_check(note, context, range, state, &anchor)
+            ))?);
+        }
+        super::FiniteDifferenceSolution::with_anchor_check(note, context, range, solution, &anchor)
     }
 }
 

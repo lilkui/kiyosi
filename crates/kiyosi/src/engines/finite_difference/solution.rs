@@ -146,6 +146,7 @@ pub struct FiniteDifferenceSolution {
     range: RangeInclusive<f64>,
     supported: GreeksRequest,
     query_work: usize,
+    price_query_work: usize,
     value: Arc<dyn Erased>,
 }
 
@@ -226,6 +227,7 @@ impl FiniteDifferenceSolution {
             range,
             supported,
             query_work,
+            price_query_work: backend.price_query_work().unwrap_or(query_work),
             value: Arc::new(Prepared {
                 instrument,
                 backend,
@@ -463,12 +465,12 @@ impl FiniteDifferenceSolution {
             recovery_quotes: (self.value.extra_query_work() != 0).then(RefCell::default),
             ..QueryBudget::default()
         };
-        budget.charge(
-            spot_prices
-                .len()
-                .saturating_mul(self.query_work)
-                .saturating_mul(samples),
-        )?;
+        let work = if samples == 1 {
+            self.price_query_work
+        } else {
+            self.query_work.saturating_mul(samples)
+        };
+        budget.charge(spot_prices.len().saturating_mul(work))?;
         for &spot in spot_prices {
             crate::cancellation::check()?;
             self.validate_spot(spot)?;
@@ -574,6 +576,11 @@ pub(super) trait Backend<I>: PartialEq + Send + Sync + 'static {
 
     fn query_work(&self, _instrument: &I, _context: &PricingContext) -> usize {
         0
+    }
+
+    // A prepared replay can avoid calendar and discontinuity checks for prices alone.
+    fn price_query_work(&self) -> Option<usize> {
+        None
     }
 
     // Worst-case per-query cost for dispatch. The backend charges it when used.
