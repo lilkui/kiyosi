@@ -156,23 +156,20 @@ impl Contract<'_> {
         let carry = rate - dividend;
         let asset = self.payout.is_none();
         let amount = self.payout.unwrap_or(spot);
-        let discount = -if asset { dividend } else { rate } * t;
+        let discount_rate = if asset { dividend } else { rate };
+        let discount = -discount_rate * t;
         if at_hit {
+            // Under the share measure the asset pays one share at the shifted
+            // wall. This avoids forming the shifted barrier in price space.
+            let drift = carry + if asset { 0.5 } else { -0.5 } * sigma * sigma;
             return checked(
-                hit_value(
-                    self.payout.unwrap_or(option.barrier_level()),
-                    ratio.abs(),
-                    upper,
-                    carry - 0.5 * sigma * sigma,
-                    sigma,
-                    t,
-                    rate,
-                )? + expiry_touch_adjustment(
-                    [terminal_ratio, shift],
-                    [carry, sigma, t],
-                    (amount, discount),
-                    asset,
-                )?,
+                hit_value(amount, ratio.abs(), upper, drift, sigma, t, discount_rate)?
+                    + expiry_touch_adjustment(
+                        [terminal_ratio, shift],
+                        [carry, sigma, t],
+                        (amount, discount),
+                        asset,
+                    )?,
             );
         }
         // Survival alone pays when the strike lies outside the surviving region.

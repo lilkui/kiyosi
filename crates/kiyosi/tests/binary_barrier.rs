@@ -53,6 +53,34 @@ fn implied_volatility_checks_whether_expiry_can_activate_the_binary_payoff() -> 
 }
 
 #[test]
+fn scheduled_asset_touch_payment_timings_match_without_dividends() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    for (kind, level) in [
+        (BarrierType::UpAndIn, 120.0),
+        (BarrierType::DownAndIn, 80.0),
+    ] {
+        let mut terms = TouchOptionTerms::new(start, end, level, kind);
+        terms.observation_schedule = Some(fixture_schedule(vec![start.add_days(180)?, end], None));
+        terms.settlement_timing = SettlementTiming::AtExpiry;
+        let expiry =
+            AnalyticBinaryBarrierEngine.price(&TouchOption::asset(terms.clone())?, &context)?;
+        terms.settlement_timing = SettlementTiming::AtHit;
+        let at_hit = AnalyticBinaryBarrierEngine.price(&TouchOption::asset(terms)?, &context)?;
+        assert!(
+            (at_hit - expiry).abs() < 1e-11,
+            "{kind:?}: {at_hit} vs {expiry}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_cash_touch_payment_timings_match_at_zero_rates() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = start.add_days(365)?;
