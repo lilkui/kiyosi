@@ -1115,7 +1115,8 @@ fn current_greek_discontinuities_follow_the_knock_out_schedule() {
 }
 
 #[test]
-fn expiry_only_knock_out_without_a_purchase_leaves_volatility_unidentified() -> Result<()> {
+fn knock_out_after_the_last_fixed_purchase_leaves_volatility_unidentified_at_zero_rates()
+-> Result<()> {
     let start = day(6);
     let expiry = start.add_days(7)?.add_micros(1)?;
     let calendar = TradingCalendar::all_days();
@@ -1134,11 +1135,17 @@ fn expiry_only_knock_out_without_a_purchase_leaves_volatility_unidentified() -> 
     let quadrature = QuadratureAccumulatorEngine::default();
     let fd = FiniteDifferenceAccumulatorEngine::default();
     let mc = monte_carlo_engine();
-    for engine in [&quadrature as &dyn PricingEngine<Accumulator>, &fd, &mc] {
-        assert!(matches!(
-            implied_volatility(engine, &option, &context, quote, controls),
-            Err(Error::UnsupportedOperation(_))
-        ));
+    let later_expiry = option.replace(AccumulatorChanges {
+        expiry_time: Some(expiry.add_micros(3_600_000_000)?),
+        ..Default::default()
+    })?;
+    for note in [&option, &later_expiry] {
+        for engine in [&quadrature as &dyn PricingEngine<Accumulator>, &fd, &mc] {
+            assert!(matches!(
+                implied_volatility(engine, note, &context, quote, controls),
+                Err(Error::UnsupportedOperation(_))
+            ));
+        }
     }
     for engine in [&quadrature as &dyn PricingEngine<Accumulator>, &fd] {
         assert!((engine.price(&option, &context)? - quote).abs() < 1e-10);

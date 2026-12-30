@@ -600,19 +600,22 @@ impl OptionContract for Accumulator {
             return false;
         }
         let future_accumulation = self.accrues(context);
-        let mut future_knock_out = false;
+        if future_accumulation && self.acceleration_factor() != 1.0 {
+            return true;
+        }
         let mut early_knock_out = false;
         let Ok(times) = self.future_observation_times(context) else {
             return true;
         };
         for time in times {
             let accumulates = self.accumulates_at(time, self.calendar());
-            let changes_payoff = self.knock_out_changes_payoff(time, accumulates);
-            future_knock_out |= changes_payoff;
-            early_knock_out |= changes_payoff && time < self.expiry_time();
-        }
-        if future_accumulation {
-            return future_knock_out || self.acceleration_factor() != 1.0;
+            let observes = self.observes_knock_out(time, accumulates);
+            // A knock-out precedes a coincident purchase. After the last
+            // fixed purchase it can only change the settlement time.
+            if future_accumulation && accumulates && (early_knock_out || observes) {
+                return true;
+            }
+            early_knock_out |= observes && time < self.expiry_time();
         }
         let quantity = self.accumulated_quantity().unwrap_or(0.0)
             + if accumulates {
@@ -620,11 +623,9 @@ impl OptionContract for Accumulator {
             } else {
                 0.0
             };
-        let model = context.model_parameters();
         early_knock_out
-            && quantity != 0.0
-            && (model.risk_free_curve().exact_flat_rate() != Some(0.0)
-                || model.dividend_curve().exact_flat_rate() != Some(0.0))
+            && (future_accumulation || quantity != 0.0)
+            && !self.has_zero_rates_through_expiry(context)
     }
     fn effective_time(&self) -> Timestamp {
         self.effective_time()
