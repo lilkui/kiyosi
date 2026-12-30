@@ -364,15 +364,14 @@ impl Accumulator {
         &self,
         context: &PricingContext,
     ) -> Result<Vec<Timestamp>> {
-        self.future_observation_times_through(context, self.expiry_time())
+        self.observation_times_between(context.valuation_time(), self.expiry_time())
     }
 
-    pub(crate) fn future_observation_times_through(
+    pub(crate) fn observation_times_between(
         &self,
-        context: &PricingContext,
+        valuation: Timestamp,
         end: Timestamp,
     ) -> Result<Vec<Timestamp>> {
-        let valuation = context.valuation_time();
         if end <= valuation {
             return Ok(Vec::new());
         }
@@ -462,14 +461,18 @@ impl Accumulator {
     }
 
     pub(crate) fn accrues(&self, context: &PricingContext) -> bool {
+        self.accrues_after(context.valuation_time())
+    }
+
+    fn accrues_after(&self, start: Timestamp) -> bool {
         if self.knock_out_settled() == Some(true)
             || self.daily_quantity() == 0.0
-            || context.valuation_time() >= self.expiry_time()
+            || start >= self.expiry_time()
         {
             return false;
         }
-        self.any_accumulation(context.valuation_time(), self.expiry_time(), |time| {
-            time > context.valuation_time()
+        self.any_accumulation(start, self.expiry_time(), |time| {
+            time > start
                 && (self.acceleration_factor() != 0.0
                     || !self.is_knock_out(self.strike())
                     || !self.observes_knock_out(time, true))
@@ -579,32 +582,22 @@ impl Accumulator {
         }
         (quantity, None)
     }
-}
-impl OptionContract for Accumulator {
-    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        crate::engines::deterministic::accumulator_stencil_available(self, low, high)
-    }
-
     #[expect(
         clippy::float_cmp,
         reason = "An acceleration factor of exactly one removes payoff dependence on the strike."
     )]
-    fn volatility_affects_price(&self, context: &PricingContext) -> bool {
-        if self.knock_out_settled() == Some(true) {
-            return false;
-        }
-        let accumulates = self.current_observation(context);
-        if self.observes_knock_out(context.valuation_time(), accumulates)
-            && self.is_knock_out(context.spot_price())
-        {
-            return false;
-        }
-        let future_accumulation = self.accrues(context);
+    pub(crate) fn volatility_affects_remaining_price(
+        &self,
+        context: &PricingContext,
+        start: Timestamp,
+        quantity: f64,
+    ) -> bool {
+        let future_accumulation = self.accrues_after(start);
         if future_accumulation && self.acceleration_factor() != 1.0 {
             return true;
         }
         let mut early_knock_out = false;
-        let Ok(times) = self.future_observation_times(context) else {
+        let Ok(times) = self.observation_times_between(start, self.expiry_time()) else {
             return true;
         };
         for time in times {
@@ -617,15 +610,20 @@ impl OptionContract for Accumulator {
             }
             early_knock_out |= observes && time < self.expiry_time();
         }
-        let quantity = self.accumulated_quantity().unwrap_or(0.0)
-            + if accumulates {
-                self.purchase(context.spot_price())
-            } else {
-                0.0
-            };
         early_knock_out
             && (future_accumulation || quantity != 0.0)
             && !self.has_zero_rates_through_expiry(context)
+    }
+}
+impl OptionContract for Accumulator {
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        crate::engines::deterministic::accumulator_stencil_available(self, low, high)
+    }
+
+    fn volatility_affects_price(&self, context: &PricingContext) -> bool {
+        let (quantity, settlement) = self.initial(context);
+        settlement.is_none()
+            && self.volatility_affects_remaining_price(context, context.valuation_time(), quantity)
     }
     fn effective_time(&self) -> Timestamp {
         self.effective_time()
@@ -665,7 +663,7 @@ impl OptionContract for Accumulator {
             .is_ok_and(|end| {
                 end > context.valuation_time()
                     && self
-                        .future_observation_times_through(context, end)
+                        .observation_times_between(context.valuation_time(), end)
                         .is_ok_and(|times| {
                             times
                                 .into_iter()

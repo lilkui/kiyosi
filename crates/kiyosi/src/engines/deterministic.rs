@@ -1640,7 +1640,7 @@ fn accumulator_fixings<'a>(
 ) -> Result<impl Iterator<Item = Result<AccumulatorFixing>> + 'a> {
     let mut forward_to = forward_factors(context);
     Ok(option
-        .future_observation_times_through(context, end)?
+        .observation_times_between(context.valuation_time(), end)?
         .into_iter()
         .map(move |time| {
             let (carry, discount) = forward_to(time)?;

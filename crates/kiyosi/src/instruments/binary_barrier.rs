@@ -567,10 +567,14 @@ impl Contract<'_> {
         if touched || finished {
             return self.digital.is_some() && knock_in == touched;
         }
-        if knock_in {
+        self.volatility_affects_pending_price(context.valuation_time())
+    }
+
+    pub(crate) fn volatility_affects_pending_price(&self, valuation: Timestamp) -> bool {
+        if self.monitoring.barrier_type().is_knock_in() {
             self.digital.is_none_or(|digital| {
                 !self.monitoring.expiry_knock_in_payoff_is_impossible(
-                    context.valuation_time(),
+                    valuation,
                     digital.option_type(),
                     digital.strike(),
                 )

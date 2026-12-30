@@ -21,16 +21,17 @@ impl PricingEngine<Accumulator> for FiniteDifferenceAccumulatorEngine {
         local_volatility::validate_model(context)
     }
     fn volatility_affects_price(&self, option: &Accumulator, context: &PricingContext) -> bool {
-        option.volatility_affects_price(context)
-            && !context
-                .model_parameters()
-                .variance_time_convention()
-                .variance_start(context.valuation_time(), option.expiry_time())
-                .is_ok_and(|start| {
-                    start > context.valuation_time()
-                        && deterministic::accumulator_through(option, context, start)
-                            .is_ok_and(|(_, settlement)| settlement.is_some())
-                })
+        let clock = context.model_parameters().variance_time_convention();
+        let Ok(start) = clock.variance_start(context.valuation_time(), option.expiry_time()) else {
+            return true;
+        };
+        match deterministic::accumulator_through(option, context, start) {
+            Ok((quantity, None)) => {
+                option.volatility_affects_remaining_price(context, start, quantity)
+            }
+            Ok((_, Some(_))) => false,
+            Err(_) => true,
+        }
     }
 
     /// Prices outstanding units and future trading-date purchases, settling at knock-out or expiry.

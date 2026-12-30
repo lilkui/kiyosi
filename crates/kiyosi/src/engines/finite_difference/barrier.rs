@@ -262,7 +262,12 @@ fn volatility_affects_price(option: &impl Contract, context: &PricingContext) ->
         && deterministic::barrier_prefix(&terms.monitoring, option.upper_barrier(), context)
             .is_ok_and(|prefix| {
                 let knock_in = terms.barrier_type().is_knock_in();
-                !(prefix.touched && !knock_in || !prefix.touched && prefix.finished && knock_in)
+                if prefix.touched {
+                    return knock_in;
+                }
+                !(prefix.finished && knock_in
+                    || option.upper_barrier().is_none()
+                        && terms.impossible_expiry_knock_in(prefix.end))
             })
 }
 

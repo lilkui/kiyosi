@@ -33,14 +33,13 @@ macro_rules! binary_pricing {
             }
             fn volatility_affects_price(&self, option: &$option, context: &PricingContext) -> bool {
                 let contract = option.contract();
-                contract.volatility_affects_price(context)
-                    && settlement_through_prefix(&contract, context).is_ok_and(|(settlement, _)| {
-                        match settlement {
-                            Settlement::Pending => true,
-                            Settlement::AtExpiry => contract.digital.is_some(),
-                            Settlement::Value(_) => false,
-                        }
-                    })
+                settlement_through_prefix(&contract, context).is_ok_and(|(settlement, end)| {
+                    match settlement {
+                        Settlement::Pending => contract.volatility_affects_pending_price(end),
+                        Settlement::AtExpiry => contract.digital.is_some(),
+                        Settlement::Value(_) => false,
+                    }
+                })
             }
             fn price(&self, option: &$option, context: &PricingContext) -> Result<f64> {
                 Ok(native(

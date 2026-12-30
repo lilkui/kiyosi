@@ -483,6 +483,106 @@ fn continuous_barriers_resolve_before_variance_resumes() -> Result<()> {
 }
 
 #[test]
+fn weekend_purchases_leave_no_volatility_to_solve_before_monday_settlement() -> Result<()> {
+    let start = instant(2025, 1, 4, 9);
+    let expiry = instant(2025, 1, 6, 10);
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.0,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let option = Accumulator::new(AccumulatorTerms {
+        calendar: Some(TradingCalendar::all_days()),
+        ..AccumulatorTerms::new(
+            90.0,
+            120.0,
+            1.0,
+            2.0,
+            start,
+            expiry,
+            TimeOfDay::new(15, 0, 0, 0)?,
+        )
+    })?;
+    let engine = FiniteDifferenceAccumulatorEngine::default();
+    // Both purchases occur while variance is frozen. Only linear settlement remains.
+    for lower in [0.0, 0.1] {
+        assert!(matches!(
+            implied_volatility(
+                &engine,
+                &option,
+                &context,
+                20.0,
+                ImpliedVolatilitySettings::new(lower, 0.5)
+            ),
+            Err(Error::UnsupportedOperation(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn missed_weekend_knock_in_leaves_only_an_impossible_expiry_payoff() -> Result<()> {
+    let start = instant(2025, 1, 4, 9);
+    let expiry = instant(2025, 2, 6, 10);
+    let schedule = ObservationSchedule::new(
+        vec![start.add_days(1)?, expiry],
+        start,
+        expiry,
+        &TradingCalendar::all_days(),
+    )?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.0,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let kind = BarrierType::DownAndIn;
+    let option = BarrierOption::new(BarrierOptionTerms {
+        observation_schedule: Some(schedule.clone()),
+        ..BarrierOptionTerms::new(OptionType::Call, 100.0, start, expiry, 90.0, kind)
+    })?;
+    let binary = BinaryBarrierOption::cash(
+        BinaryBarrierTerms {
+            observation_schedule: Some(schedule),
+            ..BinaryBarrierTerms::new(OptionType::Call, 100.0, start, expiry, 90.0, kind)
+        },
+        1.0,
+    )?;
+    let plain_engine = FiniteDifferenceBarrierEngine::default();
+    let binary_engine = FiniteDifferenceBinaryBarrierEngine::default();
+    for lower in [0.0, 0.1] {
+        let bounds = ImpliedVolatilitySettings::new(lower, 0.5);
+        for result in [
+            implied_volatility(&plain_engine, &option, &context, 0.0, bounds),
+            implied_volatility(&binary_engine, &binary, &context, 0.0, bounds),
+        ] {
+            assert!(
+                matches!(result, Err(Error::UnsupportedOperation(_))),
+                "{result:?}"
+            );
+        }
+    }
+    // A weekend touch activates the call before stochastic trading starts.
+    let touched = context.replace(PricingContextChanges {
+        spot_price: Some(90.0),
+        ..Default::default()
+    })?;
+    let price = plain_engine.price(&option, &touched)?;
+    let sigma = implied_volatility(
+        &plain_engine,
+        &option,
+        &touched,
+        price,
+        ImpliedVolatilitySettings::new(0.1, 0.5),
+    )?;
+    assert!((sigma - 0.2).abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
 fn implied_volatility_rejects_closed_horizon() -> Result<()> {
     let start = instant(2026, 11, 14, 12);
     let end = start.add_days(1)?;

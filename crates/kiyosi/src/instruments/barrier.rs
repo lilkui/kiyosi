@@ -303,6 +303,15 @@ impl BarrierOption {
         Ok(touched != self.barrier_type().is_knock_in()
             || self.vanilla.rate_stencil_available(low, high)?)
     }
+
+    pub(crate) fn impossible_expiry_knock_in(&self, valuation: Timestamp) -> bool {
+        self.rebate() == 0.0
+            && self.monitoring.expiry_knock_in_payoff_is_impossible(
+                valuation,
+                self.option_type(),
+                self.strike(),
+            )
+    }
 }
 
 impl OptionContract for BarrierOption {
@@ -313,13 +322,7 @@ impl OptionContract for BarrierOption {
         let knock_in = self.barrier_type().is_knock_in();
         !(touched && !knock_in
             || !touched && finished && knock_in
-            || !touched
-                && self.rebate() == 0.0
-                && self.monitoring.expiry_knock_in_payoff_is_impossible(
-                    context.valuation_time(),
-                    self.option_type(),
-                    self.strike(),
-                )
+            || !touched && self.impossible_expiry_knock_in(context.valuation_time())
             || !knock_in && self.payoff_requires_touch() && self.rebate() == 0.0)
     }
     fn effective_time(&self) -> Timestamp {
