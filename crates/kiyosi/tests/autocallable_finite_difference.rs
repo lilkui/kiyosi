@@ -4,7 +4,9 @@ mod autocallable_support;
 use kiyosi::engines::{
     FiniteDifferenceEngine, FiniteDifferenceScheme, FiniteDifferenceSettings, QuadratureSettings,
 };
-use kiyosi::instruments::{AutocallableNote, AutocallableTerms};
+use kiyosi::instruments::{
+    AutocallableNote, AutocallableTerms, SnowballPreset, SnowballPresetTerms,
+};
 use kiyosi::*;
 
 fn date(month: u32, day: u32) -> Timestamp {
@@ -976,6 +978,70 @@ fn autocallable_restarts_preserve_cash_carry_in_every_scheme() -> Result<()> {
         assert!(result.require(Greek::Delta)?.abs() < 1e-6, "{scheme:?}");
         assert!(result.require(Greek::Gamma)?.abs() < 1e-7, "{scheme:?}");
         assert_eq!(engine.price(&note, &context)?, result.price());
+    }
+    Ok(())
+}
+
+#[test]
+fn standard_snowball_gamma_is_smooth_between_observation_levels() -> Result<()> {
+    let start = date(1, 2).add_micros(15 * 3_600_000_000)?;
+    let end = start.add_days(368)?;
+    let calendar = TradingCalendar::sse();
+    let clock = start.time_of_day();
+    let schedule = ObservationSchedule::monthly(start, end, 1, &calendar, clock)?;
+    let mut terms = SnowballPresetTerms::new(
+        0.12,
+        100.0,
+        80.0,
+        103.0,
+        start,
+        end,
+        schedule.times().to_vec(),
+        Some(clock),
+    );
+    terms.calendar = calendar.clone();
+    let note = terms.expand(SnowballPreset::Standard)?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.02,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(calendar),
+    )?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let request = GreeksRequest::new([Greek::Gamma]);
+    for (steps, upper) in [(800, 145.0), (1600, 200.0)] {
+        let engine = FiniteDifferenceAutocallableEngine::new(FiniteDifferenceSettings {
+            asset_step_count: steps,
+            time_step_count: 3200,
+            ..Default::default()
+        })?;
+        let solution = engine.solve(&note, &context, 55.0..=upper)?;
+        let at_barrier = solution.price_with_greeks(80.0, request, None)?;
+        assert_eq!(at_barrier.status(Greek::Gamma), GreekStatus::Undefined);
+        let gamma = |spot| {
+            solution
+                .price_with_greeks(spot, request, None)?
+                .require(Greek::Gamma)
+        };
+        // Independent four-point Gauss-Legendre integration on log-spot panels
+        // of width <= 0.004 split at 80, 100 and 103, differentiating the first
+        // transition density. The reference second differences are below 2e-8.
+        for (spot, expected, tolerance) in [
+            (88.83, -0.000_529_507_5, 1e-6),
+            (89.44, -0.000_541_315_2, 1e-6),
+            (90.05, -0.000_551_343_4, 1e-6),
+            (101.45, -0.000_478_352_5, 2e-7),
+            (101.49, -0.000_477_138_8, 2e-7),
+            (101.52, -0.000_476_223_4, 2e-7),
+        ] {
+            let actual = gamma(spot)?;
+            assert!(
+                (actual - expected).abs() < tolerance,
+                "{steps} steps at {spot}: {actual} vs {expected}"
+            );
+            let change = gamma(spot - 0.05)? - 2.0 * actual + gamma(spot + 0.05)?;
+            assert!(change.abs() < 2e-7, "{steps} steps at {spot}: {change}");
+        }
     }
     Ok(())
 }

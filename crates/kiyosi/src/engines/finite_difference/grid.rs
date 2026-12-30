@@ -758,11 +758,22 @@ fn concentrate_levels(space: &mut SpatialGrid, mut levels: Vec<f64>, scale: f64)
     }
     let mut nodes = vec![lower];
     for (a, b, from_left, steps, _) in segments {
+        // Keep the first cell symmetric across each event level for payoff projection.
+        // Towards a midpoint, vary the transformed step linearly so rounding the
+        // step count does not leave all the excess width in the last cell.
+        let far = if from_left { b } else { a };
+        let correction = if steps > 1 && far != lower && far != upper {
+            let n = steps as f64;
+            (width(a, b) - n * spacing) / (n * (n - 1.0))
+        } else {
+            0.0
+        };
         for i in 1..=steps {
             if i % 1024 == 0 {
                 crate::cancellation::check()?;
             }
-            let x = spacing * if from_left { i } else { steps - i } as f64;
+            let k = if from_left { i } else { steps - i } as f64;
+            let x = k * (spacing + (k - 1.0) * correction);
             let value = if i == steps {
                 b
             } else if from_left {
