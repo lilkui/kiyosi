@@ -149,6 +149,11 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
     } else {
         t.knock_in.is_some() && time < note.expiry_time()
     };
+    let knocked_in = knocked_in
+        || pending_knock_in
+            && note.event_at(note.expiry_time()).is_some_and(|record| {
+                record.has_knock_out() && note.knock_in_below_expiry_knock_out(record)
+            });
     if knocked_in || pending_knock_in {
         if let Some(d) = t.downside() {
             if d.lower_strike != d.upper_strike || !knocked_in && t.maturity_coupon_rate() != 0.0 {

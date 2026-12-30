@@ -253,6 +253,47 @@ fn binary_has_no_knock_in_and_pays_signed_flat_maturity_coupon() {
 }
 
 #[test]
+fn implied_volatility_rejects_a_ternary_snowball_with_no_reachable_middle_coupon() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let engine = QuadratureAutocallableEngine::default();
+    for level in [95.0, 100.0, 105.0] {
+        let note = TernarySnowballOption::new(TernarySnowballTerms::new(
+            0.12,
+            0.03,
+            100.0,
+            start,
+            end,
+            vec![SnowballObservation::new(end, level, 0.03)?],
+            KnockInObservation::AtExpiry,
+            TradingCalendar::weekdays(),
+        ))?;
+        if level > 100.0 {
+            assert!(engine.price(&note, &context)? > 1.03);
+            continue;
+        }
+        for lower in [0.0, 0.1] {
+            assert!(matches!(
+                implied_volatility(
+                    &engine,
+                    &note,
+                    &context,
+                    1.03,
+                    ImpliedVolatilitySettings::new(lower, 0.5)
+                ),
+                Err(Error::UnsupportedOperation(_))
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn ternary_strict_knock_in_pays_floor_and_rejects_floor_above_coupon() {
     let mut terms = TernarySnowballTerms::new(
         0.06,

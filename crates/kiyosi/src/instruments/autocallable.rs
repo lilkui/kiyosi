@@ -1443,6 +1443,15 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
             + record.coupon_rate * self.effective_time().years_until(record.time)
     }
 
+    // Knock-out is inclusive and knock-in is strict. When the levels overlap,
+    // every spot that avoids knock-out at expiry triggers knock-in.
+    fn knock_in_below_expiry_knock_out(&self, record: &ObservationEvent) -> bool {
+        self.view()
+            .knock_in
+            .is_some_and(|ki| record.knock_out_level() <= ki.level)
+            && self.observes_knock_in(self.expiry_time())
+    }
+
     #[expect(
         clippy::float_cmp,
         reason = "The terminal payments must match exactly to ignore a knock-out boundary."
@@ -1450,8 +1459,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
     fn expiry_knock_out_changes_payoff(&self, record: &ObservationEvent) -> bool {
         let level = record.knock_out_level();
         let knocked_in_below = self.barrier_state() == Some(AutocallableBarrierState::KnockedIn)
-            || self.observes_knock_in(self.expiry_time())
-                && self.view().knock_in.is_some_and(|ki| level <= ki.level);
+            || self.knock_in_below_expiry_knock_out(record);
         // At the inclusive knock-out level, compare with the limit from below.
         self.knock_out_payment(record) != self.terminal(level, knocked_in_below)
             || knocked_in_below
