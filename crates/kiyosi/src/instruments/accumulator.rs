@@ -596,6 +596,10 @@ impl Accumulator {
         if future_accumulation && self.acceleration_factor() != 1.0 {
             return true;
         }
+        if !future_accumulation && quantity == 0.0 {
+            return false;
+        }
+        let model = context.model_parameters();
         let mut early_knock_out = false;
         let Ok(times) = self.observation_times_between(start, self.expiry_time()) else {
             return true;
@@ -608,11 +612,17 @@ impl Accumulator {
             if future_accumulation && accumulates && (early_knock_out || observes) {
                 return true;
             }
-            early_knock_out |= observes && time < self.expiry_time();
+            if observes && time < self.expiry_time() {
+                early_knock_out = true;
+                // Only carry between possible settlement dates matters for fixed units.
+                for curve in [model.risk_free_curve(), model.dividend_curve()] {
+                    if !matches!(curve.log_factor(time, self.expiry_time()), Ok(0.0)) {
+                        return true;
+                    }
+                }
+            }
         }
-        early_knock_out
-            && (future_accumulation || quantity != 0.0)
-            && !self.has_zero_rates_through_expiry(context)
+        false
     }
 }
 impl OptionContract for Accumulator {

@@ -1115,6 +1115,38 @@ fn current_greek_discontinuities_follow_the_knock_out_schedule() {
 }
 
 #[test]
+fn equal_settlement_factors_leave_fixed_holdings_without_implied_volatility() -> Result<()> {
+    let start = day(1);
+    let noon = start.date().at_time(TimeOfDay::new(12, 0, 0, 0)?);
+    let expiry = start.date().at_time(TimeOfDay::new(18, 0, 0, 0)?);
+    let option = Accumulator::new(AccumulatorTerms {
+        knock_out_observation_schedule: Some(fixture_schedule(vec![noon], None)),
+        ..AccumulatorTerms::new(100.0, 100.2, 1.0, 1.0, start, expiry, start.time_of_day())
+    })?;
+    let risk = RateTermStructure::new(start, vec![noon, expiry], vec![0.9999, 0.9999])?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(risk, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceAccumulatorEngine::default();
+    // The one unit bought at inception settles at the same discount on either date.
+    let quote = 100.0 - 100.0 * 0.9999;
+    assert!((engine.price(&option, &context)? - quote).abs() < 1e-9);
+    assert!(matches!(
+        implied_volatility(
+            &engine,
+            &option,
+            &context,
+            quote,
+            ImpliedVolatilitySettings::new(0.1, 0.4)
+        ),
+        Err(Error::UnsupportedOperation(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn knock_out_after_the_last_fixed_purchase_leaves_volatility_unidentified_at_zero_rates()
 -> Result<()> {
     let start = day(6);
