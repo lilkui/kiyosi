@@ -33,7 +33,6 @@ START, MIDDLE, END = datetime(2025, 1, 1), datetime(2025, 2, 3), datetime(2025, 
 def terms(**changes):
     fields = {
         "initial_spot": 100,
-        "knock_in_level": 80,
         "knock_out_level": 110,
         "autocall_times": [MIDDLE, END],
         "effective_time": START,
@@ -47,7 +46,7 @@ def phoenix_fields(**changes):
     fields = {
         "initial_spot": 100,
         "knock_in_level": 80,
-        "upper_strike": 80,
+        "upper_strike": 100,
         "lower_strike": 0,
         "knock_in_observation": KnockInObservation.at_expiry(),
         "effective_time": START,
@@ -153,17 +152,17 @@ def test_phoenix_presets_expand_lockout_and_start_ladder_at_first_eligible_obser
     )
     assert restored == note
     for factory, extra in (
-        (PhoenixOption.fixed_coupon, {}),
-        (PhoenixOption.digital_coupon, {"coupon_barrier_level": 90}),
+        (PhoenixOption.fixed_coupon, {"expiry_knock_in_level": 80}),
+        (PhoenixOption.dynamic_coupon, {"coupon_barrier_level": 90}),
     ):
         locked = factory(coupon_per_period=0.01, lockout_periods=1, **terms(), **extra)
         assert locked.knock_out_times == (END,)
         assert locked.coupon_times == (MIDDLE, END)
-        assert locked.upper_strike == 80
+        assert locked.upper_strike == 100
         assert locked.knock_in_observation.kind == "at_expiry"
     for factory in (
         PhoenixOption.fixed_coupon,
-        PhoenixOption.digital_coupon,
+        PhoenixOption.dynamic_coupon,
         PhoenixOption.standard,
         PhoenixOption.step_down,
     ):
@@ -193,13 +192,15 @@ def test_phoenix_presets_expand_lockout_and_start_ladder_at_first_eligible_obser
 
 
 @pytest.mark.parametrize(
-    "factory,extra,barrier",
+    "factory,extra,barrier,knock_in",
     (
-        (PhoenixOption.fixed_coupon, {}, 0),
-        (PhoenixOption.digital_coupon, {"coupon_barrier_level": 90}, 90),
+        (PhoenixOption.fixed_coupon, {"expiry_knock_in_level": 80}, 0, 80),
+        (PhoenixOption.dynamic_coupon, {"coupon_barrier_level": 90}, 90, 100),
     ),
 )
-def test_fcn_dcn_expand_to_plain_phoenix_and_own_their_terms(factory, extra, barrier):
+def test_fcn_dcn_expand_to_plain_phoenix_and_own_their_terms(
+    factory, extra, barrier, knock_in
+):
     dates = [MIDDLE, END]
     note = factory(coupon_per_period=0.01, **terms(autocall_times=dates), **extra)
     expected = PhoenixOption(
@@ -207,6 +208,7 @@ def test_fcn_dcn_expand_to_plain_phoenix_and_own_their_terms(factory, extra, bar
         coupon_per_period=0.01,
         **phoenix_fields(
             barrier_state=None,
+            knock_in_level=knock_in,
             knock_out_observations=[
                 KnockOutObservation(at, level)
                 for at, level in zip(dates, [110, 110], strict=True)
@@ -220,7 +222,7 @@ def test_fcn_dcn_expand_to_plain_phoenix_and_own_their_terms(factory, extra, bar
     assert type(note) is PhoenixOption
     assert note == expected
     assert note.coupon_per_period == 0.01
-    assert note.upper_strike == 80
+    assert note.upper_strike == 100
     assert note.lower_strike == 0
     assert note.knock_in_observation.kind == "at_expiry"
     assert note.barrier_state is None
@@ -239,6 +241,31 @@ def test_fcn_dcn_expand_to_plain_phoenix_and_own_their_terms(factory, extra, bar
         ).replace(barrier_state=None)
         == note
     )
+
+
+def test_coupon_note_factories_expose_only_their_contractual_barriers():
+    fields = terms(coupon_per_period=0.013)
+    with pytest.raises(TypeError):
+        PhoenixOption.fixed_coupon(knock_in_level=70, **fields)
+    assert not hasattr(PhoenixOption, "digital_coupon")
+    with pytest.raises(TypeError):
+        PhoenixOption.dynamic_coupon(
+            knock_in_level=70, coupon_barrier_level=85, **fields
+        )
+
+    fields["coupon_barrier_level"] = 85
+    flat = PhoenixOption.dynamic_coupon(**fields)
+    assert PhoenixOption.dynamic_coupon(final_knock_out_level=None, **fields) == flat
+    note = PhoenixOption.dynamic_coupon(final_knock_out_level=68, **fields)
+    assert note.knock_out_levels == (110, 68)
+    assert note.coupon_observations == flat.coupon_observations
+    for value in (True, "68", Ellipsis):
+        with pytest.raises(TypeError):
+            PhoenixOption.dynamic_coupon(final_knock_out_level=value, **fields)
+    with pytest.raises(InvalidInputError, match="final_knock_out_level"):
+        PhoenixOption.dynamic_coupon(
+            final_knock_out_level=68, **(fields | {"autocall_times": [MIDDLE]})
+        )
 
 
 def test_phoenix_periodic_coupon_signature_getter_and_repr_roundtrip(subtests):
@@ -304,8 +331,8 @@ def test_phoenix_periodic_coupon_signature_getter_and_repr_roundtrip(subtests):
 @pytest.mark.parametrize(
     "factory,extra",
     (
-        (PhoenixOption.fixed_coupon, {}),
-        (PhoenixOption.digital_coupon, {"coupon_barrier_level": 90}),
+        (PhoenixOption.fixed_coupon, {"expiry_knock_in_level": 80}),
+        (PhoenixOption.dynamic_coupon, {"coupon_barrier_level": 90}),
     ),
 )
 def test_implied_coupon_bounds_tolerance_and_result_use_contract_units(factory, extra):
@@ -329,6 +356,7 @@ def test_implied_coupon_bounds_tolerance_and_result_use_contract_units(factory, 
 
 def test_stage_validation_checks_unused_rates_and_accepts_empty_stages(subtests):
     fields = {
+        "knock_in_level": 80,
         "first_coupon_rate": 0.2,
         "second_coupon_rate": -0.02,
         "first_stage_end_time": datetime(2025, 2, 1),
@@ -340,6 +368,7 @@ def test_stage_validation_checks_unused_rates_and_accepts_empty_stages(subtests)
     )
     assert note.knock_out_coupon_rates == ((-0.02,))
     increasing = SnowballOption.butterfly(
+        knock_in_level=80,
         knock_in_observation_clock_time=clock_time(),
         first_coupon_rate=-0.02,
         second_coupon_rate=0,
@@ -407,9 +436,16 @@ def test_presets_stop_reading_invalid_autocall_times(invalid_times):
     for factory, controls in (
         (
             SnowballOption.standard,
-            {"coupon_rate": 0.1, "knock_in_observation_clock_time": clock_time()},
+            {
+                "coupon_rate": 0.1,
+                "knock_in_level": 80,
+                "knock_in_observation_clock_time": clock_time(),
+            },
         ),
-        (PhoenixOption.fixed_coupon, {"coupon_per_period": 0.01}),
+        (
+            PhoenixOption.fixed_coupon,
+            {"coupon_per_period": 0.01, "expiry_knock_in_level": 80},
+        ),
     ):
         with pytest.raises(InvalidInputError):
             factory(**controls, **terms(autocall_times=observations()))
@@ -418,25 +454,31 @@ def test_presets_stop_reading_invalid_autocall_times(invalid_times):
 def test_preset_representation_and_domain_errors_use_native_categories():
     for value in (True, "0.01", None):
         with pytest.raises(TypeError):
-            PhoenixOption.fixed_coupon(coupon_per_period=value, **terms())
+            PhoenixOption.fixed_coupon(
+                coupon_per_period=value, expiry_knock_in_level=80, **terms()
+            )
     for value in (math.nan, math.inf, -math.inf):
         with pytest.raises(InvalidInputError):
-            PhoenixOption.fixed_coupon(coupon_per_period=value, **terms())
+            PhoenixOption.fixed_coupon(
+                coupon_per_period=value, expiry_knock_in_level=80, **terms()
+            )
     for barrier in (-1, math.nan, math.inf):
         with pytest.raises(InvalidInputError):
-            PhoenixOption.digital_coupon(
+            PhoenixOption.dynamic_coupon(
                 coupon_per_period=0.01, coupon_barrier_level=barrier, **terms()
             )
     for schedule in ([], [END, MIDDLE], [MIDDLE, MIDDLE], [datetime(2025, 4, 2)]):
         with pytest.raises(InvalidInputError):
             PhoenixOption.fixed_coupon(
-                coupon_per_period=0.01, **terms(autocall_times=schedule)
+                coupon_per_period=0.01,
+                expiry_knock_in_level=80,
+                **terms(autocall_times=schedule),
             )
     with pytest.raises(TypeError):
-        PhoenixOption.digital_coupon(coupon_per_period=0.01, **terms())
+        PhoenixOption.dynamic_coupon(coupon_per_period=0.01, **terms())
     for factory, parameter in (
         (PhoenixOption.fixed_coupon, "coupon_per_period"),
-        (PhoenixOption.digital_coupon, "coupon_barrier_level"),
+        (PhoenixOption.dynamic_coupon, "coupon_barrier_level"),
         (SnowballOption.early_profit, "first_stage_end_time"),
         (SnowballOption.butterfly, "second_stage_end_time"),
     ):

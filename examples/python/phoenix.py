@@ -82,23 +82,39 @@ step_down = PhoenixOption.step_down(
     expiry_time=end,
 )
 
-# FCN 工厂返回 Phoenix 合约：无条件固定每期票息，到期才观察敲入。
+# FCN 每期无条件付息。若未敲出且到期严格低于 80，承担从 100 算起的跌幅。
 # coupon_per_period=0.01 表示每期本金的 1%，不按天数折算。
 fcn = PhoenixOption.fixed_coupon(
     coupon_per_period=0.01,
     initial_spot=100,
-    knock_in_level=80,
+    expiry_knock_in_level=80,
     knock_out_level=103,
     autocall_times=times,
     effective_time=start,
     expiry_time=end,
 )
 
-# 三种结构都返回单位本金价值，求解值均为每期绝对票息率。
+# DCN 每期达到 85 才派息。前三期不敲出，最后一期止盈线降至 68。
+# 若到期收在 [68, 85)，返还本金且当期不付息。低于 68 时承担全部跌幅。
+dcn = PhoenixOption.dynamic_coupon(
+    coupon_per_period=0.013,
+    initial_spot=100,
+    knock_out_level=100,
+    final_knock_out_level=68,
+    coupon_barrier_level=85,
+    lockout_periods=3,
+    autocall_times=times,
+    effective_time=start,
+    expiry_time=end,
+)
+assert dcn.knock_out_levels == (100, 100, 68)
+
+# 价格以单位本金计，求解值为每期绝对票息率。
 for name, note in (
     ("标准凤凰", standard),
     ("降敲凤凰", step_down),
     ("FCN", fcn),
+    ("DCN", dcn),
 ):
     print(f"{name} 单位本金价格：{engine.price(note, context):.6f}")
     target = 1.0

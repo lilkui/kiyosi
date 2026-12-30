@@ -87,7 +87,7 @@ def test_factory_lockout_counts_use_integer_protocol_and_core_validation(subtest
         PhoenixOption.fixed_coupon,
         coupon_per_period=0.01,
         initial_spot=100,
-        knock_in_level=80,
+        expiry_knock_in_level=80,
         knock_out_level=110,
         autocall_times=[MIDDLE, END],
         effective_time=START,

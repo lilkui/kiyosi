@@ -323,22 +323,31 @@ fn staged_coupons(
 pub enum PhoenixPreset {
     /// Uses a constant knock-out level and daily knock-in monitoring.
     Standard {
+        /// Sets the positive strict daily knock-in threshold.
+        knock_in_level: f64,
         /// Sets the finite nonnegative inclusive coupon threshold.
         coupon_barrier_level: f64,
     },
     /// Decreases knock-out levels from the first eligible observation, with daily knock-in.
     StepDown {
+        /// Sets the positive strict daily knock-in threshold.
+        knock_in_level: f64,
         /// Sets the finite nonnegative inclusive coupon threshold.
         coupon_barrier_level: f64,
         /// Sets the finite nonnegative absolute decrement per eligible observation.
         knock_out_level_decrement: f64,
     },
     /// Pays a fixed coupon unconditionally at each surviving observation.
-    FixedCouponNote,
-    /// Pays a fixed coupon only when the inclusive coupon barrier is met.
-    DigitalCouponNote {
+    FixedCouponNote {
+        /// Activates full downside below this positive level at expiry.
+        expiry_knock_in_level: f64,
+    },
+    /// Pays a fixed coupon at or above the coupon barrier, with full downside unless called.
+    DynamicCouponNote {
         /// Sets the finite nonnegative coupon threshold for every observation.
         coupon_barrier_level: f64,
+        /// Overrides the positive knock-out threshold at expiry only.
+        final_knock_out_level: Option<f64>,
     },
 }
 
@@ -355,8 +364,6 @@ pub struct PhoenixPresetTerms {
     pub coupon_per_period: f64,
     /// Sets the positive reference spot used to normalize downside losses.
     pub initial_spot: f64,
-    /// Sets the positive strict knock-in threshold; also the FCN/DCN upper settlement strike.
-    pub knock_in_level: f64,
     /// Sets the positive inclusive knock-out threshold.
     pub knock_out_level: f64,
     /// Records prior events; defaults to unknown.
@@ -381,7 +388,6 @@ impl PhoenixPresetTerms {
     pub fn new(
         coupon_per_period: f64,
         initial_spot: f64,
-        knock_in_level: f64,
         knock_out_level: f64,
         effective_time: Timestamp,
         expiry_time: Timestamp,
@@ -393,7 +399,6 @@ impl PhoenixPresetTerms {
             calendar: TradingCalendar::default(),
             coupon_per_period,
             initial_spot,
-            knock_in_level,
             knock_out_level,
             barrier_state: None,
             principal_redemption_ratio: DEFAULT_PRINCIPAL_REDEMPTION_RATIO,
@@ -408,8 +413,13 @@ impl PhoenixPresetTerms {
     /// Expands preset terms into an ordinary validated [`PhoenixOption`].
     ///
     /// Standard and step-down presets observe strict daily knock-in at the supplied
-    /// clock and use initial spot as the upper loss strike. FCN/DCN observe only at
-    /// expiry and use the knock-in level as upper strike. All use zero lower strike.
+    /// clock. All presets measure losses from initial spot with zero lower strike.
+    /// A fixed coupon note bears the full decline only below its expiry knock-in
+    /// level. A dynamic coupon note bears the full decline whenever it expires
+    /// without a knock-out. Its expiry-only threshold equals initial spot, which
+    /// implements this payoff without tracking any interim knock-in.
+    /// An optional final knock-out level applies only at expiry and takes
+    /// precedence over downside settlement, independently of coupon eligibility.
     /// The lockout restricts knock-out eligibility. Coupon and knock-in
     /// observations apply during the lockout.
     /// Step-down starts at the supplied level on the first eligible observation,
@@ -424,7 +434,8 @@ impl PhoenixPresetTerms {
     ///
     /// Propagates [`PhoenixOption::new`] errors for invalid numeric terms, times
     /// or schedules, lockout covering every observation, a missing daily clock or
-    /// a daily clock on FCN/DCN. Rejects negative or non-finite step-down decrements.
+    /// a daily clock on FCN/DCN. Rejects negative or non-finite step-down decrements
+    /// and a final knock-out override without an observation at expiry.
     /// Inputs are consumed on failure.
     ///
     /// # Examples
@@ -434,16 +445,19 @@ impl PhoenixPresetTerms {
     /// # fn main() -> kiyosi::Result<()> {
     /// let start = Date::new(2025, 1, 1)?.start_of_day();
     /// let end = Date::new(2026, 1, 1)?.start_of_day();
-    /// let terms = PhoenixPresetTerms::new(0.01, 100.0, 80.0, 110.0,
+    /// let terms = PhoenixPresetTerms::new(0.01, 100.0, 110.0,
     ///     start, end, vec![end]);
-    /// let note = terms.expand(PhoenixPreset::FixedCouponNote)?;
+    /// let note = terms.expand(PhoenixPreset::FixedCouponNote {
+    ///     expiry_knock_in_level: 80.0,
+    /// })?;
+    /// assert_eq!(note.terms().upper_strike, 100.0);
     /// assert_eq!(note.terms().coupon_per_period, 0.01);
-    /// let mut terms = PhoenixPresetTerms::new(0.01, 100.0, 80.0, 110.0,
+    /// let mut terms = PhoenixPresetTerms::new(0.01, 100.0, 110.0,
     ///     start, end, vec![start.add_days(1)?, end]);
     /// terms.lockout_periods = 1;
     /// terms.knock_in_observation_clock_time = Some(start.time_of_day());
     /// let note = terms.expand(PhoenixPreset::StepDown {
-    ///     coupon_barrier_level: 90.0, knock_out_level_decrement: 2.0,
+    ///     knock_in_level: 80.0, coupon_barrier_level: 90.0, knock_out_level_decrement: 2.0,
     /// })?;
     /// assert_eq!(note.coupon_observations().len(), 2);
     /// assert_eq!(note.knock_out_observations()[0].knock_out_level(), 110.0);
@@ -454,40 +468,68 @@ impl PhoenixPresetTerms {
         reason = "Observation indices are bounded by the supported calendar range and fit exactly in f64."
     )]
     pub fn expand(self, preset: PhoenixPreset) -> Result<PhoenixOption> {
-        let (coupon_barrier, decrement, daily) = match preset {
-            PhoenixPreset::Standard {
-                coupon_barrier_level,
-            } => (coupon_barrier_level, 0.0, true),
-            PhoenixPreset::StepDown {
-                coupon_barrier_level,
-                knock_out_level_decrement,
-            } => {
-                finite(
-                    knock_out_level_decrement,
-                    false,
-                    "knock_out_level_decrement",
-                )?;
-                if knock_out_level_decrement < 0.0 {
-                    return Err(Error::InvalidInput(
-                        "negative knock_out_level_decrement".into(),
-                    ));
+        let (knock_in_level, coupon_barrier, knock_in_observation) = match (
+            preset,
+            self.knock_in_observation_clock_time,
+        ) {
+            (
+                PhoenixPreset::Standard {
+                    knock_in_level,
+                    coupon_barrier_level,
                 }
-                (coupon_barrier_level, knock_out_level_decrement, true)
-            }
-            PhoenixPreset::FixedCouponNote => (0.0, 0.0, false),
-            PhoenixPreset::DigitalCouponNote {
+                | PhoenixPreset::StepDown {
+                    knock_in_level,
+                    coupon_barrier_level,
+                    ..
+                },
+                Some(observation_clock_time),
+            ) => (
+                knock_in_level,
                 coupon_barrier_level,
-            } => (coupon_barrier_level, 0.0, false),
-        };
-        let knock_in_observation = match (daily, self.knock_in_observation_clock_time) {
-            (false, None) => KnockInObservation::AtExpiry,
-            (true, Some(observation_clock_time)) => KnockInObservation::EveryTradingDay {
-                observation_clock_time,
-            },
+                KnockInObservation::EveryTradingDay {
+                    observation_clock_time,
+                },
+            ),
+            (
+                PhoenixPreset::FixedCouponNote {
+                    expiry_knock_in_level,
+                },
+                None,
+            ) => (expiry_knock_in_level, 0.0, KnockInObservation::AtExpiry),
+            (
+                PhoenixPreset::DynamicCouponNote {
+                    coupon_barrier_level,
+                    ..
+                },
+                None,
+            ) => (
+                self.initial_spot,
+                coupon_barrier_level,
+                KnockInObservation::AtExpiry,
+            ),
             _ => return Err(Error::InvalidInput(
                 "knock_in_observation_clock_time is required only for daily knock-in observation"
                     .into(),
             )),
+        };
+        let decrement = if let PhoenixPreset::StepDown {
+            knock_out_level_decrement,
+            ..
+        } = preset
+        {
+            finite(
+                knock_out_level_decrement,
+                false,
+                "knock_out_level_decrement",
+            )?;
+            if knock_out_level_decrement < 0.0 {
+                return Err(Error::InvalidInput(
+                    "negative knock_out_level_decrement".into(),
+                ));
+            }
+            knock_out_level_decrement
+        } else {
+            0.0
         };
         if self.lockout_periods >= self.autocall_times.len() {
             return Err(Error::InvalidInput(
@@ -502,7 +544,7 @@ impl PhoenixPresetTerms {
                 super::CouponObservation::new(time, coupon_barrier)
             })
             .collect::<Result<_>>()?;
-        let knock_out_observations = self
+        let mut knock_out_observations: Vec<_> = self
             .autocall_times
             .iter()
             .skip(self.lockout_periods)
@@ -512,15 +554,26 @@ impl PhoenixPresetTerms {
                 super::KnockOutObservation::new(time, self.knock_out_level - i as f64 * decrement)
             })
             .collect::<Result<_>>()?;
+        if let PhoenixPreset::DynamicCouponNote {
+            final_knock_out_level: Some(level),
+            ..
+        } = preset
+        {
+            let last = knock_out_observations
+                .last_mut()
+                .filter(|obs| obs.time() == self.expiry_time)
+                .ok_or_else(|| {
+                    Error::InvalidInput(
+                        "final_knock_out_level requires a knock-out observation at expiry".into(),
+                    )
+                })?;
+            *last = super::KnockOutObservation::new(self.expiry_time, level)?;
+        }
         let mut terms = PhoenixTerms::new(
             self.coupon_per_period,
             self.initial_spot,
-            self.knock_in_level,
-            if daily {
-                self.initial_spot
-            } else {
-                self.knock_in_level
-            },
+            knock_in_level,
+            self.initial_spot,
             0.0,
             self.effective_time,
             self.expiry_time,

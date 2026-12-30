@@ -60,7 +60,7 @@ pub(crate) fn register(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult
             PhoenixOption.fixed_coupon,
             PhoenixOption.standard,
             PhoenixOption.step_down,
-            PhoenixOption.digital_coupon,
+            PhoenixOption.dynamic_coupon,
         ],
         rebate_rate = DEFAULT_AUTOCALLABLE_REBATE_RATE,
         annual_rebate_rate = DEFAULT_AUTOCALLABLE_REBATE_RATE,

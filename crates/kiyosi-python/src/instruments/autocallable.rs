@@ -1460,7 +1460,7 @@ snowball_properties! {
 pub(crate) struct PhoenixOption(pub kiyosi::PhoenixOption);
 macro_rules! phoenix_preset {
     ([$($properties:tt)*], $(
-        ($name:ident, $knock_out:ident, [$($clock:ident)?], [$($extra:ident => $extra_doc:literal),*], $preset:expr, $summary:literal, $convention:literal)
+        ($name:ident, [$($knock_in:ident)?], $knock_out:ident, [$($final_level:ident)?], [$($clock:ident)?], [$($extra:ident => $extra_doc:literal),*], $preset:expr, $summary:literal, $convention:literal)
     ),+ $(,)?) => {
         autocallable_properties! {
             $($properties)*
@@ -1474,8 +1474,10 @@ macro_rules! phoenix_preset {
                 ///     annualized.
                 /// initial_spot : float
                 ///     Positive reference spot used to normalize downside losses.
-                /// knock_in_level : float
-                ///     Positive strict knock-in threshold.
+                $(
+                    #[doc = concat!(stringify!($knock_in), " : float")]
+                    ///     Positive strict knock-in threshold.
+                )?
                 #[doc = concat!(stringify!($knock_out), " : float")]
                 ///     Positive inclusive threshold at the first eligible knock-out
                 ///     observation.
@@ -1493,6 +1495,11 @@ macro_rules! phoenix_preset {
                 ///     Inclusive contract start.
                 /// expiry_time : datetime.datetime
                 ///     Inclusive expiry time.
+                $(
+                    #[doc = concat!(stringify!($final_level), " : float or None, optional")]
+                    ///     Positive knock-out threshold at expiry. Requires an observation
+                    ///     at expiry when supplied. None uses the regular knock-out level.
+                )?
                 /// lockout_periods : int, optional
                 ///     Initial observations excluded from knock-out; defaults to zero and must
                 ///     leave at least one eligible observation. Coupon and knock-in
@@ -1543,19 +1550,20 @@ macro_rules! phoenix_preset {
                 /// Past coupons are settled.
                 ///
                 #[staticmethod]
-                #[pyo3(signature = (*, coupon_per_period, initial_spot, knock_in_level, $knock_out, $($extra,)* $($clock,)? autocall_times, effective_time, expiry_time, lockout_periods=DEFAULT_PHOENIX_LOCKOUT_PERIODS, barrier_state=None, principal_redemption_ratio=DEFAULT_PRINCIPAL_REDEMPTION_RATIO, rebate_rate=DEFAULT_AUTOCALLABLE_REBATE_RATE, annual_rebate_rate=DEFAULT_AUTOCALLABLE_REBATE_RATE, calendar=crate::conversions::OMITTED))]
+                #[pyo3(signature = (*, coupon_per_period, initial_spot, $($knock_in,)? $knock_out, $($extra,)* $($clock,)? autocall_times, effective_time, expiry_time, $($final_level=None,)? lockout_periods=DEFAULT_PHOENIX_LOCKOUT_PERIODS, barrier_state=None, principal_redemption_ratio=DEFAULT_PRINCIPAL_REDEMPTION_RATIO, rebate_rate=DEFAULT_AUTOCALLABLE_REBATE_RATE, annual_rebate_rate=DEFAULT_AUTOCALLABLE_REBATE_RATE, calendar=crate::conversions::OMITTED))]
                 #[expect(clippy::too_many_arguments, reason = "keyword-only preset terms")]
                 fn $name(
                     py: Python<'_>,
                     coupon_per_period: &Bound<'_, PyAny>,
                     initial_spot: &Bound<'_, PyAny>,
-                    knock_in_level: &Bound<'_, PyAny>,
+                    $($knock_in: &Bound<'_, PyAny>,)?
                     $knock_out: &Bound<'_, PyAny>,
                     $($extra: &Bound<'_, PyAny>,)*
                     $($clock: &Bound<'_, PyAny>,)?
                     autocall_times: &Bound<'_, PyAny>,
                     effective_time: &Bound<'_, PyAny>,
                     expiry_time: &Bound<'_, PyAny>,
+                    $( $final_level: Option<&Bound<'_, PyAny>>, )?
                     #[pyo3(from_py_with = integer_usize)] lockout_periods: usize,
                     barrier_state: Option<&Bound<'_, PyAny>>,
                     #[pyo3(from_py_with = real)] principal_redemption_ratio: f64,
@@ -1566,11 +1574,12 @@ macro_rules! phoenix_preset {
                 ) -> PyResult<Self> {
                     let coupon_per_period = real(coupon_per_period)?;
                     let initial_spot = real(initial_spot)?;
-                    let knock_in_level = real(knock_in_level)?;
+                    $(let $knock_in = real($knock_in)?;)?
+                    $(let $final_level = $final_level.map(real).transpose()?;)?
                     let knock_out_level = real($knock_out)?;
                     let (start, end) = (timestamp(effective_time)?, timestamp(expiry_time)?);
                     let mut terms = kiyosi::instruments::PhoenixPresetTerms::new(
-                        coupon_per_period, initial_spot, knock_in_level, knock_out_level,
+                        coupon_per_period, initial_spot, knock_out_level,
                         start, end, schedule_timestamps(autocall_times, start, end)?,
                     );
                     $(let $extra = real($extra)?;)*
@@ -1813,38 +1822,46 @@ phoenix_preset! {
     ],
     (
         fixed_coupon,
+        [expiry_knock_in_level],
         knock_out_level,
         [],
         [],
-        kiyosi::instruments::PhoenixPreset::FixedCouponNote,
+        [],
+        kiyosi::instruments::PhoenixPreset::FixedCouponNote { expiry_knock_in_level },
         "Create a fixed coupon note with unconditional surviving coupons.",
-        "Expiry-only knock-in with the knock-in level as upper strike and\n    zero as lower strike."
+        "Below the expiry knock-in level, an uncalled note bears the full\n    decline from initial spot. Interim prices do not trigger knock-in."
     ),
     (
-        digital_coupon,
+        dynamic_coupon,
+        [],
         knock_out_level,
+        [final_knock_out_level],
         [],
         [coupon_barrier_level => "Nonnegative inclusive coupon threshold, including at knock-out."],
-        kiyosi::instruments::PhoenixPreset::DigitalCouponNote { coupon_barrier_level },
-        "Create a digital coupon note with barrier-conditional fixed coupons.",
-        "Expiry-only knock-in with the knock-in level as upper strike and\n    zero as lower strike."
+        kiyosi::instruments::PhoenixPreset::DynamicCouponNote { coupon_barrier_level, final_knock_out_level },
+        "Create a dynamic coupon note with independently assessed coupons.",
+        "An uncalled note bears the full decline from initial spot at expiry.\n    The expiry-only knock-in level and upper strike equal initial spot.\n    A final knock-out redeems principal even if no coupon is due."
     ),
     (
         standard,
+        [knock_in_level],
         knock_out_level,
+        [],
         [knock_in_observation_clock_time],
         [coupon_barrier_level => "Nonnegative inclusive coupon threshold, including at knock-out."],
-        kiyosi::instruments::PhoenixPreset::Standard { coupon_barrier_level },
+        kiyosi::instruments::PhoenixPreset::Standard { knock_in_level, coupon_barrier_level },
         "Create a Phoenix with a constant knock-out barrier and optional lockout.",
         "Daily knock-in with the initial spot as upper strike and zero as\n    lower strike."
     ),
     (
         step_down,
+        [knock_in_level],
         initial_knock_out_level,
+        [],
         [knock_in_observation_clock_time],
         [coupon_barrier_level => "Nonnegative inclusive coupon threshold, including at knock-out.",
          knock_out_level_decrement => "Finite nonnegative absolute decrement per eligible observation.\n    The ladder starts after lockout."],
-        kiyosi::instruments::PhoenixPreset::StepDown { coupon_barrier_level, knock_out_level_decrement },
+        kiyosi::instruments::PhoenixPreset::StepDown { knock_in_level, coupon_barrier_level, knock_out_level_decrement },
         "Create a Phoenix whose knock-out barrier steps down after lockout.",
         "Daily knock-in with the initial spot as upper strike and zero as\n    lower strike."
     ),

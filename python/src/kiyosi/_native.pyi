@@ -9175,7 +9175,7 @@ class PhoenixOption:
         *,
         coupon_per_period: _Real,
         initial_spot: _Real,
-        knock_in_level: _Real,
+        expiry_knock_in_level: _Real,
         knock_out_level: _Real,
         autocall_times: Iterable[datetime],
         effective_time: datetime,
@@ -9196,7 +9196,7 @@ class PhoenixOption:
             annualized.
         initial_spot : float
             Positive reference spot used to normalize downside losses.
-        knock_in_level : float
+        expiry_knock_in_level : float
             Positive strict knock-in threshold.
         knock_out_level : float
             Positive inclusive threshold at the first eligible knock-out
@@ -9235,8 +9235,8 @@ class PhoenixOption:
         Returns
         -------
         PhoenixOption
-            Expiry-only knock-in with the knock-in level as upper strike and
-            zero as lower strike.
+            Below the expiry knock-in level, an uncalled note bears the full
+            decline from initial spot. Interim prices do not trigger knock-in.
 
         Raises
         ------
@@ -9259,16 +9259,16 @@ class PhoenixOption:
         """
 
     @staticmethod
-    def digital_coupon(
+    def dynamic_coupon(
         *,
         coupon_per_period: _Real,
         initial_spot: _Real,
-        knock_in_level: _Real,
         knock_out_level: _Real,
         coupon_barrier_level: _Real,
         autocall_times: Iterable[datetime],
         effective_time: datetime,
         expiry_time: datetime,
+        final_knock_out_level: _Real | None = None,
         lockout_periods: SupportsIndex = ...,
         barrier_state: Literal["no_event", "knocked_in", "knocked_out"] | None = None,
         principal_redemption_ratio: _Real = ...,
@@ -9276,7 +9276,7 @@ class PhoenixOption:
         annual_rebate_rate: _Real = ...,
         calendar: TradingCalendar | EllipsisType = ...,
     ) -> PhoenixOption:
-        """Create a digital coupon note with barrier-conditional fixed coupons.
+        """Create a dynamic coupon note with independently assessed coupons.
 
         Parameters
         ----------
@@ -9285,8 +9285,6 @@ class PhoenixOption:
             annualized.
         initial_spot : float
             Positive reference spot used to normalize downside losses.
-        knock_in_level : float
-            Positive strict knock-in threshold.
         knock_out_level : float
             Positive inclusive threshold at the first eligible knock-out
             observation.
@@ -9298,6 +9296,9 @@ class PhoenixOption:
             Inclusive contract start.
         expiry_time : datetime.datetime
             Inclusive expiry time.
+        final_knock_out_level : float or None, optional
+            Positive knock-out threshold at expiry. Requires an observation
+            at expiry when supplied. None uses the regular knock-out level.
         lockout_periods : int, optional
             Initial observations excluded from knock-out; defaults to zero and must
             leave at least one eligible observation. Coupon and knock-in
@@ -9326,8 +9327,9 @@ class PhoenixOption:
         Returns
         -------
         PhoenixOption
-            Expiry-only knock-in with the knock-in level as upper strike and
-            zero as lower strike.
+            An uncalled note bears the full decline from initial spot at expiry.
+            The expiry-only knock-in level and upper strike equal initial spot.
+            A final knock-out redeems principal even if no coupon is due.
 
         Raises
         ------

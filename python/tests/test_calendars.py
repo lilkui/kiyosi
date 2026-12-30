@@ -112,7 +112,7 @@ def test_schedules_retain_calendars_for_contract_composition(subtests):
     phoenix = i.PhoenixOption.fixed_coupon(
         coupon_per_period=0.01,
         initial_spot=100,
-        knock_in_level=80,
+        expiry_knock_in_level=80,
         knock_out_level=110,
         effective_time=start,
         expiry_time=end,

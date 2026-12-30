@@ -15,11 +15,22 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
     .unwrap()
 }
 
+const FCN: PhoenixPreset = PhoenixPreset::FixedCouponNote {
+    expiry_knock_in_level: 80.0,
+};
+const DCN: PhoenixPreset = dcn(None);
+
+const fn dcn(final_knock_out_level: Option<f64>) -> PhoenixPreset {
+    PhoenixPreset::DynamicCouponNote {
+        coupon_barrier_level: 90.0,
+        final_knock_out_level,
+    }
+}
+
 fn phoenix_terms() -> PhoenixPresetTerms {
     PhoenixPresetTerms::new(
         0.01,
         100.0,
-        80.0,
         110.0,
         date(1, 1),
         date(4, 1),
@@ -36,6 +47,7 @@ fn phoenix_presets_expand_lockout_and_start_the_ladder_at_first_eligible_observa
     let step = input
         .clone()
         .expand(PhoenixPreset::StepDown {
+            knock_in_level: 80.0,
             coupon_barrier_level: 90.0,
             knock_out_level_decrement: 2.0,
         })
@@ -80,6 +92,7 @@ fn phoenix_presets_expand_lockout_and_start_the_ladder_at_first_eligible_observa
     let standard = input
         .clone()
         .expand(PhoenixPreset::Standard {
+            knock_in_level: 80.0,
             coupon_barrier_level: 90.0,
         })
         .unwrap();
@@ -88,22 +101,18 @@ fn phoenix_presets_expand_lockout_and_start_the_ladder_at_first_eligible_observa
         input
             .clone()
             .expand(PhoenixPreset::StepDown {
+                knock_in_level: 80.0,
                 coupon_barrier_level: 90.0,
                 knock_out_level_decrement: 0.0
             })
             .unwrap()
     );
     input.knock_in_observation_clock_time = None;
-    for preset in [
-        PhoenixPreset::FixedCouponNote,
-        PhoenixPreset::DigitalCouponNote {
-            coupon_barrier_level: 90.0,
-        },
-    ] {
+    for preset in [FCN, DCN] {
         let note = input.clone().expand(preset).unwrap();
         assert_eq!(note.knock_out_observations().len(), 2);
         assert_eq!(note.coupon_observations().len(), 4);
-        assert_eq!(note.terms().upper_strike, 80.0);
+        assert_eq!(note.terms().upper_strike, 100.0);
         assert_eq!(
             note.terms().knock_in_observation,
             KnockInObservation::AtExpiry
@@ -111,18 +120,20 @@ fn phoenix_presets_expand_lockout_and_start_the_ladder_at_first_eligible_observa
     }
     assert!(matches!(
         input.clone().expand(PhoenixPreset::Standard {
+            knock_in_level: 80.0,
             coupon_barrier_level: 90.0
         }),
         Err(Error::InvalidInput(_))
     ));
     input.knock_in_observation_clock_time = Some(date(1, 1).time_of_day());
     assert!(matches!(
-        input.clone().expand(PhoenixPreset::FixedCouponNote),
+        input.clone().expand(FCN),
         Err(Error::InvalidInput(_))
     ));
     for decrement in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 110.0] {
         assert!(matches!(
             input.clone().expand(PhoenixPreset::StepDown {
+                knock_in_level: 80.0,
                 coupon_barrier_level: 90.0,
                 knock_out_level_decrement: decrement
             }),
@@ -134,15 +145,7 @@ fn phoenix_presets_expand_lockout_and_start_the_ladder_at_first_eligible_observa
 #[test]
 fn fcn_dcn_expand_to_owned_phoenix_terms_and_pay_fixed_coupons_at_boundaries() {
     let engine = QuadratureAutocallableEngine::default();
-    for (preset, barrier) in [
-        (PhoenixPreset::FixedCouponNote, 0.0),
-        (
-            PhoenixPreset::DigitalCouponNote {
-                coupon_barrier_level: 90.0,
-            },
-            90.0,
-        ),
-    ] {
+    for (preset, barrier, knock_in) in [(FCN, 0.0, 80.0), (DCN, 90.0, 100.0)] {
         for coupon in [0.01, -0.01] {
             let mut input = phoenix_terms();
             input.coupon_per_period = coupon;
@@ -153,8 +156,8 @@ fn fcn_dcn_expand_to_owned_phoenix_terms_and_pay_fixed_coupons_at_boundaries() {
             let mut expected = PhoenixTerms::new(
                 coupon,
                 100.0,
-                80.0,
-                80.0,
+                knock_in,
+                100.0,
                 0.0,
                 date(1, 1),
                 date(4, 1),
@@ -170,23 +173,19 @@ fn fcn_dcn_expand_to_owned_phoenix_terms_and_pay_fixed_coupons_at_boundaries() {
                     .map(|(&time, &level)| kiyosi::CouponObservation::new(time, level))
                     .collect::<kiyosi::Result<Vec<_>>>()
                     .unwrap(),
-                kiyosi::KnockInObservation::EveryTradingDay {
-                    observation_clock_time: (date(4, 1)).time_of_day(),
-                },
+                KnockInObservation::AtExpiry,
                 TradingCalendar::weekdays(),
             );
-            expected.knock_in_observation = KnockInObservation::AtExpiry;
             expected.barrier_state = Some(AutocallableBarrierState::NoEvent);
 
             expected.principal_redemption_ratio = 0.25;
             assert_eq!(note, PhoenixOption::new(expected).unwrap());
-            for (spot, base) in [
-                (70.0, 0.15),
-                (80.0, 0.25),
-                (89.999, 0.25),
-                (90.0, 0.25),
-                (110.0, 0.25),
-            ] {
+            for spot in [70.0, 79.999, 80.0, 89.999, 90.0, 100.0, 110.0] {
+                let base = if spot < knock_in {
+                    0.25 - (100.0 - spot) / 100.0
+                } else {
+                    0.25
+                };
                 let expected = base + if spot >= barrier { coupon } else { 0.0 };
                 assert!(
                     (engine.price(&note, &market(spot, date(4, 1))).unwrap() - expected).abs()
@@ -229,12 +228,58 @@ fn fcn_dcn_expand_to_owned_phoenix_terms_and_pay_fixed_coupons_at_boundaries() {
     input.knock_out_level = 85.0;
     input.barrier_state = Some(AutocallableBarrierState::NoEvent);
 
+    let note = input.expand(DCN).unwrap();
+    assert_eq!(engine.price(&note, &market(85.0, date(2, 3))).unwrap(), 1.0);
+}
+
+#[test]
+fn final_knock_out_redeems_principal_independently_of_the_dynamic_coupon() {
+    let mut input = phoenix_terms();
+    input.knock_out_level = 100.0;
+    input.coupon_per_period = 0.013;
+    input.barrier_state = Some(AutocallableBarrierState::NoEvent);
     let note = input
-        .expand(PhoenixPreset::DigitalCouponNote {
-            coupon_barrier_level: 90.0,
+        .expand(PhoenixPreset::DynamicCouponNote {
+            coupon_barrier_level: 85.0,
+            final_knock_out_level: Some(68.0),
         })
         .unwrap();
-    assert_eq!(engine.price(&note, &market(85.0, date(2, 3))).unwrap(), 1.0);
+    assert_eq!(note.knock_out_observations()[0].knock_out_level(), 100.0);
+    let engine = QuadratureAutocallableEngine::default();
+    for (spot, expected) in [
+        (67.0, 0.67),
+        (68.0, 1.0),
+        (75.0, 1.0),
+        (85.0, 1.013),
+        (100.0, 1.013),
+    ] {
+        let actual = engine.price(&note, &market(spot, date(4, 1))).unwrap();
+        assert!((actual - expected).abs() < 1e-14);
+    }
+}
+
+#[test]
+fn final_knock_out_override_requires_a_positive_level_and_an_expiry_observation() {
+    let mut early = phoenix_terms();
+    early.autocall_times.pop();
+    assert!(early.clone().expand(DCN).is_ok());
+    assert!(matches!(
+        early.expand(dcn(Some(68.0))),
+        Err(Error::InvalidInput(_))
+    ));
+    for level in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        for preset in [
+            dcn(Some(level)),
+            PhoenixPreset::FixedCouponNote {
+                expiry_knock_in_level: level,
+            },
+        ] {
+            assert!(matches!(
+                phoenix_terms().expand(preset),
+                Err(Error::InvalidInput(_))
+            ));
+        }
+    }
 }
 
 #[test]
@@ -248,24 +293,10 @@ fn fixed_period_cashflows_exclude_settled_coupons_and_ignore_period_length() {
     })
     .unwrap();
     for (preset, spot, total, remaining) in [
-        (PhoenixPreset::FixedCouponNote, 100.0, 1.02, 1.01),
-        (PhoenixPreset::FixedCouponNote, 70.0, 0.92, 0.91),
-        (
-            PhoenixPreset::DigitalCouponNote {
-                coupon_barrier_level: 90.0,
-            },
-            100.0,
-            1.02,
-            1.01,
-        ),
-        (
-            PhoenixPreset::DigitalCouponNote {
-                coupon_barrier_level: 90.0,
-            },
-            85.0,
-            1.0,
-            1.0,
-        ),
+        (FCN, 100.0, 1.02, 1.01),
+        (FCN, 70.0, 0.72, 0.71),
+        (DCN, 105.0, 1.02, 1.01),
+        (DCN, 85.0, 0.85, 0.85),
     ] {
         let note = phoenix_terms()
             .expand(preset)
@@ -293,7 +324,7 @@ fn fixed_period_cashflows_exclude_settled_coupons_and_ignore_period_length() {
         }
     }
     let fixed = phoenix_terms()
-        .expand(PhoenixPreset::FixedCouponNote)
+        .expand(FCN)
         .unwrap()
         .replace(PhoenixOptionChanges {
             barrier_state: Some(Some(AutocallableBarrierState::NoEvent)),
@@ -311,8 +342,6 @@ fn fixed_period_coupons_match_independent_put_and_digital_values_in_all_engines(
     let context = market(100.0, date(1, 1));
     let end = date(4, 1);
     let discount = (-0.04_f64 * 90.0 / 365.0).exp();
-    let put = EuropeanOption::new(OptionType::Put, 80.0, date(1, 1), end).unwrap();
-    let put_price = AnalyticEuropeanEngine.price(&put, &context).unwrap();
     let quad = QuadratureAutocallableEngine::default();
     let fd = FiniteDifferenceAutocallableEngine::new(FiniteDifferenceSettings {
         asset_step_count: 800,
@@ -326,39 +355,29 @@ fn fixed_period_coupons_match_independent_put_and_digital_values_in_all_engines(
         ..Default::default()
     })
     .unwrap();
-    for preset in [
-        PhoenixPreset::FixedCouponNote,
-        PhoenixPreset::DigitalCouponNote {
-            coupon_barrier_level: 90.0,
-        },
+    let digital_price = |kind, strike, cash| {
+        let digital = DigitalOption::cash_or_nothing(kind, strike, cash, date(1, 1), end).unwrap();
+        AnalyticDigitalEngine.price(&digital, &context).unwrap()
+    };
+    // Below H the loss is (100 - S_T) / 100, decomposed into a put at H
+    // and a cash-or-nothing put paying the gap between H and 100.
+    let conditional_coupon = digital_price(OptionType::Call, 90.0, 0.01);
+    for (preset, threshold, coupon_value) in [
+        (FCN, 80.0, 0.01 * discount),
+        (DCN, 100.0, conditional_coupon),
+        (dcn(Some(68.0)), 68.0, conditional_coupon),
     ] {
         let mut input = phoenix_terms();
         input.autocall_times = vec![end];
         let note = input.expand(preset).unwrap();
-        let coupon_value = match preset {
-            PhoenixPreset::FixedCouponNote => 0.01 * discount,
-            PhoenixPreset::DigitalCouponNote {
-                coupon_barrier_level,
-            }
-            | PhoenixPreset::Standard {
-                coupon_barrier_level,
-            }
-            | PhoenixPreset::StepDown {
-                coupon_barrier_level,
-                ..
-            } => {
-                let digital = DigitalOption::cash_or_nothing(
-                    OptionType::Call,
-                    coupon_barrier_level,
-                    0.01,
-                    date(1, 1),
-                    end,
-                )
-                .unwrap();
-                AnalyticDigitalEngine.price(&digital, &context).unwrap()
-            }
+        let put = EuropeanOption::new(OptionType::Put, threshold, date(1, 1), end).unwrap();
+        let put_price = AnalyticEuropeanEngine.price(&put, &context).unwrap();
+        let gap = if threshold < 100.0 {
+            digital_price(OptionType::Put, threshold, 1.0 - threshold / 100.0)
+        } else {
+            0.0
         };
-        let expected = discount - put_price / 100.0 + coupon_value;
+        let expected = discount - put_price / 100.0 - gap + coupon_value;
         assert!((quad.price(&note, &context).unwrap() - expected).abs() < 1e-12);
         assert!((fd.price(&note, &context).unwrap() - expected).abs() < 3e-5);
         let estimate = mc.price_with_statistics(&note, &context).unwrap();
@@ -625,14 +644,12 @@ fn phoenix_presets_reuse_core_validation_and_history_defaults() {
     for coupon in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut input = phoenix_terms();
         input.coupon_per_period = coupon;
-        assert!(matches!(
-            input.expand(PhoenixPreset::FixedCouponNote),
-            Err(Error::InvalidInput(_))
-        ));
+        assert!(matches!(input.expand(FCN), Err(Error::InvalidInput(_))));
     }
     for barrier in [-1.0, f64::NAN, f64::INFINITY] {
         assert!(matches!(
-            phoenix_terms().expand(PhoenixPreset::DigitalCouponNote {
+            phoenix_terms().expand(PhoenixPreset::DynamicCouponNote {
+                final_knock_out_level: None,
                 coupon_barrier_level: barrier
             }),
             Err(Error::InvalidInput(_))
@@ -646,14 +663,9 @@ fn phoenix_presets_reuse_core_validation_and_history_defaults() {
     ] {
         let mut input = phoenix_terms();
         input.autocall_times = dates;
-        assert!(matches!(
-            input.expand(PhoenixPreset::FixedCouponNote),
-            Err(Error::InvalidInput(_))
-        ));
+        assert!(matches!(input.expand(FCN), Err(Error::InvalidInput(_))));
     }
-    let note = phoenix_terms()
-        .expand(PhoenixPreset::FixedCouponNote)
-        .unwrap();
+    let note = phoenix_terms().expand(FCN).unwrap();
     assert_eq!(note.barrier_state(), None);
     assert_eq!(note.terms().principal_redemption_ratio, 1.0);
     assert!(matches!(

@@ -58,17 +58,28 @@ def test_rebate_validation_defaults_and_immutable_replacement(factory, subtests)
     [
         (
             instruments.SnowballOption.standard,
-            {"coupon_rate": 0.08, "knock_in_observation_clock_time": time()},
+            {
+                "coupon_rate": 0.08,
+                "knock_in_level": 80,
+                "knock_in_observation_clock_time": time(),
+            },
         ),
-        (instruments.SnowballOption.european, {"coupon_rate": 0.08}),
-        (instruments.PhoenixOption.fixed_coupon, {"coupon_per_period": 0.01}),
         (
-            instruments.PhoenixOption.digital_coupon,
+            instruments.SnowballOption.european,
+            {"coupon_rate": 0.08, "knock_in_level": 80},
+        ),
+        (
+            instruments.PhoenixOption.fixed_coupon,
+            {"coupon_per_period": 0.01, "expiry_knock_in_level": 80},
+        ),
+        (
+            instruments.PhoenixOption.dynamic_coupon,
             {"coupon_per_period": 0.01, "coupon_barrier_level": 90},
         ),
         (
             instruments.PhoenixOption.standard,
             {
+                "knock_in_level": 80,
                 "coupon_per_period": 0.01,
                 "coupon_barrier_level": 90,
                 "knock_in_observation_clock_time": time(),
@@ -79,7 +90,6 @@ def test_rebate_validation_defaults_and_immutable_replacement(factory, subtests)
 def test_presets_preserve_rebates_and_discoverable_defaults(factory, extra):
     fields = dict(
         initial_spot=100,
-        knock_in_level=80,
         knock_out_level=110,
         effective_time=START,
         expiry_time=END,
