@@ -1167,14 +1167,7 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
             grid,
             prefix,
         };
-        state.evaluate(note, &anchor, GreeksRequest::new([]), Default::default())?;
-        crate::cancellation::check()?;
-        Ok(super::FiniteDifferenceSolution::new(
-            note.clone(),
-            context,
-            range,
-            state,
-        ))
+        super::FiniteDifferenceSolution::with_anchor_check(note, context, range, state, &anchor)
     }
 }
 

@@ -1106,20 +1106,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
         grid,
         vanilla: continuation,
     };
-    super::solution::Backend::evaluate(
-        &state,
-        option,
-        &anchor,
-        GreeksRequest::new([]),
-        Default::default(),
-    )?;
-    crate::cancellation::check()?;
-    Ok(super::FiniteDifferenceSolution::new(
-        option.clone(),
-        context,
-        range,
-        state,
-    ))
+    super::FiniteDifferenceSolution::with_anchor_check(option, context, range, state, &anchor)
 }
 macro_rules! barrier_solution {
     ($engine:ty, $option:ty) => {

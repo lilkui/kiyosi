@@ -592,19 +592,6 @@ impl super::FiniteDifferenceEngine<Accumulator> for FiniteDifferenceAccumulatorE
             grid,
             prefix,
         };
-        super::solution::Backend::evaluate(
-            &state,
-            option,
-            &anchor,
-            GreeksRequest::new([]),
-            Default::default(),
-        )?;
-        crate::cancellation::check()?;
-        Ok(super::FiniteDifferenceSolution::new(
-            option.clone(),
-            context,
-            range,
-            state,
-        ))
+        super::FiniteDifferenceSolution::with_anchor_check(option, context, range, state, &anchor)
     }
 }

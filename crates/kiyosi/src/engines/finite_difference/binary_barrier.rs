@@ -739,20 +739,7 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
         digital,
         exact_expiry_fixing,
     };
-    super::solution::Backend::evaluate(
-        &state,
-        option,
-        &anchor,
-        GreeksRequest::new([]),
-        Default::default(),
-    )?;
-    crate::cancellation::check()?;
-    Ok(super::FiniteDifferenceSolution::new(
-        option.clone(),
-        context,
-        range,
-        state,
-    ))
+    super::FiniteDifferenceSolution::with_anchor_check(option, context, range, state, &anchor)
 }
 macro_rules! binary_solution {
     ($engine:ty, $option:ty) => {

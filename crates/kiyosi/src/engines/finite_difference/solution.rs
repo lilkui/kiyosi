@@ -169,6 +169,26 @@ impl fmt::Debug for FiniteDifferenceSolution {
 }
 
 impl FiniteDifferenceSolution {
+    pub(super) fn with_anchor_check<I>(
+        instrument: &I,
+        context: &PricingContext,
+        range: RangeInclusive<f64>,
+        backend: impl Backend<I>,
+        anchor: &PricingContext,
+    ) -> Result<Self>
+    where
+        I: OptionContract + Clone + PartialEq + Send + Sync + 'static,
+    {
+        backend.evaluate(
+            instrument,
+            anchor,
+            GreeksRequest::new([]),
+            Default::default(),
+        )?;
+        crate::cancellation::check()?;
+        Ok(Self::new(instrument.clone(), context, range, backend))
+    }
+
     pub(super) fn new<I, B>(
         instrument: I,
         context: &PricingContext,
