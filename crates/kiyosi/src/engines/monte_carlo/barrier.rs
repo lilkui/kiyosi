@@ -272,6 +272,13 @@ impl MonteCarloBarrierEngine {
         let moneyness = mean_distance(expiry, option.strike());
         let barrier = log_ratio(option.barrier_level(), spot);
         let terminal_barrier = mean_distance(expiry, option.barrier_level());
+        let double_barrier = upper.filter(|_| continuous).map(|level| {
+            (
+                log_ratio(level, spot),
+                -mean_distance(expiry, level),
+                log_ratio(level, option.barrier_level()),
+            )
+        });
         let up = option.barrier_type().is_up();
         let knock_in = option.barrier_type().is_knock_in();
         let at_hit = option.rebate_timing() == RebateTiming::AtHit;
@@ -354,11 +361,11 @@ impl MonteCarloBarrierEngine {
             };
             let (value, first, second) = if let Some(value) = conditioned {
                 (value, 0.0, 0.0)
-            } else if let (true, Some(upper)) = (continuous, upper) {
+            } else if let Some((upper_gap, terminal_upper, band)) = double_barrier {
                 let [survival, first, second] = super::double_barrier::survival(
-                    -barrier,
-                    terminal_barrier + noise,
-                    log_ratio(upper, option.barrier_level()),
+                    [-barrier, upper_gap],
+                    [terminal_barrier + noise, terminal_upper - noise],
+                    band,
                     steps[0].1,
                     delta || gamma,
                 )?;

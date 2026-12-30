@@ -78,6 +78,39 @@ fn at_hit_rebate_greeks_require_a_usable_spot_stencil() {
 }
 
 #[test]
+fn continuous_survival_preserves_a_one_ulp_gap_to_either_barrier() -> Result<()> {
+    let engine = MonteCarloBarrierEngine::new(MonteCarloSettings {
+        path_count: 32768,
+        seed: Some(42),
+        sampling: MonteCarloSampling::Sobol,
+        ..Default::default()
+    })?;
+    let spot = 100.0;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 1e-15)?,
+        spot,
+        market().valuation_time(),
+    )?;
+    for (side, strike, lower, upper) in [
+        (OptionType::Put, 110.0, 3.0, libm::nextafter(spot, 101.0)),
+        (OptionType::Call, 90.0, libm::nextafter(spot, 99.0), 300.0),
+    ] {
+        let option = DoubleBarrierOption::new(DoubleBarrierOptionTerms {
+            strike,
+            lower_barrier: lower,
+            upper_barrier: upper,
+            ..terms(side, DoubleBarrierType::KnockOut)
+        })?;
+        // The remote wall is unreachable to floating-point accuracy. The one-wall
+        // survival probability is erf(gap / (sigma * sqrt(2))) to this precision.
+        let expected = 1.130_057_329_534_7;
+        let price = engine.price(&option, &context)?;
+        assert!((price - expected).abs() < 0.001, "{side:?}: {price}");
+    }
+    Ok(())
+}
+
+#[test]
 fn tiny_volatility_payoffs_match_the_vanilla_limit() {
     let sigma = 1e-17;
     let engine = MonteCarloBarrierEngine::new(MonteCarloSettings {

@@ -4,16 +4,20 @@ use std::f64::consts::PI;
 
 // Drift cancels in the killed/free density ratio; derivatives hold the terminal log asset fixed.
 pub(super) fn survival(
-    initial: f64,
-    terminal: f64,
+    initial: [f64; 2],
+    terminal: [f64; 2],
     band: f64,
     deviation: f64,
     derivatives: bool,
 ) -> Result<[f64; 3]> {
-    if terminal <= 0.0 || terminal >= band {
+    if terminal[0] <= 0.0 || terminal[1] <= 0.0 {
         return Ok([0.0; 3]);
     }
-    let (mut x, mut y) = (initial / band, terminal / band);
+    // Measure both endpoints from the closer wall. Subtracting a normalized
+    // coordinate from one can erase a small gap to the upper wall.
+    let reflected = initial[1] + terminal[1] < initial[0] + terminal[0];
+    let wall = usize::from(reflected);
+    let (x, y) = (initial[wall] / band, terminal[wall] / band);
     let ratio = deviation / band;
     let variance = ratio * ratio;
     if variance == 0.0 {
@@ -21,11 +25,6 @@ pub(super) fn survival(
     }
     if !variance.is_finite() || variance <= 0.0 {
         return Err(unstable());
-    }
-    let reflected = x + y > 1.0;
-    if reflected {
-        x = 1.0 - x;
-        y = 1.0 - y;
     }
     let mut sum = [0.0; 3];
     let mut converged = false;
