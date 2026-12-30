@@ -403,9 +403,6 @@ macro_rules! monitoring_accessors {
             pub fn observation_schedule(&self) -> Option<&ObservationSchedule> {
                 (!self.monitoring.continuous()).then(|| self.monitoring.observation_schedule())
             }
-            /// Borrows scheduled times, or returns `None` for continuous monitoring.
-            ///
-            /// See [`Self::observation_schedule`] for access to the schedule with its calendar.
             /// Returns strictly prior touch history; see [`Self::replace`].
             pub fn touch_state(&self) -> Option<BarrierTouchState> {
                 self.monitoring.touch_state()
