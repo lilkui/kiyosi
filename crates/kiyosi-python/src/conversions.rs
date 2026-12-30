@@ -260,6 +260,9 @@ pub(crate) fn optional_seed(value: &Bound<'_, PyAny>) -> PyResult<Option<u64>> {
 }
 
 pub(crate) fn integer_index<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    if value.is_exact_instance_of::<PyInt>() {
+        return Ok(value.clone());
+    }
     if value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err("expected an integer, excluding bool"));
     }
