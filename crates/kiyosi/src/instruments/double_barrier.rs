@@ -255,6 +255,7 @@ impl OptionContract for DoubleBarrierOption {
                     radius,
                     upper,
                     self.lower.touch_timing_for_greeks(),
+                    (self.rebate() == 0.0).then_some((self.option_type(), self.strike())),
                 )
             },
             || self.vanilla().at_spot_discontinuity(context, radius),

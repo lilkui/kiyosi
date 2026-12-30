@@ -595,8 +595,14 @@ impl Contract<'_> {
         self.monitoring.state(context, self.upper_barrier)
     }
     pub(crate) fn spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
-        self.monitoring
-            .spot_discontinuity(context, radius, self.upper_barrier, self.timing)
+        self.monitoring.spot_discontinuity(
+            context,
+            radius,
+            self.upper_barrier,
+            self.timing,
+            self.digital
+                .map(|digital| (digital.option_type(), digital.strike())),
+        )
     }
     pub(crate) fn payoff_requires_touch(&self) -> bool {
         self.digital.is_some_and(|digital| {

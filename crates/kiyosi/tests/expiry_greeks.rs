@@ -93,14 +93,36 @@ fn resolved_barriers_have_zero_spot_greeks_at_inactive_strikes() -> Result<()> {
 }
 
 #[test]
-fn impossible_expiry_knock_ins_have_zero_spot_greeks_at_the_barrier() -> Result<()> {
+fn out_of_the_money_barriers_have_zero_spot_greeks_at_the_expiry_fixing() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_days(365)?;
     let fixing = ObservationSchedule::new(vec![end], start, end, &TradingCalendar::weekdays())?;
     let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
-    for (direction, kind, level) in [
-        (OptionType::Call, BarrierType::DownAndIn, 90.0),
-        (OptionType::Put, BarrierType::UpAndIn, 110.0),
+    for (direction, kind, level, double_kind) in [
+        (
+            OptionType::Call,
+            BarrierType::DownAndIn,
+            90.0,
+            DoubleBarrierType::KnockIn,
+        ),
+        (
+            OptionType::Put,
+            BarrierType::UpAndIn,
+            110.0,
+            DoubleBarrierType::KnockIn,
+        ),
+        (
+            OptionType::Call,
+            BarrierType::DownAndOut,
+            90.0,
+            DoubleBarrierType::KnockOut,
+        ),
+        (
+            OptionType::Put,
+            BarrierType::UpAndOut,
+            110.0,
+            DoubleBarrierType::KnockOut,
+        ),
     ] {
         let market = context(level)?;
         let mut terms = BarrierOptionTerms::new(direction, 100.0, start, end, level, kind);
@@ -109,9 +131,14 @@ fn impossible_expiry_knock_ins_have_zero_spot_greeks_at_the_barrier() -> Result<
         let mut binary = BinaryBarrierTerms::new(direction, 100.0, start, end, level, kind);
         binary.observation_schedule = Some(fixing.clone());
         let cash = BinaryBarrierOption::cash(binary, 1.0)?;
+        let mut double =
+            DoubleBarrierOptionTerms::new(direction, 100.0, start, end, 90.0, 110.0, double_kind);
+        double.observation_schedule = Some(fixing.clone());
+        let double = DoubleBarrierOption::new(double)?;
         for result in [
             AnalyticBarrierEngine.price_with_greeks(&plain, &market, request)?,
             AnalyticBinaryBarrierEngine.price_with_greeks(&cash, &market, request)?,
+            AnalyticDoubleBarrierEngine.price_with_greeks(&double, &market, request)?,
         ] {
             assert_eq!(result.price(), 0.0);
             assert_eq!(result.require(Greek::Delta)?, 0.0);

@@ -472,8 +472,18 @@ impl Monitoring {
         radius: f64,
         upper: Option<f64>,
         timing: SettlementTiming,
+        unrebated_payoff: Option<(OptionType, f64)>,
     ) -> bool {
         let spot = context.spot_price();
+        // A touch cannot change a zero payoff anywhere inside this expiry stencil.
+        if context.valuation_time() == self.expiry_time()
+            && unrebated_payoff.is_some_and(|(direction, strike)| match direction {
+                OptionType::Call => spot + radius < strike,
+                OptionType::Put => spot - radius > strike,
+            })
+        {
+            return false;
+        }
         let crosses = |level| spot - radius <= level && level <= spot + radius;
         self.touch_state() != Some(BarrierTouchState::Touched)
             && (self.monitored(context.valuation_time())
