@@ -612,6 +612,46 @@ fn implied_volatility_rejects_closed_horizon() -> Result<()> {
 }
 
 #[test]
+fn weekend_carry_preserves_the_digital_transition_in_a_short_trading_window() -> Result<()> {
+    let start = instant(2025, 1, 4, 0).add_micros(-100_000)?;
+    let expiry = instant(2025, 1, 6, 0);
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.03, 1.0, start, expiry)?;
+    let clock = VarianceTimeConvention::Business(TradingCalendar::weekdays());
+    let equivalent_vol =
+        0.2 * (clock.year_fraction(start, expiry)? / start.years_until(expiry)).sqrt();
+    let reference = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.0, equivalent_vol)?,
+        100.0,
+        start,
+    )?;
+    let expected = AnalyticDigitalEngine.price(&option, &reference)?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.05,
+        0.0,
+        0.2,
+        clock.clone(),
+    )?;
+    let surface = LocalVolatilitySurface::new(
+        vec![start, expiry],
+        vec![90.0, 110.0],
+        vec![vec![0.2; 2]; 2],
+    )?;
+    let local =
+        LocalVolatilityParameters::new_with_variance_time_convention(0.05, 0.0, surface, clock)?;
+    let engine = FiniteDifferenceDigitalEngine::default();
+    for market in [
+        PricingContext::new(model, 100.0, start)?,
+        PricingContext::new(local, 100.0, start)?,
+    ] {
+        let saved = engine.solve(&option, &market, 99.0..=101.0)?;
+        for actual in [engine.price(&option, &market)?, saved.price(100.0)?] {
+            assert!((actual - expected).abs() < 0.0001, "{actual} vs {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn european_grid_resolves_short_trading_windows_before_closed_expiry() -> Result<()> {
     let expiry = instant(2025, 1, 6, 0);
     let saturday = instant(2025, 1, 4, 0);

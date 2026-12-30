@@ -510,7 +510,9 @@ fn solve_model<D: Diffusion>(
     let mut rollback_payoff = payoff;
     let adjusted_strike = scaled(payoff.strike, -carry);
     let remove_carry = !payoff.is_american()
-        && !D::LOCAL
+        && diffusion
+            .surface()
+            .is_none_or(|(surface, _)| surface.constant_volatility().is_some())
         && concentrate
         && settings.scheme == FiniteDifferenceScheme::Rannacher
         && adjusted_strike.is_normal();
