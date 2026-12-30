@@ -10,10 +10,7 @@ fn short(option: &kiyosi::DoubleBarrierOption, context: &kiyosi::PricingContext)
     }
     if option.touch_state() == Some(kiyosi::BarrierTouchState::Touched) {
         ShortPricing::WholeCurves
-    } else if option.barrier_type() == kiyosi::DoubleBarrierType::KnockIn
-        && option.observation_schedule().is_none()
-        && option.rebate() == 0.0
-    {
+    } else if option.observation_schedule().is_none() && option.rebate() == 0.0 {
         ShortPricing::ScalarOnly
     } else {
         ShortPricing::Never
@@ -46,7 +43,7 @@ mod tests {
     };
 
     #[test]
-    fn continuous_double_knock_in_scalar_price_dispatches_inline() -> kiyosi::Result<()> {
+    fn continuous_zero_rebate_double_barrier_prices_dispatch_inline() -> kiyosi::Result<()> {
         let start = Date::new(2025, 1, 1)?.start_of_day();
         let end = start.add_days(365)?;
         let terms = DoubleBarrierOptionTerms::new(
@@ -80,11 +77,17 @@ mod tests {
         assert!(
             !short(&option, &deterministic).allows_inline(ScalarRequest::Price, &deterministic)
         );
-        let knock_out = kiyosi::DoubleBarrierOption::new(DoubleBarrierOptionTerms {
-            barrier_type: DoubleBarrierType::KnockOut,
-            ..terms
-        })?;
-        assert!(!short(&knock_out, &context).allows_inline(ScalarRequest::Price, &context));
+        for (rebate, inline) in [(0.0, true), (1.0, false)] {
+            let knock_out = kiyosi::DoubleBarrierOption::new(DoubleBarrierOptionTerms {
+                barrier_type: DoubleBarrierType::KnockOut,
+                rebate,
+                ..terms.clone()
+            })?;
+            assert_eq!(
+                short(&knock_out, &context).allows_inline(ScalarRequest::Price, &context),
+                inline
+            );
+        }
         Ok(())
     }
 }
