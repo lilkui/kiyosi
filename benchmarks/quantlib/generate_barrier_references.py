@@ -14,6 +14,7 @@ from functools import partial
 from pathlib import Path
 
 from generate_european_references import (
+    PI,
     normal_cdf,
     option_sign,
     validate_bsm_inputs,
@@ -27,6 +28,27 @@ from suite_coverage import validate_barrier_terms
 HERE = Path(__file__).resolve().parent
 
 normal = partial(normal_cdf, absolute_tolerance=D("1e-90"))
+
+
+def tilted_hit_probability(distance, growth):
+    """Integrate exp(growth * t) against the driftless hitting density on (0, 1]."""
+    # Expand the exponential. Integration by parts gives successive time moments
+    # of distance * exp(-distance² / (2t)) / sqrt(2πt³).
+    square = distance * distance
+    boundary = 2 * distance * (-square / 2).exp() / (2 * PI).sqrt()
+    moment = total = 2 * normal(-distance)
+    coefficient = D(1)
+    for n in range(1, 2000):
+        next_moment = (boundary - square * moment) / (2 * n - 1)
+        if not 0 <= next_moment <= moment:
+            raise ArithmeticError("first-passage moments lost precision")
+        moment = next_moment
+        coefficient *= growth / n
+        updated = total + coefficient * moment
+        if n > growth and updated == total:
+            return total
+        total = updated
+    raise ArithmeticError("first-passage series failed to converge")
 
 
 def reference(case, images=8, *, elapsed_days=None):
@@ -109,7 +131,13 @@ def reference(case, images=8, *, elapsed_days=None):
         def first_passage():
             distance = abs(barrier - x)
             toward = drift if up else -drift
-            lam = (toward * toward + 2 * r * variance).sqrt()
+            discriminant = toward * toward + 2 * r * variance
+            if discriminant < 0:
+                tilt = (toward * distance / variance).exp()
+                return tilt * tilted_hit_probability(
+                    distance / sigma, -discriminant / (2 * variance)
+                )
+            lam = discriminant.sqrt()
             return ((toward - lam) * distance / variance).exp() * normal(
                 (lam - distance) / sigma
             ) + ((toward + lam) * distance / variance).exp() * normal(

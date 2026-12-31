@@ -145,6 +145,25 @@ class CoverageTests(unittest.TestCase):
                 price = generate_barrier_references.reference(down)
                 self.assertAlmostEqual(float(price), 0.5290667012498451, delta=1e-12)
 
+    def test_negative_rate_hit_prices_match_first_passage_integration(self):
+        case = load_entries(HERE / "cases/barriers.json")["touch-up-in-cash-hit"]
+        # Independent 60-digit quadrature of the discounted hitting-time density.
+        for direction, barrier, dividend, expected in (
+            ("up", 120, -0.03, 3.637732028688295),
+            ("down", 80, -0.04, 2.5142105801995525),
+        ):
+            case["inputs"].update(
+                direction=direction, barrier=barrier, rate=-0.01, dividend=dividend
+            )
+            for precision in (90, 110):
+                with (
+                    self.subTest(direction=direction, precision=precision),
+                    localcontext() as context,
+                ):
+                    context.prec = precision
+                    price = generate_barrier_references.reference(case)
+                    self.assertAlmostEqual(float(price), expected, delta=1e-12)
+
     def test_remote_knock_in_preserves_the_tail_at_expiry(self):
         cases = load_entries(HERE / "cases/barriers.json")
         single = cases["touch-up-in-cash-expiry"]
