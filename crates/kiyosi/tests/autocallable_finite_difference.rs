@@ -125,23 +125,67 @@ fn scalar_fixed_snowball_consults_the_future_calendar_once() -> Result<()> {
 }
 
 #[test]
-fn terminal_binary_matches_independent_cash_and_digital_portfolio() {
-    let end = Date::new(2026, 1, 1).unwrap().start_of_day();
-    let note = BinarySnowballOption::new(BinarySnowballTerms::new(
-        0.0,
-        date(1, 1),
-        end,
-        SnowballObservation::from_columns(&[end], &[100.0], &[0.1]).unwrap(),
-        TradingCalendar::weekdays(),
-    ))
-    .unwrap();
-    let digital =
-        DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 0.1, date(1, 1), end).unwrap();
-    let context = market(100.0, date(1, 1));
-    let expected = (-0.04_f64).exp() + AnalyticDigitalEngine.price(&digital, &context).unwrap();
+fn terminal_binary_matches_independent_cash_and_digital_portfolio() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let note = terminal_binary(start, end, 100.0)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 0.1, start, end)?;
     let engine = FiniteDifferenceAutocallableEngine::default();
-    let actual = engine.price(&note, &context).unwrap();
-    assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
+    for (sigma, spot) in [
+        (0.2, 100.0),
+        (0.0001, 97.0),
+        (0.001, 97.0),
+        (0.001, 97.1),
+        (0.005, 97.0),
+    ] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.04, 0.01, sigma)?,
+            spot,
+            start,
+        )?;
+        let expected = (-0.04_f64).exp() + AnalyticDigitalEngine.price(&digital, &context)?;
+        let saved = engine.solve(&note, &context, 96.0..=101.0)?;
+        for value in [engine.price(&note, &context)?, saved.price(spot)?] {
+            assert!(
+                (value - expected).abs() < 1e-5,
+                "{sigma} {spot}: {value} != {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn low_volatility_autocall_vega_and_implied_volatility_follow_the_digital_coupon() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let note = terminal_binary(start, end, 100.0)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 0.1, start, end)?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Vega]);
+    for sigma in [0.001, 0.0049] {
+        let market = PricingContext::new(
+            BlackScholesMertonParameters::new(0.03, 0.0, sigma)?,
+            97.0,
+            start,
+        )?;
+        let reference = AnalyticDigitalEngine.price_with_greeks(&digital, &market, request)?;
+        let actual = engine.price_with_greeks(&note, &market, request)?;
+        let vega = actual.require(Greek::Vega)?;
+        assert!(
+            (vega - reference.require(Greek::Vega)?).abs() < 1e-3,
+            "{sigma}: {vega}"
+        );
+        let recovered = implied_volatility(
+            &engine,
+            &note,
+            &market,
+            (-0.03_f64).exp() + reference.price(),
+            ImpliedVolatilitySettings::new(1e-5, 0.01),
+        )?;
+        assert!((recovered - sigma).abs() < 1e-6, "{recovered}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -1112,6 +1156,27 @@ fn snowball_spot_greeks_resolve_off_grid_price_maximum() -> Result<()> {
             (-10_000.0 * actual.require(Greek::Gamma)? - expected).abs() < tolerance,
             "{spot}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn narrow_terminal_binary_retains_the_quoted_forward_gap() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let note = terminal_binary(start, end, 100.0)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 0.1, start, end)?;
+    let rate = RateTermStructure::new(start, vec![end], vec![0.99])?;
+    let market = PricingContext::new(
+        BlackScholesMertonParameters::new(rate, 0.0, 1e-17)?,
+        99.0,
+        start,
+    )?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    let expected = 0.99 + AnalyticDigitalEngine.price(&digital, &market)?;
+    let solution = engine.solve(&note, &market, 98.0..=100.0)?;
+    for actual in [engine.price(&note, &market)?, solution.price(99.0)?] {
+        assert!((actual - expected).abs() < 1e-12, "{actual} != {expected}");
     }
     Ok(())
 }

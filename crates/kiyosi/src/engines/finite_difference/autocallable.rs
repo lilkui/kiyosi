@@ -9,6 +9,7 @@ use super::{
     validate_work, validate_workspace,
 };
 use crate::engines::deterministic::{self, continuation_context};
+use crate::engines::{Payoff, PayoffKind};
 use crate::instruments::autocallable::ObservationEvent;
 use crate::instruments::autocallable::pricing::{
     Initial, expiry_payment, fixed_value_at, validate,
@@ -79,10 +80,12 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>>
     /// # Greeks
     ///
     /// Computes spline spot Greeks and completes other sensitivities with core bump defaults.
+    /// On automatic grids a terminal binary redemption narrower than the spot resolution
+    /// uses the lognormal digital price and spot Greeks.
     ///
     /// For a single valuation layer with flat BSM rates, the default first-order
     /// market sensitivities reuse the price rollback and its matrix factors.
-    /// Nondefault bumps use separate repricing.
+    /// Nondefault bumps and grids that remove carry use separate repricing.
     ///
     /// Native delta/gamma do not require feasible spot bumps; speed requires a symmetric
     /// in-domain stencil. Fixes the central upper domain for bumps. At expiry Greeks
@@ -148,6 +151,9 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>>
         let (Some(low), Some(high)) = (continuing(lower)?, continuing(upper)?) else {
             return Ok(None);
         };
+        if narrow_redemption(lower, context, self.settings)?.is_some() {
+            return Ok(None);
+        }
         let affected = lower.knock_in_affects_payoff();
         if low.knocked_in != high.knocked_in || affected != upper.knock_in_affects_payoff() {
             return Ok(None);
@@ -278,6 +284,52 @@ pub(super) fn market_bumps(
     })
 }
 
+#[derive(PartialEq)]
+struct BinaryRedemption {
+    base: f64,
+    payoff: Payoff,
+    diffusion: (f64, f64),
+}
+
+// With just one terminal call level and no knock-in, redemption is cash
+// plus a digital. Preserve quoted forward gaps narrower than a spot node.
+fn narrow_redemption<T: AutocallableTerms>(
+    note: &AutocallableNote<T>,
+    context: &PricingContext,
+    settings: FiniteDifferenceSettings,
+) -> Result<Option<BinaryRedemption>> {
+    if note.view().knock_in.is_some() {
+        return Ok(None);
+    }
+    let events = note.events();
+    let first = events.partition_point(|r| r.time() <= context.valuation_time());
+    let [event] = &events[first..] else {
+        return Ok(None);
+    };
+    if event.time() != note.expiry_time()
+        || !event.has_knock_out()
+        || event.coupon_barrier_level().is_some()
+    {
+        return Ok(None);
+    }
+    let below = note.terminal(0.0, false);
+    let above = note.knock_out_payment(event);
+    let payoff = Payoff {
+        strike: event.knock_out_level(),
+        sign: if above >= below { 1.0 } else { -1.0 },
+        kind: PayoffKind::Digital(crate::BinaryPayoff::Cash((above - below).abs())),
+    };
+    Ok(
+        super::narrow_digital_diffusion(payoff, context, note.expiry_time(), settings)?.map(
+            |diffusion| BinaryRedemption {
+                base: below.min(above),
+                payoff,
+                diffusion,
+            },
+        ),
+    )
+}
+
 fn native<T: AutocallableTerms>(
     note: &AutocallableNote<T>,
     context: &PricingContext,
@@ -301,7 +353,12 @@ fn native<T: AutocallableTerms>(
     }
     let fixed = fixed_value_at(note, context, start, state.knocked_in);
     crate::cancellation::check()?;
-    let grid = if fixed.is_none() {
+    let binary = if fixed.is_none() {
+        narrow_redemption(note, context, settings)?
+    } else {
+        None
+    };
+    let grid = if fixed.is_none() && binary.is_none() {
         let (rolled, _, _) = continuation_context(context, start)?;
         let rolled = rolled.as_ref();
         let bumps = if start == context.valuation_time() && !note.all_greeks_unavailable(context) {
@@ -333,6 +390,7 @@ fn native<T: AutocallableTerms>(
     let result = AutocallableState {
         start,
         grid,
+        binary,
         prefix: None,
         fixed: [fixed; 2],
     }
@@ -603,7 +661,56 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
         }
     }
     let mut space = SpatialGrid::new(settings.asset_step_count, [lower, upper], highest)?;
-    if settings.scheme != FiniteDifferenceScheme::ExplicitEuler {
+    // Roll back S(t) exp(-carry(t)) when drift would swamp the diffusion.
+    // The grid is in spot units at valuation. Each fixing moves with its own carry.
+    let horizon_width =
+        diffusion.sigma(0.0, highest) * (time * diffusion.variance_rate(0.0)).sqrt();
+    // The domain width includes four standard deviations. Switch when the
+    // drift exceeds another one, before it distorts prices across a vega bump.
+    let forward_grid = !D::LOCAL && horizon_width < 0.04 && width > 5.0 * horizon_width;
+    let carry_at = |at| {
+        if forward_grid {
+            dividend.log_factor(0.0, at) - risk.log_factor(0.0, at)
+        } else {
+            0.0
+        }
+    };
+    if forward_grid {
+        levels.clear();
+        let terminal = carry_at(time);
+        if let Some(ki) = t.knock_in {
+            levels.push(super::scaled(ki.level, -terminal));
+            if layered {
+                levels.extend(
+                    trading
+                        .iter()
+                        .map(|&at| super::scaled(ki.level, -carry_at(at))),
+                );
+            }
+        }
+        if let Some(d) = t.downside() {
+            levels.extend(
+                [d.lower_strike, d.upper_strike].map(|level| super::scaled(level, -terminal)),
+            );
+        }
+        for r in &events[first..] {
+            let carry = carry_at(context.valuation_time().years_until(r.time()));
+            if r.has_knock_out() {
+                levels.push(super::scaled(r.knock_out_level(), -carry));
+            }
+            levels.extend(
+                r.coupon_barrier_level()
+                    .map(|level| super::scaled(level, -carry)),
+            );
+        }
+        super::grid::concentrate_forward(
+            &mut space,
+            minimum_spot,
+            context.spot_price(),
+            horizon_width,
+            levels,
+        )?;
+    } else if settings.scheme != FiniteDifferenceScheme::ExplicitEuler {
         // Avoid resolving a tiny fraction of the diffusion width and amplifying roundoff in gamma.
         let diffusion_scale = 0.01 * diffusion.sigma(0.0, highest) * nearest.sqrt();
         let scale = (0.001 * (nearest * 365.0).min(1.0).sqrt())
@@ -617,7 +724,7 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
             diffusion.sigma(0.0, 0.0),
             settings.scheme.theta(),
             &risk,
-            &dividend,
+            if forward_grid { &risk } else { &dividend },
         )?;
     }
     let size = space.count + 1;
@@ -625,6 +732,7 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
     let buffers = || std::array::from_fn(|_| [vec![0.0; size], vec![0.0; knock_in_size]]);
     let tangent_count = bumps.iter().flatten().count() as u64;
     let bumps = if bumps.iter().any(Option::is_some)
+        && !forward_grid
         && N == 1
         && !D::LOCAL
         && settings.scheme != FiniteDifferenceScheme::ExplicitEuler
@@ -678,10 +786,27 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
         }
         breaks.push(r.coupon_barrier_level().unwrap_or(0.0));
     }
+    let shift_breaks = |breaks: &mut [f64], at| {
+        let carry = carry_at(at);
+        if forward_grid {
+            for level in breaks {
+                *level = super::scaled(*level, -carry);
+            }
+        }
+        move |spot| {
+            if forward_grid {
+                super::scaled(spot, carry)
+            } else {
+                spot
+            }
+        }
+    };
+    let terminal_asset = shift_breaks(&mut breaks, time);
     for (note, [alive, knocked]) in notes.into_iter().zip(&mut values) {
         let end_event = event(note, time, context);
         for i in 0..size {
-            let value = project_in_coordinates(&space, &breaks, i, |asset| {
+            let value = project_in_coordinates(&space, &breaks, i, |spot| {
+                let asset = terminal_asset(spot);
                 [
                     expiry_payment(note, asset, starting_knocked, end_event),
                     if layered {
@@ -720,7 +845,11 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
             for (current, dt, weight) in grid.substeps(step, settings.scheme, &mut damping) {
                 let middle = current + 0.5 * dt;
                 let rate = risk.rate(middle);
-                let q = dividend.rate(middle);
+                let q = if forward_grid {
+                    rate
+                } else {
+                    dividend.rate(middle)
+                };
                 let key = [dt, weight, rate, q];
                 let discount = (-rate * dt).exp();
                 let dividend_discount = (-q * dt).exp();
@@ -803,6 +932,7 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
                     }
                     breaks.push(r.coupon_barrier_level().unwrap_or(0.0));
                 }
+                let event_asset = shift_breaks(&mut breaks, time);
                 for ((note, [alive, knocked]), [next_alive, next_knocked]) in
                     notes.into_iter().zip(&values).zip(&mut next)
                 {
@@ -822,6 +952,7 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
                             } else {
                                 0.0
                             };
+                            let asset = event_asset(asset);
                             let hit = record
                                 .filter(|r| r.has_knock_out() && asset >= r.knock_out_level());
                             if layer == RollbackLayer::Exposure {
@@ -978,6 +1109,7 @@ struct AutocallableGrid {
 struct AutocallableState {
     start: Timestamp,
     grid: Option<AutocallableGrid>,
+    binary: Option<BinaryRedemption>,
     prefix: Option<Vec<deterministic::AutocallableFixing>>,
     // Continuation values by knock-in state. A fully deterministic horizon
     // checks fixed payments at valuation, before replaying any fixings.
@@ -1021,6 +1153,28 @@ impl AutocallableState {
             for greek in [Greek::Delta, Greek::Gamma] {
                 if spot_greeks {
                     result.set(request, greek, 0.0)?;
+                }
+            }
+            return Ok(result);
+        }
+        if let Some(binary) = &self.binary {
+            let expiry = note.expiry_time();
+            let digital = crate::AnalyticDigitalEngine::lognormal(
+                binary.payoff,
+                context,
+                expiry,
+                binary.diffusion,
+                if spot_greeks {
+                    request
+                } else {
+                    GreeksRequest::new([])
+                },
+            )?;
+            let cash = scaled_signed_cash(binary.base, deterministic::discount(context, expiry)?);
+            let mut result = PricingResult::new(state.coupon + cash + digital.price())?;
+            for greek in [Greek::Delta, Greek::Gamma] {
+                if let Some(value) = digital.get(greek) {
+                    result.set(request, greek, value)?;
                 }
             }
             return Ok(result);
@@ -1147,6 +1301,7 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
             fixed,
             prefix,
             grid: None,
+            binary: None,
         };
         let mut pending = false;
         let mut starting_knocked = true;
@@ -1186,6 +1341,9 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
             }
         }
         if pending {
+            solution.binary = narrow_redemption(note, context, self.settings)?;
+        }
+        if pending && solution.binary.is_none() {
             let (rolled, carry, _) = continuation_context(&anchor, start)?;
             let rolled = rolled.as_ref();
             solution.grid = Some(diffusion::with_diffusion!(rolled, |diffusion| solve_grid(

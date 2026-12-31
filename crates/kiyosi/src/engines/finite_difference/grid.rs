@@ -1,4 +1,5 @@
 use crate::numerics::{log_ratio, scaled_cash};
+use std::collections::BTreeSet;
 
 use super::{Curve, FiniteDifferenceScheme, FiniteDifferenceSettings, Result, invalid_grid};
 
@@ -675,6 +676,56 @@ impl SpatialGrid {
             second / self.spacing / self.spacing * scale,
         ]
     }
+}
+
+// Resolve nearby shifted fixings and the closest one on either side of the spot range.
+pub(super) fn concentrate_forward(
+    space: &mut SpatialGrid,
+    minimum_spot: f64,
+    maximum_spot: f64,
+    horizon_width: f64,
+    levels: impl IntoIterator<Item = f64>,
+) -> Result<()> {
+    let unresolved = || {
+        crate::Error::NonConvergence(
+            "finite-difference grid cannot resolve forward-shifted fixings".into(),
+        )
+    };
+    let mut anchors = BTreeSet::from([minimum_spot.to_bits(), maximum_spot.to_bits()]);
+    let anchor_limit = space.count / 2;
+    let margin = 12.0 * horizon_width;
+    let near_lower = scaled_cash(minimum_spot, -margin);
+    let near_upper = scaled_cash(maximum_spot, margin);
+    let (lower, upper) = (space.lower, space.upper);
+    let mut below = lower;
+    let mut above = upper;
+    for level in levels {
+        crate::cancellation::check()?;
+        if level < near_lower {
+            below = below.max(level);
+        } else if level > near_upper {
+            above = above.min(level);
+        } else if level > lower && level < upper {
+            anchors.insert(level.to_bits());
+            if anchors.len() > anchor_limit {
+                return Err(unresolved());
+            }
+        }
+    }
+    anchors.extend(
+        [below, above]
+            .into_iter()
+            .filter(|&level| level > lower && level < upper)
+            .map(f64::to_bits),
+    );
+    if anchors.len() > anchor_limit {
+        return Err(unresolved());
+    }
+    concentrate(
+        space,
+        anchors.into_iter().map(f64::from_bits).collect(),
+        (0.1 * horizon_width).max(1e-12),
+    )
 }
 
 pub(super) fn concentrate(space: &mut SpatialGrid, mut levels: Vec<f64>, scale: f64) -> Result<()> {

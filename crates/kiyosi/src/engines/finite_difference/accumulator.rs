@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use super::{
     Diffusion, FiniteDifferenceAccumulatorEngine, FiniteDifferenceSettings, Greek, GreeksRequest,
     NumericalShiftSettings, OptionContract, PricingContext, PricingEngine, PricingResult, Result,
@@ -256,46 +254,12 @@ fn solve_grid<D: Diffusion>(
         (carry, levels.map(|level| super::scaled(level, -carry)))
     };
     if forward_grid {
-        let unresolved = || {
-            crate::Error::NonConvergence(
-                "finite-difference grid cannot resolve forward-shifted accumulator fixings".into(),
-            )
-        };
-        let mut anchors = BTreeSet::from([minimum_spot.to_bits(), context.spot_price().to_bits()]);
-        let anchor_limit = space.count / 2;
-        let margin = 12.0 * horizon_width;
-        let near_lower = super::scaled(minimum_spot, -margin);
-        let near_upper = super::scaled(context.spot_price(), margin);
-        let mut below = lower;
-        let mut above = upper;
-        for &time in &trading {
-            crate::cancellation::check()?;
-            for level in event_grid(time).1 {
-                if level < near_lower {
-                    below = below.max(level);
-                } else if level > near_upper {
-                    above = above.min(level);
-                } else if level > lower && level < upper {
-                    anchors.insert(level.to_bits());
-                    if anchors.len() > anchor_limit {
-                        return Err(unresolved());
-                    }
-                }
-            }
-        }
-        anchors.extend(
-            [below, above]
-                .into_iter()
-                .filter(|&level| level > lower && level < upper)
-                .map(f64::to_bits),
-        );
-        if anchors.len() > anchor_limit {
-            return Err(unresolved());
-        }
-        super::grid::concentrate(
+        super::grid::concentrate_forward(
             &mut space,
-            anchors.into_iter().map(f64::from_bits).collect(),
-            (0.1 * horizon_width).max(1e-12),
+            minimum_spot,
+            context.spot_price(),
+            horizon_width,
+            trading.iter().flat_map(|&time| event_grid(time).1),
         )?;
     } else if settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler
         && horizon_width < 0.04
