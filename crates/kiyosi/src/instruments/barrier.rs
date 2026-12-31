@@ -266,6 +266,17 @@ impl BarrierOption {
     pub(crate) fn state(&self, context: &PricingContext) -> Result<(bool, bool, bool)> {
         self.monitoring.state(context, None)
     }
+    pub(crate) fn expiry_delta(&self, spot: f64, upper: Option<f64>) -> Option<f64> {
+        let (_, touched, _) = self
+            .monitoring
+            .state_at(self.expiry_time(), spot, upper)
+            .ok()?;
+        if touched == self.barrier_type().is_knock_in() {
+            self.vanilla.linear_expiry_delta(spot)
+        } else {
+            Some(0.0)
+        }
+    }
     pub(crate) fn payoff_requires_touch(&self) -> bool {
         self.monitoring
             .payoff_requires_touch(self.option_type(), self.strike())
@@ -335,6 +346,9 @@ impl OptionContract for BarrierOption {
     }
     fn expiry_time(&self) -> Timestamp {
         self.expiry_time()
+    }
+    fn linear_expiry_delta(&self, spot: f64) -> Option<f64> {
+        self.expiry_delta(spot, None)
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         if self.zero_expiry_only_payoff(context.valuation_time())

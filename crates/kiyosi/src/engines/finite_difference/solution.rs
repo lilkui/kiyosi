@@ -364,6 +364,24 @@ impl FiniteDifferenceSolution {
                 .into_iter()
                 .any(|g| active.has(g) && result.get(g).is_none())
         {
+            let two_h = 2.0 * h;
+            let wide_stencil = || {
+                two_h.is_finite()
+                    && self.range.contains(&(spot_price - two_h))
+                    && self.range.contains(&(spot_price + two_h))
+                    && crate::risk::numerical::symmetric_shift(spot_price, two_h) == two_h
+                    && !self.at_spot_discontinuity(&context, two_h)
+            };
+            if let Some(delta) = self.value.linear_expiry_delta(&context) {
+                result.set(active, Greek::Delta, delta)?;
+                result.set(active, Greek::Gamma, 0.0)?;
+                if active.has(Greek::Speed) && wide_stencil() {
+                    result.set(active, Greek::Speed, 0.0)?;
+                }
+                return Ok(result
+                    .with_request(request, self.supported)
+                    .with_unavailable_stencils(active));
+            }
             let sample_request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
             let sample = |spot| {
                 self.value
@@ -388,26 +406,17 @@ impl FiniteDifferenceSolution {
             if active.has(Greek::Speed) && result.get(Greek::Speed).is_none() {
                 if let (Some(up), Some(down)) = (up.get(Greek::Gamma), down.get(Greek::Gamma)) {
                     result.set(active, Greek::Speed, (up - down) / (2.0 * h))?;
-                } else {
-                    let two_h = 2.0 * h;
-                    if two_h.is_finite()
-                        && self.range.contains(&(spot_price - two_h))
-                        && self.range.contains(&(spot_price + two_h))
-                        && crate::risk::numerical::symmetric_shift(spot_price, two_h) == two_h
-                        && !self.at_spot_discontinuity(&context, two_h)
-                    {
-                        let up2 = sample(spot_price + two_h)?.price();
-                        let down2 = sample(spot_price - two_h)?.price();
-                        result.set(
-                            active,
-                            Greek::Speed,
-                            ((up2 - up.price()) - (up.price() - down.price())
-                                + (down.price() - down2))
-                                / h
-                                / h
-                                / two_h,
-                        )?;
-                    }
+                } else if wide_stencil() {
+                    let up2 = sample(spot_price + two_h)?.price();
+                    let down2 = sample(spot_price - two_h)?.price();
+                    result.set(
+                        active,
+                        Greek::Speed,
+                        ((up2 - up.price()) - (up.price() - down.price()) + (down.price() - down2))
+                            / h
+                            / h
+                            / two_h,
+                    )?;
                 }
             }
         }
@@ -627,6 +636,7 @@ trait Erased: Send + Sync {
         budget: &QueryBudget,
     ) -> Result<PricingResult>;
     fn extra_query_work(&self) -> usize;
+    fn linear_expiry_delta(&self, context: &PricingContext) -> Option<f64>;
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool;
     fn as_any(&self) -> &dyn Any;
     fn same(&self, other: &dyn Erased) -> bool;
@@ -649,6 +659,13 @@ where
     }
     fn extra_query_work(&self) -> usize {
         self.backend.extra_query_work()
+    }
+    fn linear_expiry_delta(&self, context: &PricingContext) -> Option<f64> {
+        if context.valuation_time() == self.instrument.expiry_time() {
+            self.instrument.linear_expiry_delta(context.spot_price())
+        } else {
+            None
+        }
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         self.backend

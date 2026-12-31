@@ -1,4 +1,4 @@
-use kiyosi::engines::MonteCarloSettings;
+use kiyosi::engines::{FiniteDifferenceEngine, MonteCarloSettings};
 use kiyosi::instruments::OptionContract;
 use kiyosi::*;
 
@@ -8,6 +8,59 @@ fn context(spot: f64) -> Result<PricingContext> {
         spot,
         Date::new(2026, 1, 1)?.start_of_day(),
     )
+}
+
+#[test]
+fn linear_expiry_puts_have_exact_spot_greeks_at_small_spots() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(365)?;
+    let mut terms = BarrierOptionTerms::new(
+        OptionType::Put,
+        100.0,
+        start,
+        end,
+        120.0,
+        BarrierType::UpAndIn,
+    );
+    terms.touch_state = Some(BarrierTouchState::Touched);
+    let barrier = BarrierOption::new(terms)?;
+    let mut terms = DoubleBarrierOptionTerms::new(
+        OptionType::Put,
+        100.0,
+        start,
+        end,
+        80.0,
+        120.0,
+        DoubleBarrierType::KnockIn,
+    );
+    terms.touch_state = Some(BarrierTouchState::Untouched);
+    let double = DoubleBarrierOption::new(terms)?;
+    let geometric =
+        GeometricAveragePriceOption::new(OptionType::Put, 100.0, start, end, end, None)?;
+    let arithmetic =
+        ArithmeticAveragePriceOption::new(OptionType::Put, 100.0, start, end, end, None)?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma, Greek::Speed]);
+    let solution =
+        FiniteDifferenceBarrierEngine::default().solve(&barrier, &context(1e-6)?, 1e-8..=1.0)?;
+    for spot in [1e-6, 1e-4] {
+        let ctx = context(spot)?;
+        for result in [
+            AnalyticBarrierEngine.price_with_greeks(&barrier, &ctx, request)?,
+            AnalyticDoubleBarrierEngine.price_with_greeks(&double, &ctx, request)?,
+            AnalyticGeometricAveragePriceEngine.price_with_greeks(&geometric, &ctx, request)?,
+            TurnbullWakemanArithmeticAveragePriceEngine.price_with_greeks(
+                &arithmetic,
+                &ctx,
+                request,
+            )?,
+            solution.price_with_greeks(spot, request, None)?,
+        ] {
+            assert_eq!(result.get(Greek::Delta), Some(-1.0));
+            assert_eq!(result.get(Greek::Gamma), Some(0.0));
+            assert_eq!(result.get(Greek::Speed), Some(0.0));
+        }
+    }
+    Ok(())
 }
 
 #[test]

@@ -241,6 +241,9 @@ impl OptionContract for DoubleBarrierOption {
     fn expiry_time(&self) -> Timestamp {
         self.expiry_time()
     }
+    fn linear_expiry_delta(&self, spot: f64) -> Option<f64> {
+        self.lower.expiry_delta(spot, Some(self.upper))
+    }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         let monitoring = &self.lower.monitoring;
         let upper = Some(self.upper);

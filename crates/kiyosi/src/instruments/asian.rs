@@ -510,6 +510,13 @@ macro_rules! average_option {
             fn expiry_time(&self) -> Timestamp {
                 self.expiry_time()
             }
+            fn linear_expiry_delta(&self, spot: f64) -> Option<f64> {
+                if self.realized_average().is_some() {
+                    Some(0.0)
+                } else {
+                    self.0.terms.linear_expiry_delta(spot)
+                }
+            }
             fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
                 if context
                     .model_parameters()

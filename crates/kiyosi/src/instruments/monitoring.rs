@@ -295,14 +295,21 @@ impl Monitoring {
         context: &PricingContext,
         upper: Option<f64>,
     ) -> Result<(bool, bool, bool)> {
-        let time = context.valuation_time();
+        self.state_at(context.valuation_time(), context.spot_price(), upper)
+    }
+    pub(crate) fn state_at(
+        &self,
+        time: Timestamp,
+        spot: f64,
+        upper: Option<f64>,
+    ) -> Result<(bool, bool, bool)> {
         let prior = self.prior(time)?;
 
         let hit = (if self.barrier_type().is_up() {
-            context.spot_price() >= self.barrier_level()
+            spot >= self.barrier_level()
         } else {
-            context.spot_price() <= self.barrier_level()
-        }) || upper.is_some_and(|upper| context.spot_price() >= upper);
+            spot <= self.barrier_level()
+        }) || upper.is_some_and(|upper| spot >= upper);
         Ok((
             prior,
             prior || self.monitored(time) && hit,
