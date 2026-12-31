@@ -3,7 +3,7 @@ use super::barrier::{
 };
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    checked, log_difference, log_interval_mass, log_narrow_interval_mass, log_normal_cdf,
+    checked, log_add, log_difference, log_interval_mass, log_narrow_interval_mass, log_normal_cdf,
     log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
 };
 use crate::{
@@ -239,6 +239,45 @@ impl Contract<'_> {
         let payoff_shift = if asset { 0.0 } else { width };
         let band_normal = barrier_strike / width;
         let strike_normal = payoff_shift - x1;
+        let distance = ratio.abs() / width;
+        if !knock_in
+            && direction.is_some()
+            && shift == 0.0
+            && distance <= 1e-6
+            && strike_normal.is_finite()
+            && band_normal.is_finite()
+        {
+            // Moving the terminal cutoff to the strike multiplies the reflected
+            // density by exp(-2xy), with x and y the two distances to the barrier.
+            let z = -eta * strike_normal;
+            let crossing = 2.0 * distance * band_normal.abs();
+            let log_distance = ratio.abs().ln() - width.ln();
+            let tail = log_add(
+                log_survival(distance, log_distance, z - distance) - crossing,
+                log_normal_cdf(z) + (-(-crossing).exp_m1()).ln(),
+            );
+            if upper != call {
+                return checked(scaled_cash(amount, discount + tail));
+            }
+            if let Some(total) = continuous_log_survival(ratio, carry, sigma, t, asset) {
+                if total - tail > 0.01 {
+                    return checked(scaled_cash(amount, discount + log_difference(total, tail)));
+                }
+                // When the density falls from the strike, trim the band after
+                // forty log units so a remote wall cannot stretch the panels.
+                let span = if z > 0.0 {
+                    band_normal.abs().min(80.0 / (z.hypot(80.0_f64.sqrt()) + z))
+                } else {
+                    band_normal.abs()
+                };
+                return surviving_band_value(
+                    [strike_normal, span.copysign(band_normal)],
+                    log_distance,
+                    band_normal.abs() - span,
+                    (amount, discount),
+                );
+            }
+        }
         if !knock_in
             && direction.is_some()
             && upper == call

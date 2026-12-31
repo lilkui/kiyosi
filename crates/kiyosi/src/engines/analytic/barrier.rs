@@ -504,7 +504,11 @@ pub(super) fn surviving_band_value(
     let mass = crate::engines::quadrature::integrate_barrier_band(
         strike_normal,
         band_normal,
-        128,
+        if band_normal.abs() * (1.0 + strike_normal.abs()) > 0.5 {
+            4096
+        } else {
+            128
+        },
         |z, fraction| (-0.5 * (z - peak) * (z + peak) + survival(fraction) - survival_scale).exp(),
     )?;
     checked(scaled_cash(

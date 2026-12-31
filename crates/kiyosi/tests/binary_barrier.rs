@@ -323,6 +323,35 @@ fn binary_knock_out_preserves_the_narrow_paying_band() -> Result<()> {
 }
 
 #[test]
+fn adjacent_knock_out_retains_a_small_fraction_of_surviving_cash() -> Result<()> {
+    let mut t = terms(BarrierType::UpAndOut);
+    t.barrier_level = 100.0;
+    let spot = libm::nextafter(t.barrier_level, 0.0);
+    // Integrate 2xy times the drifted normal density from the wall to the strike,
+    // with initial distance x and terminal distance y in standard deviations.
+    for (sigma, dividend, strike, expected) in [
+        (0.2, 0.0, 99.0, 7.141_852_343_92e-17),
+        (
+            0.005,
+            0.124_987_5,
+            100.0 * (-0.1_f64).exp(),
+            3.228_461_640_81e-17,
+        ),
+    ] {
+        let model = BlackScholesMertonParameters::new(0.0, dividend, sigma)?;
+        let context = PricingContext::new(model, spot, t.effective_time)?;
+        t.strike = strike;
+        let option = BinaryBarrierOption::cash(t.clone(), 100.0)?;
+        let price = AnalyticBinaryBarrierEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-9,
+            "{price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn no_touch_preserves_survival_at_adjacent_barriers() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = day(2026, 1, 1);
@@ -360,17 +389,38 @@ fn no_touch_preserves_survival_at_adjacent_barriers() -> Result<()> {
             } else {
                 OptionType::Call
             };
-            let terms = BinaryBarrierTerms::new(direction, barrier, start, end, barrier, kind);
-            let binary = if contract.payout().is_some() {
-                BinaryBarrierOption::cash(terms, spot)?
-            } else {
-                BinaryBarrierOption::asset(terms)?
+            let binary_price = |direction, strike| {
+                let terms = BinaryBarrierTerms::new(direction, strike, start, end, barrier, kind);
+                let binary = if contract.payout().is_some() {
+                    BinaryBarrierOption::cash(terms, spot)?
+                } else {
+                    BinaryBarrierOption::asset(terms)?
+                };
+                AnalyticBinaryBarrierEngine.price(&binary, &context)
             };
-            let price = AnalyticBinaryBarrierEngine.price(&binary, &context)?;
+            let price = binary_price(direction, barrier)?;
             assert!(
                 (price / expected - 1.0).abs() < 1e-12,
                 "{direction:?} at {barrier}: {price} vs {expected}"
             );
+            // At zero log drift the limiting survival density is proportional to y exp(-y²/2).
+            for distance in [0.05_f64, 1.0, 4.0] {
+                let sign = if kind == BarrierType::UpAndOut {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let strike = barrier * (sign * sigma * distance).exp();
+                let tail = binary_price(direction, strike)?;
+                let sum = binary_price(OptionType::Call, strike)?
+                    + binary_price(OptionType::Put, strike)?;
+                let expected_tail = expected * (-0.5 * distance * distance).exp();
+                assert!(
+                    (tail / expected_tail - 1.0).abs() < 1e-11,
+                    "{tail} vs {expected_tail}"
+                );
+                assert!((sum / expected - 1.0).abs() < 1e-12, "{sum} vs {expected}");
+            }
         }
     }
     Ok(())
