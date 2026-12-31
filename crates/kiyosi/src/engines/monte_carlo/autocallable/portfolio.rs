@@ -68,6 +68,24 @@ struct DailyGrid<'a> {
     excursion: f64,
 }
 
+fn calendar_key<T: AutocallableTerms>(
+    note: &AutocallableNote<T>,
+    charge: impl Fn(u64) -> Result<()>,
+) -> Result<u64> {
+    let calendar = note.calendar();
+    charge(
+        calendar
+            .overrides()
+            .map_or(0, |(_, closed, open)| (closed.len() + open.len()) as u64),
+    )?;
+    let mut key = DefaultHasher::new();
+    note.observation_clock_time()
+        .map(TimeOfDay::micros_since_midnight)
+        .hash(&mut key);
+    calendar.hash_key(&mut key)?;
+    Ok(key.finish())
+}
+
 #[derive(Default)]
 pub(super) struct DailyGrids<'a>(Vec<DailyGrid<'a>>);
 
@@ -142,15 +160,7 @@ impl<'a> DailyGrids<'a> {
             }
             let key = grid_key(&steps, true, false)?.0;
             let prefix_key = if maturity_on_grid {
-                charge(
-                    calendar
-                        .overrides()
-                        .map_or(0, |(_, closed, open)| (closed.len() + open.len()) as u64),
-                )?;
-                let mut key = DefaultHasher::new();
-                clock.micros_since_midnight().hash(&mut key);
-                calendar.hash_key(&mut key)?;
-                Some(key.finish())
+                Some(calendar_key(note, &charge)?)
             } else {
                 None
             };
@@ -656,7 +666,7 @@ fn price_coupon_families<T: AutocallableTerms>(
     for (index, (_, plan)) in group.iter().enumerate() {
         crate::cancellation::check()?;
         let candidates = by_key
-            .entry(plan.note.portfolio_family_key(PortfolioVariation::Coupon)?)
+            .entry(plan.family_key(PortfolioVariation::Coupon, work)?)
             .or_default();
         let mut family = None;
         for &candidate in &*candidates {
@@ -793,7 +803,7 @@ fn price_shared<T: AutocallableTerms>(
     let mut strips = Vec::with_capacity(notes.len());
     let mut offset = 0;
     for variation in [PortfolioVariation::KnockOut, PortfolioVariation::KnockIn] {
-        for mut levels in threshold_families(notes, &selected, variation)? {
+        for mut levels in threshold_families(notes, &selected, variation, work)? {
             if levels.len() < 3 {
                 continue;
             }
@@ -841,6 +851,7 @@ fn threshold_families<T: AutocallableTerms>(
     notes: &[&IndexedPlan<'_, T>],
     selected: &[bool],
     variation: PortfolioVariation,
+    work: &BatchWork,
 ) -> Result<Vec<Vec<(f64, usize)>>> {
     let mut by_key = HashMap::<_, Vec<usize>>::new();
     let mut families: Vec<Vec<(f64, usize)>> = Vec::new();
@@ -873,9 +884,7 @@ fn threshold_families<T: AutocallableTerms>(
         let Some(level) = level.filter(|level| level.is_finite()) else {
             continue;
         };
-        let candidates = by_key
-            .entry(plan.note.portfolio_family_key(variation)?)
-            .or_default();
+        let candidates = by_key.entry(plan.family_key(variation, work)?).or_default();
         let mut family = None;
         for &candidate in &*candidates {
             let reference = &notes[families[candidate][0].1].1;
@@ -944,6 +953,18 @@ struct SharedInterval {
 }
 
 impl<T: AutocallableTerms> PathPlan<'_, T> {
+    fn family_key(&self, variation: PortfolioVariation, work: &BatchWork) -> Result<(u64, u64)> {
+        let calendar = match self
+            .shared_events
+            .as_ref()
+            .and_then(|events| events.prefix_key)
+        {
+            Some(key) => key,
+            None => calendar_key(self.note, |visits| work.charge_visits(visits))?,
+        };
+        Ok((calendar, self.note.portfolio_family_key(variation)?))
+    }
+
     fn shared_daily_grid(&self) -> bool {
         self.shared_events.is_some() || self.steps.iter().any(|step| step.observe_knock_in)
     }
@@ -1661,6 +1682,68 @@ fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        BlackScholesMertonParameters, Date, KnockInObservation, SnowballObservation,
+        SnowballOption, SnowballTerms,
+    };
+
+    fn daily_terms() -> Result<SnowballTerms> {
+        let start = Date::new(2025, 1, 1)?.start_of_day();
+        let end = start.add_days(2)?;
+        Ok(SnowballTerms::new(
+            0.06,
+            100.0,
+            80.0,
+            100.0,
+            60.0,
+            start,
+            end,
+            vec![SnowballObservation::new(end, 110.0, 0.08)?],
+            KnockInObservation::EveryTradingDay {
+                observation_clock_time: start.time_of_day(),
+            },
+            TradingCalendar::weekdays(),
+        ))
+    }
+
+    #[test]
+    fn family_keys_distinguish_calendars_and_observation_clocks() -> Result<()> {
+        let terms = daily_terms()?;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?,
+            100.0,
+            terms.effective_time,
+        )?;
+        let engine = MonteCarloAutocallableEngine::default();
+        let mut keys = HashSet::new();
+        for (day, hour) in [(6, 0), (7, 0), (6, 1)] {
+            let note = SnowballOption::new(SnowballTerms {
+                calendar: TradingCalendar::custom(
+                    TradingCalendar::weekdays(),
+                    vec![Date::new(2025, 1, day)?],
+                    vec![],
+                    None,
+                )?,
+                knock_in_observation: KnockInObservation::EveryTradingDay {
+                    observation_clock_time: TimeOfDay::new(hour, 0, 0, 0)?,
+                },
+                ..terms.clone()
+            })?;
+            let Sample::Path(plan) = engine.prepare_sample_on_grid::<_, 1>(
+                &note,
+                &context,
+                Some(&mut DailyGrids::default()),
+                |_| Ok(()),
+            )?
+            else {
+                panic!("expected a stochastic path");
+            };
+            // A maturity on the daily grid already has a cached calendar key.
+            let work = BatchWork(Cell::new(u64::from(hour != 0)));
+            assert!(keys.insert(plan.family_key(PortfolioVariation::Coupon, &work)?));
+        }
+        Ok(())
+    }
 
     #[test]
     fn live_barrier_cursor_advances_when_lowest_note_terminates() -> Result<()> {
