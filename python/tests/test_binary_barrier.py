@@ -25,6 +25,7 @@ from kiyosi.pricing import (
 )
 from support.assertions import assert_rejection
 from support.terminal import assert_terminal_greeks
+from test_barrier import make_terms
 
 GREEKS = (
     "delta",
@@ -38,17 +39,6 @@ GREEKS = (
     "zomma",
     "rho",
 )
-
-
-def make_terms(**changes):
-    return {
-        "option_type": "call",
-        "strike": 100,
-        "effective_time": datetime(2025, 1, 1),
-        "expiry_time": datetime(2026, 1, 1),
-        "barrier_level": 120,
-        "barrier_type": "up_and_out",
-    } | changes
 
 
 def make_touch(payoff_type="cash", **changes):
