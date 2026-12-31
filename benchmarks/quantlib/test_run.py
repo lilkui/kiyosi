@@ -705,7 +705,7 @@ class CommandTests(unittest.TestCase):
                 args.quantlib_executable = binary
                 source = {"revision": name, "dirty_state": ""}
 
-                def compile_adapter(argv, **_):
+                def compile_adapter(argv, *, name=name, **_):
                     if "-o" in argv:
                         Path(argv[argv.index("-o") + 1]).write_bytes(name.encode())
                         return ""
