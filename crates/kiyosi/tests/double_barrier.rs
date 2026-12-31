@@ -136,6 +136,35 @@ fn narrow_double_knock_out_payoffs_match_high_precision_killed_density() -> Resu
 }
 
 #[test]
+fn remote_opposite_wall_preserves_the_payoff_one_float_from_knock_out() -> Result<()> {
+    for spot in [100.0, 1e12] {
+        for direction in [OptionType::Call, OptionType::Put] {
+            let mut input = terms(direction, DoubleBarrierType::KnockOut);
+            if direction == OptionType::Call {
+                input.lower_barrier = libm::nextafter(spot, 0.0);
+                input.upper_barrier = spot * 10.0;
+                input.strike = input.lower_barrier;
+            } else {
+                input.lower_barrier = spot / 10.0;
+                input.upper_barrier = libm::nextafter(spot, f64::INFINITY);
+                input.strike = input.upper_barrier;
+            }
+            // At zero carry the stopped spot has mean spot. The near wall pays
+            // zero and the far wall is over 22 standard deviations away.
+            let expected = (spot - input.strike).abs();
+            let context = market(spot, input.effective_time, 0.1, 0.0, 0.0);
+            let price =
+                AnalyticDoubleBarrierEngine.price(&DoubleBarrierOption::new(input)?, &context)?;
+            assert!(
+                (price / expected - 1.0).abs() < 1e-11,
+                "{direction:?} {spot}: {price} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn remote_double_knockouts_preserve_small_at_the_money_payoffs() -> Result<()> {
     let spot = 1e13;
     let sigma = 1e-12;

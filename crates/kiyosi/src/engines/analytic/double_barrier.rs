@@ -8,8 +8,8 @@ use crate::numerics::{
     scaled_signed_cash,
 };
 use crate::{
-    AnalyticEuropeanEngine, Error, ObservationMode, OptionType, PricingContext, PricingEngine,
-    RebateTiming, Result,
+    AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOptionChanges, BarrierType, Error,
+    ObservationMode, OptionType, PricingContext, PricingEngine, RebateTiming, Result,
 };
 use std::f64::consts::PI;
 
@@ -744,12 +744,40 @@ fn remote_knock_out_value(
     };
     let log_probability = density.log_exit_bound(drift);
     let log_roundoff = (0.5 * f64::EPSILON).ln();
-    if log_probability >= log_roundoff || log_probability.is_nan() {
+    if log_probability < log_roundoff {
+        let vanilla = AnalyticEuropeanEngine.price(option.vanilla(), context)?;
+        return Ok((log_scale + log_probability <= vanilla.ln() + log_roundoff).then_some(vanilla));
+    }
+    // Near one wall the asset and cash moments can lose the whole payoff.
+    // Use the single-wall price only if the other wall cannot change it at this precision.
+    let near = density.initial.min(density.upper_distance);
+    if near > 1e-6 * density.volatility * density.time.sqrt() {
         return Ok(None);
     }
-    let vanilla = AnalyticEuropeanEngine.price(option.vanilla(), context)?;
-    // Use the stable vanilla payoff only when the entire excluded value is below roundoff.
-    Ok((log_scale + log_probability <= vanilla.ln() + log_roundoff).then_some(vanilla))
+    let (level, kind, omitted) = if density.initial <= density.upper_distance {
+        (
+            density.lower,
+            BarrierType::DownAndOut,
+            density.log_hit_bound(density.upper_distance, drift),
+        )
+    } else {
+        (
+            density.upper,
+            BarrierType::UpAndOut,
+            density.log_hit_bound(density.initial, -drift),
+        )
+    };
+    if omitted >= log_roundoff {
+        return Ok(None);
+    }
+    let single = option.lower.replace(BarrierOptionChanges {
+        barrier_level: Some(level),
+        barrier_type: Some(kind),
+        rebate: Some(0.0),
+        ..Default::default()
+    })?;
+    let price = AnalyticBarrierEngine.price(&single, context)?;
+    Ok((log_scale + omitted <= price.ln() + log_roundoff).then_some(price))
 }
 
 fn vanilla_payoff_underflows(
