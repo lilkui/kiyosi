@@ -165,6 +165,52 @@ fn remote_opposite_wall_preserves_the_payoff_one_float_from_knock_out() -> Resul
 }
 
 #[test]
+fn tight_double_barriers_preserve_small_payoffs_and_in_out_parity() -> Result<()> {
+    let spot = 1e13;
+    // Decimal image series with the exact binary64 wall prices.
+    for (gap, sigma, expected_in, expected_out) in [
+        (
+            0.1,
+            1e-14,
+            0.033_248_865_706_173_77,
+            0.006_645_362_333_969_498,
+        ),
+        (
+            0.3,
+            1e-14,
+            0.000_791_462_068_937_731_9,
+            0.039_102_765_971_205_54,
+        ),
+        (10.0, 1e-12, 3.315_784_001_298_354, 0.673_638_802_715_972_7),
+    ] {
+        let mut input = terms(OptionType::Call, DoubleBarrierType::KnockIn);
+        input.strike = spot;
+        input.lower_barrier = spot - gap;
+        input.upper_barrier = spot + gap;
+        let context = market(spot, input.effective_time, sigma, 0.0, 0.0);
+        let engine = AnalyticDoubleBarrierEngine;
+        let knock_in = engine.price(&DoubleBarrierOption::new(input.clone())?, &context)?;
+        input.barrier_type = DoubleBarrierType::KnockOut;
+        let option = DoubleBarrierOption::new(input)?;
+        let knock_out = engine.price(&option, &context)?;
+        let vanilla = EuropeanOption::new(
+            OptionType::Call,
+            spot,
+            option.effective_time(),
+            option.expiry_time(),
+        )?;
+        let vanilla = AnalyticEuropeanEngine.price(&vanilla, &context)?;
+        assert!((knock_in / expected_in - 1.0).abs() < 1e-12, "{knock_in}");
+        assert!(
+            (knock_out / expected_out - 1.0).abs() < 1e-12,
+            "{knock_out}"
+        );
+        assert!(((knock_in + knock_out) / vanilla - 1.0).abs() < 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
 fn remote_double_knockouts_preserve_small_at_the_money_payoffs() -> Result<()> {
     let spot = 1e13;
     let sigma = 1e-12;

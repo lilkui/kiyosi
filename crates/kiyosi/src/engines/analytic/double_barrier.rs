@@ -416,7 +416,7 @@ impl AbsorbingDistribution {
             )
         };
         let deviation = self.volatility * self.time.sqrt();
-        if width <= 0.0 || !deviation.is_finite() || width > 1e-3 * self.band.min(deviation) {
+        if width <= 0.0 || !deviation.is_finite() || width > self.band {
             return Ok(None);
         }
         let x = start / deviation;
@@ -425,9 +425,14 @@ impl AbsorbingDistribution {
         let width_std = width / deviation;
         // Limit the density variation across the payoff interval.
         let tilt = width_std * (x.abs() + drift.abs());
-        if !tilt.is_finite() || tilt > 0.125 {
+        let panels = if width <= 1e-3 * self.band.min(deviation) && tilt <= 0.125 {
+            1
+        } else if width <= 1e-6 && width_std <= 4.0 && tilt <= 24.0 {
+            // Tiny log payoffs lose precision in the difference of asset and cash moments.
+            32
+        } else {
             return Ok(None);
-        }
+        };
         let log_density = |fraction: f64| {
             let y = width_std * fraction;
             if ratio < 0.5 {
@@ -462,17 +467,20 @@ impl AbsorbingDistribution {
             return Ok(None);
         }
         let mut integral = 0.0;
-        for (fraction, weight) in GAUSS_LEGENDRE_UNIT_5 {
-            let distance_to_strike = width * (1.0 - fraction);
-            let payoff = if call {
-                distance_to_strike.exp_m1()
-            } else {
-                -(-distance_to_strike).exp_m1()
-            };
-            integral += weight * (payoff / width) * (log_density(fraction) - center).exp();
+        for panel in 0..panels {
+            for (node, weight) in GAUSS_LEGENDRE_UNIT_5 {
+                let fraction = (f64::from(panel) + node) / f64::from(panels);
+                let distance_to_strike = width * (1.0 - fraction);
+                let payoff = if call {
+                    distance_to_strike.exp_m1()
+                } else {
+                    -(-distance_to_strike).exp_m1()
+                };
+                integral += weight * (payoff / width) * (log_density(fraction) - center).exp();
+            }
         }
         checked(scaled_cash(
-            integral,
+            integral / f64::from(panels),
             strike.ln() + discount + center + 2.0 * width.ln(),
         ))
         .map(Some)
@@ -874,7 +882,7 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
             AnalyticEuropeanEngine
                 .price(option.vanilla(), context)
                 .ok()
-                .filter(|&vanilla| surviving <= 0.5 * vanilla)
+                .filter(|&vanilla| surviving <= 0.9999 * vanilla)
                 .map(|vanilla| vanilla - surviving)
         } else {
             None
