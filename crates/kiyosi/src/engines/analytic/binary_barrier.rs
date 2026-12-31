@@ -232,17 +232,8 @@ impl Contract<'_> {
         };
         let eta = if upper { -1.0 } else { 1.0 };
         if direction.is_none() && !knock_in && shift == 0.0 {
-            let root = t.sqrt();
-            let signed_drift = eta
-                * (standardize(carry * t, sigma, root) + if asset { 0.5 } else { -0.5 } * width);
-            let distance = ratio.abs();
-            let standardized = standardize(distance, sigma, root);
-            if standardized.is_finite() && signed_drift.is_finite() {
-                let log_distance = distance.ln() - sigma.ln() - root.ln();
-                return checked(scaled_cash(
-                    amount,
-                    discount + log_survival(standardized, log_distance, signed_drift),
-                ));
+            if let Some(survival) = continuous_log_survival(ratio, carry, sigma, t, asset) {
+                return checked(scaled_cash(amount, discount + survival));
             }
         }
         let payoff_shift = if asset { 0.0 } else { width };
@@ -300,6 +291,23 @@ impl Contract<'_> {
         };
         crate::numerics::checked_with_scale(value, scaled_cash(amount, discount))
     }
+}
+
+pub(super) fn continuous_log_survival(
+    log_barrier_over_spot: f64,
+    carry: f64,
+    sigma: f64,
+    time: f64,
+    asset: bool,
+) -> Option<f64> {
+    let root = time.sqrt();
+    let width = sigma * root;
+    let drift = -log_barrier_over_spot.signum()
+        * (standardize(carry * time, sigma, root) + if asset { 0.5 } else { -0.5 } * width);
+    let distance = log_barrier_over_spot.abs();
+    let standardized = standardize(distance, sigma, root);
+    (standardized.is_finite() && drift.is_finite())
+        .then(|| log_survival(standardized, distance.ln() - sigma.ln() - root.ln(), drift))
 }
 
 pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64) -> f64 {

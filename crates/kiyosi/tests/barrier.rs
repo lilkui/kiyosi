@@ -1086,6 +1086,25 @@ fn quantlib_reference_prices_cover_direction_activation_and_rebate_timing() {
 }
 
 #[test]
+fn continuous_knock_in_rebate_preserves_survival_one_float_from_the_barrier() -> Result<()> {
+    let mut t = terms(BarrierType::UpAndIn);
+    t.strike = 1000.0;
+    t.barrier_level = libm::nextafter(100.0, f64::INFINITY);
+    t.rebate = 1e15;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.04, 0.02, 0.2)?,
+        100.0,
+        t.effective_time,
+    )?;
+    // Zero log drift gives the reflection-principle survival probability directly.
+    let distance = ((t.barrier_level - 100.0) / 100.0).ln_1p();
+    let expected = t.rebate * (-0.04_f64).exp() * libm::erf(distance / (0.2 * 2.0_f64.sqrt()));
+    let price = AnalyticBarrierEngine.price(&BarrierOption::new(t)?, &context)?;
+    assert!((price - expected).abs() < 1e-13, "{price} != {expected}");
+    Ok(())
+}
+
+#[test]
 fn rare_hit_rebates_survive_tail_scaling_and_cancellation_is_nonnegative() {
     for up in [false, true] {
         for rate in [-0.03, 0.0, 0.04] {

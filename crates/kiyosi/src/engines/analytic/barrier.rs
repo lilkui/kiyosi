@@ -259,6 +259,16 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
             - phi * reflected(x, -rate * t, eta * y2 - eta * width, shift, false)
     };
     let e = || {
+        if option.rebate() == 0.0 {
+            return 0.0;
+        }
+        if shift == 0.0 {
+            if let Some(survival) =
+                super::binary_barrier::continuous_log_survival(ratio, carry, sigma, t, false)
+            {
+                return scaled_cash(option.rebate(), survival - rate * t);
+            }
+        }
         scaled_cdf(option.rebate(), -rate * t, eta * x2 - eta * width)
             - reflected(
                 option.rebate(),
