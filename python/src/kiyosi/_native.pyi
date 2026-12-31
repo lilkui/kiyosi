@@ -2478,7 +2478,8 @@ class QuadratureVanillaEngine(_PricingMethods[EuropeanOption | AmericanOption]):
     Uses Simpson integration for European options and Gaussian backward
     induction with piecewise cubic continuation interpolation for American
     options. American calls with nonnegative rates and nonpositive dividend
-    yields use the analytic European price. With one exercise interval,
+    yields use the analytic European price. American puts use it when rates
+    are nonpositive and dividend yields are nonnegative. With one exercise interval,
     American pricing takes the greater of immediate exercise and the analytic
     European price without using a spatial grid. With more intervals both
     values are lower bounds on the rollback price. Requires flat-rate BSM
@@ -4188,6 +4189,9 @@ class MonteCarloVanillaEngine(
     movements even when the terminal spot rounds to the strike. American
     pricing uses least-squares Monte Carlo (Longstaff-Schwartz) with step_count
     exercise intervals and requires at least two before expiry.
+    Calls with nonnegative rates and nonpositive dividend yields use terminal
+    sampling with an immediate-exercise floor. The same applies to puts with
+    nonpositive rates and nonnegative dividend yields.
     Greek scenarios with a common grid share Brownian coordinates.
     Large normalized exercise grids sample Brownian coordinates backward and
     retain one date at a time. Extreme spot ranges use checkpointed windows.

@@ -25,7 +25,7 @@ const MAX_CACHED_PATH_VALUES: usize = 128 * 1024 * 1024 / size_of::<f64>();
 const PATH_BLOCK_OVERHEAD: usize = size_of::<Vec<f64>>() + 2 * size_of::<usize>();
 
 fn uses_terminal_sampling(option: &AmericanOption, rate: f64, dividend: f64) -> bool {
-    option.option_type() == OptionType::Call && dividend <= 0.0 && rate >= 0.0
+    crate::engines::no_early_exercise(option.option_type() == OptionType::Call, rate, dividend)
 }
 
 fn validate_exercise_intervals(step_count: i32) -> Result<()> {
@@ -893,7 +893,7 @@ impl MonteCarloVanillaEngine {
         if scenarios.len() <= 3 {
             return Ok(Vec::new());
         }
-        // Call stencils crossing the no-early-exercise shortcut keep the
+        // Stencils crossing the no-early-exercise shortcut keep the
         // dedicated rate handling in the scalar Greek evaluator.
         for scenario in &scenarios {
             let model = scenario.natural_bsm_parameters()?;
@@ -1526,7 +1526,7 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
         high: &PricingContext,
         low: &PricingContext,
     ) -> Result<Option<[f64; 2]>> {
-        if option.option_type() != OptionType::Call || super::super::deterministic::enabled(high) {
+        if super::super::deterministic::enabled(high) {
             return Ok(None);
         }
         let terminal_sampling_at = |context| {

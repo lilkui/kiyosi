@@ -637,7 +637,6 @@ fn reverse_training_spot_greeks_match_scalar_price_stencils() -> Result<()> {
 
 #[test]
 fn rate_stencils_crossing_zero_keep_one_exercise_estimator() {
-    let call = option(OptionType::Call, 100.0);
     let engine = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
         sampling: MonteCarloSettings {
             path_count: 2048,
@@ -648,26 +647,32 @@ fn rate_stencils_crossing_zero_keep_one_exercise_estimator() {
     })
     .unwrap();
     let requested = NumericalShiftSettings::default().rate_shift;
-    for (rate, bump) in [
-        (-requested / 2.0, libm::nextafter(requested, 0.0)),
-        (0.0, requested),
-        (requested / 2.0, requested),
-    ] {
-        let context = market(rate, 0.0, 0.2, 100.0);
-        let result = engine
-            .price_with_greeks(&call, &context, GreeksRequest::new([Greek::Rho]))
-            .unwrap();
-        let shift = (rate + bump) - rate;
-        assert_eq!(rate - (rate - shift), shift);
-        // A subnormal positive dividend forces the grid without changing BSM coefficients.
-        let up = engine
-            .price(&call, &market(rate + shift, f64::from_bits(1), 0.2, 100.0))
-            .unwrap();
-        let down = engine
-            .price(&call, &market(rate - shift, f64::from_bits(1), 0.2, 100.0))
-            .unwrap();
-        assert!((result.require(Greek::Rho).unwrap() - (up - down) / (2.0 * shift)).abs() < 1e-10);
-        assert_eq!(result.price(), engine.price(&call, &context).unwrap());
+    let tiny = f64::from_bits(1);
+    for (direction, dividend) in [(OptionType::Call, tiny), (OptionType::Put, -tiny)] {
+        let contract = option(direction, 100.0);
+        for (rate, bump) in [
+            (-requested / 2.0, libm::nextafter(requested, 0.0)),
+            (0.0, requested),
+            (requested / 2.0, requested),
+        ] {
+            let context = market(rate, 0.0, 0.2, 100.0);
+            let result = engine
+                .price_with_greeks(&contract, &context, GreeksRequest::new([Greek::Rho]))
+                .unwrap();
+            let shift = (rate + bump) - rate;
+            assert_eq!(rate - (rate - shift), shift);
+            // A subnormal dividend of the opposite sign forces the grid without changing BSM coefficients.
+            let up = engine
+                .price(&contract, &market(rate + shift, dividend, 0.2, 100.0))
+                .unwrap();
+            let down = engine
+                .price(&contract, &market(rate - shift, dividend, 0.2, 100.0))
+                .unwrap();
+            assert!(
+                (result.require(Greek::Rho).unwrap() - (up - down) / (2.0 * shift)).abs() < 1e-10
+            );
+            assert_eq!(result.price(), engine.price(&contract, &context).unwrap());
+        }
     }
 }
 

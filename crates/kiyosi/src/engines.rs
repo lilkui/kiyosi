@@ -224,6 +224,15 @@ fn greeks<I: OptionContract>(
     })
 }
 
+// With flat rates of these signs, discounted intrinsic value dominates immediate exercise.
+fn no_early_exercise(call: bool, rate: f64, dividend: f64) -> bool {
+    if call {
+        rate >= 0.0 && dividend <= 0.0
+    } else {
+        rate <= 0.0 && dividend >= 0.0
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Payoff {
     strike: f64,

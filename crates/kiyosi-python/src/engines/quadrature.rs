@@ -151,7 +151,8 @@ quadrature_engine!(
     /// Uses Simpson integration for European options and Gaussian backward
     /// induction with piecewise cubic continuation interpolation for American
     /// options. American calls with nonnegative rates and nonpositive dividend
-    /// yields use the analytic European price. With one exercise interval,
+    /// yields use the analytic European price. American puts use it when rates
+    /// are nonpositive and dividend yields are nonnegative. With one exercise interval,
     /// American pricing takes the greater of immediate exercise and the analytic
     /// European price without using a spatial grid. With more intervals both
     /// values are lower bounds on the rollback price. Requires flat-rate BSM

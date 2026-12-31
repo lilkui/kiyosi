@@ -229,7 +229,7 @@ impl CoxRossRubinsteinVanillaEngine {
         if dt == 0.0
             || crate::engines::deterministic::enabled(context)
             || tolerance == 0.0
-            || (payoff.sign > 0.0 && dividend <= 0.0 && rate >= 0.0)
+            || super::no_early_exercise(payoff.sign > 0.0, rate, dividend)
         {
             return exact();
         }
@@ -825,7 +825,7 @@ fn native(
         return PricingResult::new(payoff.value(spot));
     }
     let no_early_exercise =
-        !payoff.is_american() || (payoff.sign > 0.0 && dividend <= 0.0 && rate >= 0.0);
+        !payoff.is_american() || super::no_early_exercise(payoff.sign > 0.0, rate, dividend);
     if !no_early_exercise {
         settings.validate_rollback()?;
     }

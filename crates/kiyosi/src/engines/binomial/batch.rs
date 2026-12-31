@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::deterministic::{self, AmericanExerciseMarket};
-use super::super::validate_rollback_work;
+use super::super::{no_early_exercise, validate_rollback_work};
 use super::{
     AmericanOption, CoxRossRubinsteinVanillaEngine, EuropeanOption, Payoff, PricingContext, Result,
     RollbackWork, flat_rates, full_american, parameters, rollback_nodes, time_step, unstable,
@@ -162,9 +162,11 @@ impl CoxRossRubinsteinVanillaEngine {
             .flatten();
         let exercise_option = |option| match (can_tile, option) {
             (Some((rate, dividend)), BinomialVanilla::American(option))
-                if option.option_type() != crate::OptionType::Call
-                    || dividend > 0.0
-                    || rate < 0.0 =>
+                if !no_early_exercise(
+                    option.option_type() == crate::OptionType::Call,
+                    rate,
+                    dividend,
+                ) =>
             {
                 Some(option)
             }
@@ -341,9 +343,11 @@ impl CoxRossRubinsteinVanillaEngine {
         let expiry = options[0].expiry_time();
         if options.iter().any(|option| {
             option.expiry_time() != expiry
-                || (option.option_type() == crate::OptionType::Call
-                    && dividend <= 0.0
-                    && rate >= 0.0)
+                || no_early_exercise(
+                    option.option_type() == crate::OptionType::Call,
+                    rate,
+                    dividend,
+                )
         }) {
             return Ok(None);
         }

@@ -5,7 +5,7 @@ use super::gaussian::{
     charge_work, integrate_terminal, integration_nodes,
 };
 use super::{QuadratureSettings, flat_rates, simpson};
-use crate::engines::Payoff;
+use crate::engines::{Payoff, no_early_exercise};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
     Sum, checked, checked_with_scale, discounted_product, log_interval_mass, log_ratio, scaled_cash,
@@ -66,7 +66,8 @@ impl QuadratureVanillaSettings {
 ///
 /// European pricing uses composite Simpson integration split at the strike.
 /// American calls use the analytic European price when rates are nonnegative
-/// and dividend yields are nonpositive. With one exercise interval, American pricing
+/// and dividend yields are nonpositive. American puts use it when rates are
+/// nonpositive and dividend yields are nonnegative. With one exercise interval, American pricing
 /// takes the greater of immediate exercise and the analytic European price without a grid.
 /// Other American pricing integrates cubic continuation curves on a strike-centered
 /// log-price grid, with linear interpolation in cells whose cubic control values
@@ -223,7 +224,7 @@ impl QuadratureVanillaEngine {
         let curve = if strikes.len() > 1
             && time > 0.0
             && self.settings.time_step_count > 1
-            && !(unit.sign > 0.0 && rate >= 0.0 && dividend <= 0.0)
+            && !no_early_exercise(unit.sign > 0.0, rate, dividend)
         {
             let carry = (rate - dividend) * time;
             let (width, half_variance) = log_transition(context, time, carry)?;
@@ -396,7 +397,7 @@ fn price_american_validated(
         return checked(payoff.value(spot));
     }
     let european = || crate::AnalyticEuropeanEngine.price(option.vanilla(), context);
-    if payoff.sign > 0.0 && rate >= 0.0 && dividend <= 0.0 {
+    if no_early_exercise(payoff.sign > 0.0, rate, dividend) {
         return european();
     }
     if settings.time_step_count == 1 {

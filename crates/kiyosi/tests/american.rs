@@ -1,3 +1,4 @@
+use kiyosi::engines::{BinomialVanillaSettings, MonteCarloSettings};
 use kiyosi::*;
 
 fn day(year: i32, month: u32, day: u32) -> Timestamp {
@@ -11,6 +12,42 @@ fn market(spot: f64, rate: f64, dividend: f64, volatility: f64) -> PricingContex
         day(2025, 1, 1),
     )
     .unwrap()
+}
+
+#[test]
+fn puts_without_early_exercise_use_terminal_pricing() -> Result<()> {
+    let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
+    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let european = EuropeanOption::new(OptionType::Put, 100.0, start, end)?;
+    let tree = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 16_001, // Above the full rollback limit.
+        ..Default::default()
+    })?;
+    let sampling = MonteCarloVanillaEngine::new(
+        MonteCarloSettings {
+            path_count: 1024,
+            seed: Some(42),
+            ..Default::default()
+        }
+        .into(),
+    )?;
+    let quadrature = QuadratureVanillaEngine::default();
+    for (rate, dividend) in [(0.0, 0.05), (-0.05, 0.0), (0.0, 0.0)] {
+        let context = market(100.0, rate, dividend, 0.2);
+        assert_eq!(
+            tree.price(&put, &context)?,
+            tree.price(&european, &context)?
+        );
+        assert_eq!(
+            sampling.price(&put, &context)?,
+            sampling.price(&european, &context)?
+        );
+        assert_eq!(
+            quadrature.price(&put, &context)?,
+            AnalyticEuropeanEngine.price(&european, &context)?
+        );
+    }
+    Ok(())
 }
 
 #[test]

@@ -358,6 +358,9 @@ sampling_settings!(
         /// movements even when the terminal spot rounds to the strike. American
         /// pricing uses least-squares Monte Carlo (Longstaff-Schwartz) with step_count
         /// exercise intervals and requires at least two before expiry.
+        /// Calls with nonnegative rates and nonpositive dividend yields use terminal
+        /// sampling with an immediate-exercise floor. The same applies to puts with
+        /// nonpositive rates and nonnegative dividend yields.
         /// Greek scenarios with a common grid share Brownian coordinates.
         /// Large normalized exercise grids sample Brownian coordinates backward and
         /// retain one date at a time. Extreme spot ranges use checkpointed windows.

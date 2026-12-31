@@ -586,7 +586,7 @@ fn solve_model<D: Diffusion>(
     let can_exercise = payoff.is_american()
         && (model.risk_free_curve().exact_flat_rate().is_none()
             || model.dividend_curve().exact_flat_rate().is_none()
-            || (!outside_grid && (payoff.sign * yield_rate > 0.0 || payoff.sign * rate < 0.0)));
+            || (!outside_grid && !super::no_early_exercise(payoff.sign > 0.0, rate, yield_rate)));
     let remove_carry = can_remove_carry && !can_exercise;
     if let Some(slices) = slices.as_deref_mut() {
         slices.remove_carry = remove_carry;

@@ -795,8 +795,8 @@ mod tests {
 /// American contracts use least-squares Monte Carlo (Longstaff-Schwartz) with
 /// strike-scaled quadratic regression of continuation values on a
 /// uniform grid, reducing to linear or constant fits for rank-deficient samples.
-/// Calls with nonpositive dividends and nonnegative rates use terminal sampling,
-/// retaining the immediate-exercise lower bound.
+/// Calls with nonpositive dividends and nonnegative rates, and puts with nonnegative
+/// dividends and nonpositive rates, use terminal sampling with an immediate-exercise floor.
 /// Sobol uses one dimension for terminal sampling or `step_count` for exercise
 /// grids, and `ceil(path_count / 2)` points with antithetic pairing.
 /// Fixed seeds reproduce results across thread counts within the same build.
@@ -823,8 +823,7 @@ mod tests {
 /// exercise updates combined, counting replayed steps and the exercise
 /// updates of each sensitivity scenario. Concurrent requests own separate
 /// workspaces.
-/// Expiry and terminal-only American calls
-/// (nonpositive dividends and nonnegative rates) do not allocate this grid.
+/// Expired contracts and terminal-only American options do not allocate this grid.
 ///
 /// # Errors
 ///
@@ -881,7 +880,7 @@ mod tests {
 /// Replays identical normal draws for every feasible bump; no samples or state
 /// survive the request. At expiry, time Greeks are absent and other Greeks follow terminal payoffs. Uses
 /// [`NumericalShiftSettings`] and [`crate::numerical_greeks`] availability rules.
-/// American calls whose rate stencil crosses zero use the exercise grid on both
+/// American options crossing the terminal sampling boundary use the exercise grid on both
 /// rate legs. Before expiry, automatic American spot bumps are 8% of spot.
 /// Exercise decisions amplify small-bump noise; check sampling error and bump bias.
 /// Query the bump with [`PricingEngine::default_spot_shift`].
