@@ -13,7 +13,12 @@ from decimal import localcontext
 from functools import partial
 from pathlib import Path
 
-from generate_european_references import normal_cdf, option_sign, validated_price
+from generate_european_references import (
+    normal_cdf,
+    option_sign,
+    validate_bsm_inputs,
+    validated_price,
+)
 from run import load_reference_cases, write_reference_report
 from suite_coverage import validate_barrier_terms
 
@@ -36,8 +41,7 @@ def reference(case, images=8, *, elapsed_days=None):
                 f"{case['id']}: barrier reference requires the one-year fixture dates"
             )
         elapsed_days = 365
-    if elapsed_days <= 0:
-        raise ValueError("barrier reference requires positive time to expiry")
+    validate_bsm_inputs(s, p.get("strike", s), sigma, elapsed_days)
     # Normalize to a unit interval using integrated rates and volatility.
     time = D(elapsed_days) / 365
     r, q, sigma = r * time, q * time, sigma * time.sqrt()

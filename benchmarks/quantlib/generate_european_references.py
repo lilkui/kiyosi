@@ -48,6 +48,14 @@ def option_sign(option):
     return 1 if option == "call" else -1
 
 
+def validate_bsm_inputs(spot, strike, volatility, days):
+    for field, value in (("spot", spot), ("strike", strike), ("volatility", volatility)):
+        if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
+            raise ValueError(f"{field} must be finite and positive")
+    if days <= 0:
+        raise ValueError("BSM reference requires positive time to expiry")
+
+
 def bsm_inputs(inputs):
     """Read flat BSM inputs at the caller's Decimal precision."""
     s, k, r, q, sigma = (
@@ -58,6 +66,7 @@ def bsm_inputs(inputs):
         datetime.date.fromisoformat(inputs["expiry"])
         - datetime.date.fromisoformat(inputs["valuation"])
     ).days
+    validate_bsm_inputs(s, k, sigma, days)
     return s, k, r, q, sigma, Decimal(days) / 365, option_sign(inputs["option"])
 
 

@@ -1603,6 +1603,29 @@ class ReportWriteTests(unittest.TestCase):
                         generator.main()
                     self.assertEqual(output.read_bytes(), self.previous)
 
+    def test_invalid_bsm_inputs_preserve_references(self):
+        root = self.path.parent
+        for generator, file, case_id, _ in self.REFERENCE_GENERATORS:
+            case = run.load_entries(run.HERE / "cases" / file)[case_id]
+            output = root / "references" / file
+            output.parent.mkdir(exist_ok=True)
+            output.write_bytes(self.previous)
+            for field, value in (
+                ("volatility", -0.2),
+                ("volatility", 0),
+                ("spot", 0),
+                ("strike", 0),
+                ("expiry", case["inputs"]["valuation"]),
+            ):
+                with self.subTest(case=case_id, field=field, value=value):
+                    invalid = case | {"inputs": case["inputs"] | {field: value}}
+                    write_report(
+                        root / "cases" / file, {"schema_version": 1, "cases": [invalid]}
+                    )
+                    with patch.object(generator, "HERE", root), self.assertRaises(ValueError):
+                        generator.main()
+                    self.assertEqual(output.read_bytes(), self.previous)
+
     def test_reference_generator_preserves_destination_when_budget_is_exceeded(self):
         root = self.path.parent
         filename = "european.json"
