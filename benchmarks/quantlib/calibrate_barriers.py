@@ -1,16 +1,13 @@
 """Record installed-native accuracy and exposed series refinement (no timing)."""
 
-import json
-
 from run import (
     DEFAULT_QUANTLIB_EXECUTABLE,
     HERE,
-    NATIVE_TIMEOUT_SECONDS,
     accuracy,
-    command,
     executable_fingerprints,
     load_calibration_inputs,
     native,
+    native_libraries,
     prebuilt_rust_executable,
     validate_references,
     write_calibration_report,
@@ -26,12 +23,7 @@ def main():
         "quantlib": DEFAULT_QUANTLIB_EXECUTABLE,
     }
     fingerprints = executable_fingerprints(executables)
-    versions = {
-        backend: json.loads(
-            command([str(executable), "--info"], timeout=NATIVE_TIMEOUT_SECONDS)
-        )
-        for backend, executable in executables.items()
-    }
+    versions = native_libraries(executables)
     rows = []
     for case in cases.values():
         reference = references[case["id"]]

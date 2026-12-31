@@ -1,7 +1,6 @@
 """Record LSM pricing-path, exercise-grid and calibration-path refinements."""
 
 import copy
-import json
 import statistics
 import time
 
@@ -9,11 +8,11 @@ from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
 from run import (
     HERE,
     accuracy,
-    command,
     executable_fingerprints,
     load_calibration_inputs,
     match_build_evidence,
     native,
+    native_libraries,
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
@@ -57,10 +56,7 @@ def main():
     document = {
         "protocol": "methodology.md#american-least-squares-monte-carlo; limits and seeds declared before outputs",
         "build_evidence": match_build_evidence(evidence, fingerprints),
-        "libraries": {
-            backend: json.loads(command([str(binary), "--info"]))
-            for backend, binary in executables.items()
-        },
+        "libraries": native_libraries(executables),
         "error_budget": case["error_budget"],
         "mc_validation": case["mc_validation"],
         "experiments": [],

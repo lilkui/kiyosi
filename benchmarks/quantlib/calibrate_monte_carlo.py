@@ -1,17 +1,16 @@
 """Record predetermined MC path/time refinements without selecting seeds."""
 
 import copy
-import json
 import time
 
 from run import (
     HERE,
     accuracy,
-    command,
     executable_fingerprints,
     load_calibration_inputs,
     match_build_evidence,
     native,
+    native_libraries,
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
@@ -58,10 +57,7 @@ def main():
     }
     fingerprints = executable_fingerprints(executables)
     build_evidence = match_build_evidence(evidence, fingerprints)
-    libraries = {
-        backend: json.loads(command([str(binary), "--info"]))
-        for backend, binary in executables.items()
-    }
+    libraries = native_libraries(executables)
     checks = analytic_checks(cases, references, executables)
     rows = []
     selected_profiles = {}

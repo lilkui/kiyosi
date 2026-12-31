@@ -21,6 +21,7 @@ def main():
         "quantlib": HERE / "build/quantlib_bench",
     }
     fingerprints = run.executable_fingerprints(executables)
+    run.native_libraries(executables)
     evidence = {
         "schema_version": 1,
         "declared_budget": 0.005,

@@ -830,6 +830,26 @@ def validate_native_registry(backend, metadata, expected_library):
         )
 
 
+def native_libraries(executables, *, report=None):
+    """Check adapter identities and retain registry diagnostics in the run report."""
+    info = {
+        backend: json.loads(
+            command([str(executable), "--info"], timeout=NATIVE_TIMEOUT_SECONDS),
+            parse_constant=reject_constant,
+            parse_float=finite_float,
+        )
+        for backend, executable in executables.items()
+    }
+    if report is not None:
+        report["libraries"] = info
+    for backend, metadata in info.items():
+        expected_library = "QuantLib" if backend == "quantlib" else "kiyosi"
+        validate_native_registry(backend, metadata, expected_library)
+    if info["quantlib"]["version"] != "1.44":
+        raise ValueError(f"QuantLib 1.44 headers required: {info['quantlib']}")
+    return info
+
+
 def native_family_error(family, backend, metadata):
     """Return the reason a native adapter cannot benchmark a family."""
     if family not in metadata["families"]:
@@ -1183,18 +1203,7 @@ def main(argv=None):
         report["build"] = match_build_evidence(report["build"], fingerprints)
         if not args.no_build and not isinstance(report["build"], dict):
             raise ValueError("native executables changed after the benchmark build")
-        info = {
-            backend: json.loads(
-                command([str(executable), "--info"], timeout=NATIVE_TIMEOUT_SECONDS),
-                parse_constant=reject_constant,
-                parse_float=finite_float,
-            )
-            for backend, executable in executables.items()
-        }
-        report["libraries"] = info
-        for backend, metadata in info.items():
-            expected_library = "QuantLib" if backend == "quantlib" else "kiyosi"
-            validate_native_registry(backend, metadata, expected_library)
+        info = native_libraries(executables, report=report)
         for cell in report["coverage"]["cells"]:
             cell["native_support"] = {
                 backend: native_family_error(cell["family"], backend, info[backend])
@@ -1226,8 +1235,6 @@ def main(argv=None):
         }
         if any(item["filename_version"] not in (None, "1.44") for item in resolved):
             raise ValueError(f"QuantLib 1.44 runtime filename required: {resolved}")
-        if info["quantlib"]["version"] != "1.44":
-            raise ValueError(f"QuantLib 1.44 headers required: {info['quantlib']}")
         for index, row in enumerate(report["cases"]):
             if row["status"] != "pending":
                 continue

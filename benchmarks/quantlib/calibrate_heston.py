@@ -48,6 +48,7 @@ def main():
     reference_probe = HERE / "build/heston_reference"
     artifacts = {**executables, "reference_probe": reference_probe}
     fingerprints = run.executable_fingerprints(artifacts)
+    run.native_libraries(executables)
     records = []
     for case in cases.values():
         if case["family"] != "heston_analytic":

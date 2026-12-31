@@ -316,6 +316,7 @@ class CoverageTests(unittest.TestCase):
             (root / "build/quantlib_bench").write_text("QuantLib adapter")
             with (
                 patch.object(calibrate_local_vol, "HERE", root),
+                patch("run.native_libraries"),
                 patch("run.prebuilt_rust_executable", return_value=rust),
                 patch("run.native", side_effect=native),
                 self.assertRaisesRegex(TimeoutError, "second case timed out"),

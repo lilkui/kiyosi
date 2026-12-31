@@ -23,6 +23,7 @@ from run import (
     load_reference_cases,
     lock_reference_probe,
     native,
+    native_libraries,
     prebuilt_rust_executable,
     validate_reference,
     validate_reference_inputs,
@@ -193,6 +194,7 @@ def calibrate(executable):
         "quantlib": HERE / "build/quantlib_bench",
     }
     fingerprints = executable_fingerprints(binaries)
+    native_libraries(binaries)
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             value, uncertainty = american_value, AMERICAN_REFERENCE_UNCERTAINTY
