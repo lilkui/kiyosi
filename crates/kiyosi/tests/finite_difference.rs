@@ -234,6 +234,41 @@ fn automatic_american_vega_uses_consistent_strike_concentration() -> Result<()> 
 }
 
 #[test]
+fn american_rate_sensitivities_are_stable_across_zero() -> Result<()> {
+    let (start, end) = dates();
+    for (direction, greek, carry) in [
+        (OptionType::Call, Greek::DividendRho, 0.05_f64),
+        (OptionType::Put, Greek::Rho, -0.05),
+    ] {
+        let strike = 100.0 * carry.exp();
+        let american = AmericanOption::new(direction, strike, start, end)?;
+        let european = EuropeanOption::new(direction, strike, start, end)?;
+        for (sigma, rate_shift) in [(0.001, 1e-4), (0.2, 1e-8)] {
+            let context = |bump| match direction {
+                OptionType::Call => market(100.0, 0.05, bump, sigma),
+                OptionType::Put => market(100.0, bump, 0.05, sigma),
+            };
+            let actual = FiniteDifferenceVanillaEngine::default()
+                .price_with_greeks_with_settings(
+                    &american,
+                    &context(0.0),
+                    GreeksRequest::new([greek]),
+                    NumericalShiftSettings {
+                        rate_shift,
+                        ..Default::default()
+                    },
+                )?
+                .require(greek)?;
+            // Exercise at the positive bump requires a 500-fold move relative to strike.
+            let price = |q| AnalyticEuropeanEngine.price(&european, &context(q));
+            let expected = (price(rate_shift)? - price(-rate_shift)?) / (2.0 * rate_shift);
+            assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn american_upper_boundary_includes_intermediate_exercise() -> Result<()> {
     let (start, end) = dates();
     let exercise = start.add_days(182)?;

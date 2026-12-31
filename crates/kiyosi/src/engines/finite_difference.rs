@@ -521,30 +521,6 @@ fn solve_model<D: Diffusion>(
     let level = spot.max(payoff.strike);
     let discount = [risk.log_factor(0.0, time), dividend.log_factor(0.0, time)];
     let carry = discount[1] - discount[0];
-    let can_exercise = payoff.is_american()
-        && (model.risk_free_curve().exact_flat_rate().is_none()
-            || model.dividend_curve().exact_flat_rate().is_none()
-            || payoff.sign * dividend.rate(0.0) > 0.0
-            || payoff.sign * risk.rate(0.0) < 0.0);
-    // Roll back in spot units before forward growth. Cash uses the risk-free
-    // discount; removing growth from asset payoffs leaves the dividend discount.
-    let mut rollback_payoff = payoff;
-    let adjusted_strike = scaled(payoff.strike, -carry);
-    // A shared surface samples several expiries, each with a different carry.
-    let remove_carry = !can_exercise
-        && surface.is_none()
-        && diffusion
-            .surface()
-            .is_none_or(|(surface, _)| surface.constant_volatility().is_some())
-        && concentrate
-        && settings.scheme == FiniteDifferenceScheme::Rannacher
-        && adjusted_strike.is_normal();
-    if let Some(slices) = slices.as_deref_mut() {
-        slices.remove_carry = remove_carry;
-    }
-    if remove_carry {
-        rollback_payoff.strike = adjusted_strike;
-    }
     let variance_time = if diffusion::uses_business_time(context) {
         model
             .variance_time_convention()
@@ -582,7 +558,43 @@ fn solve_model<D: Diffusion>(
             "finite-difference upper bound must exceed spot and strike",
         ));
     }
-    let lower = grid::spot_floor(minimum_spot, rollback_payoff.strike, domain_width);
+    // Roll back in spot units before forward growth. Cash uses the risk-free
+    // discount; removing growth from asset payoffs leaves the dividend discount.
+    let mut rollback_payoff = payoff;
+    let adjusted_strike = scaled(payoff.strike, -carry);
+    // A shared surface samples several expiries, each with a different carry.
+    let can_remove_carry = surface.is_none()
+        && diffusion
+            .surface()
+            .is_none_or(|(surface, _)| surface.constant_volatility().is_some())
+        && concentrate
+        && settings.scheme == FiniteDifferenceScheme::Rannacher
+        && adjusted_strike.is_normal();
+    let rate = risk.rate(0.0);
+    let yield_rate = dividend.rate(0.0);
+    let floor = |strike| grid::spot_floor(minimum_spot, strike, domain_width);
+    // Exercise requires q*S >= r*K for calls and q*S <= r*K for puts.
+    // Check the extreme spot after forward growth over the entire grid.
+    let outside_grid = can_remove_carry
+        && rate > 0.0
+        && yield_rate > 0.0
+        && if payoff.sign > 0.0 {
+            rate > yield_rate && yield_rate / rate < adjusted_strike / upper
+        } else {
+            yield_rate > rate && rate / yield_rate < floor(adjusted_strike) / adjusted_strike
+        };
+    let can_exercise = payoff.is_american()
+        && (model.risk_free_curve().exact_flat_rate().is_none()
+            || model.dividend_curve().exact_flat_rate().is_none()
+            || (!outside_grid && (payoff.sign * yield_rate > 0.0 || payoff.sign * rate < 0.0)));
+    let remove_carry = can_remove_carry && !can_exercise;
+    if let Some(slices) = slices.as_deref_mut() {
+        slices.remove_carry = remove_carry;
+    }
+    if remove_carry {
+        rollback_payoff.strike = adjusted_strike;
+    }
+    let lower = floor(rollback_payoff.strike);
     let mut space = SpatialGrid::new(
         settings.asset_step_count,
         [lower, upper],
