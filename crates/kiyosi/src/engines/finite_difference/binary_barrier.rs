@@ -315,8 +315,11 @@ fn solve_grid<D: Diffusion>(
             |level| diffusion.sigma(0.0, level),
         )?;
     }
-    let observations =
-        diffusion::observation_times(context.valuation_time(), expiry, option.observation_times())?;
+    let observations = diffusion::observation_times(
+        context.valuation_time(),
+        expiry,
+        option.future_observation_times(context.valuation_time()),
+    )?;
     let grid = diffusion::time_grid(context, horizon, settings, &risk, &dividend, &observations)?;
     let implicit_fallback = !scheduled
         && upper_barrier.is_some()

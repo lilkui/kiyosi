@@ -630,7 +630,9 @@ fn solve_grid<D: Diffusion>(
     let observations = diffusion::observation_times(
         context.valuation_time(),
         expiry,
-        terms.observation_times().unwrap_or(&[]),
+        terms
+            .monitoring
+            .future_observation_times(context.valuation_time()),
     )?;
     let grid = diffusion::time_grid(context, expiry, settings, &risk, &dividend, &observations)?;
     let implicit_fallback = !scheduled
