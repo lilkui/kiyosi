@@ -100,6 +100,24 @@ fn offsetting_expiry_coupon_and_loss_leave_volatility_unidentifiable() -> Result
     let live = note.with_coupon(-0.20)?;
     let price = engine.price(&live, &context)?;
     assert!((implied_volatility(&engine, &live, &context, price, bounds)? - 0.3).abs() < 1e-5);
+
+    let expiry = market(75.0, end);
+    let deterministic = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        75.0,
+        date(1, 1),
+    )?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma, Greek::Speed, Greek::Rho]);
+    for ctx in [&expiry, &deterministic] {
+        let result = engine.price_with_greeks(&note, ctx, request)?;
+        for greek in [Greek::Delta, Greek::Gamma, Greek::Speed] {
+            assert_eq!(result.get(greek), Some(0.0));
+        }
+        let rho = -0.75 * ctx.valuation_time().years_until(end);
+        assert!((result.require(Greek::Rho)? - rho).abs() < 1e-9);
+        let jump = engine.price_with_greeks(&live, ctx, request)?;
+        assert_eq!(jump.status(Greek::Delta), GreekStatus::Undefined);
+    }
     Ok(())
 }
 

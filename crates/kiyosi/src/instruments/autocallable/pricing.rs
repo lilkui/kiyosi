@@ -138,22 +138,18 @@ pub(crate) fn fixed_value<T: AutocallableTerms>(
 
 #[expect(
     clippy::float_cmp,
-    reason = "Exact payoff terms and exactly recoverable discounted payments determine whether valuation is constant."
+    reason = "Only identical terminal payments are fixed."
 )]
-pub(crate) fn fixed_value_at<T: AutocallableTerms>(
+pub(super) fn fixed_expiry_payment<T: AutocallableTerms>(
     note: &AutocallableNote<T>,
-    context: &PricingContext,
-    time: Timestamp,
+    first_observation: Timestamp,
     knocked_in: bool,
 ) -> Option<f64> {
     let t = note.view();
     let earlier_knock_in = t.daily_knock_in()
-        && time < note.expiry_time()
+        && first_observation < note.expiry_time()
         && note
-            .has_daily_observation(
-                time.add_micros(1).ok()?,
-                note.expiry_time().add_micros(-1).ok()?,
-            )
+            .has_daily_observation(first_observation, note.expiry_time().add_micros(-1).ok()?)
             .ok()?;
     let expiry = note.expiry_time();
     let event = note.event_at(expiry);
@@ -190,6 +186,27 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
             return None;
         }
     }
+    Some(redemption)
+}
+
+#[expect(
+    clippy::float_cmp,
+    reason = "Exact payoff terms and exactly recoverable discounted payments determine whether valuation is constant."
+)]
+pub(crate) fn fixed_value_at<T: AutocallableTerms>(
+    note: &AutocallableNote<T>,
+    context: &PricingContext,
+    time: Timestamp,
+    knocked_in: bool,
+) -> Option<f64> {
+    let expiry = note.expiry_time();
+    // The valuation-time fixing is already reflected in knocked_in.
+    let first_observation = if time < expiry {
+        time.add_micros(1).ok()?
+    } else {
+        expiry
+    };
+    let redemption = fixed_expiry_payment(note, first_observation, knocked_in)?;
     let discount = |date: Timestamp| {
         context
             .model_parameters()

@@ -1514,6 +1514,11 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
         let crosses = |level| lower_spot <= level && level <= upper_spot;
         let at_expiry = context.valuation_time() == self.expiry_time();
         let mut knocked_in = self.barrier_state() == Some(AutocallableBarrierState::KnockedIn);
+        let coupon_changes_payoff = |record: &ObservationEvent| {
+            record.time != self.expiry_time()
+                || pricing::fixed_expiry_payment(self, context.valuation_time(), knocked_in)
+                    .is_none()
+        };
         let mut expiry_crossing = None;
         if let Some(record) = self.event_at(context.valuation_time()) {
             if include_current
@@ -1522,7 +1527,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                     .coupon_barrier_level()
                     .is_some_and(|level| level > 0.0 && crosses(level))
             {
-                return true;
+                return coupon_changes_payoff(record);
             }
             if record.has_knock_out() {
                 let level = record.knock_out_level();
@@ -1551,7 +1556,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                         .coupon_barrier_level()
                         .is_some_and(|level| context.forward_crosses(record.time, level, radius))
                 {
-                    return true;
+                    return coupon_changes_payoff(record);
                 }
                 if record.has_knock_out() {
                     let Ok(carry) = context.forward_carry(record.time) else {
