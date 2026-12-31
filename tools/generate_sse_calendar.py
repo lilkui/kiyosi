@@ -109,6 +109,11 @@ def recorded_holidays():
     for year in range(recorded[0].year, recorded[-1].year):
         if year not in years:
             raise ValueError(f"XSHG holiday list is missing {year}")
+    # The last recorded year replaces the entire forecast, including National Day.
+    last_year = recorded[-1].year
+    october = dates(dt.date(last_year, 10, 1), 7)
+    if any(day.weekday() < 5 and day not in recorded for day in october):
+        raise ValueError(f"XSHG holiday list is incomplete for {last_year}")
     return recorded
 
 
