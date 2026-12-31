@@ -226,7 +226,12 @@ def read_if_present(path):
 def check_file_snapshots(snapshots, operation):
     """Reject publication when a captured input or destination changes."""
     for path, original in snapshots.items():
-        if read_if_present(path) != original:
+        current = (
+            tuple(sorted(path.glob("*.json")))
+            if isinstance(original, tuple)
+            else read_if_present(path)
+        )
+        if current != original:
             raise RuntimeError(f"{operation} input changed: {path}")
 
 
@@ -240,15 +245,20 @@ def write_reference_report(destination, cases, rows, snapshots, *, operation="re
     )
 
 
-def load_entries(path, *, contents=None):
-    """Load unique scenario or reference IDs from files or a file snapshot."""
+def load_entries(path, *, contents=None, snapshots=None):
+    """Load unique IDs, optionally retaining the file list and bytes for publication."""
     entries = {}
-    files = (
-        sorted(path.glob("*.json")) if contents is None and path.is_dir() else [path]
-    )
+    files = (path,)
+    if contents is None and path.is_dir():
+        files = tuple(sorted(path.glob("*.json")))
+        if snapshots is not None:
+            files = snapshots.setdefault(path, files)
     for file in files:
+        data = file.read_bytes() if contents is None else contents
+        if snapshots is not None:
+            data = snapshots.setdefault(file, data)
         document = json.loads(
-            file.read_text() if contents is None else contents,
+            data,
             parse_constant=reject_constant,
             parse_float=finite_float,
         )
@@ -1085,7 +1095,7 @@ def main(argv=None):
             raise ValueError("native benchmarks currently support Linux")
         if not math.isfinite(args.target_ms) or args.target_ms <= 0:
             raise ValueError("target-ms must be finite and positive")
-        cases = load_entries(args.cases)
+        cases = load_entries(args.cases, snapshots=snapshots)
         selected = list(dict.fromkeys(args.case if args.case is not None else cases))
         cells = audit(cases)
         report["coverage"] = {
@@ -1126,7 +1136,7 @@ def main(argv=None):
                             "ratio": None,
                         }
                     )
-        references = load_entries(args.references)
+        references = load_entries(args.references, snapshots=snapshots)
         if not args.no_build:
             if args.rust_executable is not None:
                 raise ValueError("--rust-executable requires --no-build")

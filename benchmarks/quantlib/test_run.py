@@ -1201,6 +1201,43 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text()), self.report)
         self.assertIn("benchmark input changed", errors.getvalue())
 
+    def test_benchmark_rejects_changed_cases_references_and_file_lists(self):
+        for changed in ("cases.json", "refs/input.json", "refs/new.json"):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cases = root / "cases.json"
+                refs = root / "refs"
+                refs.mkdir()
+                manifest = '{"schema_version": 1, "cases": [{"id": "fixture"}]}'
+                cases.write_text(manifest)
+                (refs / "input.json").write_text(manifest)
+                args = [
+                    "--no-build",
+                    "--rust-executable",
+                    str(root / "absent"),
+                    "--cases",
+                    str(cases),
+                    "--references",
+                    str(refs),
+                    "--case",
+                    "fixture",
+                    "--report",
+                    str(self.path),
+                ]
+                with (
+                    patch.object(
+                        run,
+                        "table",
+                        side_effect=lambda _, path=root / changed: path.write_text(
+                            "{}"
+                        ),
+                    ),
+                    patch("sys.stderr", new_callable=io.StringIO) as errors,
+                ):
+                    self.assertEqual(run.main(args), 1)
+                self.assertIn("benchmark input changed", errors.getvalue())
+                self.assert_report_unchanged()
+
     def test_fd_comparison_preserves_report_when_inputs_change(self):
         dump = json.dump
         for changed_file in (
