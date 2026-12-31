@@ -1,6 +1,5 @@
 """Record predetermined MC path/time refinements without selecting seeds."""
 
-import copy
 import time
 
 from run import (
@@ -77,8 +76,8 @@ def main():
                     {"path_count": 262144, "step_count": steps} for steps in (2, 4, 8)
                 )
             for refinement in profiles:
-                experiment = copy.deepcopy(case)
-                experiment["profiles"][backend].update(refinement)
+                profile = case["profiles"][backend] | refinement
+                experiment = case | {"profiles": {backend: profile}}
                 ensemble = seed_ensemble(
                     experiment, references[case["id"]], executable, backend
                 )
@@ -87,7 +86,7 @@ def main():
                 row = {
                     "id": case["id"],
                     "backend": backend,
-                    "profile": experiment["profiles"][backend],
+                    "profile": profile,
                     "seed_ensemble": ensemble,
                     "timing_seed_accuracy": accuracy(
                         timing_batch["price"],

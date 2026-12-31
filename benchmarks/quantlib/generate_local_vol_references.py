@@ -1,7 +1,6 @@
 """Generate QuantLib 1.44 local-volatility references and refinements."""
 
 import argparse
-import copy
 import os
 import shlex
 from pathlib import Path
@@ -77,14 +76,14 @@ def generate(cases, selected, executable):
             "mesher_040": {"time": 4 * time, "space": 2 * space, "mesher_vol": 0.4},
             "mesher_060": {"time": 4 * time, "space": 2 * space, "mesher_vol": 0.6},
         }.items():
-            probe = copy.deepcopy(case)
-            probe["profiles"]["quantlib"].update(changes)
+            profile = case["profiles"]["quantlib"] | changes
             if asset_binary:
                 # Fully implicit reference avoids underdamped terminal-jump modes.
-                probe["profiles"]["quantlib"].update(scheme="implicit_euler", damping=0)
+                profile.update(scheme="implicit_euler", damping=0)
+            probe = case | {"profiles": {"quantlib": profile}}
             values[name] = {
                 "price": run.native(executable, probe, "quantlib", 1)["price"],
-                "profile": probe["profiles"]["quantlib"],
+                "profile": profile,
             }
             print(case["id"], name, values[name]["price"], flush=True)
         p = {key: value["price"] for key, value in values.items()}

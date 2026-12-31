@@ -1,6 +1,5 @@
 """Record LSM pricing-path, exercise-grid and calibration-path refinements."""
 
-import copy
 import statistics
 import time
 
@@ -85,15 +84,15 @@ def main():
             )
         baseline = None
         for dimension, scenario, refinement in profiles:
-            experiment = copy.deepcopy(scenario)
-            experiment["profiles"][backend].update(refinement)
+            profile = scenario["profiles"][backend] | refinement
+            experiment = scenario | {"profiles": {backend: profile}}
             ensemble = seed_ensemble(experiment, reference, executable, backend)
             timing = native(executable, experiment, backend, 1)
             row = {
                 "case_id": experiment["id"],
                 "backend": backend,
                 "dimension": dimension,
-                "profile": experiment["profiles"][backend],
+                "profile": profile,
                 "seed_ensemble": ensemble,
                 "timing_seed_accuracy": accuracy(
                     timing["price"], reference, experiment["error_budget"]

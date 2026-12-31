@@ -6,7 +6,6 @@ domains in cases/heston.json. Independent QuantLib references live in
 references/heston.json.
 """
 
-import copy
 import json
 import math
 from datetime import date
@@ -107,8 +106,8 @@ def main():
                     ]
                 )
             for label, changes in variants:
-                variant = copy.deepcopy(case)
-                variant["profiles"][backend].update(changes)
+                profile = case["profiles"][backend] | changes
+                variant = case | {"profiles": {backend: profile}}
                 result = run.native(executable, variant, backend, 1)
                 check = run.accuracy(
                     result["price"], references[case["id"]], case["error_budget"]
@@ -117,7 +116,7 @@ def main():
                     "id": case["id"],
                     "backend": backend,
                     "variant": label,
-                    "profile": variant["profiles"][backend],
+                    "profile": profile,
                     "accuracy": check,
                 }
                 if (
@@ -125,7 +124,6 @@ def main():
                     and label == "committed"
                     and case["family"] != "heston_analytic"
                 ):
-                    profile = variant["profiles"][backend]
                     parameters = {
                         "method": "fd",
                         "exercise": "american"

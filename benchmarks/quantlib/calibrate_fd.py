@@ -1,6 +1,5 @@
 """Retain actual native per-dimension FD convergence, outside normal timing."""
 
-import copy
 import math
 from datetime import date
 from pathlib import Path
@@ -107,11 +106,11 @@ def main():
                 variants["initial_time_400"] = {"time": 400}
             measurements = {}
             for name, changes in variants.items():
-                probe = copy.deepcopy(case)
-                probe["profiles"][backend].update(changes)
+                trial = profile | changes
+                probe = case | {"profiles": {backend: trial}}
                 price = run.native(executable, probe, backend, 1)["price"]
                 measurements[name] = {
-                    "profile": probe["profiles"][backend],
+                    "profile": trial,
                     **run.accuracy(price, reference, case["error_budget"]),
                 }
             if not measurements["selected"]["passed"]:

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Regenerate offline quadrature/CRR reference and refinement evidence."""
 
-import copy
 import datetime
 import json
 import os
@@ -282,8 +281,7 @@ def calibrate(executable):
             for profile in profiles:
                 if profile == case["profiles"][backend]:
                     continue
-                refined = copy.deepcopy(case)
-                refined["profiles"][backend] = profile
+                refined = case | {"profiles": {backend: profile}}
                 result = native(binary, refined, backend, 1)
                 rows.append(
                     {

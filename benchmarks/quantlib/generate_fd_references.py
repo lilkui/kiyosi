@@ -1,6 +1,5 @@
 """Regenerate independent BSM FD references outside measured work."""
 
-import copy
 from decimal import localcontext
 from pathlib import Path
 
@@ -17,8 +16,8 @@ HERE = Path(__file__).resolve().parent
 
 def analytic(case, precision):
     """Reuse independent closed forms and absorbing-density integrals."""
-    case = copy.deepcopy(case)
-    inputs = case["inputs"]
+    inputs = case["inputs"].copy()
+    case = case | {"inputs": inputs}
     product = inputs.pop("product")
     if product == "vanilla":
         return vanilla_price(inputs, precision)

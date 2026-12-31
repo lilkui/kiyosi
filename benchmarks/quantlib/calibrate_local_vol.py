@@ -1,6 +1,5 @@
 """Record local-volatility profiles and supplied-surface agreement."""
 
-import copy
 from pathlib import Path
 
 import run
@@ -121,8 +120,8 @@ def main():
                     variants["initial_time_400"] = {"time": 400}
             measurements = {}
             for name, changes in variants.items():
-                probe = copy.deepcopy(case)
-                probe["profiles"][backend].update(changes)
+                trial = profile | changes
+                probe = case | {"profiles": {backend: trial}}
                 price = run.native(executable, probe, backend, 1)["price"]
                 if (
                     name.startswith(("reference_space_", "reference_domain_"))
@@ -133,7 +132,7 @@ def main():
                         f"{case['id']}/{backend}/{name}: {price} vs {reference['value']}"
                     )
                 measurements[name] = {
-                    "profile": probe["profiles"][backend],
+                    "profile": trial,
                     **run.accuracy(price, reference, case["error_budget"]),
                 }
             if not measurements["selected"]["passed"]:

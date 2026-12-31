@@ -1,7 +1,6 @@
 """Compare FD pricing accuracy and latency across grid policies and builds."""
 
 import argparse
-import copy
 import datetime
 import json
 import os
@@ -84,9 +83,8 @@ def main(argv=None):
             ]:
                 if explicit == selected and name != "core_explicit":
                     continue
-                probe = copy.deepcopy(case)
                 # Both runner slots use Kiyosi executables for these comparisons.
-                probe["profiles"] = {"kiyosi": before, "quantlib": after}
+                probe = case | {"profiles": {"kiyosi": before, "quantlib": after}}
                 measurement = run.measure(
                     probe,
                     references[case["id"]],
