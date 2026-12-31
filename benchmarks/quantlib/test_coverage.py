@@ -874,6 +874,31 @@ class CoverageTests(unittest.TestCase):
             "missing_coverage",
         )
 
+    def test_price_profiles_cannot_change_contract_or_market_inputs(self):
+        changes = {
+            "fd-bsm-european-call": ("exercise", "american"),
+            "fd-local-vol-european-call": ("exercise", None),
+            "crr-bsm-european-call": ("exercise", None),
+            "european-bsm-atm-call": ("spot", 110),
+        }
+
+        def move_input(case):
+            if case["id"] in changes:
+                key, replacement = changes[case["id"]]
+                value = case["inputs"].pop(key)
+                if replacement is not None:
+                    case["profiles"]["kiyosi"][key] = replacement
+                    case["profiles"]["quantlib"][key] = value
+
+        report = self.run_suite(patch=move_input)
+        rows = {row["id"]: row for row in report["cases"]}
+        for identifier in changes:
+            with self.subTest(case=identifier):
+                self.assertEqual(rows[identifier]["status"], "unsupported")
+                self.assertEqual(rows[identifier]["backends"], {})
+        cells = {cell["id"]: cell["cases"] for cell in report["coverage"]["cells"]}
+        self.assertEqual(cells["fd_bsm/vanilla/european"], [])
+
     def test_american_greek_exercise_in_profiles_cannot_cover_european_cell(self):
         american = "fd-bsm-american-put-greeks"
         european = "fd-bsm-european-call-greeks"

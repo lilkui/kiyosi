@@ -18,6 +18,13 @@ BSM_GREEK_INPUTS = {
     "volatility",
 }
 FD_GREEK_INPUTS = BSM_GREEK_INPUTS | {"product", "exercise"}
+SHARED_INPUTS = FD_GREEK_INPUTS | {
+    "activation", "averaging_start", "barrier", "barrier_type", "cash", "direction",
+    "lower", "operation", "payoff", "payout", "rebate", "settlement",
+    "initial_variance", "long_run_variance", "mean_reversion_speed", "vol_of_vol",
+    "correlation", "surface_low", "surface_high", "surface_start_low",
+    "surface_start_high", "surface_end_low", "surface_end_high",
+}
 GREEK_PROFILE_KEYS = {
     "european_bsm_greeks": {"kiyosi": set(), "quantlib": set()},
     "fd_bsm_greeks": {
@@ -194,13 +201,34 @@ def fd_touch_settlement(activation, settlement):
     return settlement.removeprefix("at_")
 
 
+def valid_profile(family, inputs, profile):
+    """Keep contract and market terms common to both native adapters."""
+    if not isinstance(profile, dict) or not SHARED_INPUTS.isdisjoint(profile):
+        return False
+    # "upper" is a grid setting for finite differences and a double-barrier level.
+    if family in ("double_barrier_bsm", "double_touch_bsm") and "upper" in profile:
+        return False
+    if family == "crr_vanilla" or (
+        family in ("fd_bsm", "fd_local_vol", "fd_bsm_greeks")
+        and inputs.get("product") == "vanilla"
+    ):
+        return inputs.get("exercise") in ("american", "european")
+    return True
+
+
 def matches(case, cell):
     """Match actual adapter semantics, including implicit European/expiry terms."""
     if any(case.get(key) != cell[key] for key in ("engine", "family", "model")):
         return False
     family = case["family"]
     inputs = case.get("inputs")
-    if not isinstance(inputs, dict):
+    profiles = case.get("profiles")
+    if not isinstance(inputs, dict) or not isinstance(profiles, dict):
+        return False
+    if not all(
+        valid_profile(family, inputs, profiles.get(backend))
+        for backend in ("kiyosi", "quantlib")
+    ):
         return False
     if family in GREEK_BUNDLES:
         budgets = case.get("greek_error_budgets")
@@ -209,12 +237,10 @@ def matches(case, cell):
         required_inputs = (
             FD_GREEK_INPUTS if family == "fd_bsm_greeks" else BSM_GREEK_INPUTS
         )
-        profiles = case.get("profiles")
-        if not required_inputs <= inputs.keys() or not isinstance(profiles, dict):
+        if not required_inputs <= inputs.keys():
             return False
         for backend, allowed_keys in GREEK_PROFILE_KEYS[family].items():
-            profile = profiles.get(backend)
-            if not isinstance(profile, dict) or not profile.keys() <= allowed_keys:
+            if not profiles[backend].keys() <= allowed_keys:
                 return False
     semantics = {
         "product": PRODUCTS.get(family),

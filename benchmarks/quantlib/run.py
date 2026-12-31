@@ -19,7 +19,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from suite_coverage import GREEK_BUNDLES, REQUIRED, audit, matches
+from suite_coverage import GREEK_BUNDLES, REQUIRED, audit, matches, valid_profile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -533,6 +533,8 @@ def native(executable, case, backend, iterations, *, warmup=True):
     """Invoke the public native batch protocol outside its timed region."""
     inputs = case["inputs"]
     profile = case["profiles"][backend]
+    if not valid_profile(case["family"], inputs, profile):
+        raise ValueError(f"contract and market terms must be shared: {case['id']}")
     if set(inputs) & set(profile) or {"family", "iterations", "skip_warmup"} & (
         set(inputs) | set(profile)
     ):
