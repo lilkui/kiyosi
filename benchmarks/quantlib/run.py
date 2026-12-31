@@ -203,13 +203,6 @@ def read_build_evidence(quantlib_executable):
     return evidence
 
 
-def verified_build_evidence(evidence, executables):
-    """Retain a build record only when it identifies both supplied adapters."""
-    if isinstance(evidence, dict):
-        return match_build_evidence(evidence, executable_fingerprints(executables))
-    return evidence
-
-
 def match_build_evidence(evidence, fingerprints):
     if isinstance(evidence, dict) and evidence.get("executables") != fingerprints:
         return "unavailable: supplied executables differ from recorded build artifacts"
@@ -344,9 +337,7 @@ def prebuilt_rust_executable(
             recorded = Path(build_evidence["executables"]["kiyosi"]["path"])
             if recorded.is_absolute() and recorded.is_file():
                 executables = {"kiyosi": recorded, "quantlib": quantlib_executable}
-                if isinstance(
-                    verified_build_evidence(build_evidence, executables), dict
-                ):
+                if build_evidence["executables"] == executable_fingerprints(executables):
                     return recorded
         except (KeyError, TypeError, OSError):
             pass
