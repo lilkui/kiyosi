@@ -1875,12 +1875,8 @@ impl AccumulatorPrefix {
         let purchases = &index.purchases[..index
             .purchases
             .partition_point(|&i| knock_out.is_none_or(|stop| i < stop))];
-        let strike_distance = log_ratio(spot, option.strike());
         let accelerated = |i: usize| {
-            let fixing = self.fixings[i].forward;
-            let distance = exact_spot_distance(context, fixing.time, option.strike())
-                .unwrap_or(strike_distance + fixing.carry);
-            if call { distance < 0.0 } else { distance > 0.0 }
+            option.accelerates(self.fixings[i].forward.compare(context, option.strike()))
         };
         let count = if forward_increasing {
             purchases.partition_point(|&i| accelerated(i))
@@ -1927,11 +1923,8 @@ fn accumulator_purchase(
     option: &Accumulator,
     context: &PricingContext,
     fixing: ForwardFixing,
-    strike_distance: f64,
 ) -> f64 {
-    let distance = exact_spot_distance(context, fixing.time, option.strike())
-        .unwrap_or(strike_distance + fixing.carry);
-    option.purchase_from_strike_distance(distance)
+    option.purchase_from_comparison(fixing.compare(context, option.strike()))
 }
 
 #[expect(
@@ -1951,7 +1944,6 @@ pub(crate) fn accumulator_stencil_available(
     {
         return Ok(true);
     }
-    let strike_distance = log_ratio(low.spot_price(), option.strike());
     for fixing in accumulator_fixings(option, low, end)? {
         let AccumulatorFixing {
             forward, purchase, ..
@@ -1974,8 +1966,8 @@ pub(crate) fn accumulator_stencil_available(
             }
         }
         if purchase
-            && accumulator_purchase(option, low, forward, strike_distance)
-                != accumulator_purchase(option, high, high_fixing, strike_distance)
+            && accumulator_purchase(option, low, forward)
+                != accumulator_purchase(option, high, high_fixing)
         {
             return Ok(false);
         }
@@ -1990,7 +1982,6 @@ fn replay_accumulator(
     fixings: impl Iterator<Item = Result<AccumulatorFixing>>,
 ) -> Result<(f64, Option<f64>)> {
     let initial = context.spot_price();
-    let strike_distance = log_ratio(initial, option.strike());
     for fixing in fixings {
         crate::cancellation::check()?;
         let AccumulatorFixing {
@@ -2001,7 +1992,7 @@ fn replay_accumulator(
         let spot = spot_after_carry(initial, forward.carry)?;
         let knocked_out = knock_out && accumulator_knocks_out(option, context, forward);
         if !knocked_out && purchase {
-            quantity += accumulator_purchase(option, context, forward, strike_distance);
+            quantity += accumulator_purchase(option, context, forward);
         }
         if knocked_out || forward.time == option.expiry_time() {
             return Ok((

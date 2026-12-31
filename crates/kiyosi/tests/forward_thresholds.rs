@@ -1,4 +1,4 @@
-use kiyosi::engines::MonteCarloSettings;
+use kiyosi::engines::{FiniteDifferenceEngine, MonteCarloSettings};
 use kiyosi::*;
 
 fn settings() -> MonteCarloSettings {
@@ -74,6 +74,32 @@ fn monte_carlo_keeps_noise_on_both_sides_of_the_forward_barrier() -> Result<()> 
         engine.price_many_on_shared_grid(&notes, &context)?[1],
     ] {
         assert!((price - expected).abs() < 1e-12, "{price} != {expected}");
+    }
+    Ok(())
+}
+
+#[test]
+fn deterministic_call_accumulator_buys_one_unit_when_the_forward_rounds_to_strike() -> Result<()> {
+    let start = Date::new(2025, 1, 5)?.start_of_day();
+    let expiry = Timestamp::new(Date::new(2025, 1, 6)?, 12, 0, 0, 0)?;
+    let option = Accumulator::new(AccumulatorTerms::new(
+        100.010_620_117_187_5,
+        130.0,
+        1.0,
+        2.0,
+        start,
+        expiry,
+        start.time_of_day(),
+    ))?;
+    let model = BlackScholesMertonParameters::new(0.038_761_369_519_371_3, 0.0, 0.0)?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    // In decimal arithmetic the Monday fixing is just above strike.
+    // One unit settles at noon, worth 100 - strike * exp(-1.5 * rate / 365).
+    let expected = 0.005_309_635_680_344_048;
+    let engine = FiniteDifferenceAccumulatorEngine::default();
+    let saved = engine.solve(&option, &context, 99.0..=101.0)?;
+    for price in [engine.price(&option, &context)?, saved.price(100.0)?] {
+        assert!((price - expected).abs() < 1e-13, "{price} != {expected}");
     }
     Ok(())
 }

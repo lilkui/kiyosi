@@ -497,14 +497,16 @@ impl Accumulator {
         )
     }
     pub(crate) fn purchase(&self, spot: f64) -> f64 {
-        self.purchase_from_strike_distance(spot - self.strike())
+        self.purchase_from_comparison(spot.partial_cmp(&self.strike()))
     }
-    pub(crate) fn purchase_from_strike_distance(&self, distance: f64) -> f64 {
-        let accelerated = match self.option_type() {
-            OptionType::Call => distance < 0.0,
-            OptionType::Put => distance > 0.0,
-        };
-        if accelerated {
+    pub(crate) fn accelerates(&self, relative_to_strike: Option<Ordering>) -> bool {
+        matches!(
+            (self.option_type(), relative_to_strike),
+            (OptionType::Call, Some(Ordering::Less)) | (OptionType::Put, Some(Ordering::Greater))
+        )
+    }
+    pub(crate) fn purchase_from_comparison(&self, relative_to_strike: Option<Ordering>) -> f64 {
+        if self.accelerates(relative_to_strike) {
             self.daily_quantity() * self.acceleration_factor()
         } else {
             self.daily_quantity()
