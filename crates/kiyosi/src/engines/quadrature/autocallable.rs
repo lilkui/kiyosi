@@ -1,6 +1,6 @@
 use super::gaussian::{
     CubicInterpolation, CubicPiece, Layer, TerminalPiece, TransitionCache, integrate_cubics,
-    integrate_terminal, integration_nodes, refine_event_nodes,
+    integrate_terminal, integrate_terminal_with_bounds, integration_nodes, refine_event_nodes,
 };
 use super::{QuadratureSettings, flat_rates};
 use crate::instruments::autocallable::ObservationEvent;
@@ -151,29 +151,83 @@ struct PreparedCurve<T: AutocallableTerms> {
     rollback: PreparedRollback,
 }
 
-struct PreparedRollback {
-    nodes: Vec<f64>,
-    cash: Vec<PreparedLayer>,
-    exposure: Vec<PreparedLayer>,
-    payout_ceilings: Vec<f64>,
+enum PreparedRollback {
+    Terminal {
+        expiry: Timestamp,
+        carry: f64,
+        deviation: f64,
+        discount: f64,
+        levels: Vec<(f64, f64)>,
+        cash: Vec<Vec<TerminalPiece>>,
+    },
+    Grid {
+        nodes: Vec<f64>,
+        cash: Vec<PreparedLayer>,
+        exposure: Vec<PreparedLayer>,
+        payout_ceilings: Vec<f64>,
+    },
 }
 
 impl PreparedRollback {
-    fn price(&self, lane: usize, [current, anchor, coupon]: [f64; 3]) -> Result<f64> {
-        let cash = self.cash[lane].price(&self.nodes, current, anchor);
-        let exposure = self
-            .exposure
-            .get(lane)
-            .or_else(|| self.exposure.first())
-            .map_or(0.0, |layer| layer.price(&self.nodes, current, anchor));
-        if let Some(&ceiling) = self.payout_ceilings.get(lane) {
-            let tolerance = 1024.0 * f64::EPSILON * ceiling;
-            if cash + exposure - ceiling > tolerance {
-                return Err(Error::NonConvergence(
-                    "autocallable quadrature exceeds the discounted payout bound".into(),
-                ));
+    fn price(
+        &self,
+        lane: usize,
+        context: &PricingContext,
+        anchor: f64,
+        coupon: f64,
+    ) -> Result<f64> {
+        let (cash, exposure) = match self {
+            Self::Terminal {
+                expiry,
+                carry,
+                deviation,
+                discount,
+                levels,
+                cash,
+            } => {
+                let forward = |level| context.log_forward_moneyness(*expiry, level, *carry);
+                let value = integrate_terminal_with_bounds(
+                    &cash[lane],
+                    forward(anchor) - 0.5 * deviation * deviation,
+                    anchor,
+                    *deviation,
+                    *discount,
+                    |edge| {
+                        if edge.is_infinite() {
+                            return edge;
+                        }
+                        let &(_, level) = levels
+                            .iter()
+                            .find(|(cut, _)| cut.to_bits() == edge.to_bits())
+                            .expect("each terminal edge comes from a contract level");
+                        0.5 * deviation - forward(level) / deviation
+                    },
+                );
+                (value, 0.0)
             }
-        }
+            Self::Grid {
+                nodes,
+                cash,
+                exposure,
+                payout_ceilings,
+            } => {
+                let current = log_ratio(context.spot_price(), anchor);
+                let cash = cash[lane].price(nodes, current, anchor);
+                let exposure = exposure
+                    .get(lane)
+                    .or_else(|| exposure.first())
+                    .map_or(0.0, |layer| layer.price(nodes, current, anchor));
+                if let Some(&ceiling) = payout_ceilings.get(lane) {
+                    let tolerance = 1024.0 * f64::EPSILON * ceiling;
+                    if cash + exposure - ceiling > tolerance {
+                        return Err(Error::NonConvergence(
+                            "autocallable quadrature exceeds the discounted payout bound".into(),
+                        ));
+                    }
+                }
+                (cash, exposure)
+            }
+        };
         let mut value = crate::numerics::Sum::default();
         value.add(coupon);
         value.add(cash);
@@ -421,10 +475,9 @@ fn coupon_pricer<'a, T: AutocallableTerms>(
     }
     context.validate_curve_horizon(lower.expiry_time())?;
     let anchor = lower.view().reference_spot();
-    let current = log_ratio(context.spot_price(), anchor);
     let rollback = prepare_rollback(&[lower, upper], context, settings, rates, low.knocked_in)?;
-    let low_price = rollback.price(0, [current, anchor, 0.0])?;
-    let high_price = rollback.price(1, [current, anchor, 0.0])?;
+    let low_price = rollback.price(0, context, anchor, 0.0)?;
+    let high_price = rollback.price(1, context, anchor, 0.0)?;
     Ok(Some(Box::new(move |note, fraction| {
         let state = initial(note, context);
         if state.knocked_in != low.knocked_in
@@ -471,11 +524,6 @@ fn price<T: AutocallableTerms>(
     }
     context.validate_curve_horizon(note.expiry_time())?;
     let anchor = note.view().reference_spot();
-    let query = [
-        log_ratio(context.spot_price(), anchor),
-        anchor,
-        state.coupon,
-    ];
     if let Some(curve) = prepared.as_deref().and_then(Option::as_ref).filter(|c| {
         c.option == *note
             && context
@@ -484,10 +532,10 @@ fn price<T: AutocallableTerms>(
             && c.valuation == context.valuation_time()
             && c.knocked_in == state.knocked_in
     }) {
-        return curve.rollback.price(0, query);
+        return curve.rollback.price(0, context, anchor, state.coupon);
     }
     let rollback = prepare_rollback(&[note], context, settings, rates, state.knocked_in)?;
-    let value = rollback.price(0, query)?;
+    let value = rollback.price(0, context, anchor, state.coupon)?;
     if let Some(prepared) = prepared {
         *prepared = Some(PreparedCurve {
             option: note.clone(),
@@ -513,13 +561,21 @@ fn prepare_rollback<T: AutocallableTerms>(
     let anchor = t.reference_spot();
     let mut dates = future_event_times(note, context, layers)?;
     let mut breaks = Vec::new();
+    let mut levels = Vec::new();
+    let mut add_level = |level| {
+        let cut = log_ratio(level, anchor);
+        breaks.push(cut);
+        if dates.len() == 1 {
+            levels.push((cut, level));
+        }
+    };
     if let Some(ki) = t.knock_in {
-        breaks.push(log_ratio(ki.level, anchor));
+        add_level(ki.level);
     }
     if let Some(d) = t.downside() {
-        breaks.push(log_ratio(d.upper_strike, anchor));
+        add_level(d.upper_strike);
         if d.lower_strike > 0.0 {
-            breaks.push(log_ratio(d.lower_strike, anchor));
+            add_level(d.lower_strike);
         }
     }
     for r in note
@@ -528,10 +584,10 @@ fn prepare_rollback<T: AutocallableTerms>(
         .filter(|r| r.time() > context.valuation_time())
     {
         if r.has_knock_out() {
-            breaks.push(log_ratio(r.knock_out_level(), anchor));
+            add_level(r.knock_out_level());
         }
         if let Some(level) = r.coupon_barrier_level().filter(|&level| level > 0.0) {
-            breaks.push(log_ratio(level, anchor));
+            add_level(level);
         }
     }
     breaks.sort_by(f64::total_cmp);
@@ -591,24 +647,14 @@ fn prepare_rollback<T: AutocallableTerms>(
         }
     }
     if dates.len() == 1 {
-        let (drift, deviation, discount) = transition(horizon)?;
-        return Ok(PreparedRollback {
-            nodes: Vec::new(),
-            cash: cash
-                .into_iter()
-                .map(|exact| PreparedLayer {
-                    curve: Layer {
-                        cells: Vec::new(),
-                        exact,
-                    },
-                    split: Vec::new(),
-                    drift,
-                    deviation,
-                    discount,
-                })
-                .collect(),
-            exposure: Vec::new(),
-            payout_ceilings: Vec::new(),
+        let (_, deviation, discount) = transition(horizon)?;
+        return Ok(PreparedRollback::Terminal {
+            expiry: note.expiry_time(),
+            carry: (rate - dividend) * horizon,
+            deviation,
+            discount,
+            levels,
+            cash,
         });
     }
     let extent = settings.integration_standard_deviations * sigma * horizon.sqrt();
@@ -731,7 +777,7 @@ fn prepare_rollback<T: AutocallableTerms>(
         .iter()
         .map(|note| remaining_payout_ceiling(note, context.valuation_time(), rate))
         .collect::<Result<_>>()?;
-    Ok(PreparedRollback {
+    Ok(PreparedRollback::Grid {
         nodes,
         cash,
         exposure,

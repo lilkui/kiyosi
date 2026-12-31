@@ -38,10 +38,6 @@ pub(super) struct TerminalPiece {
     pub asset: f64,
 }
 
-#[expect(
-    clippy::float_cmp,
-    reason = "Only an exact strike cash leg identifies a payoff anchored at zero."
-)]
 pub(super) fn integrate_terminal(
     pieces: &[TerminalPiece],
     log_spot: f64,
@@ -50,8 +46,27 @@ pub(super) fn integrate_terminal(
     deviation: f64,
     discount: f64,
 ) -> f64 {
-    let mut sum = Sum::default();
     let mean = log_spot + drift;
+    integrate_terminal_with_bounds(pieces, mean, anchor, deviation, discount, |edge| {
+        (edge - mean) / deviation
+    })
+}
+
+// A fixing can determine the payoff branch before settlement. Compute its
+// standardized bounds separately to preserve small gaps from the fixing forward.
+#[expect(
+    clippy::float_cmp,
+    reason = "Only an exact strike cash leg identifies a payoff anchored at zero."
+)]
+pub(super) fn integrate_terminal_with_bounds(
+    pieces: &[TerminalPiece],
+    mean: f64,
+    anchor: f64,
+    deviation: f64,
+    discount: f64,
+    standardize: impl Fn(f64) -> f64,
+) -> f64 {
+    let mut sum = Sum::default();
     let forward = (0.5 * deviation).mul_add(deviation, mean);
     for piece in pieces {
         let anchored = piece.asset != 0.0 && piece.cash == -piece.asset * anchor;
@@ -67,8 +82,8 @@ pub(super) fn integrate_terminal(
                 continue;
             }
         }
-        let lower = (piece.lower - mean) / deviation;
-        let upper = (piece.upper - mean) / deviation;
+        let lower = standardize(piece.lower);
+        let upper = standardize(piece.upper);
         let log_mass = || log_interval_mass(lower, upper);
         if deviation < 1e-5 && forward.abs() < 0.5 && anchored {
             // Factor the small forward payoff and integrate the two CDF shifts as narrow strips.

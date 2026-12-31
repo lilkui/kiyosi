@@ -1,6 +1,6 @@
 use super::gaussian::{
     CubicInterpolation, Layer, Polynomial, TerminalPiece, TransitionCache, integrate_terminal,
-    integration_nodes, refine_event_nodes,
+    integrate_terminal_with_bounds, integration_nodes, refine_event_nodes,
 };
 use super::{QuadratureSettings, flat_rates};
 use crate::numerics::{Sum, finite_price, log_ratio, scaled_signed_cash};
@@ -494,7 +494,6 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
     let expiry = option.expiry_time();
     context.validate_curve_horizon(expiry)?;
     let strike = option.strike();
-    let current = log_ratio(context.spot_price(), strike);
     let sigma = context.natural_bsm_parameters()?.volatility();
     let carry = rate - dividend;
     let horizon = valuation.years_until(expiry);
@@ -510,15 +509,22 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
         cash: -sign * strike,
         asset: sign,
     };
-    let integrate = |piece, fixing: f64, remaining: f64, log_quantity| {
+    let forward = context.log_forward_moneyness(expiry, strike, carry * horizon);
+    let integrate = |piece, fixing: f64, fixing_forward: f64, log_quantity| {
         let deviation = sigma * fixing.sqrt();
-        integrate_terminal(
+        integrate_terminal_with_bounds(
             &[piece],
-            current,
+            forward - 0.5 * deviation * deviation,
             strike,
-            carry.mul_add(remaining, (carry - 0.5 * sigma * sigma) * fixing),
             deviation,
             discount + log_quantity,
+            |edge| {
+                if edge.is_infinite() {
+                    edge
+                } else {
+                    0.5 * deviation - fixing_forward / deviation
+                }
+            },
         )
     };
     let mut sum = Sum::default();
@@ -526,7 +532,7 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
         sum.add(integrate(
             leg(f64::NEG_INFINITY, f64::INFINITY),
             horizon,
-            0.0,
+            forward,
             quantity.ln(),
         ));
     }
@@ -544,13 +550,13 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
         for at in fixings {
             crate::cancellation::check()?;
             let fixing = valuation.years_until(at);
-            let remaining = at.years_until(expiry);
-            let split = carry * remaining;
+            let fixing_forward = context.log_forward_moneyness(at, strike, carry * fixing);
+            let split = carry * at.years_until(expiry);
             if log_lower_quantity > f64::NEG_INFINITY {
                 sum.add(integrate(
                     leg(f64::NEG_INFINITY, split),
                     fixing,
-                    remaining,
+                    fixing_forward,
                     log_lower_quantity,
                 ));
             }
@@ -558,7 +564,7 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
                 sum.add(integrate(
                     leg(split, f64::INFINITY),
                     fixing,
-                    remaining,
+                    fixing_forward,
                     log_upper_quantity,
                 ));
             }

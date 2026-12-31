@@ -85,3 +85,23 @@ fn monte_carlo_splits_acceleration_at_the_fixing_forward() -> Result<()> {
     assert!((price - expected).abs() < 1e-12, "{price} != {expected}");
     Ok(())
 }
+
+#[test]
+fn quadrature_splits_terminal_redemption_at_the_forward_barrier() -> Result<()> {
+    let (note, context, expected) = terminal_binary()?;
+    let price = QuadratureAutocallableEngine::default().price(&note, &context)?;
+    assert!((price - expected).abs() < 1e-12, "{price} != {expected}");
+    Ok(())
+}
+
+#[test]
+fn independent_accumulator_fixings_split_acceleration_at_the_noon_forward() -> Result<()> {
+    let (option, context, expected) = noon_purchase()?;
+    for price in [
+        QuadratureAccumulatorEngine::default().price(&option, &context)?,
+        FiniteDifferenceAccumulatorEngine::default().price(&option, &context)?,
+    ] {
+        assert!((price - expected).abs() < 1e-12, "{price} != {expected}");
+    }
+    Ok(())
+}
