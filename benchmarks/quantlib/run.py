@@ -743,19 +743,26 @@ def seed_ensemble(case, reference, executable, backend, *, warmup=True):
     ):
         raise ValueError("MC precision limits must be positive and <= case budget")
     offset = policy.get("calibration_seed_offset")
-    if offset is not None and (
-        type(offset) is not int
-        or offset <= 0
-        or (
-            "calibration_seed" in profile
-            and profile["calibration_seed"] != timing_seed + offset
-        )
-    ):
+    if offset is not None and (type(offset) is not int or offset <= 0):
         raise ValueError("calibration seeds must use the predetermined positive offset")
+    if "calibration_seed" in profile:
+        if (
+            offset is None
+            or type(profile["calibration_seed"]) is not int
+            or profile["calibration_seed"] != timing_seed + offset
+        ):
+            raise ValueError("calibration seed must equal timing_seed plus the offset")
+        pricing_seeds = {*seeds, timing_seed}
+        if max(pricing_seeds) + offset > 4294967295:
+            raise ValueError("calibration seeds must fit in 32 bits")
+        if any(seed + offset in pricing_seeds for seed in pricing_seeds):
+            raise ValueError(
+                "calibration seeds must be disjoint from pricing and timing seeds"
+            )
     rows = []
     for seed in seeds:
         validation_profile = {**profile, "seed": seed}
-        if offset is not None and "calibration_seed" in profile:
+        if "calibration_seed" in profile:
             validation_profile["calibration_seed"] = seed + offset
         validation_case = {**case, "profiles": {backend: validation_profile}}
         batch = native(executable, validation_case, backend, 1, warmup=warmup)

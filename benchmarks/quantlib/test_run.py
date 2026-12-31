@@ -270,6 +270,33 @@ class CommandTests(unittest.TestCase):
                         self.assertIn(error, result["error"])
                         native.assert_not_called()
 
+    def test_calibration_seeds_require_disjoint_32_bit_samples(self):
+        case = run.load_entries(run.HERE / "cases/american_monte_carlo.json")[
+            "mc-american-put"
+        ]
+        policy = case["mc_validation"]
+        seeds, timing = policy["seeds"], policy["timing_seed"]
+        reference = {"value": 6.0, "uncertainty": 0.0}
+        for offset in (
+            None,
+            seeds[1] - seeds[0],
+            timing - seeds[0],
+            max(seeds) - timing,
+            2**32 - max(seeds),
+        ):
+            with (
+                self.subTest(offset=offset),
+                patch.object(run, "native", return_value={"price": 6.0}) as native,
+            ):
+                if offset is None:
+                    del policy["calibration_seed_offset"]
+                else:
+                    policy["calibration_seed_offset"] = offset
+                    case["profiles"]["quantlib"]["calibration_seed"] = timing + offset
+                with self.assertRaisesRegex(ValueError, "calibration"):
+                    run.seed_ensemble(case, reference, Path("quantlib"), "quantlib")
+                native.assert_not_called()
+
     def test_accuracy_checks_reject_invalid_reference_numbers(self):
         case = run.load_entries(run.HERE / "cases/monte_carlo.json")["mc-european-call"]
         valid_case = {**case, "id": "valid-reference"}
