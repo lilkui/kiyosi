@@ -996,6 +996,30 @@ fn implied_volatility_rejects_closed_horizon() -> Result<()> {
 }
 
 #[test]
+fn digital_call_preserves_positive_delta_after_a_weekend_closure() -> Result<()> {
+    let start = instant(2025, 1, 1, 0);
+    let expiry = instant(2025, 1, 27, 0);
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 1.0, start, expiry)?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.0,
+        0.0,
+        0.5,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceDigitalEngine::default();
+    let result = engine.price_with_greeks(&option, &market, GreeksRequest::new([Greek::Delta]))?;
+    // The cash digital delta at the strike is phi(-width/2) / (spot * width).
+    let width = 0.5 * (18.0_f64 / 261.0).sqrt();
+    let expected = (-width * width / 8.0).exp() / (std::f64::consts::TAU.sqrt() * 100.0 * width);
+    let delta = result.require(Greek::Delta)?;
+    assert!((delta - expected).abs() < 1e-4, "{delta} vs {expected}");
+    let saved = engine.solve(&option, &market, 99.0..=101.0)?;
+    assert!(saved.price(99.99)? < saved.price(100.01)?);
+    Ok(())
+}
+
+#[test]
 fn weekend_carry_preserves_the_digital_transition_in_a_short_trading_window() -> Result<()> {
     let start = instant(2025, 1, 4, 0).add_micros(-100_000)?;
     let expiry = instant(2025, 1, 6, 0);

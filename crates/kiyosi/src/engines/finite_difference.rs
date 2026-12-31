@@ -60,6 +60,8 @@ pub enum FiniteDifferenceScheme {
     ///
     /// Replaces each of the first two intervals with two implicit Euler half-steps,
     /// restarting after scheduled barrier, accumulator and autocallable observations.
+    /// Vanilla and digital rollbacks reserve these half-steps for intervals
+    /// with active variance when the market is closed at expiry.
     /// Continuous double barriers retry a Crank-Nicolson step that produces a
     /// negative interior price and continue the rollback with implicit Euler.
     #[default]
@@ -776,10 +778,21 @@ fn solve_model<D: Diffusion>(
             }
             Ok(())
         };
-    let mut damping = 2;
+    let mut damping = if settings.scheme == FiniteDifferenceScheme::Rannacher {
+        2
+    } else {
+        0
+    };
     for step in (0..time_grid.widths.len()).rev() {
         crate::cancellation::check()?;
-        for (current, dt, weight) in time_grid.substeps(step, settings.scheme, &mut damping) {
+        // Closed intervals still accrue carry, but cannot smooth the terminal payoff.
+        let middle = time_grid.times[step] + 0.5 * time_grid.widths[step];
+        let remaining = if damping > 0 && diffusion.variance_rate(middle) == 0.0 {
+            &mut 0
+        } else {
+            &mut damping
+        };
+        for (current, dt, weight) in time_grid.substeps(step, settings.scheme, remaining) {
             if let Some(slices) = slices.as_deref_mut().filter(|slices| {
                 slices.after > 0.0 && slices.after >= current && slices.after_values.is_none()
             }) {
