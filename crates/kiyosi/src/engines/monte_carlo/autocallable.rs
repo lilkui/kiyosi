@@ -205,7 +205,7 @@ impl MonteCarloAutocallableEngine {
         for plan in &plans[1..] {
             if base.steps.len() != plan.steps.len()
                 || base.state.knocked_in != plan.state.knocked_in
-                || base.bridge.is_some() != plan.bridge.is_some()
+                || base.bridge().is_some() != plan.bridge().is_some()
             {
                 return Ok(None);
             }
@@ -213,7 +213,7 @@ impl MonteCarloAutocallableEngine {
         }
         let (moments, _, seed) = if shared {
             base.sample(self.settings, plans, false, true)?
-        } else if let Some(bridge) = &base.bridge {
+        } else if let Some(bridge) = base.bridge() {
             path_samples_skipping(self.settings, base.steps.len(), false, |normals| {
                 PathPlan::bridge_payoffs::<N, false>(bridge, plans, normals)
             })?
@@ -329,9 +329,12 @@ impl MonteCarloAutocallableEngine {
         let sigma = model.volatility();
         let initial_spot = context.spot_price();
         let safe_returns = super::safe_log_returns(initial_spot);
-        let knock_in = terms.knock_in.map(|ki| log_ratio(ki.level, initial_spot));
+        // Near a fixing forward, adding the drift can erase all sampled variation.
+        // In that regime compare the noise with date-specific forward thresholds.
+        let centered = sigma * valuation.years_until(expiry).sqrt() < f64::EPSILON.sqrt();
+        let mut knock_in = terms.knock_in.map(|ki| log_ratio(ki.level, initial_spot));
         let expiry_knock_in = note.observes_knock_in(note.expiry_time());
-        if let Some(shared) = shared.filter(|_| daily) {
+        if let Some(shared) = shared.filter(|_| daily && !centered) {
             if let Some(portfolio::SparsePath {
                 steps,
                 events,
@@ -360,7 +363,7 @@ impl MonteCarloAutocallableEngine {
                     safe_returns,
                     knock_in,
                     expiry_knock_in,
-                    bridge: None,
+                    sampling: Sampling::Direct,
                     shared_events: Some(events),
                 }));
             }
@@ -369,6 +372,13 @@ impl MonteCarloAutocallableEngine {
         charge(2 * note.future_schedule_visits(valuation, daily))?;
         let dates = future_event_times(note, context, daily)?;
         let mut previous = valuation;
+        let mut centers = if centered {
+            self.settings
+                .validate_scheduled_workspace::<[(PathStep, [f64; 2]); N]>(dates.len())?;
+            Some(Vec::with_capacity(dates.len()))
+        } else {
+            None
+        };
         if N > 1 {
             self.settings
                 .validate_scheduled_workspace::<[PathStep; N]>(dates.len())?;
@@ -390,7 +400,21 @@ impl MonteCarloAutocallableEngine {
             if record.is_some() {
                 next += 1;
             }
-            let event = record.map(|record| CashEvent::new(note, record, initial_spot));
+            let (drift, event) = if let Some(centers) = &mut centers {
+                let elapsed = valuation.years_until(date);
+                let carry = (rate - dividend) * elapsed;
+                let half_variance = 0.5 * sigma * sigma * elapsed;
+                let threshold =
+                    |level| half_variance - context.log_forward_moneyness(date, level, carry);
+                knock_in = terms.knock_in.map(|ki| threshold(ki.level));
+                centers.push([carry - half_variance, knock_in.unwrap_or(f64::NEG_INFINITY)]);
+                (0.0, record.map(|r| CashEvent::new(note, r, threshold)))
+            } else {
+                (
+                    drift,
+                    record.map(|r| CashEvent::new(note, r, |level| log_ratio(level, initial_spot))),
+                )
+            };
             steps.push(PathStep {
                 transition: [drift, diffusion, discount],
                 event,
@@ -398,17 +422,19 @@ impl MonteCarloAutocallableEngine {
             });
             previous = date;
         }
-        let bridge =
-            if daily && safe_returns.contains(&excursion) && safe_returns.contains(&-excursion) {
-                charge(2 * steps.len() as u64)?;
-                self.settings
-                    .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
-                        steps.len(),
-                    )?;
-                BridgePlan::new(valuation, &dates, &steps, [rate, dividend, sigma])?
-            } else {
-                None
-            };
+        let sampling = if let Some(centers) = centers {
+            Sampling::Forward(centers)
+        } else if daily && safe_returns.contains(&excursion) && safe_returns.contains(&-excursion) {
+            charge(2 * steps.len() as u64)?;
+            self.settings
+                .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
+                    steps.len(),
+                )?;
+            BridgePlan::new(valuation, &dates, &steps, [rate, dividend, sigma])?
+                .map_or(Sampling::Direct, Sampling::Bridge)
+        } else {
+            Sampling::Direct
+        };
         Ok(Sample::Path(PathPlan {
             note,
             valuation,
@@ -418,7 +444,7 @@ impl MonteCarloAutocallableEngine {
             safe_returns,
             knock_in,
             expiry_knock_in,
-            bridge,
+            sampling,
             shared_events: None,
         }))
     }
@@ -438,8 +464,16 @@ struct PathPlan<'a, T: AutocallableTerms> {
     safe_returns: RangeInclusive<f64>,
     knock_in: Option<f64>,
     expiry_knock_in: bool,
-    bridge: Option<BridgePlan>,
+    sampling: Sampling,
     shared_events: Option<portfolio::SparseEvents>,
+}
+
+#[derive(PartialEq)]
+enum Sampling {
+    Direct,
+    Bridge(BridgePlan),
+    // Total log drift and knock-in threshold in units of log noise at each date.
+    Forward(Vec<[f64; 2]>),
 }
 
 #[derive(PartialEq)]
@@ -527,15 +561,15 @@ impl CashEvent {
     fn new<T: AutocallableTerms>(
         note: &AutocallableNote<T>,
         record: &ObservationEvent,
-        initial_spot: f64,
+        threshold: impl Fn(f64) -> f64,
     ) -> Self {
         let knock_out = record
             .has_knock_out()
-            .then(|| log_ratio(record.knock_out_level(), initial_spot));
+            .then(|| threshold(record.knock_out_level()));
         let coupon_barrier = record.coupon_barrier_level();
         Self {
             knock_out,
-            coupon_barrier: log_ratio(coupon_barrier.unwrap_or(0.0), initial_spot),
+            coupon_barrier: threshold(coupon_barrier.unwrap_or(0.0)),
             period_coupon: if coupon_barrier.is_some() {
                 note.period_coupon()
             } else {
@@ -557,8 +591,15 @@ impl CashEvent {
 }
 
 impl<T: AutocallableTerms> PathPlan<'_, T> {
+    fn bridge(&self) -> Option<&BridgePlan> {
+        match &self.sampling {
+            Sampling::Bridge(bridge) => Some(bridge),
+            _ => None,
+        }
+    }
+
     fn shares_portfolio_grid(&self, other: &Self) -> Result<bool> {
-        if !self.shares_transitions(other)? || self.bridge != other.bridge {
+        if !self.shares_transitions(other)? || self.sampling != other.sampling {
             return Ok(false);
         }
         for (left, right) in self.steps.chunks(1024).zip(other.steps.chunks(1024)) {
@@ -579,7 +620,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
         statistics: bool,
         spot_stencil: bool,
     ) -> Result<([Moments; N], [Moments; N], u64)> {
-        if let Some(bridge) = &self.bridge {
+        if let Some(bridge) = self.bridge() {
             return path_samples_skipping(settings, self.steps.len(), statistics, |normals| {
                 Self::bridge_payoffs::<N, true>(bridge, plans, normals)
             });
@@ -594,7 +635,8 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
     }
 
     fn shares_transitions(&self, other: &Self) -> Result<bool> {
-        if self.steps.len() != other.steps.len() || self.bridge.is_some() != other.bridge.is_some()
+        if self.steps.len() != other.steps.len()
+            || self.bridge().is_some() != other.bridge().is_some()
         {
             return Ok(false);
         }
@@ -609,6 +651,17 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             }
         }
         Ok(true)
+    }
+
+    fn check_step(&self, index: usize, value: f64) -> Result<bool> {
+        if let Sampling::Forward(centers) = &self.sampling {
+            let [drift, level] = centers[index];
+            self.validate_return(drift + value)?;
+            Ok(value < level)
+        } else {
+            self.validate_return(value)?;
+            Ok(self.knock_in.is_some_and(|level| value < level))
+        }
     }
 
     fn validate_return(&self, log_return: f64) -> Result<()> {
@@ -629,7 +682,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             if SHARED_GROWTH {
                 bridge
             } else {
-                plan.bridge.as_ref().expect("shared bridge dates")
+                plan.bridge().expect("shared bridge dates")
             }
         });
         let mut cash = plans.map(|plan| plan.state.coupon);
@@ -758,10 +811,8 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                     log_returns[lane] += diffusion.mul_add(normal, drift);
                 }
                 let log_return = log_returns[if SHARED_GROWTH { 0 } else { lane }];
-                plan.validate_return(log_return)?;
-                if step.observe_knock_in {
-                    knocked_in[lane] |= plan.knock_in.is_some_and(|level| log_return < level);
-                }
+                let below = plan.check_step(index, log_return)?;
+                knocked_in[lane] |= step.observe_knock_in && below;
                 if let Some(event) = step.event {
                     let hit = event.knock_out.is_some_and(|level| log_return >= level);
                     cash[lane] += event.discounted_payment(
@@ -790,13 +841,18 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
     }
 
     fn discounted_terminal(&self, log_return: f64, knocked_in: bool, discount: f64) -> Result<f64> {
-        let spot = scaled_value(self.initial_spot, 1.0, log_return)?;
+        let drift = match &self.sampling {
+            Sampling::Forward(centers) => centers[centers.len() - 1][0],
+            _ => 0.0,
+        };
+        let spot = scaled_value(self.initial_spot, 1.0, drift + log_return)?;
         scaled_value(1.0, self.note.terminal(spot, knocked_in), discount)
     }
 
     fn shares_thresholds(&self, other: &Self) -> Result<bool> {
         if self.state.knocked_in != other.state.knocked_in
             || self.knock_in != other.knock_in
+            || self.sampling != other.sampling
             || self.expiry_knock_in != other.expiry_knock_in
             || !self.shares_transitions(other)?
         {
@@ -831,10 +887,8 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             discount = log_discount;
             // Keep threshold decisions before rounding the simulated spot.
             log_return += diffusion.mul_add(normals.normal(), drift);
-            self.validate_return(log_return)?;
-            if step.observe_knock_in {
-                knocked_in |= below_knock_in(log_return);
-            }
+            let below = self.check_step(index, log_return)?;
+            knocked_in |= step.observe_knock_in && below;
             if let Some(event) = step.event {
                 let coupon_due = log_return >= event.coupon_barrier;
                 let knocked_out = event.knock_out.is_some_and(|level| log_return >= level);

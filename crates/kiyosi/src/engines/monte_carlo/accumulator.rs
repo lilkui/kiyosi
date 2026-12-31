@@ -1,7 +1,6 @@
 use super::{
     Moments, check_path_step, estimate, path_samples_lazy, scaled_value, transition, unstable,
 };
-use crate::numerics::log_ratio;
 use crate::{
     Accumulator, OptionType, PricingContext, PricingEngine, Result,
     engines::{MonteCarloEstimate, MonteCarloSettings},
@@ -116,15 +115,12 @@ impl MonteCarloAccumulatorEngine {
             }
             Ok(spot)
         };
-        let strike = log_ratio(option.strike(), initial_spot);
-        let knock_out = log_ratio(option.knock_out_level(), initial_spot);
         let sign = if option.option_type() == OptionType::Call {
             1.0
         } else {
             -1.0
         };
-        let unit_payoff = |spot, log_return: f64| {
-            let distance = log_return - strike;
+        let unit_payoff = |spot, distance: f64| {
             if distance.abs() < 0.5 {
                 sign * option.strike() * distance.exp_m1()
             } else {
@@ -141,19 +137,22 @@ impl MonteCarloAccumulatorEngine {
         let mut steps = self.settings.scheduled_steps(dates.len())?;
         for date in dates {
             crate::cancellation::check()?;
-            let (drift, diffusion, log_discount) = transition(
-                rate,
-                dividend,
-                sigma,
-                previous.years_until(date),
-                valuation.years_until(date),
-            )?;
+            let elapsed = valuation.years_until(date);
+            let (_, diffusion, log_discount) =
+                transition(rate, dividend, sigma, previous.years_until(date), elapsed)?;
+            let carry = (rate - dividend) * elapsed;
+            let half_variance = 0.5 * sigma * sigma * elapsed;
+            let distance =
+                |level| context.log_forward_moneyness(date, level, carry) - half_variance;
             let accumulates = fixed.is_none() && option.accumulates_at(date, option.calendar());
             steps.push((
-                drift,
+                carry - half_variance,
                 diffusion,
                 log_discount,
-                option.observes_knock_out(date, accumulates),
+                option
+                    .observes_knock_out(date, accumulates)
+                    .then(|| distance(option.knock_out_level())),
+                distance(option.strike()),
                 accumulates,
             ));
             previous = date;
@@ -161,23 +160,29 @@ impl MonteCarloAccumulatorEngine {
         let terminal_log_discount = steps.last().ok_or_else(unstable)?.2;
         let ([moments], [pairs], seed) =
             path_samples_lazy(self.settings, steps.len(), statistics, false, |normals| {
+                // Accumulate only the random component so deterministic carry cannot
+                // round away a crossing at the fixing forward.
+                let mut noise = 0.0;
                 let mut log_return = 0.0;
+                let mut distance = 0.0;
                 let mut quantity = quantity;
-                for (index, (drift, diffusion, log_discount, observe, accumulate)) in
+                for (index, (drift, diffusion, log_discount, knock_out, strike, accumulate)) in
                     steps.iter().enumerate()
                 {
                     check_path_step(index)?;
-                    log_return += diffusion.mul_add(normals.normal(), *drift);
+                    noise = diffusion.mul_add(normals.normal(), noise);
+                    log_return = drift + noise;
+                    distance = strike + noise;
                     if !safe_returns.contains(&log_return) {
                         spot_at(log_return)?;
                     }
                     if let Some(events) = &fixed {
                         quantity += events[index].before;
                     }
-                    if *observe && sign * log_return >= sign * knock_out {
+                    if knock_out.is_some_and(|gap| sign * (gap + noise) >= 0.0) {
                         return Ok([scaled_value(
                             quantity,
-                            unit_payoff(spot_at(log_return)?, log_return),
+                            unit_payoff(spot_at(log_return)?, distance),
                             *log_discount,
                         )?]);
                     }
@@ -185,7 +190,7 @@ impl MonteCarloAccumulatorEngine {
                         quantity += events[index].at;
                     } else if *accumulate {
                         quantity += option.daily_quantity()
-                            * if sign * log_return < sign * strike {
+                            * if sign * distance < 0.0 {
                                 option.acceleration_factor()
                             } else {
                                 1.0
@@ -197,7 +202,7 @@ impl MonteCarloAccumulatorEngine {
                 }
                 Ok([scaled_value(
                     quantity,
-                    unit_payoff(spot_at(log_return)?, log_return),
+                    unit_payoff(spot_at(log_return)?, distance),
                     terminal_log_discount,
                 )?])
             })?;

@@ -187,7 +187,12 @@ impl<'a> DailyGrids<'a> {
             let Ok(index) = grid.dates.binary_search(&record.time) else {
                 return Ok(None);
             };
-            sparse.push((index, CashEvent::new(note, record, context.spot_price())));
+            sparse.push((
+                index,
+                CashEvent::new(note, record, |level| {
+                    crate::numerics::log_ratio(level, context.spot_price())
+                }),
+            ));
         }
         Ok(Some(SparsePath {
             steps: Arc::clone(&grid.steps),
@@ -313,6 +318,11 @@ fn price_batch<T: AutocallableTerms>(
             Err(error) => return Err(error),
         };
         engine = engine.with_resolved_seed()?;
+        // Portfolio kernels assume a single knock-in threshold across all dates.
+        if matches!(plan.sampling, super::Sampling::Forward(_)) {
+            prices[index] = scalar(&plan, engine, context, &work)?;
+            continue;
+        }
         if plan.shared_events.is_none() {
             work.charge_visits(2 * plan.steps.len() as u64)?;
         }
@@ -553,13 +563,13 @@ fn key_and_workspace<T: AutocallableTerms>(
     let (key, events) = if let Some(sparse) = &plan.shared_events {
         (sparse.key, sparse.events.len())
     } else {
-        grid_key(&plan.steps, shared, plan.bridge.is_some())?
+        grid_key(&plan.steps, shared, plan.bridge().is_some())?
     };
     let schedule = if let Some(sparse) = &plan.shared_events {
         sparse.events.capacity() * size_of::<(usize, CashEvent)>()
     } else {
         std::mem::size_of_val(plan.steps.as_slice())
-            + plan.bridge.as_ref().map_or(0, |bridge| {
+            + plan.bridge().map_or(0, |bridge| {
                 std::mem::size_of_val(bridge.daily.as_slice())
                     + bridge.intervals.capacity() * size_of::<super::BridgeInterval>()
             })
@@ -1279,8 +1289,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
             visits
         } else {
             let bridge_visits = base
-                .bridge
-                .as_ref()
+                .bridge()
                 .map_or(0, |bridge| 2 * bridge.intervals.len() as u64 * lanes as u64);
             self.events.len() as u64 + bridge_visits
         };
@@ -1309,7 +1318,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                 moments.fill(Moments::default());
                 blocks.sample(
                     start + block,
-                    base.bridge.is_some() || self.shared.is_some(),
+                    base.bridge().is_some() || self.shared.is_some(),
                     |draws, paired| {
                         skipped_sample_pair(draws, dimensions, paired, |path, _| {
                             if let Some(events) = &self.shared {
@@ -1555,7 +1564,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
         let mut events = self.events.chunks_exact(states.len());
         let mut log_return = 0.0;
         let mut minimum = f64::INFINITY;
-        if let Some(bridge) = &base.bridge {
+        if let Some(bridge) = base.bridge() {
             let mut start = 0;
             for (index, interval) in bridge.intervals.iter().enumerate() {
                 check_path_step(index)?;
