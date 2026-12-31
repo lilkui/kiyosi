@@ -24,10 +24,13 @@ inline AssetOption fd_product(Request& request, const QuantLib::ext::shared_ptr<
     if (vanilla_only && product != "vanilla") throw std::runtime_error("FD Greeks require a vanilla product");
     ext::shared_ptr<StrikedTypePayoff> payoff;
     ext::shared_ptr<Exercise> exercise = ext::make_shared<EuropeanExercise>(expiry);
-    auto payout = product == "vanilla" || product == "barrier" ? "vanilla" : request.take("payout");
+    std::string payout;
+    if (product != "vanilla" && product != "barrier") {
+        payout = request.take("payout");
+        if (payout != "cash" && payout != "asset") throw std::runtime_error("invalid payout");
+    }
     double cash = payout == "cash" ? request.number("cash") : 0;
     if (payout == "cash" && cash <= 0) throw std::runtime_error("cash must be positive");
-    if (payout != "cash" && payout != "asset" && payout != "vanilla") throw std::runtime_error("invalid payout");
     const auto make_payoff = [&](Option::Type type, double strike) -> ext::shared_ptr<StrikedTypePayoff> {
         if (strike <= 0) throw std::runtime_error("strike must be positive");
         if (payout == "cash") return ext::make_shared<CashOrNothingPayoff>(type, strike, cash);

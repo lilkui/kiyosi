@@ -117,6 +117,17 @@ class FiniteDifferenceTests(unittest.TestCase):
                     result.stderr,
                 )
 
+    def test_binary_products_reject_vanilla_payout(self):
+        cases = load_entries(ROOT / "benchmarks/quantlib/cases/fd_bsm.json")
+        for case in cases.values():
+            if case["inputs"].get("payout") == "asset":
+                with (
+                    self.subTest(case=case["id"]),
+                    self.assertRaisesRegex(RuntimeError, "invalid payout"),
+                ):
+                    case["inputs"]["payout"] = "vanilla"
+                    native(self.executable, case, self.backend, 1)
+
     def test_all_product_profiles_against_independent_references(self):
         cases = load_entries(ROOT / "benchmarks/quantlib/cases/fd_bsm.json")
         references = load_entries(ROOT / "benchmarks/quantlib/references/fd_bsm.json")

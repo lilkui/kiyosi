@@ -76,15 +76,14 @@ pub fn prepare_product(
     if greeks.is_some() {
         return Err("FD Greeks require a vanilla product".into());
     }
-    let payout = if product == "barrier" {
-        "vanilla".to_owned()
+    let cash = if product == "barrier" {
+        None
     } else {
-        request.take("payout")?
-    };
-    let cash = match payout.as_str() {
-        "cash" => Some(request.number("cash")?),
-        "asset" | "vanilla" => None,
-        value => return Err(format!("invalid payout: {value}").into()),
+        match request.take("payout")?.as_str() {
+            "cash" => Some(request.number("cash")?),
+            "asset" => None,
+            value => return Err(format!("invalid payout: {value}").into()),
+        }
     };
     if product == "digital" {
         let option_type = request.option()?;
