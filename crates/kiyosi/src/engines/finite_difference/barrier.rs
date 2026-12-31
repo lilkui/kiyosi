@@ -416,7 +416,10 @@ fn volatility_affects_price(option: &impl Contract, context: &PricingContext) ->
             if prefix.finished {
                 return !knock_in;
             }
-            !pending_is_zero(option, context, prefix.window.start).unwrap_or(false)
+            !prefix
+                .window
+                .hit_discount_is_fixed(&terms.monitoring, context)
+                && !pending_is_zero(option, context, prefix.window.start).unwrap_or(false)
         })
 }
 

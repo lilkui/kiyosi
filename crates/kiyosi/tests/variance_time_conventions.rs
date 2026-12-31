@@ -835,6 +835,33 @@ fn weekend_carry_forces_a_double_barrier_touch_before_trading_resumes() -> Resul
             DoubleBarrierType::KnockOut,
         )
     })?;
+    // The Friday discount applies to both weekend payments, even with a Sunday rate change.
+    let fixed = PricingContext::new(
+        BlackScholesMertonParameters::new_with_variance_time_convention(
+            RateTermStructure::new(
+                start,
+                vec![close, close.add_days(1)?, reopen, expiry],
+                vec![0.9999, 0.9998, 0.9999, 0.9997],
+            )?,
+            0.1,
+            0.01,
+            VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+        )?,
+        100.0,
+        start,
+    )?;
+    for lower in [0.0, 0.005] {
+        let bounds = ImpliedVolatilitySettings::new(lower, 0.02);
+        for result in [
+            implied_volatility(&binary, &touch, &fixed, 0.9999, bounds),
+            implied_volatility(&plain, &rebate, &fixed, 0.9999, bounds),
+        ] {
+            assert!(
+                matches!(result, Err(Error::UnsupportedOperation(_))),
+                "{result:?}"
+            );
+        }
+    }
     // The lognormal Saturday survival probability is 0.2859483712950691
     // (one day of variance on a 261-day basis). Only survivors pay on Monday.
     for price in [
@@ -870,6 +897,8 @@ fn weekend_carry_forces_a_double_barrier_touch_before_trading_resumes() -> Resul
         observation_schedule: Some(Some(extra)),
         ..Default::default()
     })?;
+    assert!(binary.volatility_affects_price(&touch, &fixed));
+    assert!(plain.volatility_affects_price(&rebate, &fixed));
     let bounds = (-0.3_f64 / 365.0).exp()..=(-0.05_f64 / 365.0).exp();
     for price in [
         binary.price(&touch, &growing)?,

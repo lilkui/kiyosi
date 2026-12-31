@@ -922,6 +922,37 @@ pub(super) struct BarrierWindow {
     pub forced_by: Option<Timestamp>,
 }
 
+impl BarrierWindow {
+    pub(super) fn hit_discount_is_fixed(
+        self,
+        monitoring: &Monitoring,
+        context: &PricingContext,
+    ) -> bool {
+        let Some(deadline) = self.forced_by else {
+            return false;
+        };
+        let risk = context.model_parameters().risk_free_curve();
+        // Only possible payment times matter, including every rate segment for continuous hits.
+        let same_discount = |time| {
+            crate::cancellation::check().is_ok()
+                && matches!(risk.log_factor(time, deadline), Ok(0.0))
+        };
+        let times = if monitoring.continuous() {
+            if !same_discount(self.start) {
+                return false;
+            }
+            risk.rate_change_nodes_after(self.start)
+        } else {
+            monitoring.future_observation_times(self.start)
+        };
+        times
+            .iter()
+            .copied()
+            .take_while(|&time| time < deadline)
+            .all(same_discount)
+    }
+}
+
 pub(super) struct BarrierPrefix {
     pub prior: bool,
     pub touched: bool,

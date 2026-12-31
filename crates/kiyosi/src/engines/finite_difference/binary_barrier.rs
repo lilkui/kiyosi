@@ -36,7 +36,8 @@ macro_rules! binary_pricing {
                 settlement_through_prefix(&contract, context, &mut None).is_ok_and(
                     |(settlement, window)| match settlement {
                         Settlement::Pending => {
-                            contract.volatility_affects_pending_price(window.start)
+                            !window.hit_discount_is_fixed(contract.monitoring, context)
+                                && contract.volatility_affects_pending_price(window.start)
                         }
                         Settlement::AtExpiry => contract.digital.is_some(),
                         Settlement::Value(_) => false,
