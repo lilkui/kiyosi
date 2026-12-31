@@ -491,27 +491,17 @@ impl MonteCarloBarrierEngine {
                     rate,
                 )
             };
-            values[0] += hit(context)?;
+            let rebate = hit(context)?;
+            values[0] += rebate;
             if request.has(Greek::Delta) || request.has(Greek::Gamma) {
+                let base = PricingResult::new(rebate)?;
                 let evaluate = |context: &PricingContext, _| PricingResult::new(hit(context)?);
                 let derivatives = match contract {
                     Contract::Single(option) => crate::risk::numerical::complete_greeks(
-                        option,
-                        context,
-                        request,
-                        shifts,
-                        false,
-                        evaluate(context, request)?,
-                        evaluate,
+                        option, context, request, shifts, false, base, evaluate,
                     )?,
                     Contract::Double(option) => crate::risk::numerical::complete_greeks(
-                        option,
-                        context,
-                        request,
-                        shifts,
-                        false,
-                        evaluate(context, request)?,
-                        evaluate,
+                        option, context, request, shifts, false, base, evaluate,
                     )?,
                 };
                 if let Some(value) = derivatives.get(Greek::Delta) {
