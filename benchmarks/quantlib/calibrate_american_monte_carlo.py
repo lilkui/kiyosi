@@ -14,6 +14,7 @@ from run import (
     native,
     native_libraries,
     prebuilt_rust_executable,
+    print_seed_ensemble,
     read_build_evidence,
     seed_ensemble,
     validate_reference,
@@ -123,22 +124,7 @@ def main():
                     "maximum_absolute": max(map(abs, deltas)),
                 }
             document["experiments"].append(row)
-            print(
-                experiment["id"],
-                backend,
-                dimension,
-                "RMSE",
-                ensemble["rmse"],
-                "bias",
-                ensemble["signed_bias"],
-                "SD",
-                ensemble["sample_stddev"],
-                "max",
-                ensemble["max_absolute_error"],
-                "pass",
-                ensemble["passed"],
-                flush=True,
-            )
+            print_seed_ensemble(experiment["id"], backend, dimension, ensemble)
 
     document["wall_seconds"] = time.monotonic() - started
     document["selected_profiles"] = case["profiles"]

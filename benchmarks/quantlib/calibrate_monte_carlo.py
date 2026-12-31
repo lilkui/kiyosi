@@ -12,6 +12,7 @@ from run import (
     native,
     native_libraries,
     prebuilt_rust_executable,
+    print_seed_ensemble,
     read_build_evidence,
     seed_ensemble,
     validate_references,
@@ -104,22 +105,7 @@ def main():
                 ):
                     # Baseline trials are ordered by ascending path count.
                     selected.setdefault(backend, row["profile"])
-                print(
-                    case["id"],
-                    backend,
-                    refinement,
-                    "RMSE",
-                    ensemble["rmse"],
-                    "bias",
-                    ensemble["signed_bias"],
-                    "SD",
-                    ensemble["sample_stddev"],
-                    "max",
-                    ensemble["max_absolute_error"],
-                    "pass",
-                    ensemble["passed"],
-                    flush=True,
-                )
+                print_seed_ensemble(case["id"], backend, refinement, ensemble)
             if backend not in selected:
                 raise RuntimeError(
                     f"no passing Monte Carlo profile: {case['id']}/{backend}"

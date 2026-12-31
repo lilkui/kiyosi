@@ -814,6 +814,25 @@ def seed_ensemble(case, reference, executable, backend, *, warmup=True):
     }
 
 
+def print_seed_ensemble(identifier, backend, refinement, ensemble):
+    print(
+        identifier,
+        backend,
+        refinement,
+        "RMSE",
+        ensemble["rmse"],
+        "bias",
+        ensemble["signed_bias"],
+        "SD",
+        ensemble["sample_stddev"],
+        "max",
+        ensemble["max_absolute_error"],
+        "pass",
+        ensemble["passed"],
+        flush=True,
+    )
+
+
 def validate_native_registry(backend, metadata, expected_library):
     """Check the adapter registry and library identity before measuring."""
     if (
