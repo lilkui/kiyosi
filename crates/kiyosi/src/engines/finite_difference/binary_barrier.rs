@@ -6,7 +6,7 @@ use super::{
     local_volatility, payoff::boundary_value, scaled, step, unstable, validate_work,
 };
 use crate::Timestamp;
-use crate::engines::deterministic::{self, continuation_context};
+use crate::engines::deterministic::{self, BarrierWindow, continuation_context};
 use crate::instruments::binary_barrier::{Contract, Settlement};
 use crate::instruments::monitoring::validate_life;
 use crate::{
@@ -33,9 +33,11 @@ macro_rules! binary_pricing {
             }
             fn volatility_affects_price(&self, option: &$option, context: &PricingContext) -> bool {
                 let contract = option.contract();
-                settlement_through_prefix(&contract, context).is_ok_and(|(settlement, end)| {
+                settlement_through_prefix(&contract, context).is_ok_and(|(settlement, window)| {
                     match settlement {
-                        Settlement::Pending => contract.volatility_affects_pending_price(end),
+                        Settlement::Pending => {
+                            contract.volatility_affects_pending_price(window.start)
+                        }
                         Settlement::AtExpiry => contract.digital.is_some(),
                         Settlement::Value(_) => false,
                     }
@@ -125,13 +127,14 @@ fn native(
         shifts,
         uses_exact_expiry_fixing(contract, context, settings),
         uses_local_diffusion(context).then_some(digital),
-        |context, request, shifts| {
+        |context, request, shifts, forced| {
             let (grid, upper) = diffusion::with_diffusion!(context, |diffusion| solve_grid(
                 contract,
                 context,
                 settings,
                 diffusion,
-                context.spot_price()
+                context.spot_price(),
+                forced
             ))?;
             asset_upper = Some(upper);
             grid.evaluate(contract, context, request, shifts)
@@ -153,13 +156,14 @@ fn evaluate_contract(
         &PricingContext,
         GreeksRequest,
         NumericalShiftSettings,
+        Option<Timestamp>,
     ) -> Result<PricingResult>,
 ) -> Result<PricingResult> {
     let expiry = contract.monitoring.expiry_time();
     if deterministic::enabled_until(context, expiry)? {
         return PricingResult::new(deterministic::binary(contract, context)?);
     }
-    let (settlement, end) = settlement_through_prefix(contract, context)?;
+    let (settlement, window) = priced_settlement(contract, context)?;
     match settlement {
         Settlement::Value(value) => PricingResult::new(value),
         Settlement::AtExpiry => {
@@ -194,19 +198,38 @@ fn evaluate_contract(
         }
         Settlement::Pending => evaluate_after_prefix(
             context,
-            end,
+            window.start,
             request,
             shifts,
             |radius| contract.spot_discontinuity(context, radius),
-            pending,
+            |context, request, shifts| pending(context, request, shifts, window.forced_by),
         ),
     }
+}
+
+fn priced_settlement(
+    contract: &Contract<'_>,
+    context: &PricingContext,
+) -> Result<(Settlement, BarrierWindow)> {
+    let (settlement, window) = settlement_through_prefix(contract, context)?;
+    if let (Settlement::Pending, Some(amount)) = (&settlement, contract.payout) {
+        if let Some(value) = super::barrier::forced_pair_price(
+            contract.monitoring,
+            contract.upper_barrier,
+            context,
+            window,
+            amount,
+        )? {
+            return Ok((Settlement::Value(value), window));
+        }
+    }
+    Ok((settlement, window))
 }
 
 fn settlement_through_prefix(
     contract: &Contract<'_>,
     context: &PricingContext,
-) -> Result<(Settlement, Timestamp)> {
+) -> Result<(Settlement, BarrierWindow)> {
     let prefix = deterministic::barrier_prefix(
         contract.monitoring,
         contract.upper_barrier,
@@ -219,7 +242,7 @@ fn settlement_through_prefix(
     {
         return Ok((
             Settlement::Value(hit.discounted_payout(contract.payout)),
-            prefix.end,
+            prefix.window,
         ));
     }
     let settlement = contract.settlement_with_state(
@@ -233,12 +256,12 @@ fn settlement_through_prefix(
             digital.option_type(),
             digital.strike(),
             context,
-            prefix.end,
+            prefix.window.start,
         )? {
-            return Ok((Settlement::Value(0.0), prefix.end));
+            return Ok((Settlement::Value(0.0), prefix.window));
         }
     }
-    Ok((settlement, prefix.end))
+    Ok((settlement, prefix.window))
 }
 
 fn solve_grid<D: Diffusion>(
@@ -247,6 +270,7 @@ fn solve_grid<D: Diffusion>(
     settings: FiniteDifferenceSettings,
     diffusion: D,
     minimum_spot: f64,
+    forced: Option<Timestamp>,
 ) -> Result<(BinaryGrid, f64)> {
     let option = contract.monitoring;
     let expiry = option.expiry_time();
@@ -269,7 +293,9 @@ fn solve_grid<D: Diffusion>(
     } else {
         upper_barrier.or(up.then_some(option.barrier_level()))
     };
-    let horizon = if scheduled && at_hit {
+    let horizon = if let Some(time) = forced {
+        time
+    } else if scheduled && at_hit {
         option
             .observation_times()
             .last()
@@ -319,10 +345,11 @@ fn solve_grid<D: Diffusion>(
             |level| diffusion.sigma(0.0, level),
         )?;
     }
+    let times = option.future_observation_times(context.valuation_time());
     let observations = diffusion::observation_times(
         context.valuation_time(),
-        expiry,
-        option.future_observation_times(context.valuation_time()),
+        horizon,
+        &times[..times.partition_point(|&time| time <= horizon)],
     )?;
     let grid = diffusion::time_grid(context, horizon, settings, &risk, &dividend, &observations)?;
     let implicit_fallback = !scheduled
@@ -432,7 +459,7 @@ fn solve_grid<D: Diffusion>(
         let values: Vec<_> = (0..=space.count)
             .map(|i| {
                 super::grid::project_payoff(&space, &breaks, i, |asset| {
-                    if !events {
+                    if !events || forced.is_some() {
                         terminal(asset)
                     } else if (!scheduled || observations.last() == Some(&time)) && knocked(asset) {
                         hit(asset, time, time)
@@ -673,7 +700,7 @@ impl<I: BinaryInstrument> super::solution::Backend<I> for BinaryState {
                     super::solution::Backend::evaluate(saved, digital, context, request, shifts)
                 }
             }),
-            |context, request, shifts| {
+            |context, request, shifts, _| {
                 self.grid
                     .as_ref()
                     .ok_or_else(unstable)?
@@ -707,9 +734,9 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     levels.extend(contract.digital.map(DigitalOption::strike));
     for spot in super::solution::probes(&range, levels) {
         let probe = super::solution::at_spot(context, spot)?;
-        let (settlement, end) = settlement_through_prefix(&contract, &probe)?;
+        let (settlement, window) = priced_settlement(&contract, &probe)?;
         match settlement {
-            Settlement::Pending => pending = Some(end),
+            Settlement::Pending => pending = Some(window),
             Settlement::AtExpiry => {
                 digital |= local
                     && contract.digital.is_some()
@@ -732,12 +759,12 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
         None
     };
     let exact_expiry_fixing = uses_exact_expiry_fixing(&contract, context, settings);
-    let grid = if let Some(end) = pending.filter(|_| !exact_expiry_fixing) {
+    let grid = if let Some(window) = pending.filter(|_| !exact_expiry_fixing) {
         if crate::engines::deterministic::enabled_until(context, contract.monitoring.expiry_time())?
         {
             None
         } else {
-            let (rolled, carry, _) = continuation_context(&anchor, end)?;
+            let (rolled, carry, _) = continuation_context(&anchor, window.start)?;
             let rolled = rolled.as_ref();
             Some(
                 diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
@@ -745,7 +772,8 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
                     rolled,
                     settings,
                     diffusion,
-                    scaled(*range.start(), carry)
+                    scaled(*range.start(), carry),
+                    window.forced_by
                 ))?
                 .0,
             )

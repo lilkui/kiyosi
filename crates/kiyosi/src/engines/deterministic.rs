@@ -916,12 +916,18 @@ impl Touch {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct BarrierWindow {
+    pub start: Timestamp,
+    pub forced_by: Option<Timestamp>,
+}
+
 pub(super) struct BarrierPrefix {
     pub prior: bool,
     pub touched: bool,
     pub finished: bool,
     pub hit: Option<Touch>,
-    pub end: Timestamp,
+    pub window: BarrierWindow,
 }
 
 fn monitoring_end(monitoring: &Monitoring) -> Timestamp {
@@ -941,16 +947,16 @@ fn monitoring_prefix_end(monitoring: &Monitoring, context: &PricingContext) -> R
         .map(|end| end.max(start))
 }
 
-fn closure_forces_touch(
+fn forced_touch_by(
     monitoring: &Monitoring,
     upper: f64,
     context: &PricingContext,
     end: Timestamp,
-) -> Result<bool> {
+) -> Result<Option<Timestamp>> {
     let model = context.model_parameters();
     let clock = model.variance_time_convention();
     let Some(calendar) = clock.calendar() else {
-        return Ok(false);
+        return Ok(None);
     };
     // During a closure every path has the same log return. It cannot stay
     // strictly inside the band if the range of those returns spans its width.
@@ -987,7 +993,7 @@ fn closure_forces_touch(
                 observe(start)?;
                 for time in context.rate_checkpoints(start, stop) {
                     if observe(time)? {
-                        return Ok(true);
+                        return Ok(Some(time));
                     }
                 }
             }
@@ -996,11 +1002,11 @@ fn closure_forces_touch(
     } else {
         for &time in monitoring.future_observation_times(end) {
             if observe(time)? {
-                return Ok(true);
+                return Ok(Some(time));
             }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub(super) fn barrier_prefix(
@@ -1015,19 +1021,25 @@ pub(super) fn barrier_prefix(
         touched,
         finished,
         hit: None,
-        end: context.valuation_time(),
+        window: BarrierWindow {
+            start: context.valuation_time(),
+            forced_by: None,
+        },
     };
     if !touched && !finished {
-        prefix.end = monitoring_prefix_end(monitoring, context)?;
-        if prefix.end > context.valuation_time() {
-            prefix.hit = first_touch(monitoring, upper, context, prefix.end)?;
+        let end = monitoring_prefix_end(monitoring, context)?;
+        prefix.window.start = end;
+        if end > context.valuation_time() {
+            prefix.hit = first_touch(monitoring, upper, context, end)?;
             prefix.touched = prefix.hit.is_some();
-            prefix.finished = prefix.end == monitoring_end(monitoring);
+            prefix.finished = end == monitoring_end(monitoring);
         }
-    }
-    if let Some(upper) = upper {
-        if !needs_hit_time && !prefix.touched && !prefix.finished {
-            prefix.touched = closure_forces_touch(monitoring, upper, context, prefix.end)?;
+        if let Some(upper) = upper.filter(|_| !prefix.touched && !prefix.finished) {
+            prefix.window.forced_by = forced_touch_by(monitoring, upper, context, end)?;
+            let risk = context.model_parameters().risk_free_curve();
+            // Only the timing of a discounted at-hit payment remains uncertain.
+            prefix.touched = prefix.window.forced_by.is_some()
+                && (!needs_hit_time || risk.exact_flat_rate() == Some(0.0));
         }
     }
     Ok(prefix)

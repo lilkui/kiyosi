@@ -7,7 +7,7 @@ use super::{
     scaled, step, validate_work, validate_workspace,
 };
 use crate::engines::analytic::barrier::resolved_price;
-use crate::engines::deterministic::{self, BarrierPrefix, continuation_context};
+use crate::engines::deterministic::{self, BarrierPrefix, BarrierWindow, continuation_context};
 use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::scaled_signed_cash;
 use crate::{
@@ -336,6 +336,35 @@ pub(super) fn fixings_preclude_payoff(
     Ok(knock_in && !times.is_empty())
 }
 
+// If the second fixing guarantees a touch, the first fixing alone decides
+// the payment date. Its interval probability is exact under BSM.
+pub(super) fn forced_pair_price(
+    monitoring: &Monitoring,
+    upper: Option<f64>,
+    context: &PricingContext,
+    window: BarrierWindow,
+    amount: f64,
+) -> Result<Option<f64>> {
+    let (Some(upper), Some(deadline), Ok(model)) =
+        (upper, window.forced_by, context.bsm_parameters())
+    else {
+        return Ok(None);
+    };
+    let &[first, second, ..] = monitoring.future_observation_times(window.start) else {
+        return Ok(None);
+    };
+    if second != deadline || model.volatility() == 0.0 {
+        return Ok(None);
+    }
+    let lower = monitoring.barrier_level();
+    let (survival, early) =
+        crate::engines::analytic::binary_barrier::fixing_mass(context, first, lower, upper, false)?;
+    let late = deterministic::discount(context, second)?;
+    let hit = crate::numerics::log_difference(0.0, survival);
+    let discount = crate::numerics::log_add(early + hit, late + survival);
+    crate::numerics::checked(scaled(amount, discount)).map(Some)
+}
+
 fn pending_is_zero(
     option: &impl Contract,
     context: &PricingContext,
@@ -353,6 +382,24 @@ fn pending_is_zero(
         )?)
 }
 
+fn pending_price(
+    option: &impl Contract,
+    context: &PricingContext,
+    window: BarrierWindow,
+) -> Result<Option<f64>> {
+    if pending_is_zero(option, context, window.start)? {
+        return Ok(Some(0.0));
+    }
+    let terms = option.monitoring();
+    forced_pair_price(
+        &terms.monitoring,
+        option.upper_barrier(),
+        context,
+        window,
+        terms.rebate(),
+    )
+}
+
 fn volatility_affects_price(option: &impl Contract, context: &PricingContext) -> bool {
     let terms = option.monitoring();
     option.volatility_affects_price(context)
@@ -364,7 +411,7 @@ fn volatility_affects_price(option: &impl Contract, context: &PricingContext) ->
             if prefix.finished {
                 return !knock_in;
             }
-            !pending_is_zero(option, context, prefix.end).unwrap_or(false)
+            !pending_is_zero(option, context, prefix.window.start).unwrap_or(false)
         })
 }
 
@@ -386,7 +433,10 @@ fn native_barrier(
             crate::engines::deterministic::barrier_value(terms, option.upper_barrier(), context)?;
         return Ok((PricingResult::new(value)?, None));
     }
-    let mut end = context.valuation_time();
+    let mut window = BarrierWindow {
+        start: context.valuation_time(),
+        forced_by: None,
+    };
     if uses_local_diffusion(context) {
         let prefix = option.prefix(context)?;
         if let Some(result) =
@@ -405,14 +455,14 @@ fn native_barrier(
         {
             return Ok((result, None));
         }
-        end = prefix.end;
+        window = prefix.window;
     } else if let Some(value) = option.resolved_price(context)? {
         return Ok((PricingResult::new(value)?, None));
     }
     let mut asset_upper = None;
     let result = evaluate_after_prefix(
         context,
-        end,
+        window.start,
         request,
         shifts,
         |radius| option.at_spot_discontinuity(context, radius),
@@ -432,7 +482,8 @@ fn native_barrier(
                     settings,
                     diffusion,
                     context.spot_price(),
-                    bumps
+                    bumps,
+                    window.forced_by
                 ))
             };
             let (grid, upper) = match solve(bumps) {
@@ -561,10 +612,9 @@ fn local_resolved_with(
             };
         return vanilla(request).map(Some);
     }
-    if pending_is_zero(option, context, prefix.end)? {
-        return PricingResult::new(0.0).map(Some);
-    }
-    Ok(None)
+    pending_price(option, context, prefix.window)?
+        .map(PricingResult::new)
+        .transpose()
 }
 
 fn solve_grid<D: Diffusion>(
@@ -574,11 +624,12 @@ fn solve_grid<D: Diffusion>(
     volatility: D,
     minimum_spot: f64,
     mut bumps: [Option<f64>; 3],
+    forced: Option<Timestamp>,
 ) -> Result<(BarrierGrid, f64)> {
     let terms = option.monitoring();
     let upper_barrier = option.upper_barrier();
-    let time = context.valuation_time().years_until(option.expiry_time());
-    let expiry = option.expiry_time();
+    let expiry = forced.unwrap_or(option.expiry_time());
+    let time = context.valuation_time().years_until(expiry);
     let (risk, dividend) = diffusion::rate_curves(context, expiry, settings)?;
     let width = super::diffusion_log_width(context, expiry, &risk, &dividend)?;
     let scheduled = terms.observation_mode() == ObservationMode::Scheduled;
@@ -653,12 +704,13 @@ fn solve_grid<D: Diffusion>(
     {
         super::grid::concentrate(&mut space, vec![terms.strike()], 0.15)?;
     }
+    let times = terms
+        .monitoring
+        .future_observation_times(context.valuation_time());
     let observations = diffusion::observation_times(
         context.valuation_time(),
         expiry,
-        terms
-            .monitoring
-            .future_observation_times(context.valuation_time()),
+        &times[..times.partition_point(|&time| time <= expiry)],
     )?;
     let grid = diffusion::time_grid(context, expiry, settings, &risk, &dividend, &observations)?;
     let implicit_fallback = !scheduled
@@ -767,6 +819,9 @@ fn solve_grid<D: Diffusion>(
     let expiry_fixing = scheduled && observations.last() == Some(&time);
     // Parity needs the same cell averages on both sides of the strike and barrier.
     let initial = |events: bool| -> Vec<f64> {
+        if forced.is_some() {
+            return vec![terms.rebate(); space.count + 1];
+        }
         (0..=space.count)
             .map(|i| {
                 if expiry_fixing {
@@ -1094,7 +1149,7 @@ impl<I: Contract> super::solution::Backend<I> for BarrierState {
             {
                 return Ok(result);
             }
-            end = prefix.end;
+            end = prefix.window.start;
         } else if let Some(value) = option.resolved_price(context)? {
             return PricingResult::new(value);
         }
@@ -1153,11 +1208,14 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
                 )?;
             } else if touched || finished || fixed {
                 vanilla = true;
-            } else if !pending_is_zero(option, &probe, prefix.end)? {
-                pending = Some(prefix.end);
+            } else if pending_price(option, &probe, prefix.window)?.is_none() {
+                pending = Some(prefix.window);
             }
         } else if option.resolved_price(&probe)?.is_none() {
-            pending = Some(context.valuation_time());
+            pending = Some(BarrierWindow {
+                start: context.valuation_time(),
+                forced_by: None,
+            });
         }
     }
     let continuation = if vanilla {
@@ -1172,12 +1230,12 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
     } else {
         None
     };
-    let grid = if let Some(end) = pending {
+    let grid = if let Some(window) = pending {
         if crate::engines::deterministic::enabled_until(context, option.monitoring().expiry_time())?
         {
             None
         } else {
-            let (rolled, carry, _) = continuation_context(&anchor, end)?;
+            let (rolled, carry, _) = continuation_context(&anchor, window.start)?;
             let rolled = rolled.as_ref();
             Some(
                 diffusion::with_diffusion!(rolled, |diffusion| solve_grid(
@@ -1186,7 +1244,8 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
                     settings,
                     diffusion,
                     scaled(*range.start(), carry),
-                    [None; 3]
+                    [None; 3],
+                    window.forced_by
                 ))?
                 .0,
             )

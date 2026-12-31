@@ -752,7 +752,76 @@ fn weekend_carry_forces_a_double_barrier_touch_before_trading_resumes() -> Resul
         binary.volatility_affects_price(&DoubleTouchOption::cash(terms.clone(), 1.0)?, &reversal)
     );
     terms.settlement_timing = SettlementTiming::AtHit;
-    assert!(binary.volatility_affects_price(&DoubleTouchOption::cash(terms, 1.0)?, &growing));
+    let touch = DoubleTouchOption::cash(terms.clone(), 1.0)?;
+    assert!(binary.volatility_affects_price(&touch, &growing));
+    let falling = PricingContext::new(
+        BlackScholesMertonParameters::new_with_variance_time_convention(
+            0.0,
+            0.1,
+            0.01,
+            VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+        )?,
+        100.0,
+        start,
+    )?;
+    assert_eq!(binary.price(&touch, &falling)?, 1.0);
+    assert!(!binary.volatility_affects_price(&touch, &falling));
+    let rebate = DoubleBarrierOption::new(DoubleBarrierOptionTerms {
+        observation_schedule: terms.observation_schedule,
+        rebate: 1.0,
+        rebate_timing: RebateTiming::AtHit,
+        ..DoubleBarrierOptionTerms::new(
+            OptionType::Call,
+            150.0,
+            start,
+            expiry,
+            99.975,
+            100.025,
+            DoubleBarrierType::KnockOut,
+        )
+    })?;
+    // The lognormal Saturday survival probability is 0.2859483712950691
+    // (one day of variance on a 261-day basis). Only survivors pay on Monday.
+    for price in [
+        binary.price(&touch, &growing)?,
+        binary.solve(&touch, &growing, 99.9..=100.1)?.price(100.0)?,
+        plain.price(&rebate, &growing)?,
+        plain.solve(&rebate, &growing, 99.9..=100.1)?.price(100.0)?,
+    ] {
+        assert!((price - 0.999_569_466_714_052_2).abs() < 1e-12, "{price}");
+    }
+    assert!(matches!(
+        implied_volatility(
+            &binary,
+            &touch,
+            &growing,
+            0.995,
+            ImpliedVolatilitySettings::new(0.0, 0.01)
+        ),
+        Err(Error::RootNotBracketed(_))
+    ));
+    // A prior stochastic fixing needs a grid. The Tuesday fixing is unreachable.
+    let extra = ObservationSchedule::new(
+        vec![instant(2025, 1, 3, 12), close, reopen, expiry],
+        start,
+        expiry,
+        &TradingCalendar::all_days(),
+    )?;
+    let touch = touch.replace(DoubleTouchOptionChanges {
+        observation_schedule: Some(Some(extra.clone())),
+        ..Default::default()
+    })?;
+    let rebate = rebate.replace(DoubleBarrierOptionChanges {
+        observation_schedule: Some(Some(extra)),
+        ..Default::default()
+    })?;
+    let bounds = (-0.3_f64 / 365.0).exp()..=(-0.05_f64 / 365.0).exp();
+    for price in [
+        binary.price(&touch, &growing)?,
+        plain.price(&rebate, &growing)?,
+    ] {
+        assert!(bounds.contains(&price), "{price}");
+    }
     Ok(())
 }
 

@@ -65,6 +65,37 @@ use crate::instruments::binary_barrier::{Contract, Settlement};
 /// Reuses [`crate::numerical_greeks`] validation and propagates pricing errors.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnalyticBinaryBarrierEngine;
+
+// Log probability of the fixing interval and the corresponding log discount.
+pub(crate) fn fixing_mass(
+    context: &PricingContext,
+    expiry: crate::Timestamp,
+    lower: f64,
+    upper: f64,
+    asset: bool,
+) -> Result<(f64, f64)> {
+    let model = context.bsm_parameters()?;
+    let valuation = context.valuation_time();
+    let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
+    let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
+    let root = model
+        .variance_time_convention()
+        .year_fraction(valuation, expiry)?
+        .sqrt();
+    let sigma = model.volatility();
+    let bound = |level| {
+        let forward = context.log_forward_moneyness(expiry, level, dividend - risk);
+        let (d1, d2) = super::european::black_scholes_arguments(forward, sigma, root);
+        if asset { -d1 } else { -d2 }
+    };
+    let low = bound(lower);
+    let high = bound(upper);
+    let span = standardize(log_ratio(upper, lower), sigma, root);
+    let mass = log_narrow_interval_mass(low + 0.5 * span, span)
+        .unwrap_or_else(|| log_interval_mass(low, high));
+    Ok((mass, if asset { dividend } else { risk }))
+}
+
 impl Contract<'_> {
     fn vanilla(&self, context: &PricingContext) -> Result<f64> {
         if let Some(digital) = self.digital {
@@ -74,17 +105,6 @@ impl Contract<'_> {
         }
     }
     pub(crate) fn expiry_fixing_price(&self, context: &PricingContext) -> Result<f64> {
-        let model = context.bsm_parameters()?;
-        let valuation = context.valuation_time();
-        let expiry = self.monitoring.expiry_time();
-        let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
-        let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
-        let root = model
-            .variance_time_convention()
-            .year_fraction(valuation, expiry)?
-            .sqrt();
-        let sigma = model.volatility();
-        let asset = self.payout.is_none();
         let barrier = self.monitoring.barrier_level();
         let above =
             self.monitoring.barrier_type().is_up() == self.monitoring.barrier_type().is_knock_in();
@@ -102,20 +122,17 @@ impl Contract<'_> {
         if lower >= upper {
             return Ok(0.0);
         }
-        let bound = |level| {
-            let forward = context.log_forward_moneyness(expiry, level, dividend - risk);
-            let (d1, d2) = super::european::black_scholes_arguments(forward, sigma, root);
-            if asset { -d1 } else { -d2 }
-        };
-        let low = bound(lower);
-        let high = bound(upper);
-        let span = standardize(log_ratio(upper, lower), sigma, root);
-        let mass = log_narrow_interval_mass(low + 0.5 * span, span)
-            .unwrap_or_else(|| log_interval_mass(low, high));
-        let (amount, discount) = self
-            .payout
-            .map_or((context.spot_price(), dividend), |amount| (amount, risk));
-        checked(scaled_cash(amount, discount + mass))
+        let (mass, discount) = fixing_mass(
+            context,
+            self.monitoring.expiry_time(),
+            lower,
+            upper,
+            self.payout.is_none(),
+        )?;
+        checked(scaled_cash(
+            self.payout.unwrap_or(context.spot_price()),
+            discount + mass,
+        ))
     }
 
     fn price(&self, context: &PricingContext) -> Result<f64> {
