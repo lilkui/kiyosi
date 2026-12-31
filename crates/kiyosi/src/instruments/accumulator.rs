@@ -653,7 +653,8 @@ impl Accumulator {
         let crosses = |level| spot - radius <= level && level <= spot + radius;
         let accumulates = self.current_observation(context);
         if (!accumulates || self.daily_quantity() == 0.0)
-            && self.has_zero_rates_through_expiry(context)
+            && (self.accumulated_quantity().unwrap_or(0.0) == 0.0
+                || self.has_zero_rates_through_expiry(context))
             && !self.accrues(context)
         {
             return false;
