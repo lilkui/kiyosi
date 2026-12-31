@@ -30,6 +30,10 @@ def main():
         rows = {}
         if args.case and previous is not None:
             rows = run.load_entries(destination, contents=previous)
+            if missing := rows.keys() - cases.keys():
+                parser.error(
+                    f"saved references missing from the manifest: {sorted(missing)}"
+                )
         rows.update(generate(cases, args.case, executable))
 
         run.write_reference_report(

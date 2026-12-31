@@ -353,6 +353,29 @@ class CoverageTests(unittest.TestCase):
                 generate_local_vol_references.main()
             self.assertEqual(fixture.read_bytes(), previous)
 
+    def test_focused_local_vol_update_rejects_a_shortened_manifest(self):
+        case = next(iter(load_entries(HERE / "cases/fd_local_vol.json").values()))
+        previous = (HERE / "references/fd_local_vol.json").read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / "references/fd_local_vol.json"
+            fixture.parent.mkdir()
+            fixture.write_bytes(previous)
+            manifest = root / "cases/fd_local_vol.json"
+            manifest.parent.mkdir()
+            manifest.write_text(json.dumps({"schema_version": 1, "cases": [case]}))
+            with (
+                patch.object(generate_local_vol_references, "HERE", root),
+                patch.object(sys, "argv", ["generate", "--case", case["id"]]),
+                patch.object(generate_local_vol_references, "generate") as generate,
+                patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                self.assertRaises(SystemExit),
+            ):
+                generate_local_vol_references.main()
+            self.assertIn("missing from the manifest", stderr.getvalue())
+            generate.assert_not_called()
+            self.assertEqual(fixture.read_bytes(), previous)
+
     def test_concurrent_local_vol_reference_generation_preserves_both_updates(self):
         cases = dict(list(load_entries(HERE / "cases/fd_local_vol.json").items())[:2])
         first, second = cases
