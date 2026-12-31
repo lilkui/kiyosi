@@ -1241,24 +1241,52 @@ fn parallel_american_pairs(
         && validate_workspace(settings.scheme, 3 * (assets + 1), 3 * (steps + 4), 0).is_ok()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Bumps respect both the configured and solved grid bounds."
+)]
 fn complete_greeks(
     option: &impl OptionContract,
     context: &PricingContext,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
-    mut result: PricingResult,
+    mut settings: FiniteDifferenceSettings,
+    (mut result, upper): (PricingResult, Option<f64>),
     parallel_pairs: bool,
-    native: impl Fn(&PricingContext, GreeksRequest) -> Result<PricingResult> + Sync,
+    evaluate: impl Fn(&PricingContext, FiniteDifferenceSettings, GreeksRequest) -> Result<PricingResult>
+    + Sync,
 ) -> Result<PricingResult> {
+    let explicit = settings.asset_upper_boundary.is_some();
+    let spot = context.spot_price();
+    let h = crate::risk::numerical::symmetric_shift(spot, shifts.spot_shift_at(spot));
+    let blocked = request.has(Greek::Speed) && upper.is_some_and(|bound| spot + h >= bound);
+    settings.asset_upper_boundary = upper.or(settings.asset_upper_boundary);
+    let native = |scenario: &PricingContext, measures| {
+        let mut bumped = settings;
+        // Keep the central grid for rate, volatility and time bumps.
+        if blocked && !explicit && scenario.spot_price().to_bits() != spot.to_bits() {
+            bumped.asset_upper_boundary = upper.map(|bound| bound + h);
+        }
+        evaluate(scenario, bumped, measures)
+    };
     if local_volatility::local_model(context).is_none() {
-        return crate::risk::numerical::complete_greeks_with_pair(
+        let active = if blocked && explicit {
+            GreeksRequest::new(
+                Greek::ALL
+                    .into_iter()
+                    .filter(|&g| g != Greek::Speed && request.has(g)),
+            )
+        } else {
+            request
+        };
+        let result = crate::risk::numerical::complete_greeks_with_pair(
             option,
             context,
-            request,
+            active,
             shifts,
             true,
             result,
-            &native,
+            native,
             |_| Ok(()),
             |high, low, measures| {
                 if !parallel_pairs || high.model_parameters() == low.model_parameters() {
@@ -1277,7 +1305,14 @@ fn complete_greeks(
                 let (high, low) = pool.install(|| rayon::join(|| evaluate(high), || evaluate(low)));
                 Ok(Some((high?, low?)))
             },
-        );
+        )?;
+        return Ok(if active == request {
+            result
+        } else {
+            result
+                .with_request(request, GreeksRequest::all())
+                .with_unavailable_stencils(GreeksRequest::new([Greek::Speed]))
+        });
     }
     result = result.with_request(request, GreeksRequest::new([Greek::Delta, Greek::Gamma]));
     let request = local_volatility::validate_request(context, request)?;
@@ -1291,8 +1326,6 @@ fn complete_greeks(
     }
     let missing_delta = request.has(Greek::Delta) && result.get(Greek::Delta).is_none();
     let missing_gamma = request.has(Greek::Gamma) && result.get(Greek::Gamma).is_none();
-    let spot = context.spot_price();
-    let h = crate::risk::numerical::symmetric_shift(spot, shifts.spot_shift_at(spot));
     if (missing_delta || missing_gamma)
         && h > 0.0
         && spot > h
@@ -1456,18 +1489,15 @@ fn vanilla_time_analysis(
     if !allow_repricing {
         return Ok(Some(result));
     }
-    let bumped_settings = FiniteDifferenceSettings {
-        asset_upper_boundary: Some(saved.grid.space.upper),
-        ..settings
-    };
     complete_greeks(
         option,
         context,
         request,
         shifts,
-        result,
-        parallel_american_pairs(payoff, context, bumped_settings),
-        |context, request| {
+        settings,
+        (result, Some(saved.grid.space.upper)),
+        parallel_american_pairs(payoff, context, settings),
+        |context, bumped_settings, request| {
             native(
                 option,
                 payoff,
@@ -1486,7 +1516,7 @@ fn vanilla_time_analysis(
 fn analysis<I: OptionContract + Sync>(
     option: &I,
     context: &PricingContext,
-    mut settings: FiniteDifferenceSettings,
+    settings: FiniteDifferenceSettings,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
     parallel_pairs: bool,
@@ -1501,24 +1531,25 @@ fn analysis<I: OptionContract + Sync>(
 ) -> Result<PricingResult> {
     shifts.validate()?;
     let (result, upper) = native(option, context, settings, request, shifts)?;
-    if !diffusion::uses_business_time(context) {
-        settings.asset_upper_boundary = upper.or(settings.asset_upper_boundary);
-    }
+    let upper = upper.filter(|_| {
+        settings.asset_upper_boundary.is_some() || !diffusion::uses_business_time(context)
+    });
     complete_greeks(
         option,
         context,
         request,
         shifts,
-        result,
+        settings,
+        (result, upper),
         parallel_pairs,
-        |context, request| Ok(native(option, context, settings, request, shifts)?.0),
+        |context, settings, request| Ok(native(option, context, settings, request, shifts)?.0),
     )
 }
 
 fn barrier_analysis(
     option: &impl OptionContract,
     context: &PricingContext,
-    mut settings: FiniteDifferenceSettings,
+    settings: FiniteDifferenceSettings,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
     native: impl Fn(
@@ -1530,17 +1561,18 @@ fn barrier_analysis(
 ) -> Result<PricingResult> {
     shifts.validate()?;
     let (result, upper) = native(context, settings, request)?;
-    if settings.asset_upper_boundary.is_none() && local_volatility::local_model(context).is_none() {
-        settings.asset_upper_boundary = upper;
-    }
+    let upper = upper.filter(|_| {
+        settings.asset_upper_boundary.is_none() && local_volatility::local_model(context).is_none()
+    });
     complete_greeks(
         option,
         context,
         request,
         shifts,
-        result,
+        settings,
+        (result, upper),
         false,
-        |context, request| Ok(native(context, settings, request)?.0),
+        |context, settings, request| Ok(native(context, settings, request)?.0),
     )
 }
 
@@ -1638,8 +1670,9 @@ engine_settings!(
     /// European grids, default rate and volatility sensitivities can use the
     /// same solution's price and spot derivatives. Other Greeks use numerical differences.
     ///
-    /// Local-volatility results provide delta and gamma only. Bumped contexts
-    /// share the central spatial domain.
+    /// Both speed bumps use a wider automatic grid when the upper bump reaches
+    /// the grid edge. An explicit upper bound that excludes the bump leaves speed
+    /// unavailable. Local-volatility results provide delta and gamma only.
     /// At expiry, supported Greeks are exact payoff derivatives away from the strike;
     /// spot Greeks are undefined at the strike and time Greeks are absent.
     /// Uses [`NumericalShiftSettings`] for bumps; unavailable stencils leave Greeks absent.
@@ -1671,7 +1704,8 @@ engine_settings!(
     ///
     /// # Greeks
     ///
-    /// Returns spline spot Greeks and numerical completion with the shared central domain.
+    /// Returns spline spot Greeks and numerical completion. Speed uses the same
+    /// grid boundary rules as [`FiniteDifferenceVanillaEngine`].
     ///
     /// Expiry Greeks follow terminal payoffs; time Greeks are absent. See [`Self::price`] for a pricing example.
     /// Local volatility supports only delta and gamma with the absolute surface fixed;

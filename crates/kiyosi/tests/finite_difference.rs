@@ -840,6 +840,29 @@ fn schemes_track_prices_and_stability_includes_drift() {
 }
 
 #[test]
+fn short_expiry_speed_respects_automatic_and_explicit_grid_bounds() -> Result<()> {
+    let start = dates().0;
+    let option = EuropeanOption::new(OptionType::Call, 1.0, start, start.add_micros(60_000_000)?)?;
+    let context = market(1.0, 0.05, 0.02, 0.2);
+    let engine = FiniteDifferenceVanillaEngine::default();
+    let reference = AnalyticEuropeanEngine.price(&option, &context)?;
+    for request in [GreeksRequest::new([Greek::Speed]), GreeksRequest::all()] {
+        let result = engine.price_with_greeks(&option, &context, request)?;
+        assert!((result.price() - reference).abs() < 1e-8);
+        // Both shifted spots are more than 35 standard deviations from the strike.
+        assert!(result.require(Greek::Speed)?.abs() < 1e-5);
+    }
+    let bounded = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        asset_upper_boundary: Some(1.005),
+        ..Default::default()
+    })?;
+    let result = bounded.price_with_greeks(&option, &context, GreeksRequest::all())?;
+    assert_eq!(result.status(Greek::Speed), GreekStatus::StencilUnavailable);
+    assert!(result.require(Greek::Gamma)? > 0.0);
+    Ok(())
+}
+
+#[test]
 fn spline_greeks_use_one_mesh_and_selective_mixed_requests() {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100.0, start, end).unwrap();
