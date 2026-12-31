@@ -29,6 +29,37 @@ fn market(at: impl Into<Timestamp>, spot: f64) -> PricingContext {
 }
 
 #[test]
+fn final_range_fixing_at_a_bound_retains_discount_risk_at_zero_volatility() -> Result<()> {
+    let option = RangeAccrualOption::new(RangeAccrualTerms::new(
+        36_500.0,
+        0.1,
+        100.0,
+        110.0,
+        day(2),
+        day(5),
+        day(3).time_of_day(),
+    ))?;
+    // Friday fixes the full coupon of 30, payable on Sunday.
+    for spot in [100.0, 110.0] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+            spot,
+            day(3),
+        )?;
+        let result = AnalyticRangeAccrualEngine.price_with_greeks(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Delta, Greek::Rho, Greek::DividendRho]),
+        )?;
+        assert!((result.price() - 30.0).abs() < 1e-12);
+        assert!((result.require(Greek::Rho)? + 60.0 / 365.0).abs() < 1e-9);
+        assert_eq!(result.require(Greek::DividendRho)?, 0.0);
+        assert!(result.get(Greek::Delta).is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_range_accrual_greeks_preserve_the_fixing_branch() -> Result<()> {
     use std::time::Duration;
 

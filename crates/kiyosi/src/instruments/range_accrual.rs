@@ -235,6 +235,22 @@ impl RangeAccrualOption {
             _ => Ok(past),
         }
     }
+
+    fn future_fixing_crosses_bound(&self, context: &PricingContext, radius: f64) -> bool {
+        let times = self.schedule.times();
+        context
+            .model_parameters()
+            .as_bsm()
+            .is_ok_and(|model| model.volatility() == 0.0)
+            && self.annual_coupon_rate() != 0.0
+            && times[times.partition_point(|&time| time <= context.valuation_time())..]
+                .iter()
+                .take_while(|_| crate::cancellation::check().is_ok())
+                .any(|&time| {
+                    context.forward_crosses(time, self.lower_bound(), radius)
+                        || context.forward_crosses(time, self.upper_bound(), radius)
+                })
+    }
 }
 
 impl OptionContract for RangeAccrualOption {
@@ -249,21 +265,12 @@ impl OptionContract for RangeAccrualOption {
     fn expiry_time(&self) -> Timestamp {
         self.expiry_time()
     }
+    fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
+        // A current fixing depends on spot alone, so rate bumps can still discount it.
+        self.future_fixing_crosses_bound(context, 0.0)
+    }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
-        let times = self.schedule.times();
-        if context
-            .model_parameters()
-            .as_bsm()
-            .is_ok_and(|model| model.volatility() == 0.0)
-            && self.annual_coupon_rate() != 0.0
-            && times[times.partition_point(|&time| time <= context.valuation_time())..]
-                .iter()
-                .take_while(|_| crate::cancellation::check().is_ok())
-                .any(|&time| {
-                    context.forward_crosses(time, self.lower_bound(), radius)
-                        || context.forward_crosses(time, self.upper_bound(), radius)
-                })
-        {
+        if self.future_fixing_crosses_bound(context, radius) {
             return true;
         }
         let time = context.valuation_time();
