@@ -114,6 +114,14 @@ class CommandTests(unittest.TestCase):
                         stdout.getvalue(),
                     )
 
+    def test_price_only_summary_keeps_the_largest_error(self):
+        reference = {"value": 10, "uncertainty": 0}
+        worst = run.accuracy(10, reference, 0.01)
+        for price, expected in [(10.009, 10.009), (10.5, 10.5), (10.02, 10.5)]:
+            current = run.accuracy(price, reference, 0.01)
+            worst = run.merge_accuracy(worst, current)
+            self.assertEqual(worst["price"], expected)
+
     def test_timing_summary_keeps_worst_batch_for_each_metric(self):
         case_id = "fd-bsm-european-call-greeks"
         case = run.load_entries(run.HERE / "cases/greeks.json")[case_id]

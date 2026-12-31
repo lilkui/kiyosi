@@ -686,19 +686,20 @@ def batch_accuracy(batch, case, reference, budget):
 
 
 def merge_accuracy(previous, current):
-    """Keep the worst observed price and each Greek for a bundled request."""
-    if "greeks" not in current:
-        return previous if current["passed"] else current
+    """Keep the largest observed error for the price and each requested Greek."""
 
     def error(check):
         total = check["error_including_reference_uncertainty"]
         return math.inf if total is None else total
 
+    price = max(previous, current, key=error)
+    if "greeks" not in current:
+        return price
+
     greeks = {
         name: max(previous["greeks"][name], check, key=error)
         for name, check in current["greeks"].items()
     }
-    price = max(previous, current, key=error)
     return {
         **price,
         "greeks": greeks,
