@@ -11,17 +11,9 @@ use kiyosi::{
 pub fn prepare(request: &mut Request, greeks: Option<&'static [Greek]>) -> Result<Quote, Failure> {
     let valuation = request.date("valuation")?;
     let expiry = request.date("expiry")?;
-    let spot: f64 = request.number("spot")?;
-    let volatility: f64 = request.number("volatility")?;
-    if !volatility.is_finite() || volatility <= 0.0 {
-        return Err("positive volatility required".into());
-    }
+    let [spot, rate, dividend, volatility] = request.bsm_market()?;
     let context = PricingContext::new(
-        BlackScholesMertonParameters::new(
-            request.number::<f64>("rate")?,
-            request.number::<f64>("dividend")?,
-            volatility,
-        )?,
+        BlackScholesMertonParameters::new(rate, dividend, volatility)?,
         spot,
         valuation,
     )?;

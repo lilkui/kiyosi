@@ -13,13 +13,8 @@ pub fn prepare(request: &mut Request, digital: bool) -> Result<Price, Failure> {
     if expiry <= valuation {
         return Err("benchmark expiry must follow valuation".into());
     }
-    let spot = request.number("spot")?;
-    let strike = request.number("strike")?;
-    let model = BlackScholesMertonParameters::new(
-        request.number::<f64>("rate")?,
-        request.number::<f64>("dividend")?,
-        request.number("volatility")?,
-    )?;
+    let [spot, strike, rate, dividend, volatility] = request.bsm_inputs()?;
+    let model = BlackScholesMertonParameters::new(rate, dividend, volatility)?;
     let context = PricingContext::new(model, spot, valuation)?;
     let settings = QuadratureSettings {
         asset_step_count: request.number("asset_step_count")?,

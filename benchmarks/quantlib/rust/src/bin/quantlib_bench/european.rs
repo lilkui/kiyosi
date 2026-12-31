@@ -12,11 +12,7 @@ pub fn prepare(request: &mut Request, greeks: Option<&'static [Greek]>) -> Resul
     if expiry <= valuation {
         return Err("benchmark expiry must follow valuation".into());
     }
-    let spot = request.number("spot")?;
-    let strike = request.number("strike")?;
-    let rate: f64 = request.number("rate")?;
-    let dividend: f64 = request.number("dividend")?;
-    let volatility = request.number("volatility")?;
+    let [spot, strike, rate, dividend, volatility] = request.bsm_inputs()?;
     let option = EuropeanOption::new(option_type, strike, valuation, expiry)?;
     let model = BlackScholesMertonParameters::new(rate, dividend, volatility)?;
     let context = PricingContext::new(model, spot, valuation)?;

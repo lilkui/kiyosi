@@ -100,20 +100,22 @@ impl Request {
         Ok(self.take(key)?.parse()?)
     }
 
-    pub fn bsm_inputs(&mut self) -> Result<[f64; 5], Failure> {
+    pub fn bsm_market(&mut self) -> Result<[f64; 4], Failure> {
         let spot: f64 = self.number("spot")?;
-        let strike: f64 = self.number("strike")?;
-        let rate: f64 = self.number("rate")?;
-        let dividend: f64 = self.number("dividend")?;
+        let rate = self.number("rate")?;
+        let dividend = self.number("dividend")?;
         let volatility: f64 = self.number("volatility")?;
-        if !spot.is_finite()
-            || spot <= 0.0
-            || !strike.is_finite()
-            || strike <= 0.0
-            || !volatility.is_finite()
-            || volatility <= 0.0
-        {
-            return Err("positive finite spot, strike and volatility required".into());
+        if !spot.is_finite() || spot <= 0.0 || !volatility.is_finite() || volatility <= 0.0 {
+            return Err("positive finite spot and volatility required".into());
+        }
+        Ok([spot, rate, dividend, volatility])
+    }
+
+    pub fn bsm_inputs(&mut self) -> Result<[f64; 5], Failure> {
+        let [spot, rate, dividend, volatility] = self.bsm_market()?;
+        let strike: f64 = self.number("strike")?;
+        if !strike.is_finite() || strike <= 0.0 {
+            return Err("positive finite strike required".into());
         }
         Ok([spot, strike, rate, dividend, volatility])
     }

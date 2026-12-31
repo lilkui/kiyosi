@@ -1162,6 +1162,24 @@ class NativeRustTests(unittest.TestCase):
         self.assertEqual(data["warmup_iterations"], 3)
         self.assertGreater(data["elapsed_ns"], 0)
 
+    def test_bsm_benchmarks_reject_zero_volatility(self):
+        for suite in (
+            "european",
+            "barriers",
+            "numerical",
+            "monte_carlo",
+            "american_monte_carlo",
+            "fd_bsm",
+            "digitals_asian",
+            "greeks",
+        ):
+            cases = run.load_entries(run.HERE / f"cases/{suite}.json")
+            for case in cases.values():
+                with self.subTest(case=case["id"]):
+                    case["inputs"]["volatility"] = 0
+                    with self.assertRaisesRegex(RuntimeError, "volatility required"):
+                        run.native(self.executable, case, "kiyosi", 1, warmup=False)
+
     def test_unknown_native_family_is_rejected(self):
         result = subprocess.run(
             [str(self.executable), "family=unknown", "iterations=1"],
