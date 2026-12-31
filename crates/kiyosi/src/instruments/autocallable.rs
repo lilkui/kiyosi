@@ -1689,6 +1689,28 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
     fn expiry_time(&self) -> Timestamp {
         self.expiry_time()
     }
+    fn linear_expiry_delta(&self, spot: f64) -> Option<f64> {
+        let terms = self.view();
+        let Some(d) = terms.downside() else {
+            return Some(0.0);
+        };
+        if spot <= d.lower_strike
+            || spot >= d.upper_strike
+            || terms.barrier_state == Some(AutocallableBarrierState::KnockedOut)
+            || self
+                .event_at(terms.expiry_time)
+                .is_some_and(|event| event.has_knock_out() && spot >= event.knock_out_level())
+        {
+            return Some(0.0);
+        }
+        let knocked_in = terms.barrier_state == Some(AutocallableBarrierState::KnockedIn)
+            || self.observes_knock_in(terms.expiry_time) && terms.below_knock_in(spot);
+        Some(if knocked_in {
+            d.initial_spot.recip()
+        } else {
+            0.0
+        })
+    }
     fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
         // Rate bumps leave the current fixing unchanged.
         crate::engines::deterministic::enabled(context)

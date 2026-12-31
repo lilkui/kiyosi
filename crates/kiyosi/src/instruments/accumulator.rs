@@ -564,29 +564,35 @@ impl Accumulator {
         self.initial_with_accrual(context, || self.accrues(context))
     }
 
+    fn quantity_after_observation(&self, time: Timestamp, spot: f64) -> (f64, bool) {
+        if self.knock_out_settled() == Some(true) {
+            return (0.0, true);
+        }
+        let mut quantity = self.accumulated_quantity().unwrap_or(0.0);
+        let accumulates = self.accumulates_at(time, self.calendar());
+        if self.observes_knock_out(time, accumulates) && self.is_knock_out(spot) {
+            return (quantity, true);
+        }
+        if accumulates {
+            quantity += self.purchase(spot);
+        }
+        (quantity, false)
+    }
+
     pub(crate) fn initial_with_accrual(
         &self,
         context: &PricingContext,
         accrues: impl FnOnce() -> bool,
     ) -> (f64, Option<f64>) {
-        if self.knock_out_settled() == Some(true) {
-            return (0.0, Some(0.0));
-        }
-        let mut quantity = self.accumulated_quantity().unwrap_or(0.0);
         let spot = context.spot_price();
-        let accumulates = self.current_observation(context);
-        if self.observes_knock_out(context.valuation_time(), accumulates) && self.is_knock_out(spot)
-        {
-            return (quantity, Some(quantity * self.unit_payoff(spot)));
-        }
-        if accumulates {
-            quantity += self.purchase(spot);
-        }
-        let accrues = accrues();
+        let (quantity, knocked_out) =
+            self.quantity_after_observation(context.valuation_time(), spot);
+        let accrues = !knocked_out && accrues();
         if quantity == 0.0 && !accrues {
             return (quantity, Some(0.0));
         }
-        if context.valuation_time() == self.expiry_time()
+        if knocked_out
+            || context.valuation_time() == self.expiry_time()
             || (!accrues && self.has_zero_rates_through_expiry(context))
         {
             return (quantity, Some(quantity * self.unit_payoff(spot)));
@@ -719,6 +725,13 @@ impl OptionContract for Accumulator {
     }
     fn expiry_time(&self) -> Timestamp {
         self.expiry_time()
+    }
+    fn linear_expiry_delta(&self, spot: f64) -> Option<f64> {
+        let (quantity, _) = self.quantity_after_observation(self.expiry_time(), spot);
+        Some(match self.option_type() {
+            OptionType::Call => quantity,
+            OptionType::Put => -quantity,
+        })
     }
     fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
         // Rate bumps leave the current fixing unchanged.

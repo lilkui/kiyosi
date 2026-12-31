@@ -703,17 +703,61 @@ fn terminal_autocallable_stencils_preserve_knock_in_and_redemption_regimes() -> 
         (100.0, Some(0.0)),
         (120.0, None),
     ] {
-        let result = QuadratureAutocallableEngine::default().price_with_greeks(
+        let result = QuadratureAutocallableEngine::default().price_with_greeks_with_settings(
             &note,
             &context(spot)?,
             GreeksRequest::all(),
+            NumericalShiftSettings {
+                spot_shift: Some(1e-7),
+                ..Default::default()
+            },
         )?;
         if let Some(delta) = delta {
-            assert!((result.require(Greek::Delta)? - delta).abs() < 1e-10);
+            assert_eq!(result.require(Greek::Delta)?, delta);
+            assert_eq!(result.require(Greek::Gamma)?, 0.0);
+            assert_eq!(result.require(Greek::Speed)?, 0.0);
         } else {
             assert_eq!(result.get(Greek::Delta), None);
         }
         assert_eq!(result.require(Greek::Vega)?, 0.0);
+    }
+    Ok(())
+}
+
+#[test]
+fn accumulator_expiry_slope_uses_signed_units_after_the_final_observation() -> Result<()> {
+    let end = context(100.0)?.valuation_time();
+    for (direction, barrier, spot, slope) in [
+        (OptionType::Call, 150.0, 70.0, 2570.0),
+        (OptionType::Put, 80.0, 70.0, -2550.0),
+        (OptionType::Put, 80.0, 90.0, -2560.0),
+    ] {
+        let option = Accumulator::new(AccumulatorTerms {
+            option_type: direction,
+            accumulated_quantity: Some(2550.0),
+            knock_out_settled: Some(false),
+            ..AccumulatorTerms::new(
+                100.0,
+                barrier,
+                10.0,
+                2.0,
+                end.add_days(-365)?,
+                end,
+                end.time_of_day(),
+            )
+        })?;
+        let result = QuadratureAccumulatorEngine::default().price_with_greeks_with_settings(
+            &option,
+            &context(spot)?,
+            GreeksRequest::new([Greek::Delta, Greek::Gamma, Greek::Speed]),
+            NumericalShiftSettings {
+                spot_shift: Some(1e-7),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(result.require(Greek::Delta)?, slope);
+        assert_eq!(result.require(Greek::Gamma)?, 0.0);
+        assert_eq!(result.require(Greek::Speed)?, 0.0);
     }
     Ok(())
 }
