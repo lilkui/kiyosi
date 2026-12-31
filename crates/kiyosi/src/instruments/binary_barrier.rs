@@ -420,7 +420,7 @@ macro_rules! monitoring_accessors {
             }
             fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
                 let contract = self.contract();
-                if contract.zero_expiry_only_payoff()
+                if contract.zero_expiry_only_payoff(context.valuation_time())
                     || context.valuation_time() == self.expiry_time()
                         && contract.impossible_expiry_knock_in(context.valuation_time())
                 {
@@ -441,7 +441,7 @@ macro_rules! monitoring_accessors {
             }
             fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
                 let contract = self.contract();
-                if contract.zero_expiry_only_payoff() {
+                if contract.zero_expiry_only_payoff(context.valuation_time()) {
                     return false;
                 }
                 self.monitoring.payoff_discontinuity(
@@ -497,9 +497,9 @@ pub(crate) enum Settlement {
 }
 
 impl Contract<'_> {
-    fn zero_expiry_only_payoff(&self) -> bool {
+    fn zero_expiry_only_payoff(&self, from: Timestamp) -> bool {
         let expiry = self.monitoring.expiry_time();
-        self.monitoring.observation_times() == [expiry] && self.impossible_expiry_knock_in(expiry)
+        self.monitoring.only_expiry_fixing_remains(from) && self.impossible_expiry_knock_in(expiry)
     }
 
     pub(crate) fn time_stencil_available(
@@ -508,7 +508,7 @@ impl Contract<'_> {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.zero_expiry_only_payoff()
+        self.zero_expiry_only_payoff(before)
             || self.monitoring.time_stencil_preserves_payoff(
                 context,
                 [before, after],
@@ -524,7 +524,7 @@ impl Contract<'_> {
         low: &PricingContext,
         high: &PricingContext,
     ) -> Result<bool> {
-        if self.zero_expiry_only_payoff() {
+        if self.zero_expiry_only_payoff(low.valuation_time()) {
             return Ok(true);
         }
         let touched = if self.payoff_requires_touch() {

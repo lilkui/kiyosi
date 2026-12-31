@@ -304,8 +304,8 @@ impl BarrierOption {
             || self.vanilla.rate_stencil_available(low, high)?)
     }
 
-    fn zero_expiry_only_payoff(&self) -> bool {
-        self.monitoring.observation_times() == [self.expiry_time()]
+    fn zero_expiry_only_payoff(&self, from: Timestamp) -> bool {
+        self.monitoring.only_expiry_fixing_remains(from)
             && self.impossible_expiry_knock_in(self.expiry_time())
     }
 
@@ -337,7 +337,7 @@ impl OptionContract for BarrierOption {
         self.expiry_time()
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
-        if self.zero_expiry_only_payoff()
+        if self.zero_expiry_only_payoff(context.valuation_time())
             || context.valuation_time() == self.expiry_time()
                 && self.impossible_expiry_knock_in(context.valuation_time())
         {
@@ -361,7 +361,7 @@ impl OptionContract for BarrierOption {
         )
     }
     fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
-        if self.zero_expiry_only_payoff() {
+        if self.zero_expiry_only_payoff(context.valuation_time()) {
             return false;
         }
         self.monitoring.payoff_discontinuity(
@@ -385,7 +385,7 @@ impl OptionContract for BarrierOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.zero_expiry_only_payoff()
+        self.zero_expiry_only_payoff(before)
             || self.monitoring.time_stencil_preserves_payoff(
                 context,
                 [before, after],
@@ -396,7 +396,7 @@ impl OptionContract for BarrierOption {
             )
     }
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        if self.zero_expiry_only_payoff() {
+        if self.zero_expiry_only_payoff(low.valuation_time()) {
             return Ok(true);
         }
         self.rate_stencil_preserves_payoff(None, self.payoff_requires_touch(), low, high)

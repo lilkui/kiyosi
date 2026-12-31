@@ -71,16 +71,37 @@ fn impossible_expiry_knock_ins_have_zero_greeks_across_the_barrier() -> Result<(
         1.0,
     )?;
     let plain = BarrierOption::new(terms)?;
+    let schedule = fixture_schedule(vec![start, expiry], None);
+    let outstanding = plain.replace(BarrierOptionChanges {
+        observation_schedule: Some(Some(schedule.clone())),
+        touch_state: Some(Some(BarrierTouchState::Untouched)),
+        ..Default::default()
+    })?;
+    let outstanding_binary = binary.replace(BinaryBarrierOptionChanges {
+        observation_schedule: Some(Some(schedule)),
+        touch_state: Some(Some(BarrierTouchState::Untouched)),
+        ..Default::default()
+    })?;
     let greeks = [Greek::Delta, Greek::Gamma, Greek::Rho, Greek::Theta];
     let request = GreeksRequest::new(greeks);
+    let current = market(90.0, start);
+    let at_fixing = AnalyticBarrierEngine.price_with_greeks(&outstanding, &current, request)?;
+    assert!(at_fixing.price() > 0.0);
+    assert_eq!(at_fixing.get(Greek::Delta), None);
     for spot in [90.0, 90.005] {
         let context = PricingContext::new(
             BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
             spot,
-            start.add_days(1)?,
+            start.add_days(5)?,
         )?;
         for result in [
             AnalyticBarrierEngine.price_with_greeks(&plain, &context, request)?,
+            AnalyticBarrierEngine.price_with_greeks(&outstanding, &context, request)?,
+            AnalyticBinaryBarrierEngine.price_with_greeks(
+                &outstanding_binary,
+                &context,
+                request,
+            )?,
             AnalyticBinaryBarrierEngine.price_with_greeks(&binary, &context, request)?,
         ] {
             for greek in greeks {

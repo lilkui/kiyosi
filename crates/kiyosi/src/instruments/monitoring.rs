@@ -258,6 +258,10 @@ impl Monitoring {
     pub(crate) fn touch_state(&self) -> Option<BarrierTouchState> {
         self.touch_state
     }
+    pub(crate) fn only_expiry_fixing_remains(&self, from: Timestamp) -> bool {
+        let times = self.observation_times();
+        times[times.partition_point(|&time| time < from)..] == [self.expiry_time()]
+    }
     pub(crate) fn future_observation_times(&self, valuation: Timestamp) -> &[Timestamp] {
         let times = self.observation_times();
         &times[times.partition_point(|&time| time <= valuation)..]
