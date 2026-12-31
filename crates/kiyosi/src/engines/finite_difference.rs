@@ -524,9 +524,8 @@ fn solve_model<D: Diffusion>(
     let can_exercise = payoff.is_american()
         && (model.risk_free_curve().exact_flat_rate().is_none()
             || model.dividend_curve().exact_flat_rate().is_none()
-            || payoff.sign < 0.0
-            || dividend.rate(0.0) > 0.0
-            || risk.rate(0.0) < 0.0);
+            || payoff.sign * dividend.rate(0.0) > 0.0
+            || payoff.sign * risk.rate(0.0) < 0.0);
     // Roll back in spot units before forward growth. Cash uses the risk-free
     // discount; removing growth from asset payoffs leaves the dividend discount.
     let mut rollback_payoff = payoff;

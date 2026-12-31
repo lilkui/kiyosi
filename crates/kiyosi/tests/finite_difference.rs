@@ -1195,30 +1195,38 @@ fn automatic_european_grid_resolves_low_volatility_at_the_forward_strike() -> Re
 }
 
 #[test]
-fn american_call_without_dividends_resolves_low_volatility_at_the_forward_strike() -> Result<()> {
+fn american_options_without_early_exercise_resolve_low_volatility_at_the_forward_strike()
+-> Result<()> {
     let (start, end) = dates();
-    let strike = 100.0 * 0.05_f64.exp();
-    let context = market(100.0, 0.05, 0.0, 0.001);
-    let american = AmericanOption::new(OptionType::Call, strike, start, end)?;
-    let european = EuropeanOption::new(OptionType::Call, strike, start, end)?;
-    let expected = AnalyticEuropeanEngine.price(&european, &context)?;
-    let engine = FiniteDifferenceVanillaEngine::default();
-    let saved = engine.solve(&american, &context, 95.0..=105.0)?;
-    for price in [
-        engine.price(&american, &context)?,
-        saved.price(100.0)?,
-        engine.price_surface(&american, &context, &[end], &[strike])?[0][0],
+    for (direction, rate, dividend) in [
+        (OptionType::Call, 0.05_f64, 0.0),
+        (OptionType::Put, 0.0, 0.05),
+        (OptionType::Put, -0.05, 0.0),
     ] {
-        assert!((price - expected).abs() < 5e-5, "{price} != {expected}");
+        let strike = 100.0 * (rate - dividend).exp();
+        let context = market(100.0, rate, dividend, 0.001);
+        let american = AmericanOption::new(direction, strike, start, end)?;
+        let european = EuropeanOption::new(direction, strike, start, end)?;
+        let expected = AnalyticEuropeanEngine.price(&european, &context)?;
+        let engine = FiniteDifferenceVanillaEngine::default();
+        let saved = engine.solve(&american, &context, 95.0..=105.0)?;
+        for price in [
+            engine.price(&american, &context)?,
+            saved.price(100.0)?,
+            engine.price_strikes(&american, &context, &[strike])?[0],
+            engine.price_surface(&american, &context, &[end], &[strike])?[0][0],
+        ] {
+            assert!((price - expected).abs() < 5e-5, "{price} != {expected}");
+        }
+        let recovered = implied_volatility(
+            &engine,
+            &american,
+            &context,
+            expected,
+            ImpliedVolatilitySettings::new(0.0, 0.2),
+        )?;
+        assert!((recovered - 0.001).abs() < 1e-7, "{recovered}");
     }
-    let recovered = implied_volatility(
-        &engine,
-        &american,
-        &context,
-        expected,
-        ImpliedVolatilitySettings::new(0.0, 0.2),
-    )?;
-    assert!((recovered - 0.001).abs() < 1e-7, "{recovered}");
     Ok(())
 }
 
