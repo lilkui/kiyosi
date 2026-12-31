@@ -190,6 +190,9 @@ def test_defaults_strict_representations_and_validation(subtests):
         UnsupportedOperationError,
         lambda: engine.price_with_greeks(note, curved, []),
     )
+    for shared_grid in (False, True):
+        with pytest.raises(UnsupportedOperationError):
+            engine.price_many([], curved, shared_grid=shared_grid)
 
 
 def test_current_phoenix_coupon_paid_once_and_weekend_does_not_knock_in():

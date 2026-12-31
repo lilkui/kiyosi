@@ -747,11 +747,10 @@ sampling_settings!(
             }};
         }
         let prices = match instruments.first() {
-            Some(AutocallableInstrument::Snowball(_)) => price!(Snowball),
+            None | Some(AutocallableInstrument::Snowball(_)) => price!(Snowball),
             Some(AutocallableInstrument::Binary(_)) => price!(Binary),
             Some(AutocallableInstrument::Ternary(_)) => price!(Ternary),
             Some(AutocallableInstrument::Phoenix(_)) => price!(Phoenix),
-            None => Vec::new(),
         };
         crate::conversions::python_tuple(py, prices, Ok)
     }

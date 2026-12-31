@@ -268,7 +268,8 @@ fn price_batch<T: AutocallableTerms>(
         .try_reserve_exact(notes.len())
         .map_err(|_| Error::ComputationFailure("cannot reserve Monte Carlo batch output".into()))?;
     prices.resize(notes.len(), 0.0);
-    if !notes.is_empty() && deterministic::enabled(context) {
+    // Empty batches still validate the market without preparing a simulation.
+    if notes.is_empty() || deterministic::enabled(context) {
         return price_deterministic(notes, context, prices, &work);
     }
     let mut groups: Vec<Vec<IndexedPlan<'_, T>>> = Vec::new();
