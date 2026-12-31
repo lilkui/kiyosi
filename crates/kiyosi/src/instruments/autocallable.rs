@@ -1579,6 +1579,9 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                     if !knocked_in {
                         let mut crosses_knock_in = false;
                         let mut stops_scan = |time| {
+                            if !include_current && time == context.valuation_time() {
+                                return spot < ki.level;
+                            }
                             if time == self.expiry_time()
                                 && expiry_crossing
                                     .is_some_and(|out| ki.level >= out.knock_out_level())

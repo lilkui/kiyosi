@@ -232,6 +232,27 @@ fn current_fixings_at_zero_volatility_keep_rate_sensitivities() -> Result<()> {
         assert_eq!(result.require(Greek::DividendRho)?, 0.0);
     }
 
+    let snowball = SnowballOption::new(SnowballTerms::new(
+        0.05,
+        125.0,
+        100.0,
+        125.0,
+        0.0,
+        start,
+        expiry,
+        vec![SnowballObservation::new(expiry, 130.0, 0.12)?],
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: start.time_of_day(),
+        },
+        TradingCalendar::weekdays(),
+    ))?;
+    let result =
+        QuadratureAutocallableEngine::default().price_with_greeks(&snowball, &context, request)?;
+    // Equality at today's fixing leaves the maturity coupon intact under rate bumps.
+    assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+    assert!((result.require(Greek::Rho)? + 1.05 * (-0.05_f64).exp()).abs() < 1e-8);
+    assert_eq!(result.require(Greek::DividendRho)?, 0.0);
+
     let settlement = start.add_micros(72_000_000_000)?;
     let accumulator = Accumulator::new(AccumulatorTerms::new(
         100.0,
