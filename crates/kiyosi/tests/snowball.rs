@@ -38,6 +38,46 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn implied_volatility_rejects_a_downside_capped_by_expiry_knock_out() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let engine = QuadratureAutocallableEngine::default();
+    for level in [75.0, 80.0, 85.0] {
+        let note = SnowballOption::new(SnowballTerms {
+            lower_strike: 80.0,
+            knock_in_level: 90.0,
+            knock_in_observation: KnockInObservation::AtExpiry,
+            expiry_time: end,
+            autocall_observations: vec![SnowballObservation::new(end, level, -0.2)?],
+            ..terms()
+        })?;
+        if level > 80.0 {
+            assert!(engine.price(&note, &context)? > 0.8);
+            continue;
+        }
+        for lower in [0.0, 0.1] {
+            let result = implied_volatility(
+                &engine,
+                &note,
+                &context,
+                0.8,
+                ImpliedVolatilitySettings::new(lower, 0.5),
+            );
+            assert!(
+                matches!(result, Err(Error::UnsupportedOperation(_))),
+                "{result:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn expiry_greeks_follow_payoff_on_both_sides_of_knock_out() -> Result<()> {
     let mut t = terms();
     t.knock_in_observation = KnockInObservation::AtExpiry;

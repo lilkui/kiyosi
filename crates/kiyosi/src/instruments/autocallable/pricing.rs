@@ -149,19 +149,21 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
     } else {
         t.knock_in.is_some() && time < note.expiry_time()
     };
+    let expiry_out = note
+        .event_at(note.expiry_time())
+        .filter(|r| r.has_knock_out());
     let knocked_in = knocked_in
-        || pending_knock_in
-            && note.event_at(note.expiry_time()).is_some_and(|record| {
-                record.has_knock_out() && note.knock_in_below_expiry_knock_out(record)
-            });
-    if knocked_in || pending_knock_in {
-        if let Some(d) = t.downside() {
-            if d.lower_strike != d.upper_strike || !knocked_in && t.maturity_coupon_rate() != 0.0 {
-                return None;
-            }
-        } else if !knocked_in && note.knock_in_affects_payoff() {
-            return None;
-        }
+        || pending_knock_in && expiry_out.is_some_and(|r| note.knock_in_below_expiry_knock_out(r));
+    if !knocked_in && pending_knock_in && note.knock_in_affects_payoff() {
+        return None;
+    }
+    if knocked_in
+        && t.downside().is_some_and(|d| {
+            d.lower_strike != d.upper_strike
+                && expiry_out.is_none_or(|r| r.knock_out_level() > d.lower_strike)
+        })
+    {
+        return None;
     }
     let discount = |date: Timestamp| {
         context
@@ -170,7 +172,8 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
             .factor(time, date)
             .ok()
     };
-    let value = note.terminal(context.spot_price(), knocked_in) * discount(note.expiry_time())?;
+    // Zero samples the capped redemption even when today's spot exceeds the expiry knock-out.
+    let value = note.terminal(0.0, knocked_in) * discount(note.expiry_time())?;
     if !value.is_finite() {
         return None;
     }
