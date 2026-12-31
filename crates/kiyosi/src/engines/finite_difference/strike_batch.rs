@@ -4,10 +4,10 @@ mod surface;
 
 pub(super) use american_surface::AmericanSurface;
 
-use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
 use crate::engines::deterministic::{self, AmericanExerciseMarket};
+use crate::engines::quote_distinct_strikes;
 use crate::{
     AmericanOption, FiniteDifferenceHestonVanillaEngine, Timestamp, VanillaOptionChanges,
     engines::FiniteDifferenceSolution,
@@ -234,7 +234,7 @@ impl FiniteDifferenceVanillaEngine {
 
         batch_strikes(spot, strikes, scalar, |group, prices| {
             if let Some((model, width)) = strip {
-                let range = [group[0].1, group[group.len() - 1].1];
+                let range = [group[0], group[group.len() - 1]];
                 let batch = MarketStrip::new(self, option, context, model, range, width, budget)?;
                 batch.quote_group(option.option_type(), spot, group, prices, budget)
             } else {
@@ -348,48 +348,31 @@ pub(super) fn deterministic_american_strikes(
     })
 }
 
-pub(super) fn validate_scalar_strikes_work(strikes: &[f64], work: u64) -> Result<()> {
-    if validate_work(work, strikes.len() as u64).is_err() {
-        let mut distinct = HashSet::new();
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            if distinct.insert(strike.to_bits()) {
-                validate_work(work, distinct.len() as u64)?;
-            }
-        }
-    }
-    Ok(())
-}
-
 fn scalar_strikes(
     strikes: &[f64],
     work: u64,
     mut scalar: impl FnMut(f64) -> Result<f64>,
 ) -> Result<Vec<f64>> {
-    validate_scalar_strikes_work(strikes, work)?;
-    let mut quoted = HashMap::new();
-    strikes
-        .iter()
-        .map(|&strike| {
-            crate::cancellation::check()?;
-            match quoted.entry(strike.to_bits()) {
-                std::collections::hash_map::Entry::Occupied(entry) => Ok(*entry.get()),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    Ok(*entry.insert(scalar(strike)?))
-                }
-            }
-        })
-        .collect()
+    quote_distinct_strikes(strikes, |unique| {
+        validate_work(work, unique.len() as u64)?;
+        unique
+            .iter()
+            .map(|&strike| {
+                crate::cancellation::check()?;
+                scalar(strike)
+            })
+            .collect()
+    })
 }
 
 // A grid is sized for this strike group and the quoted spot.
-pub(super) fn strike_group_len<T>(spot: f64, remaining: &[T], strike: impl Fn(&T) -> f64) -> usize {
-    let first = strike(&remaining[0]);
+pub(super) fn strike_group_len(spot: f64, remaining: &[f64]) -> usize {
+    let first = remaining[0];
     let low = spot.min(first);
     if low >= 0.5 * spot && first <= 2.0 * low {
-        remaining.partition_point(|item| 0.5 * strike(item) <= low)
+        remaining.partition_point(|&strike| 0.5 * strike <= low)
     } else {
-        remaining.partition_point(|item| strike(item).to_bits() == first.to_bits())
+        1
     }
 }
 
@@ -397,61 +380,52 @@ fn batch_strikes(
     spot: f64,
     strikes: &[f64],
     scalar: impl Fn(f64) -> Result<f64>,
-    shared: impl Fn(&[(usize, f64)], &mut [f64]) -> Result<()>,
+    shared: impl Fn(&[f64], &mut [f64]) -> Result<()>,
 ) -> Result<Vec<f64>> {
-    let mut ordered = Vec::new();
-    ordered
-        .try_reserve_exact(strikes.len())
-        .map_err(|_| super::unstable())?;
-    ordered.extend(strikes.iter().copied().enumerate());
-    ordered.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
-    crate::cancellation::check()?;
-    let mut prices = Vec::new();
-    prices
-        .try_reserve_exact(strikes.len())
-        .map_err(|_| super::unstable())?;
-    prices.resize(strikes.len(), 0.0);
-    let mut remaining = ordered.as_slice();
-    while let Some(&(_, first)) = remaining.first() {
-        crate::cancellation::check()?;
-        let count = strike_group_len(spot, remaining, |&(_, strike)| strike);
-        let (group, tail) = remaining.split_at(count);
-        remaining = tail;
-        let last = group[count - 1].1;
-        if count >= 4 && first < last {
-            match shared(group, &mut prices) {
-                Ok(()) => continue,
-                Err(error @ crate::Error::Io(_)) => return Err(error),
-                // A shared grid can fail even when individual grids are representable.
-                Err(_) => {}
-            }
-        }
-        for same in group.chunk_by(|a, b| a.1.to_bits() == b.1.to_bits()) {
+    quote_distinct_strikes(strikes, |mut remaining| {
+        let mut prices = Vec::new();
+        prices
+            .try_reserve_exact(remaining.len())
+            .map_err(|_| super::unstable())?;
+        while !remaining.is_empty() {
             crate::cancellation::check()?;
-            let price = scalar(same[0].1)?;
-            for &(i, _) in same {
-                prices[i] = price;
+            let count = strike_group_len(spot, remaining);
+            let (group, tail) = remaining.split_at(count);
+            remaining = tail;
+            let start = prices.len();
+            prices.resize(start + count, 0.0);
+            let output = &mut prices[start..];
+            if count >= 4 {
+                match shared(group, output) {
+                    Ok(()) => continue,
+                    Err(error @ crate::Error::Io(_)) => return Err(error),
+                    // A shared grid can fail even when individual grids are representable.
+                    Err(_) => {}
+                }
+            }
+            for (&strike, price) in group.iter().zip(output) {
+                *price = scalar(strike)?;
             }
         }
-    }
-    Ok(prices)
+        Ok(prices)
+    })
 }
 
 fn normalized_strikes(
     spot: f64,
-    group: &[(usize, f64)],
+    group: &[f64],
     prices: &mut [f64],
     solve: impl FnOnce(RangeInclusive<f64>) -> Result<FiniteDifferenceSolution>,
 ) -> Result<()> {
     let normalized_spot = |strike| spot * (spot / strike);
-    let low = normalized_spot(group[group.len() - 1].1);
-    let high = normalized_spot(group[0].1);
+    let low = normalized_spot(group[group.len() - 1]);
+    let high = normalized_spot(group[0]);
     if !low.is_normal() || !high.is_normal() || low >= high {
         return Err(super::unstable());
     }
     let solved = solve(low..=high)?;
-    for &(i, strike) in group {
-        prices[i] =
+    for (&strike, price) in group.iter().zip(prices) {
+        *price =
             crate::numerics::checked(solved.price(normalized_spot(strike))? * (strike / spot))?;
     }
     Ok(())
@@ -695,26 +669,19 @@ impl MarketStrip {
         &self,
         option_type: crate::OptionType,
         spot: f64,
-        group: &[(usize, f64)],
+        group: &[f64],
         prices: &mut [f64],
         budget: &RollbackWork,
     ) -> Result<()> {
-        let distinct = || group.chunk_by(|a, b| a.1.to_bits() == b.1.to_bits());
         if let Boundary::Constant { exact, .. } = &self.boundary {
             if !exact.is_empty() {
-                budget.charge((exact.len() as u64).saturating_mul(distinct().count() as u64))?;
+                budget.charge((exact.len() as u64).saturating_mul(group.len() as u64))?;
             }
         }
-        for same in distinct() {
+        for (&strike, price) in group.iter().zip(prices) {
             crate::cancellation::check()?;
-            let payoff = Payoff::vanilla(option_type, same[0].1, false);
-            let price = self.price(payoff, spot, budget)?;
-            for chunk in same.chunks(1024) {
-                crate::cancellation::check()?;
-                for &(index, _) in chunk {
-                    prices[index] = price;
-                }
-            }
+            let payoff = Payoff::vanilla(option_type, strike, false);
+            *price = self.price(payoff, spot, budget)?;
         }
         Ok(())
     }
@@ -901,21 +868,20 @@ mod tests {
         };
         let exact = exact.len() as u64;
         assert!(exact > 0);
-        let group = [(0, 95.0), (1, 100.0), (2, 100.0)];
-        let mut prices = [0.0; 3];
+        let group = [95.0, 100.0];
+        let mut prices = [0.0; 2];
         let budget = RollbackWork::default();
         budget.charge(1_000_000_000 - 2 * exact + 1)?;
         assert!(matches!(
             strip.quote_group(option.option_type(), 100.0, &group, &mut prices, &budget),
             Err(crate::Error::InvalidInput(message)) if message.contains("one billion grid updates")
         ));
-        assert_eq!(prices.map(f64::to_bits), [0; 3]);
+        assert_eq!(prices.map(f64::to_bits), [0; 2]);
 
         let budget = RollbackWork::default();
         budget.charge(1_000_000_000 - 2 * exact)?;
         strip.quote_group(option.option_type(), 100.0, &group, &mut prices, &budget)?;
         assert!(prices[0] > prices[1] && prices[1] > 0.0);
-        assert_eq!(prices[1].to_bits(), prices[2].to_bits());
 
         if let Boundary::Constant { error_budget, .. } = &mut strip.boundary {
             *error_budget = f64::MAX;

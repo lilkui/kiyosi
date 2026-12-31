@@ -147,7 +147,7 @@ impl FiniteDifferenceVanillaEngine {
             while !remaining.is_empty() {
                 crate::cancellation::check()?;
                 let (group, tail) =
-                    remaining.split_at(strike_group_len(context.spot_price(), remaining, |&k| k));
+                    remaining.split_at(strike_group_len(context.spot_price(), remaining));
                 let prices = match shared(model.volatility(), group) {
                     Ok(Some((short, long_rows))) => {
                         let mut prices = scalar(short, group)?;

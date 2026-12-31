@@ -1473,6 +1473,35 @@ fn bsm_european_surface_matches_analytic_across_dated_rates() -> Result<()> {
 }
 
 #[test]
+fn duplicate_strikes_do_not_switch_the_pricing_grid() -> Result<()> {
+    let (start, end) = dates();
+    let context = market(100.0, 0.05, 0.01, 0.2);
+    let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 128,
+        ..Default::default()
+    })?;
+    let european = EuropeanOption::new(OptionType::Put, 100.0, start, end)?;
+    let american = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let strikes = [120.0, 70.0, 70.0, 70.0];
+    for (distinct, repeated) in [
+        (
+            engine.price_strikes(&european, &context, &strikes[..2])?,
+            engine.price_strikes(&european, &context, &strikes)?,
+        ),
+        (
+            engine.price_strikes(&american, &context, &strikes[..2])?,
+            engine.price_strikes(&american, &context, &strikes)?,
+        ),
+    ] {
+        assert_eq!(
+            repeated,
+            [distinct[0], distinct[1], distinct[1], distinct[1]]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn european_surface_duplicates_preserve_the_distinct_strike_quotes() -> Result<()> {
     let (start, end) = dates();
     let template = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;

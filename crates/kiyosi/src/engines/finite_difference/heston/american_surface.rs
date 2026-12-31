@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::super::strike_batch::validate_scalar_strikes_work;
 use super::super::{SurfaceAxes, quote_surface_strikes, surface_axes};
 use super::{
     AmericanOption, FiniteDifferenceHestonVanillaEngine, Payoff, PricingContext, Result,
@@ -396,7 +395,10 @@ impl FiniteDifferenceHestonVanillaEngine {
         let assets = u64::from(settings.asset_step_count.unsigned_abs()) + 1;
         let variances = u64::from(settings.variance_step_count.unsigned_abs()) + 1;
         if model.variance_stays_zero() {
-            validate_scalar_strikes_work(strikes, deterministic_surface_work(context, live)?)?;
+            validate_work(
+                deterministic_surface_work(context, live)?,
+                strikes.len() as u64,
+            )?;
         } else {
             let rows = if model.vol_of_vol() == 0.0 {
                 1

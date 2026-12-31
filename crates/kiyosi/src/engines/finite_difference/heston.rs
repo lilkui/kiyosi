@@ -1054,7 +1054,7 @@ fn fixed_boundary_prices(
         let count = if payoff.is_american() {
             remaining.len().min(8)
         } else {
-            super::strike_batch::strike_group_len(spot, remaining, |&strike| strike)
+            super::strike_batch::strike_group_len(spot, remaining)
         };
         let (chunk, tail) = remaining.split_at(count);
         remaining = tail;
