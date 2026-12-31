@@ -15,8 +15,7 @@ use crate::numerics::{
 };
 use crate::{
     Accumulator, BarrierOption, DoubleBarrierOption, Error, ModelParameters, ObservationMode,
-    PricingContext, PricingContextChanges, RateTermStructure, RebateTiming, Result,
-    SettlementTiming, Timestamp,
+    PricingContext, PricingContextChanges, RebateTiming, Result, SettlementTiming, Timestamp,
     instruments::{AutocallableNote, AutocallableTerms, OptionContract},
 };
 
@@ -94,9 +93,15 @@ pub(super) fn vanilla_to_expiry(
     }
     let carry = dividend_log - risk_log;
     if payoff.is_digital() {
-        let forward = exact_spot_distance(context, end, payoff.strike)
-            .unwrap_or_else(|| log_ratio(spot, payoff.strike) + carry);
-        return checked(if payoff.sign * forward <= 0.0 {
+        let order = context
+            .forward_spot_cmp(end, spot, payoff.strike, carry)
+            .ok_or_else(invalid)?;
+        let pays = if payoff.sign > 0.0 {
+            order.is_gt()
+        } else {
+            order.is_lt()
+        };
+        return checked(if !pays {
             0.0
         } else if let Some(payout) = payoff.payout() {
             scaled_cash(payout, risk_log)
@@ -849,10 +854,6 @@ fn exercise_value_on_knots(
     Ok(best)
 }
 
-pub(super) fn log_return(context: &PricingContext, time: Timestamp) -> Result<f64> {
-    finite(context.forward_carry(time)?)
-}
-
 fn spot_after_carry(spot: f64, carry: f64) -> Result<f64> {
     let value = scaled_cash(spot, carry);
     if value.is_finite() && value > 0.0 {
@@ -886,7 +887,7 @@ pub(super) fn continuation_context(
     if start == context.valuation_time() {
         return Ok((Cow::Borrowed(context), 0.0, 0.0));
     }
-    let carry = log_return(context, start)?;
+    let carry = context.forward_carry(start)?;
     let discount = discount(context, start)?;
     let spot = scaled_cash(context.spot_price(), carry);
     if !spot.is_finite() || spot <= 0.0 {
@@ -1112,7 +1113,6 @@ pub(super) fn barrier_probe_levels(
     if end <= start {
         return Ok(levels);
     }
-    let mut forward_to = forward_factors(context);
     let mut lower = 0.0_f64;
     let mut higher = f64::INFINITY;
     let times = monitoring.observation_times();
@@ -1129,7 +1129,7 @@ pub(super) fn barrier_probe_levels(
                 .take_while(|&time| time <= end),
         );
     for time in checkpoints {
-        let (carry, _) = forward_to(time)?;
+        let carry = context.forward_carry(time)?;
         if up {
             higher = higher.min(scaled_cash(level, -carry));
         } else {
@@ -1146,36 +1146,6 @@ pub(super) fn barrier_probe_levels(
     Ok(levels)
 }
 
-pub(crate) fn forward_factors(
-    context: &PricingContext,
-) -> impl FnMut(Timestamp) -> Result<(f64, f64)> + '_ {
-    let model = context.model_parameters();
-    let start = context.valuation_time();
-    let mut previous = start;
-    let [mut risk, mut dividend] = [Sum::default(), Sum::default()];
-    let advance = move |curve: &RateTermStructure, total: &mut Sum, previous, time| {
-        // Calendar quotes count open microseconds exactly before rounding to years.
-        if curve.nodes().is_empty() || curve.calendar_quote().is_some() {
-            return curve.log_factor(start, time);
-        }
-        // Re-anchor at quoted endpoints so earlier fixings cannot move a payoff boundary.
-        if let Some(quoted) = curve.quoted_log_factor(start, time) {
-            *total = Sum::default();
-            total.add(finite(quoted)?);
-        } else {
-            total.add(curve.log_factor(previous, time)?);
-        }
-        finite(total.total())
-    };
-    move |time| {
-        crate::cancellation::check()?;
-        let risk_log = advance(model.risk_free_curve(), &mut risk, previous, time)?;
-        let dividend_log = advance(model.dividend_curve(), &mut dividend, previous, time)?;
-        previous = time;
-        Ok((finite(dividend_log - risk_log)?, risk_log))
-    }
-}
-
 fn first_touch(
     monitoring: &Monitoring,
     upper: Option<f64>,
@@ -1183,25 +1153,23 @@ fn first_touch(
     end: Timestamp,
 ) -> Result<Option<Touch>> {
     let initial = context.spot_price();
-    let lower = log_ratio(monitoring.barrier_level(), initial);
-    let upper_log = upper.map(|level| log_ratio(level, initial));
-    let hit = |time, carry: f64| {
+    let hit = |time, carry| {
+        let compare = |level| context.forward_spot_cmp(time, initial, level, carry);
         let level = monitoring.barrier_level();
-        let distance = exact_spot_distance(context, time, level).unwrap_or(carry - lower);
+        let order = compare(level)?;
         if monitoring.barrier_type().is_up() {
-            (distance >= 0.0).then_some((level, distance))
-        } else if distance <= 0.0 {
-            Some((level, distance))
+            order.is_ge().then_some((level, order.is_eq()))
+        } else if order.is_le() {
+            Some((level, order.is_eq()))
         } else {
-            upper.zip(upper_log).and_then(|(level, log)| {
-                let distance = exact_spot_distance(context, time, level).unwrap_or(carry - log);
-                (distance >= 0.0).then_some((level, distance))
-            })
+            let level = upper?;
+            let order = compare(level)?;
+            order.is_ge().then_some((level, order.is_eq()))
         }
     };
     let start = context.valuation_time();
-    let fixing_touch = |time, level, distance: f64, log_discount| -> Result<Touch> {
-        let discounted_asset = if distance == 0.0 {
+    let fixing_touch = |time, level, exact_boundary: bool, log_discount| -> Result<Touch> {
+        let discounted_asset = if exact_boundary {
             scaled_cash(level, log_discount)
         } else {
             // An observed asset is worth spot discounted by dividends, even if its forward overflows.
@@ -1216,17 +1184,16 @@ fn first_touch(
             discounted_asset,
             level,
             checkpoint: time,
-            exact_boundary: distance == 0.0,
+            exact_boundary,
         })
     };
-    let mut advance = forward_factors(context);
     if monitoring.observation_mode() == ObservationMode::Scheduled {
         let times = monitoring.observation_times();
         let first = times.partition_point(|&time| time <= start);
         for &time in times[first..].iter().take_while(|&&time| time <= end) {
-            let (value, log_discount) = advance(time)?;
-            if let Some((level, distance)) = hit(time, value) {
-                return fixing_touch(time, level, distance, log_discount).map(Some);
+            let (value, log_discount) = context.forward_factors(time)?;
+            if let Some((level, exact_boundary)) = hit(time, value) {
+                return fixing_touch(time, level, exact_boundary, log_discount).map(Some);
             }
         }
         return Ok(None);
@@ -1234,14 +1201,14 @@ fn first_touch(
     if end <= start {
         return Ok(None);
     }
-    let (mut x, mut a) = advance(start)?;
-    if let Some((level, distance)) = hit(start, x) {
-        return fixing_touch(start, level, distance, a).map(Some);
+    let (mut x, mut a) = context.forward_factors(start)?;
+    if let Some((level, exact_boundary)) = hit(start, x) {
+        return fixing_touch(start, level, exact_boundary, a).map(Some);
     }
     for time in context.curve_checkpoints(start, end) {
-        let (y, b) = advance(time)?;
-        if let Some((level, distance)) = hit(time, y) {
-            let log_discount = if distance == 0.0 || (y - x).abs() == 0.0 {
+        let (y, b) = context.forward_factors(time)?;
+        if let Some((level, exact_boundary)) = hit(time, y) {
+            let log_discount = if exact_boundary || (y - x).abs() == 0.0 {
                 b
             } else {
                 let fraction = ((log_ratio(level, initial) - x) / (y - x)).clamp(0.0, 1.0);
@@ -1252,7 +1219,7 @@ fn first_touch(
                 discounted_asset: scaled_cash(level, log_discount),
                 level,
                 checkpoint: time,
-                exact_boundary: distance == 0.0,
+                exact_boundary,
             }));
         }
         (x, a) = (y, b);
@@ -1515,7 +1482,6 @@ fn autocallable_fixings<'a, T: AutocallableTerms>(
     let mut next = note
         .events()
         .partition_point(|record| record.time() <= context.valuation_time());
-    let mut forward_to = forward_factors(context);
     Ok(event_times_through(note, context, daily, horizon)?
         .into_iter()
         .filter_map(move |time| {
@@ -1534,15 +1500,17 @@ fn autocallable_fixings<'a, T: AutocallableTerms>(
                 return None;
             }
             Some(
-                forward_to(time).map(|(carry, discount)| AutocallableFixing {
-                    forward: ForwardFixing {
-                        time,
-                        carry,
-                        discount,
-                    },
-                    daily,
-                    record,
-                }),
+                context
+                    .forward_factors(time)
+                    .map(|(carry, discount)| AutocallableFixing {
+                        forward: ForwardFixing {
+                            time,
+                            carry,
+                            discount,
+                        },
+                        daily,
+                        record,
+                    }),
             )
         }))
 }
@@ -1578,7 +1546,6 @@ pub(crate) fn autocallable_stencil_preserves_payoff<T: AutocallableTerms>(
         .knock_in
         .filter(|_| note.knock_in_affects_payoff());
     let mut knocked_in = [state.knocked_in; 2];
-    let mut low_forward = forward_factors(low);
     // Time stencils contain no active observation between their endpoints.
     for fixing in autocallable_fixings(note, high, end)? {
         let AutocallableFixing {
@@ -1587,7 +1554,7 @@ pub(crate) fn autocallable_stencil_preserves_payoff<T: AutocallableTerms>(
             record,
         } = fixing?;
         let time = forward.time;
-        let (carry, _) = low_forward(time)?;
+        let carry = low.forward_carry(time)?;
         let compare = |level| {
             [
                 low.forward_spot_cmp(time, low.spot_price(), level, carry),
@@ -1756,12 +1723,11 @@ fn accumulator_fixings<'a>(
     context: &'a PricingContext,
     end: Timestamp,
 ) -> Result<impl Iterator<Item = Result<AccumulatorFixing>> + 'a> {
-    let mut forward_to = forward_factors(context);
     Ok(option
         .observation_times_between(context.valuation_time(), end)?
         .into_iter()
         .map(move |time| {
-            let (carry, discount) = forward_to(time)?;
+            let (carry, discount) = context.forward_factors(time)?;
             let purchase = option.accumulates_at(time, option.calendar());
             Ok(AccumulatorFixing {
                 forward: ForwardFixing {
@@ -1986,7 +1952,6 @@ pub(crate) fn accumulator_stencil_available(
         return Ok(true);
     }
     let strike_distance = log_ratio(low.spot_price(), option.strike());
-    let mut high_forward = forward_factors(high);
     for fixing in accumulator_fixings(option, low, end)? {
         let AccumulatorFixing {
             forward, purchase, ..
@@ -1995,7 +1960,7 @@ pub(crate) fn accumulator_stencil_available(
         if forward.time <= high.valuation_time() {
             continue;
         }
-        let (carry, discount) = high_forward(forward.time)?;
+        let (carry, discount) = high.forward_factors(forward.time)?;
         let high_fixing = ForwardFixing {
             time: forward.time,
             carry,

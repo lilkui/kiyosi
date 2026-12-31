@@ -424,6 +424,13 @@ impl PricingContext {
     }
 
     pub(crate) fn forward_carry(&self, time: Timestamp) -> Result<f64> {
+        self.forward_factors(time).map(|(carry, _)| carry)
+    }
+
+    // Use the same interval as the terminal payoff. Summing between fixings
+    // can move an interpolated forward across a barrier by one rounding step.
+    pub(crate) fn forward_factors(&self, time: Timestamp) -> Result<(f64, f64)> {
+        crate::cancellation::check()?;
         let model = self.model_parameters();
         let q = model
             .dividend_curve()
@@ -431,7 +438,7 @@ impl PricingContext {
         let r = model
             .risk_free_curve()
             .log_factor(self.valuation_time, time)?;
-        Ok(q - r)
+        Ok((crate::numerics::finite_price(q - r)?, r))
     }
 
     pub(crate) fn exact_spot_cmp(
@@ -494,7 +501,7 @@ impl PricingContext {
     ) -> Option<Ordering> {
         self.exact_spot_cmp(time, spot, level).or_else(|| {
             if spot > 0.0 && level > 0.0 {
-                (crate::numerics::log_ratio(spot, level) + carry).partial_cmp(&0.0)
+                carry.partial_cmp(&crate::numerics::log_ratio(level, spot))
             } else {
                 spot.partial_cmp(&level)
             }

@@ -320,11 +320,9 @@ impl OptionContract for RangeAccrualOption {
         let end = high.deterministic_until(self.expiry_time())?;
         let bounds = [self.lower_bound(), self.upper_bound()];
         let offsets = bounds.map(|bound| crate::numerics::log_ratio(bound, low.spot_price()));
-        let mut low_forward = crate::engines::deterministic::forward_factors(low);
-        let mut high_forward = crate::engines::deterministic::forward_factors(high);
         for &time in times[first..].iter().take_while(|&&time| time <= end) {
-            let (low_carry, _) = low_forward(time)?;
-            let (high_carry, _) = high_forward(time)?;
+            let low_carry = low.forward_carry(time)?;
+            let high_carry = high.forward_carry(time)?;
             for (bound, offset) in bounds.into_iter().zip(offsets) {
                 let side = |context: &PricingContext, carry: f64| {
                     context

@@ -27,6 +27,44 @@ fn market(spot: f64, time: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn rising_deterministic_path_cannot_knock_in_and_finish_below_the_same_level() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = day(2026, 1, 1);
+    let flat = RateTermStructure::flat(0.03_f64.ln_1p(), None)?;
+    let curve = RateTermStructure::new(start, vec![start.add_days(550)?], vec![0.94])?;
+    for (rate, level, dates) in [
+        (flat, 103.0, vec![end]),
+        // An earlier fixing must not change rounding at the interpolated expiry.
+        (curve, 104.191_750_248_957_33, vec![start.add_days(2)?, end]),
+    ] {
+        let mut terms = BinaryBarrierTerms::new(
+            OptionType::Put,
+            level,
+            start,
+            end,
+            level,
+            BarrierType::UpAndIn,
+        );
+        let expiry_only = dates.len() == 1;
+        terms.observation_schedule = Some(fixture_schedule(dates, None));
+        let option = BinaryBarrierOption::cash(terms, 10.0)?;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+            100.0,
+            start,
+        )?;
+        if expiry_only {
+            assert_eq!(AnalyticBinaryBarrierEngine.price(&option, &context)?, 0.0);
+        }
+        assert_eq!(
+            FiniteDifferenceBinaryBarrierEngine::default().price(&option, &context)?,
+            0.0
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn implied_volatility_checks_whether_expiry_can_activate_the_binary_payoff() -> Result<()> {
     let engine = AnalyticBinaryBarrierEngine;
     let mut terms = terms(BarrierType::UpAndIn);

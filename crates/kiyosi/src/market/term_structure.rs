@@ -478,7 +478,7 @@ impl RateTermStructure {
         Ok(value)
     }
 
-    pub(crate) fn quoted_log_factor(&self, start: Timestamp, end: Timestamp) -> Option<f64> {
+    fn quoted_log_factor(&self, start: Timestamp, end: Timestamp) -> Option<f64> {
         Some(
             crate::numerics::log_ratio(self.quoted_factor_at(end)?, self.quoted_factor_at(start)?)
                 - self.spread * start.years_until(end),

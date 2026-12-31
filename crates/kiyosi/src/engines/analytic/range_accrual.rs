@@ -105,10 +105,9 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
             f64::INFINITY
         };
         let mut log_expected_hits = f64::NEG_INFINITY;
-        let mut forward_to = crate::engines::deterministic::forward_factors(context);
         let volatility = model.volatility();
         for date in &dates[future..] {
-            let (carry, _) = forward_to(*date)?;
+            let carry = context.forward_carry(*date)?;
             if volatility == 0.0 {
                 let distance = |bound, log| {
                     crate::engines::deterministic::exact_spot_distance(context, *date, bound)
