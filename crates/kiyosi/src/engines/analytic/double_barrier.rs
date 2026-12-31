@@ -452,8 +452,12 @@ impl AbsorbingDistribution {
                 crate::numerics::standardize(drift * self.time, self.volatility, root);
             if distance <= 1e-6 && signed_drift.is_finite() {
                 let log_distance = near.ln() - self.volatility.ln() - root.ln();
-                let survival =
-                    super::binary_barrier::log_survival(distance, log_distance, signed_drift);
+                let survival = super::binary_barrier::log_survival(
+                    distance,
+                    log_distance,
+                    signed_drift,
+                    signed_drift + distance,
+                );
                 let mut omitted = self.log_hit_bound(far, drift);
                 let step = 0.25 * (self.volatility * root);
                 if step < far {
@@ -595,10 +599,11 @@ impl AbsorbingDistribution {
         };
         if log_payout_bound + self.log_hit_bound(opposite, -self.drift.abs()) < log_underflow {
             // The payment can differ only on paths that reach the opposite wall.
+            let ratio = if upper { distance } else { -distance };
             return super::barrier::hit_value(
                 amount,
-                distance,
-                upper,
+                ratio,
+                self.drift * self.time - ratio,
                 self.drift,
                 self.volatility,
                 self.time,

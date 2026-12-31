@@ -310,8 +310,8 @@ pub(in crate::engines) fn continuous_price(
     if !knock_in && option.rebate_timing() == RebateTiming::AtHit && rebate != 0.0 {
         result.add(hit_value(
             rebate,
-            barrier.abs(),
-            up,
+            barrier,
+            barrier_mean - shift,
             drift / time,
             sigma,
             time,

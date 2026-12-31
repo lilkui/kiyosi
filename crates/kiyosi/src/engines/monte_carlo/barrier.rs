@@ -483,8 +483,12 @@ impl MonteCarloBarrierEngine {
                 }
                 hit_value(
                     option.rebate(),
-                    log_ratio(option.barrier_level(), context.spot_price()).abs(),
-                    up,
+                    log_ratio(option.barrier_level(), context.spot_price()),
+                    context.log_forward_moneyness(
+                        expiry,
+                        option.barrier_level(),
+                        carry_rate * duration,
+                    ) - half_variance_rate * duration,
                     drift,
                     sigma,
                     duration,

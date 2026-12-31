@@ -171,6 +171,9 @@ impl Contract<'_> {
         let terminal_ratio = log_ratio(option.barrier_level(), spot);
         let ratio = terminal_ratio + shift;
         let carry = rate - dividend;
+        let forward = context
+            .exact_factor_log_forward_moneyness(option.expiry_time(), option.barrier_level())
+            .unwrap_or(carry * t - terminal_ratio);
         let asset = self.payout.is_none();
         let amount = self.payout.unwrap_or(spot);
         let discount_rate = if asset { dividend } else { rate };
@@ -178,15 +181,22 @@ impl Contract<'_> {
         if at_hit {
             // Under the share measure the asset pays one share at the shifted
             // wall. This avoids forming the shifted barrier in price space.
-            let drift = carry + if asset { 0.5 } else { -0.5 } * sigma * sigma;
+            let drift_shift = if asset { 0.5 } else { -0.5 } * sigma * sigma;
             return checked(
-                hit_value(amount, ratio.abs(), upper, drift, sigma, t, discount_rate)?
-                    + expiry_touch_adjustment(
-                        [terminal_ratio, shift],
-                        [carry, sigma, t],
-                        (amount, discount),
-                        asset,
-                    )?,
+                hit_value(
+                    amount,
+                    ratio,
+                    forward - shift + drift_shift * t,
+                    carry + drift_shift,
+                    sigma,
+                    t,
+                    discount_rate,
+                )? + expiry_touch_adjustment(
+                    [ratio, shift, forward],
+                    [sigma, t],
+                    (amount, discount),
+                    asset,
+                )?,
             );
         }
         // Survival alone pays when the strike lies outside the surviving region.
@@ -199,7 +209,7 @@ impl Contract<'_> {
                 }
         });
         if digital.is_none() && sigma * sigma == 0.0 {
-            let probability = hit_value(1.0, terminal_ratio.abs(), upper, carry, sigma, t, 0.0)?;
+            let probability = hit_value(1.0, terminal_ratio, forward, carry, sigma, t, 0.0)?;
             let weight = if knock_in {
                 probability
             } else {
@@ -217,7 +227,7 @@ impl Contract<'_> {
         let call = direction == Some(OptionType::Call);
         let ([width, x1, x2, y1, y2], reflected) = barrier_terms(
             log_ratio(spot, strike),
-            [terminal_ratio, shift],
+            [ratio, shift, forward],
             carry,
             sigma,
             t,
@@ -232,7 +242,8 @@ impl Contract<'_> {
         };
         let eta = if upper { -1.0 } else { 1.0 };
         if direction.is_none() && !knock_in && shift == 0.0 {
-            if let Some(survival) = continuous_log_survival(ratio, carry, sigma, t, asset) {
+            if let Some(survival) = continuous_log_survival(ratio, forward, carry, sigma, t, asset)
+            {
                 return checked(scaled_cash(amount, discount + survival));
             }
         }
@@ -253,13 +264,13 @@ impl Contract<'_> {
             let crossing = 2.0 * distance * band_normal.abs();
             let log_distance = ratio.abs().ln() - width.ln();
             let tail = log_add(
-                log_survival(distance, log_distance, z - distance) - crossing,
+                log_survival(distance, log_distance, z - distance, z) - crossing,
                 log_normal_cdf(z) + (-(-crossing).exp_m1()).ln(),
             );
             if upper != call {
                 return checked(scaled_cash(amount, discount + tail));
             }
-            if let Some(total) = continuous_log_survival(ratio, carry, sigma, t, asset) {
+            if let Some(total) = continuous_log_survival(ratio, forward, carry, sigma, t, asset) {
                 if total - tail > 0.01 {
                     return checked(scaled_cash(amount, discount + log_difference(total, tail)));
                 }
@@ -334,6 +345,7 @@ impl Contract<'_> {
 
 pub(super) fn continuous_log_survival(
     log_barrier_over_spot: f64,
+    forward: f64,
     carry: f64,
     sigma: f64,
     time: f64,
@@ -341,15 +353,23 @@ pub(super) fn continuous_log_survival(
 ) -> Option<f64> {
     let root = time.sqrt();
     let width = sigma * root;
-    let drift = -log_barrier_over_spot.signum()
-        * (standardize(carry * time, sigma, root) + if asset { 0.5 } else { -0.5 } * width);
+    let shift = if asset { 0.5 } else { -0.5 } * width;
+    let inward = -log_barrier_over_spot.signum();
+    let drift = inward * (standardize(carry * time, sigma, root) + shift);
+    let upper = inward * (standardize(forward, sigma, root) + shift);
     let distance = log_barrier_over_spot.abs();
     let standardized = standardize(distance, sigma, root);
-    (standardized.is_finite() && drift.is_finite())
-        .then(|| log_survival(standardized, distance.ln() - sigma.ln() - root.ln(), drift))
+    (standardized.is_finite() && drift.is_finite()).then(|| {
+        log_survival(
+            standardized,
+            distance.ln() - sigma.ln() - root.ln(),
+            drift,
+            upper,
+        )
+    })
 }
 
-pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64) -> f64 {
+pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64, upper: f64) -> f64 {
     let density = -0.5 * drift * drift - 0.5 * (2.0 * std::f64::consts::PI).ln();
     if distance * (1.0 + drift.max(0.0)) <= 1e-6 {
         // The reflected-density difference is proportional to sinh(distance * y).
@@ -372,7 +392,6 @@ pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64) -> f64 
             - drift * distance
             - 0.5 * distance * distance;
     }
-    let upper = drift + distance;
     let lower = drift - distance;
     if upper < -10.0 {
         // Both reflected tails have the same Gaussian exponent.

@@ -1038,6 +1038,40 @@ fn cash_one_touch_preserves_probability_at_the_forward_barrier() -> Result<()> {
 }
 
 #[test]
+fn continuous_touch_includes_the_expiry_fixing_at_an_exact_forward_barrier() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = day(2026, 1, 1);
+    let discount = 0.625;
+    let curve = RateTermStructure::new(start, vec![end], vec![discount])?;
+    let engine = AnalyticBinaryBarrierEngine;
+    for sigma in [1e-16, 1e-18, 1e-200] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(curve.clone(), 0.0, sigma)?,
+            62.5,
+            start,
+        )?;
+        let mut terms = TouchOptionTerms::new(start, end, 100.0, BarrierType::UpAndIn);
+        let price = |terms| engine.price(&TouchOption::cash(terms, 1.0)?, &context);
+        let continuous = price(terms.clone())?;
+        terms.observation_schedule = Some(fixture_schedule(vec![end], None));
+        let fixing = price(terms.clone())?;
+        assert!(
+            continuous >= fixing - 1e-14,
+            "{sigma}: {continuous} < {fixing}"
+        );
+        // At vanishing volatility half the paths finish on either side of the forward.
+        assert!((continuous - 0.5 * discount).abs() < 1e-14);
+        terms.observation_schedule = None;
+        terms.settlement_timing = SettlementTiming::AtHit;
+        assert!((price(terms.clone())? - continuous).abs() < 1e-14);
+        terms.settlement_timing = SettlementTiming::AtExpiry;
+        terms.barrier_type = BarrierType::UpAndOut;
+        assert!((price(terms)? + continuous - discount).abs() < 1e-14);
+    }
+    Ok(())
+}
+
+#[test]
 fn touch_variance_underflow_retains_first_passage_and_half_probability_boundary() {
     let engine = AnalyticBinaryBarrierEngine;
     for up in [false, true] {

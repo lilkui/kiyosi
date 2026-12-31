@@ -187,18 +187,21 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
     let terminal_ratio = log_ratio(option.barrier_level(), spot);
     let ratio = terminal_ratio + shift;
     let carry = rate - dividend;
+    let forward = context
+        .exact_factor_log_forward_moneyness(option.expiry_time(), option.barrier_level())
+        .unwrap_or(carry * t - terminal_ratio);
     let hit_value = if option.rebate() != 0.0 && option.rebate_timing() == RebateTiming::AtHit {
         hit_value(
             option.rebate(),
-            ratio.abs(),
-            upper,
+            ratio,
+            forward - shift - 0.5 * sigma * sigma * t,
             carry - 0.5 * sigma * sigma,
             sigma,
             t,
             rate,
         )? + expiry_touch_adjustment(
-            [terminal_ratio, shift],
-            [carry, sigma, t],
+            [ratio, shift, forward],
+            [sigma, t],
             (option.rebate(), -rate * t),
             false,
         )?
@@ -208,7 +211,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
     let x = option.strike();
     let moneyness = log_ratio(spot, x);
     let ([width, _, x2, y1, y2], reflected) =
-        barrier_terms(moneyness, [terminal_ratio, shift], carry, sigma, t);
+        barrier_terms(moneyness, [ratio, shift, forward], carry, sigma, t);
     let barrier_strike = log_ratio(option.barrier_level(), x);
     let call = option.option_type() == OptionType::Call;
     let eta = if upper { -1.0 } else { 1.0 };
@@ -293,9 +296,9 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
             return 0.0;
         }
         if shift == 0.0 {
-            if let Some(survival) =
-                super::binary_barrier::continuous_log_survival(ratio, carry, sigma, t, false)
-            {
+            if let Some(survival) = super::binary_barrier::continuous_log_survival(
+                ratio, forward, carry, sigma, t, false,
+            ) {
                 return scaled_cash(option.rebate(), survival - rate * t);
             }
         }
@@ -376,12 +379,11 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
 
 pub(super) fn barrier_terms(
     moneyness: f64,
-    [terminal_ratio, shift]: [f64; 2],
+    [ratio, shift, forward]: [f64; 3],
     carry: f64,
     sigma: f64,
     time: f64,
 ) -> ([f64; 5], impl Fn(f64, f64, f64, f64, bool) -> f64) {
-    let ratio = terminal_ratio + shift;
     let root = time.sqrt();
     let width = sigma * root;
     let mu = carry / sigma / sigma - 0.5;
@@ -397,7 +399,7 @@ pub(super) fn barrier_terms(
             // Combine the reflection weight and Gaussian exponent before either rounds.
             let drift_shift = if asset { 0.5 } else { -0.5 };
             let direct =
-                standardize(barrier_strike - ratio + carry_time, sigma, root) + drift_shift * width;
+                standardize(forward + (barrier_strike - shift), sigma, root) + drift_shift * width;
             let cross = if barrier_strike == 0.0 {
                 0.0
             } else {
@@ -421,7 +423,7 @@ pub(super) fn barrier_terms(
         [
             width,
             argument(moneyness),
-            argument(-terminal_ratio),
+            standardize(forward, sigma, root) + 0.5 * width,
             argument(2.0 * ratio + moneyness),
             argument(ratio + shift),
         ],
@@ -431,8 +433,8 @@ pub(super) fn barrier_terms(
 
 // The final fixing can knock out paths that survive the shifted barrier.
 pub(super) fn expiry_touch_adjustment(
-    [terminal_ratio, shift]: [f64; 2],
-    [carry, sigma, time]: [f64; 3],
+    [ratio, shift, forward]: [f64; 3],
+    [sigma, time]: [f64; 2],
     payment: (f64, f64),
     asset: bool,
 ) -> Result<f64> {
@@ -441,8 +443,7 @@ pub(super) fn expiry_touch_adjustment(
     }
     let root = time.sqrt();
     let width = sigma * root;
-    let terminal = standardize(terminal_ratio - carry * time, sigma, root)
-        + if asset { -0.5 } else { 0.5 } * width;
+    let terminal = standardize(-forward, sigma, root) + if asset { -0.5 } else { 0.5 } * width;
     if terminal.is_infinite() {
         return Ok(0.0);
     }
@@ -450,7 +451,7 @@ pub(super) fn expiry_touch_adjustment(
     let lower = terminal * shift.signum();
     let span = band.abs();
     let upper = lower + span;
-    let initial_wall_distance = (terminal_ratio + shift).abs();
+    let initial_wall_distance = ratio.abs();
     let slope = 2.0 * (initial_wall_distance / width);
     // Survival removes the reflected density, whose multiplier is exp(slope * (z - upper)).
     let free_mass = log_interval_mass(lower, upper);
@@ -545,15 +546,18 @@ pub(super) fn log_hit_bound(distance: f64, toward: f64, volatility: f64, time: f
 
 pub(crate) fn hit_value(
     amount: f64,
-    distance: f64,
-    upper: bool,
+    log_barrier_over_spot: f64,
+    terminal_mean: f64,
     drift: f64,
     sigma: f64,
     t: f64,
     rate: f64,
 ) -> Result<f64> {
     let variance = sigma * sigma;
-    let drift = if upper { -drift } else { drift };
+    let distance = log_barrier_over_spot.abs();
+    let direction = log_barrier_over_spot.signum();
+    let drift = -direction * drift;
+    let terminal = direction * terminal_mean;
     if variance == 0.0 {
         return if drift >= 0.0 {
             Ok(0.0)
@@ -561,7 +565,7 @@ pub(crate) fn hit_value(
             checked(scaled_cdf(
                 amount,
                 rate * (distance / drift),
-                standardize(-drift * t - distance, sigma, t.sqrt()),
+                standardize(terminal, sigma, t.sqrt()),
             ))
         };
     }
@@ -585,7 +589,13 @@ pub(crate) fn hit_value(
         (-drift + root) / variance
     };
     let first_weight = first_exponent * distance;
-    let first_argument = standardize(root * t - distance, sigma, root_time);
+    // Near a forward hit, preserve the terminal gap and rationalize root + drift.
+    let first_distance = if drift < 0.0 && rate_term.abs() <= 0.5 * squared_drift {
+        terminal + rate_term / (root - drift) * t
+    } else {
+        root * t - distance
+    };
+    let first_argument = standardize(first_distance, sigma, root_time);
     let first = scaled_cdf(amount, first_weight, first_argument);
     let reflected_distance = -root * t - distance;
     let second_argument = standardize(reflected_distance, sigma, root_time);
