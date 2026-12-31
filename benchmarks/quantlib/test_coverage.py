@@ -386,6 +386,25 @@ class CoverageTests(unittest.TestCase):
                         edited if path == changed else contents,
                     )
 
+    def test_heston_probe_rejects_extra_cases_before_replacing_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "cases/heston.json"
+            manifest.parent.mkdir()
+            data = json.loads((HERE / "cases/heston.json").read_bytes())
+            data["cases"].append(data["cases"][0] | {"id": "extra-call"})
+            manifest.write_text(json.dumps(data))
+            reference = root / "references/heston.json"
+            reference.parent.mkdir()
+            reference.write_text("previous reference")
+            with (
+                patch.object(generate_heston_references, "HERE", root),
+                patch("run.command", return_value="1.44"),
+                self.assertRaisesRegex(RuntimeError, "fixed independent reference probe"),
+            ):
+                generate_heston_references.main()
+            self.assertEqual(reference.read_text(), "previous reference")
+
     def test_concurrent_heston_reference_generation_preserves_progress(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

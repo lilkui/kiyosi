@@ -44,6 +44,10 @@ def generate(executable):
     manifest = HERE / "cases/heston.json"
     destination = HERE / "references/heston.json"
     cases, snapshots = run.load_reference_cases(manifest, destination)
+    european_ids = ("heston-analytic-call", "heston-fd-european-call")
+    american_id = "heston-fd-american-put"
+    if cases.keys() != {*european_ids, american_id}:
+        raise RuntimeError("case IDs differ from fixed independent reference probe")
     for case in cases.values():
         if case["inputs"] != {
             **expected,
@@ -160,7 +164,7 @@ def generate(executable):
         "inputs": cases["heston-analytic-call"]["inputs"],
     }
     references = []
-    for identifier in ("heston-analytic-call", "heston-fd-european-call"):
+    for identifier in european_ids:
         references.append(
             {
                 "id": identifier,
@@ -178,7 +182,7 @@ def generate(executable):
         )
     references.append(
         {
-            "id": "heston-fd-american-put",
+            "id": american_id,
             "value": extrapolates[-1],
             "uncertainty": uncertainty,
             "provenance": {
