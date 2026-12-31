@@ -118,16 +118,17 @@ def validated_price(
     return value
 
 
-def main():
-    """Write versioned reference evidence with a precision refinement check."""
-    manifest = HERE / "cases/european.json"
-    destination = HERE / "references/european.json"
+def write_decimal_references(
+    root, filename, evaluate, *, uncertainty, method, source, uncertainty_policy
+):
+    """Validate prices at two precisions before publishing the complete report."""
+    manifest = root / "cases" / filename
+    destination = root / "references" / filename
     cases, snapshots = load_reference_cases(manifest, destination)
+    digits = [50, 80]
     references = []
     for case in cases.values():
-        coarse = price(case["inputs"], 50)
-        fine = price(case["inputs"], 80)
-        uncertainty = 1e-13
+        coarse, fine = (evaluate(case, precision) for precision in digits)
         references.append(
             {
                 "id": case["id"],
@@ -135,19 +136,31 @@ def main():
                 "uncertainty": uncertainty,
                 "provenance": {
                     "inputs": case["inputs"],
-                    "method": "BSM closed form with independent Python Decimal Gaussian power series and continued-fraction tails",
-                    "source": "benchmarks/quantlib/generate_european_references.py",
+                    "method": method,
+                    "source": source,
                     "version": 1,
                     "evidence": {
-                        "precision_digits": [50, 80],
+                        "precision_digits": digits,
                         "decimal_value": str(fine),
                         "precision_difference": str(abs(fine - coarse)),
-                        "uncertainty_policy": "1e-13 conservative absolute allowance for double conversion; budget 1e-9",
+                        "uncertainty_policy": uncertainty_policy,
                     },
                 },
             }
         )
     write_reference_report(destination, cases, references, snapshots)
+
+
+def main():
+    write_decimal_references(
+        HERE,
+        "european.json",
+        lambda case, precision: price(case["inputs"], precision),
+        uncertainty=1e-13,
+        method="BSM closed form with independent Python Decimal Gaussian power series and continued-fraction tails",
+        source="benchmarks/quantlib/generate_european_references.py",
+        uncertainty_policy="1e-13 conservative absolute allowance for double conversion; budget 1e-9",
+    )
 
 
 if __name__ == "__main__":

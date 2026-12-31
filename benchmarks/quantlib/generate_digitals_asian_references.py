@@ -8,9 +8,8 @@ from generate_european_references import (
     bsm_inputs,
     normal_cdf,
     validate_positive,
-    validated_price,
+    write_decimal_references,
 )
-from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 
@@ -66,34 +65,15 @@ def price(case, precision):
 
 
 def main():
-    """Write precision refinement and provenance outside measured benchmark work."""
-    manifest = HERE / "cases/digitals_asian.json"
-    destination = HERE / "references/digitals_asian.json"
-    cases, snapshots = load_reference_cases(manifest, destination)
-    references = []
-    for case in cases.values():
-        coarse, fine = price(case, 50), price(case, 80)
-        uncertainty = 1e-12
-        references.append(
-            {
-                "id": case["id"],
-                "value": validated_price(case["id"], coarse, fine, uncertainty),
-                "uncertainty": uncertainty,
-                "provenance": {
-                    "inputs": case["inputs"],
-                    "method": "Independent Decimal BSM binary/continuous geometric formula or arithmetic two-moment lognormal fit",
-                    "source": "benchmarks/quantlib/generate_digitals_asian_references.py",
-                    "version": 1,
-                    "evidence": {
-                        "precision_digits": [50, 80],
-                        "decimal_value": str(fine),
-                        "precision_difference": str(abs(fine - coarse)),
-                        "uncertainty_policy": "1e-12 absolute allowance exceeds precision refinement and double rounding; budget 1e-9",
-                    },
-                },
-            }
-        )
-    write_reference_report(destination, cases, references, snapshots)
+    write_decimal_references(
+        HERE,
+        "digitals_asian.json",
+        price,
+        uncertainty=1e-12,
+        method="Independent Decimal BSM binary/continuous geometric formula or arithmetic two-moment lognormal fit",
+        source="benchmarks/quantlib/generate_digitals_asian_references.py",
+        uncertainty_policy="1e-12 absolute allowance exceeds precision refinement and double rounding; budget 1e-9",
+    )
 
 
 if __name__ == "__main__":
