@@ -1,10 +1,9 @@
-use kiyosi::PricingEngine;
 use kiyosi::{
     AmericanOption, BlackScholesMertonParameters, MonteCarloVanillaEngine, PricingContext,
     engines::{MonteCarloGridSettings, MonteCarloSampling, MonteCarloSettings},
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 use super::monte_carlo::prepare_workers;
 
 pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
@@ -49,10 +48,5 @@ pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
         step_count,
     })?;
     let option = AmericanOption::new(side, strike, valuation, expiry)?;
-    Ok(Box::new(move || {
-        engine.price(
-            std::hint::black_box(&option),
-            std::hint::black_box(&context),
-        )
-    }))
+    Ok(prepare_price(engine, option, context))
 }

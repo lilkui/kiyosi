@@ -1,10 +1,10 @@
 use kiyosi::{
-    BlackScholesMertonParameters, DigitalOption, EuropeanOption, PricingContext, PricingEngine,
+    BlackScholesMertonParameters, DigitalOption, EuropeanOption, PricingContext,
     QuadratureDigitalEngine, QuadratureVanillaEngine,
     engines::{QuadratureSettings, QuadratureVanillaSettings},
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 
 pub fn prepare(request: &mut Request, digital: bool) -> Result<Price, Failure> {
     let side = request.option()?;
@@ -38,12 +38,7 @@ pub fn prepare(request: &mut Request, digital: bool) -> Result<Price, Failure> {
             value => return Err(format!("invalid digital payoff: {value}").into()),
         };
         let engine = QuadratureDigitalEngine::new(settings)?;
-        Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(engine, option, context))
     } else {
         let option = EuropeanOption::new(side, strike, valuation, expiry)?;
         let engine = QuadratureVanillaEngine::new(QuadratureVanillaSettings {
@@ -51,11 +46,6 @@ pub fn prepare(request: &mut Request, digital: bool) -> Result<Price, Failure> {
             time_step_count: request.number("time_step_count")?,
             integration_standard_deviations: settings.integration_standard_deviations,
         })?;
-        Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(engine, option, context))
     }
 }

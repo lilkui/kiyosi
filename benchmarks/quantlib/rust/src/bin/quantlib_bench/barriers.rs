@@ -1,4 +1,3 @@
-use kiyosi::PricingEngine;
 use kiyosi::{
     AnalyticBarrierEngine, AnalyticBinaryBarrierEngine, AnalyticDoubleBarrierEngine,
     AnalyticDoubleTouchEngine, BarrierOption, BarrierOptionTerms, BarrierType, BinaryBarrierOption,
@@ -7,7 +6,7 @@ use kiyosi::{
     PricingContext, RebateTiming, SettlementTiming, TouchOption, TouchOptionTerms,
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 
 pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
     let valuation = request.date("valuation")?;
@@ -56,24 +55,14 @@ pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
                 upper,
                 barrier_type,
             ))?;
-            return Ok(Box::new(move || {
-                AnalyticDoubleBarrierEngine.price(
-                    std::hint::black_box(&option),
-                    std::hint::black_box(&context),
-                )
-            }));
+            return Ok(prepare_price(AnalyticDoubleBarrierEngine, option, context));
         }
         let payout = request.number("payout")?;
         let option = DoubleTouchOption::cash(
             DoubleTouchOptionTerms::new(valuation, expiry, lower, upper, barrier_type),
             payout,
         )?;
-        return Ok(Box::new(move || {
-            AnalyticDoubleTouchEngine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }));
+        return Ok(prepare_price(AnalyticDoubleTouchEngine, option, context));
     }
     let barrier: f64 = request.number("barrier")?;
     let direction = request.take("direction")?;
@@ -103,12 +92,7 @@ pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
             RebateTiming::AtHit
         };
         let option = BarrierOption::new(terms)?;
-        return Ok(Box::new(move || {
-            AnalyticBarrierEngine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }));
+        return Ok(prepare_price(AnalyticBarrierEngine, option, context));
     }
     let payoff = request.take("payoff")?;
     let payout = match payoff.as_str() {
@@ -125,12 +109,7 @@ pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
         } else {
             BinaryBarrierOption::asset(terms)?
         };
-        return Ok(Box::new(move || {
-            AnalyticBinaryBarrierEngine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }));
+        return Ok(prepare_price(AnalyticBinaryBarrierEngine, option, context));
     }
     let mut terms = TouchOptionTerms::new(valuation, expiry, barrier, barrier_type);
     terms.settlement_timing = match request.take("settlement")?.as_str() {
@@ -143,10 +122,5 @@ pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
     } else {
         TouchOption::asset(terms)?
     };
-    Ok(Box::new(move || {
-        AnalyticBinaryBarrierEngine.price(
-            std::hint::black_box(&option),
-            std::hint::black_box(&context),
-        )
-    }))
+    Ok(prepare_price(AnalyticBinaryBarrierEngine, option, context))
 }

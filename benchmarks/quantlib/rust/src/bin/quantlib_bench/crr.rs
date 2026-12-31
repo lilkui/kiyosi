@@ -1,11 +1,10 @@
-use kiyosi::PricingEngine;
 use kiyosi::{
     AmericanOption, BarrierOption, BarrierOptionTerms, BarrierType, BlackScholesMertonParameters,
     CoxRossRubinsteinBarrierEngine, CoxRossRubinsteinVanillaEngine, EuropeanOption, PricingContext,
     engines::{BinomialSettings, BinomialVanillaSettings},
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 
 pub fn prepare(request: &mut Request, barrier: bool) -> Result<Price, Failure> {
     let side = request.option()?;
@@ -36,12 +35,7 @@ pub fn prepare(request: &mut Request, barrier: bool) -> Result<Price, Failure> {
             side, strike, valuation, expiry, level, kind,
         ))?;
         let engine = CoxRossRubinsteinBarrierEngine::new(BinomialSettings { step_count })?;
-        Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(engine, option, context))
     } else {
         let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
             step_count,
@@ -50,21 +44,11 @@ pub fn prepare(request: &mut Request, barrier: bool) -> Result<Price, Failure> {
         match request.take("exercise")?.as_str() {
             "european" => {
                 let option = EuropeanOption::new(side, strike, valuation, expiry)?;
-                Ok(Box::new(move || {
-                    engine.price(
-                        std::hint::black_box(&option),
-                        std::hint::black_box(&context),
-                    )
-                }))
+                Ok(prepare_price(engine, option, context))
             }
             "american" => {
                 let option = AmericanOption::new(side, strike, valuation, expiry)?;
-                Ok(Box::new(move || {
-                    engine.price(
-                        std::hint::black_box(&option),
-                        std::hint::black_box(&context),
-                    )
-                }))
+                Ok(prepare_price(engine, option, context))
             }
             value => Err(format!("invalid exercise: {value}").into()),
         }

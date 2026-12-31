@@ -1,11 +1,10 @@
 use kiyosi::{
     AmericanOption, AnalyticHestonEuropeanEngine, EuropeanOption,
     FiniteDifferenceHestonVanillaEngine, HestonParameterInputs, HestonParameters, PricingContext,
-    PricingEngine,
     engines::{HestonFiniteDifferenceSettings, HestonIntegrationSettings},
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 
 pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
     let option_type = request.option()?;
@@ -35,12 +34,7 @@ pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
             relative_tolerance: request.number("relative_tolerance")?,
             max_evaluations: request.number("max_evaluations")?,
         })?;
-        return Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }));
+        return Ok(prepare_price(engine, option, context));
     }
     let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
         asset_step_count: request.number("asset_steps")?,
@@ -51,19 +45,9 @@ pub fn prepare(request: &mut Request, family: &str) -> Result<Price, Failure> {
     })?;
     if family == "heston_fd_american" {
         let option = AmericanOption::new(option_type, strike, valuation, expiry)?;
-        Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(engine, option, context))
     } else {
         let option = EuropeanOption::new(option_type, strike, valuation, expiry)?;
-        Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(engine, option, context))
     }
 }

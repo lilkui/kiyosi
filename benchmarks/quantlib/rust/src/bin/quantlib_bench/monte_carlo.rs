@@ -1,4 +1,3 @@
-use kiyosi::PricingEngine;
 use kiyosi::{
     BarrierOption, BarrierOptionTerms, BarrierType, BlackScholesMertonParameters, EuropeanOption,
     MonteCarloBarrierEngine, MonteCarloVanillaEngine, PricingContext,
@@ -7,7 +6,7 @@ use kiyosi::{
     },
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 
 pub(super) fn prepare_workers(request: &mut Request) -> Result<i32, Failure> {
     let workers = request.number("workers")?;
@@ -88,12 +87,7 @@ pub fn prepare(request: &mut Request, barrier: bool) -> Result<Price, Failure> {
             side, strike, valuation, expiry, level, kind,
         ))?;
         let engine = MonteCarloBarrierEngine::new(sampling)?;
-        Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(engine, option, context))
     } else {
         let option = EuropeanOption::new(side, strike, valuation, expiry)?;
         // European BSM uses exact terminal sampling; the public grid setting is unused.
@@ -101,11 +95,6 @@ pub fn prepare(request: &mut Request, barrier: bool) -> Result<Price, Failure> {
             sampling,
             step_count: 1,
         })?;
-        Ok(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(engine, option, context))
     }
 }

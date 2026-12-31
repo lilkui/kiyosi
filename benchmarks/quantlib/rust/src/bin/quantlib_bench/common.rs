@@ -26,6 +26,19 @@ pub enum Quote {
     Greeks(&'static [Greek], GreekQuote),
 }
 
+pub fn prepare_price<I: OptionContract + 'static>(
+    engine: impl PricingEngine<I> + 'static,
+    option: I,
+    context: PricingContext,
+) -> Price {
+    Box::new(move || {
+        engine.price(
+            std::hint::black_box(&option),
+            std::hint::black_box(&context),
+        )
+    })
+}
+
 pub fn prepare_vanilla<I: OptionContract + 'static, E: PricingEngine<I> + 'static>(
     engine: E,
     option: I,
@@ -53,12 +66,7 @@ pub fn prepare_vanilla<I: OptionContract + 'static, E: PricingEngine<I> + 'stati
             }),
         )
     } else {
-        Quote::Price(Box::new(move || {
-            engine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Quote::Price(prepare_price(engine, option, context))
     }
 }
 

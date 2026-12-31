@@ -1,11 +1,10 @@
-use kiyosi::PricingEngine;
 use kiyosi::{
     AnalyticGeometricAveragePriceEngine, ArithmeticAveragePriceOption,
     BlackScholesMertonParameters, GeometricAveragePriceOption, PricingContext,
     TurnbullWakemanArithmeticAveragePriceEngine,
 };
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 
 pub fn prepare(request: &mut Request, arithmetic: bool) -> Result<Price, Failure> {
     let option_type = request.option()?;
@@ -56,12 +55,11 @@ pub fn prepare(request: &mut Request, arithmetic: bool) -> Result<Price, Failure
             expiry,
             None,
         )?;
-        Ok(Box::new(move || {
-            TurnbullWakemanArithmeticAveragePriceEngine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(
+            TurnbullWakemanArithmeticAveragePriceEngine,
+            option,
+            context,
+        ))
     } else {
         let option = GeometricAveragePriceOption::new(
             option_type,
@@ -71,11 +69,10 @@ pub fn prepare(request: &mut Request, arithmetic: bool) -> Result<Price, Failure
             expiry,
             None,
         )?;
-        Ok(Box::new(move || {
-            AnalyticGeometricAveragePriceEngine.price(
-                std::hint::black_box(&option),
-                std::hint::black_box(&context),
-            )
-        }))
+        Ok(prepare_price(
+            AnalyticGeometricAveragePriceEngine,
+            option,
+            context,
+        ))
     }
 }

@@ -1,7 +1,6 @@
-use kiyosi::PricingEngine;
 use kiyosi::{AnalyticDigitalEngine, BlackScholesMertonParameters, DigitalOption, PricingContext};
 
-use super::common::{Failure, Price, Request};
+use super::common::{Failure, Price, Request, prepare_price};
 
 pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
     let option_type = request.option()?;
@@ -40,10 +39,5 @@ pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
         spot,
         valuation,
     )?;
-    Ok(Box::new(move || {
-        AnalyticDigitalEngine.price(
-            std::hint::black_box(&option),
-            std::hint::black_box(&context),
-        )
-    }))
+    Ok(prepare_price(AnalyticDigitalEngine, option, context))
 }
