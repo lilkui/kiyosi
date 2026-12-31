@@ -138,7 +138,7 @@ impl FiniteDifferenceVanillaEngine {
                     (compatible, strikes),
                     limits,
                     (payoff, width(compatible[0])?),
-                    |work| budget.charge(work),
+                    &budget,
                 )?;
                 Ok(Some((short, rows)))
             };
@@ -225,7 +225,7 @@ fn strip_rows(
     (expiries, strikes): (&[Timestamp], &[f64]),
     limits: [f64; 2],
     (payoff, width): (Payoff, f64),
-    charge_work: impl FnOnce(u64) -> Result<()>,
+    budget: &RollbackWork,
 ) -> Result<Vec<Vec<f64>>> {
     let valuation = context.valuation_time();
     let end = expiries[expiries.len() - 1];
@@ -255,7 +255,7 @@ fn strip_rows(
         steps,
         risk.workspace_bytes() + dividend.workspace_bytes() + BYTES_PER_STEP * steps,
     )?;
-    charge_work(work)?;
+    budget.charge(work)?;
     let bounds = [space.lower, space.upper];
     let sign = payoff.sign;
     let mut edges = EdgeWeights::new(
@@ -265,19 +265,18 @@ fn strip_rows(
         sign,
     )?
     .ok_or_else(unstable)?;
-    let mut pending = [[0.0; 2]; 2];
     let stepper = || match model {
         StripModel::Constant(_) => Stepper::new(),
         StripModel::Local(_) => Stepper::new_local(space.count),
     };
     let mut regular = stepper();
     let mut damped = stepper();
-    let mut base: [Vec<f64>; 3] = std::array::from_fn(|_| vec![0.0; space.count + 1]);
-    let mut current = base[0].clone();
-    let mut next = base[0].clone();
-    base[2][node] = 1.0;
-    let clock =
-        diffusion::uses_business_time(context).then(|| BusinessDiffusion::new(context, 0.0));
+    let mut base = vec![0.0; space.count + 1];
+    let mut current = base.clone();
+    let mut next = base.clone();
+    base[node] = 1.0;
+    let diffusion = BusinessDiffusion::new(context, 0.0);
+    let clock = diffusion::uses_business_time(context).then_some(diffusion);
     let advance = |stepper: &mut Stepper,
                    weights: &mut [f64],
                    next: &mut [f64],
@@ -300,30 +299,36 @@ fn strip_rows(
         }
     };
     let mut rows = Vec::with_capacity(times.len());
-    for (step, &dt) in grid.widths.iter().enumerate() {
-        crate::cancellation::check()?;
-        current.copy_from_slice(&base[2]);
-        let slot = step % 2;
-        // The last two steps belong to the expiry's damping branch.
-        if step >= 2 {
-            edges.add(step - 2, pending[slot]).ok_or_else(unstable)?;
+    let mut shared = 0;
+    for &maturity in &times {
+        let finish = grid
+            .times
+            .binary_search_by(|time| time.total_cmp(&maturity))
+            .map_err(|_| unstable())?;
+        let active = diffusion.damping_steps(&grid, finish)?;
+        let first = active[0];
+        // Share regular steps up to the point where this expiry needs damping.
+        while shared < first {
+            crate::cancellation::check()?;
+            let edge = advance(
+                &mut regular,
+                &mut base,
+                &mut next,
+                (grid.times[shared], grid.widths[shared], 0.5),
+            )?;
+            edges.add(shared, edge).ok_or_else(unstable)?;
+            std::mem::swap(&mut base, &mut next);
+            shared += 1;
         }
-        pending[slot] = advance(
-            &mut regular,
-            &mut current,
-            &mut base[0],
-            (grid.times[step], dt, 0.5),
-        )?;
-        base.rotate_left(1);
-        let maturity = grid.times[step + 1];
-        if times[rows.len()].to_bits() != maturity.to_bits() {
-            continue;
+        let extra = (finish - first).saturating_sub(2) as u64;
+        if extra > 0 {
+            budget.charge(extra.saturating_mul(count + 2 * strikes.len() as u64))?;
         }
-        let first = step.saturating_sub(1);
-        current.copy_from_slice(&base[usize::from(step == 0)]);
-        let mut boundary = Vec::with_capacity(8);
-        for index in first..=step {
-            let mut damping = 1;
+        current.copy_from_slice(&base);
+        let mut boundary = Vec::with_capacity(2 * (finish - first + 2));
+        for index in first..finish {
+            crate::cancellation::check()?;
+            let mut damping = u32::from(active.contains(&index));
             let mut substeps = grid.substeps(index, settings.scheme, &mut damping);
             let later = substeps.next().expect("each interval has a substep");
             for time @ (start, _, _) in substeps.chain([later]) {
@@ -364,9 +369,6 @@ fn strip_rows(
             })
             .collect::<Result<_>>()?;
         rows.push(row);
-        if rows.len() == times.len() {
-            return Ok(rows);
-        }
     }
-    Err(unstable())
+    Ok(rows)
 }

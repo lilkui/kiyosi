@@ -562,13 +562,12 @@ impl MarketStrip {
             StripModel::Constant(_) => Stepper::new(),
             StripModel::Local(_) => Stepper::new_local(space.count),
         };
-        let clock =
-            diffusion::uses_business_time(context).then(|| BusinessDiffusion::new(context, 0.0));
+        let diffusion = BusinessDiffusion::new(context, 0.0);
+        let clock = diffusion::uses_business_time(context).then_some(diffusion);
+        let damped = diffusion.damping_steps(&time_grid, time_grid.widths.len())?;
         for step in 0..time_grid.widths.len() {
             crate::cancellation::check()?;
-            let mut damping = u32::try_from(time_grid.widths.len() - step).unwrap_or(u32::MAX);
-            // The first two intervals rolled back from expiry consist of two half-steps.
-            damping = if damping <= 2 { damping } else { 0 };
+            let mut damping = u32::from(damped.contains(&step));
             let mut substeps = time_grid.substeps(step, settings.scheme, &mut damping);
             let later = substeps.next().expect("each interval has a substep");
             for (current, dt, theta) in substeps.chain([later]) {

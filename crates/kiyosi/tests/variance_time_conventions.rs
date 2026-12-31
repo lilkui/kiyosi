@@ -1020,6 +1020,35 @@ fn digital_call_preserves_positive_delta_after_a_weekend_closure() -> Result<()>
 }
 
 #[test]
+fn european_surface_preserves_call_convexity_through_a_weekend_closure() -> Result<()> {
+    let start = instant(2025, 1, 1, 0);
+    let end = start.add_days(365)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.0,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let expiries = [
+        start.add_days(24)?,
+        start.add_days(25)?,
+        start.add_days(26)?,
+        end,
+    ];
+    let strikes = [99.99, 100.0, 100.01, 101.0];
+    let rows = FiniteDifferenceVanillaEngine::default()
+        .price_surface(&option, &market, &expiries, &strikes)?;
+    // Saturday through Monday midnight all have 18 trading days of variance.
+    for row in &rows[..3] {
+        assert!(row[0] - 2.0 * row[1] + row[2] >= 0.0, "{row:?}");
+        assert!((row[1] - 2.095_106_690_628_911).abs() < 0.001, "{row:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn weekend_carry_preserves_the_digital_transition_in_a_short_trading_window() -> Result<()> {
     let start = instant(2025, 1, 4, 0).add_micros(-100_000)?;
     let expiry = instant(2025, 1, 6, 0);

@@ -120,6 +120,23 @@ pub(super) trait Diffusion: Copy {
         1.0
     }
 
+    // Return the earliest and latest of the last two active intervals.
+    // A single active interval occupies both slots. An empty window starts at end.
+    fn damping_steps(self, grid: &TimeGrid, end: usize) -> Result<[usize; 2]> {
+        let mut last = end;
+        for step in (0..end).rev() {
+            crate::cancellation::check()?;
+            let middle = grid.times[step] + 0.5 * grid.widths[step];
+            if self.variance_rate(middle) > 0.0 {
+                if last < end {
+                    return Ok([step, last]);
+                }
+                last = step;
+            }
+        }
+        Ok([last, last])
+    }
+
     fn surface(&self) -> Option<(&LocalVolatilitySurface, Timestamp)> {
         None
     }

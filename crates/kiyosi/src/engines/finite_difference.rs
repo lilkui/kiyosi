@@ -778,21 +778,15 @@ fn solve_model<D: Diffusion>(
             }
             Ok(())
         };
-    let mut damping = if settings.scheme == FiniteDifferenceScheme::Rannacher {
-        2
+    let damped = if settings.scheme == FiniteDifferenceScheme::Rannacher {
+        diffusion.damping_steps(&time_grid, time_grid.widths.len())?
     } else {
-        0
+        [time_grid.widths.len(); 2]
     };
     for step in (0..time_grid.widths.len()).rev() {
         crate::cancellation::check()?;
-        // Closed intervals still accrue carry, but cannot smooth the terminal payoff.
-        let middle = time_grid.times[step] + 0.5 * time_grid.widths[step];
-        let remaining = if damping > 0 && diffusion.variance_rate(middle) == 0.0 {
-            &mut 0
-        } else {
-            &mut damping
-        };
-        for (current, dt, weight) in time_grid.substeps(step, settings.scheme, remaining) {
+        let mut damping = u32::from(damped.contains(&step));
+        for (current, dt, weight) in time_grid.substeps(step, settings.scheme, &mut damping) {
             if let Some(slices) = slices.as_deref_mut().filter(|slices| {
                 slices.after > 0.0 && slices.after >= current && slices.after_values.is_none()
             }) {
