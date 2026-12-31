@@ -21,6 +21,29 @@ fn market(spot: f64, rate: f64, dividend: f64, sigma: f64) -> PricingContext {
 }
 
 #[test]
+fn empty_strike_batches_require_curve_coverage_through_expiry() -> Result<()> {
+    let (start, end) = dates();
+    let rates = RateTermStructure::bounded_flat(0.05, start, start.add_days(45)?)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(rates, 0.0, 0.2)?,
+        100.0,
+        start,
+    )?;
+    let european = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let american = AmericanOption::new(OptionType::Call, 100.0, start, end)?;
+    let engine = FiniteDifferenceVanillaEngine::default();
+    for result in [
+        engine.price_strikes(&european, &context, &[]),
+        engine.price_strikes(&american, &context, &[]),
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidInput(message)) if message.contains("outside curve coverage"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn dense_flat_quotes_use_the_scalar_rate_rollback_grid() -> Result<()> {
     let (start, end) = dates();
     let mut times = (1..=32_768)
