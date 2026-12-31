@@ -1483,24 +1483,13 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                     .downside()
                     .is_some_and(|d| d.lower_strike < level && level <= d.upper_strike)
     }
-}
-impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
-    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        crate::engines::deterministic::autocallable_stencil_preserves_payoff(self, low, high)
-    }
 
-    fn volatility_affects_price(&self, context: &PricingContext) -> bool {
-        let state = pricing::initial(self, context);
-        state.settlement.is_none()
-            && pricing::fixed_value(self, context, state.knocked_in).is_none()
-    }
-    fn effective_time(&self) -> Timestamp {
-        self.effective_time()
-    }
-    fn expiry_time(&self) -> Timestamp {
-        self.expiry_time()
-    }
-    fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
+    fn crosses_threshold(
+        &self,
+        context: &PricingContext,
+        radius: f64,
+        include_current: bool,
+    ) -> bool {
         if self.barrier_state() == Some(AutocallableBarrierState::KnockedOut) {
             return false;
         }
@@ -1512,7 +1501,8 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
         let mut knocked_in = self.barrier_state() == Some(AutocallableBarrierState::KnockedIn);
         let mut expiry_crossing = None;
         if let Some(record) = self.event_at(context.valuation_time()) {
-            if self.period_coupon() != 0.0
+            if include_current
+                && self.period_coupon() != 0.0
                 && record
                     .coupon_barrier_level()
                     .is_some_and(|level| level > 0.0 && crosses(level))
@@ -1521,7 +1511,7 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
             }
             if record.has_knock_out() {
                 let level = record.knock_out_level();
-                if lower_spot > level {
+                if lower_spot > level || !include_current && spot >= level {
                     return false;
                 }
                 if crosses(level) {
@@ -1647,10 +1637,36 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
         {
             return true;
         }
-        self.barrier_state() != Some(AutocallableBarrierState::KnockedIn)
+        include_current
+            && self.barrier_state() != Some(AutocallableBarrierState::KnockedIn)
             && self.knock_in_affects_payoff()
             && self.observes_knock_in(context.valuation_time())
             && self.view().knock_in.is_some_and(|ki| crosses(ki.level))
+    }
+}
+impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        crate::engines::deterministic::autocallable_stencil_preserves_payoff(self, low, high)
+    }
+
+    fn volatility_affects_price(&self, context: &PricingContext) -> bool {
+        let state = pricing::initial(self, context);
+        state.settlement.is_none()
+            && pricing::fixed_value(self, context, state.knocked_in).is_none()
+    }
+    fn effective_time(&self) -> Timestamp {
+        self.effective_time()
+    }
+    fn expiry_time(&self) -> Timestamp {
+        self.expiry_time()
+    }
+    fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
+        // Rate bumps leave the current fixing unchanged.
+        crate::engines::deterministic::enabled(context)
+            && self.crosses_threshold(context, 0.0, false)
+    }
+    fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
+        self.crosses_threshold(context, radius, true)
     }
     fn time_stencil_available(
         &self,

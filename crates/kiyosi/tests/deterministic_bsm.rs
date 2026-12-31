@@ -199,6 +199,71 @@ fn deterministic_barrier_time_bumps_preserve_touch_and_terminal_payoff() -> Resu
 }
 
 #[test]
+fn current_fixings_at_zero_volatility_keep_rate_sensitivities() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let expiry = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.02, 0.0)?,
+        100.0,
+        start,
+    )?;
+    let request = GreeksRequest::new([Greek::Delta, Greek::Rho, Greek::DividendRho]);
+    let note = PhoenixOption::new(PhoenixTerms::new(
+        0.02,
+        100.0,
+        80.0,
+        100.0,
+        0.0,
+        start,
+        expiry,
+        vec![KnockOutObservation::new(expiry, 120.0)?],
+        vec![CouponObservation::new(start, 100.0)?],
+        KnockInObservation::AtExpiry,
+        TradingCalendar::weekdays(),
+    ))?;
+    for result in [
+        FiniteDifferenceAutocallableEngine::default()
+            .price_with_greeks(&note, &context, request)?,
+        QuadratureAutocallableEngine::default().price_with_greeks(&note, &context, request)?,
+    ] {
+        // Today's coupon is fixed. Only the unit principal is discounted.
+        assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+        assert!((result.require(Greek::Rho)? + (-0.05_f64).exp()).abs() < 1e-8);
+        assert_eq!(result.require(Greek::DividendRho)?, 0.0);
+    }
+
+    let settlement = start.add_micros(72_000_000_000)?;
+    let accumulator = Accumulator::new(AccumulatorTerms::new(
+        100.0,
+        130.0,
+        1.0,
+        2.0,
+        start,
+        settlement,
+        start.time_of_day(),
+    ))?;
+    let t = start.years_until(settlement);
+    for result in [
+        FiniteDifferenceAccumulatorEngine::default().price_with_greeks(
+            &accumulator,
+            &context,
+            request,
+        )?,
+        QuadratureAccumulatorEngine::default().price_with_greeks(
+            &accumulator,
+            &context,
+            request,
+        )?,
+    ] {
+        // The purchase at the strike leaves one unit to settle at expiry.
+        assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+        assert!((result.require(Greek::Rho)? - 100.0 * t * (-0.05 * t).exp()).abs() < 1e-8);
+        assert!((result.require(Greek::DividendRho)? + 100.0 * t * (-0.02 * t).exp()).abs() < 1e-8);
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_autocallable_time_bumps_preserve_the_redemption_branch() -> Result<()> {
     use std::time::Duration;
 

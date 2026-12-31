@@ -635,28 +635,17 @@ impl Accumulator {
         }
         false
     }
-}
-impl OptionContract for Accumulator {
-    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
-        crate::engines::deterministic::accumulator_stencil_available(self, low, high)
-    }
 
-    fn volatility_affects_price(&self, context: &PricingContext) -> bool {
-        let (quantity, settlement) = self.initial(context);
-        settlement.is_none()
-            && self.volatility_affects_remaining_price(context, context.valuation_time(), quantity)
-    }
-    fn effective_time(&self) -> Timestamp {
-        self.effective_time()
-    }
-    fn expiry_time(&self) -> Timestamp {
-        self.expiry_time()
-    }
     #[expect(
         clippy::float_cmp,
         reason = "An acceleration factor of exactly one removes the strike discontinuity."
     )]
-    fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
+    fn crosses_threshold(
+        &self,
+        context: &PricingContext,
+        radius: f64,
+        include_current: bool,
+    ) -> bool {
         if self.knock_out_settled() == Some(true) {
             return false;
         }
@@ -672,14 +661,14 @@ impl OptionContract for Accumulator {
         let strike_changes_purchase =
             self.daily_quantity() != 0.0 && self.acceleration_factor() != 1.0;
         if self.knock_out_changes_payoff(context.valuation_time(), accumulates) {
-            if crosses(self.knock_out_level()) {
+            if include_current && crosses(self.knock_out_level()) {
                 return true;
             }
             if self.is_knock_out(spot) {
                 return false;
             }
         }
-        if accumulates && strike_changes_purchase && crosses(self.strike()) {
+        if include_current && accumulates && strike_changes_purchase && crosses(self.strike()) {
             return true;
         }
         let Ok(times) = context
@@ -711,6 +700,31 @@ impl OptionContract for Accumulator {
             }
         }
         false
+    }
+}
+impl OptionContract for Accumulator {
+    fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        crate::engines::deterministic::accumulator_stencil_available(self, low, high)
+    }
+
+    fn volatility_affects_price(&self, context: &PricingContext) -> bool {
+        let (quantity, settlement) = self.initial(context);
+        settlement.is_none()
+            && self.volatility_affects_remaining_price(context, context.valuation_time(), quantity)
+    }
+    fn effective_time(&self) -> Timestamp {
+        self.effective_time()
+    }
+    fn expiry_time(&self) -> Timestamp {
+        self.expiry_time()
+    }
+    fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
+        // Rate bumps leave the current fixing unchanged.
+        crate::engines::deterministic::enabled(context)
+            && self.crosses_threshold(context, 0.0, false)
+    }
+    fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
+        self.crosses_threshold(context, radius, true)
     }
     fn time_stencil_available(
         &self,
