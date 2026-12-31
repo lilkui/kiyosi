@@ -516,11 +516,19 @@ fn solve_model<D: Diffusion>(
     let level = spot.max(payoff.strike);
     let discount = [risk.log_factor(0.0, time), dividend.log_factor(0.0, time)];
     let carry = discount[1] - discount[0];
+    let can_exercise = payoff.is_american()
+        && (model.risk_free_curve().exact_flat_rate().is_none()
+            || model.dividend_curve().exact_flat_rate().is_none()
+            || payoff.sign < 0.0
+            || dividend.rate(0.0) > 0.0
+            || risk.rate(0.0) < 0.0);
     // Roll back in spot units before forward growth. Cash uses the risk-free
     // discount; removing growth from asset payoffs leaves the dividend discount.
     let mut rollback_payoff = payoff;
     let adjusted_strike = scaled(payoff.strike, -carry);
-    let remove_carry = !payoff.is_american()
+    // A shared surface samples several expiries, each with a different carry.
+    let remove_carry = !can_exercise
+        && surface.is_none()
         && diffusion
             .surface()
             .is_none_or(|(surface, _)| surface.constant_volatility().is_some())
@@ -633,12 +641,6 @@ fn solve_model<D: Diffusion>(
     if let Some(surface) = &surface {
         surface.charge(space.count as u64, rollback_steps)?;
     }
-    let can_exercise = payoff.is_american()
-        && (model.risk_free_curve().exact_flat_rate().is_none()
-            || model.dividend_curve().exact_flat_rate().is_none()
-            || payoff.sign < 0.0
-            || dividend.rate(0.0) > 0.0
-            || risk.rate(0.0) < 0.0);
     let mut exercise_boundaries = if can_exercise {
         Some(crate::engines::deterministic::ExerciseBoundaries::new(
             payoff,
