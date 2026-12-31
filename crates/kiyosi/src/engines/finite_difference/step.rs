@@ -325,11 +325,16 @@ impl Stepper {
         next: &mut [&mut [f64]],
         space: &SpatialGrid,
         surface: &crate::LocalVolatilitySurface,
-        [time, scale]: [f64; 2],
+        (origin, time, scale): (crate::Timestamp, f64, f64),
         [dt, theta, rate, dividend]: [f64; 4],
         boundaries: &[[f64; 2]],
     ) -> Result<()> {
-        self.prepare_local(space, surface, [time, scale], [dt, theta, rate, dividend])?;
+        self.prepare_local(
+            space,
+            surface,
+            (origin, time, scale),
+            [dt, theta, rate, dividend],
+        )?;
         for ((old, next), &boundaries) in old.iter().zip(next).zip(boundaries) {
             self.apply(old, next, dt, theta, boundaries, 0)?;
         }
@@ -345,8 +350,8 @@ impl Stepper {
     ) -> Result<PackedStep<'_>> {
         let [dt, theta, _, _] = key;
         let scale = diffusion.variance_rate(middle).sqrt();
-        let active = if let Some((surface, offset)) = diffusion.surface() {
-            self.prepare_local(space, surface, [offset + middle, scale], key)?;
+        let active = if let Some((surface, origin)) = diffusion.surface() {
+            self.prepare_local(space, surface, (origin, middle, scale), key)?;
             0
         } else {
             self.prepare_constant(space, diffusion.sigma(middle, 0.0) * scale, key)?
@@ -362,7 +367,7 @@ impl Stepper {
         &mut self,
         space: &SpatialGrid,
         surface: &crate::LocalVolatilitySurface,
-        [time, scale]: [f64; 2],
+        (origin, time, scale): (crate::Timestamp, f64, f64),
         [dt, theta, rate, dividend]: [f64; 4],
     ) -> Result<()> {
         if self.local.is_none() {
@@ -374,8 +379,9 @@ impl Stepper {
                 &space.spots,
             )?);
         }
+        let bracket = surface.time_bracket(origin, time);
         let operator = surface
-            .stationary_row(time)
+            .stationary_row(bracket.0)
             .map(|row| (row, [scale, rate, dividend].map(f64::to_bits)));
         let same_operator = operator.is_some() && self.local_operator == operator;
         let factors = &mut self.factors[0];
@@ -387,7 +393,7 @@ impl Stepper {
                 .as_mut()
                 .expect("local projection is initialized");
             let volatility = (!same_operator)
-                .then(|| projection.at_year(surface, time))
+                .then(|| projection.project(surface, bracket))
                 .transpose()?;
             let carry = rate - dividend;
             let prepared = self.local_stencils.as_deref().filter(|_| {
@@ -431,7 +437,7 @@ impl Stepper {
         previous: &mut [f64],
         space: &SpatialGrid,
         surface: &crate::LocalVolatilitySurface,
-        time_and_scale: [f64; 2],
+        time_and_scale: (crate::Timestamp, f64, f64),
         key: [f64; 4],
     ) -> Result<[f64; 2]> {
         self.prepare_local(space, surface, time_and_scale, key)?;

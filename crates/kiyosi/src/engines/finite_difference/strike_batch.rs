@@ -558,12 +558,9 @@ impl MarketStrip {
             reason = "bounded time step count fits exactly"
         )]
         let term_budget = 0.25 * error_budget / steps as f64;
-        let (mut stepper, offset) = match model {
-            StripModel::Constant(_) => (Stepper::new(), 0.0),
-            StripModel::Local(surface) => (
-                Stepper::new_local(space.count),
-                surface.times()[0].years_until(valuation),
-            ),
+        let mut stepper = match model {
+            StripModel::Constant(_) => Stepper::new(),
+            StripModel::Local(_) => Stepper::new_local(space.count),
         };
         let clock =
             diffusion::uses_business_time(context).then(|| BusinessDiffusion::new(context, 0.0));
@@ -616,10 +613,11 @@ impl MarketStrip {
                             &mut previous,
                             &space,
                             surface,
-                            [
-                                offset + middle,
+                            (
+                                valuation,
+                                middle,
                                 clock.map_or(1.0, |clock| clock.variance_rate(middle).sqrt()),
-                            ],
+                            ),
                             key,
                         )?;
                         let [cash, asset] = discount.map(f64::exp);

@@ -5,18 +5,6 @@ use crate::{Error, Rate, RateTermStructure, Result, Timestamp, cancellation, err
 
 const MAX_SURFACE_CELLS: usize = 16_777_216;
 
-fn has_unordered_pair<T: PartialOrd>(nodes: &[T]) -> Result<bool> {
-    for (index, pair) in nodes.windows(2).enumerate() {
-        if index % 1024 == 0 {
-            cancellation::check()?;
-        }
-        if pair[0] >= pair[1] {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// Checks a row count or width against the corresponding surface axis.
 ///
 /// See [`LocalVolatilitySurface::new`] for the required layout.
@@ -92,7 +80,6 @@ pub fn validate_local_volatility_time_node(previous: Timestamp, node: Timestamp)
 #[derive(Clone, Debug)]
 pub struct LocalVolatilitySurface {
     times: Arc<[Timestamp]>,
-    years: Arc<[f64]>,
     spots: Arc<[f64]>,
     values: Arc<[Box<[f64]>]>,
     row_groups: Arc<[usize]>,
@@ -138,6 +125,11 @@ impl LocalVolatilitySurface {
                 cancellation::check()?;
             }
             validate_local_volatility_time_node(pair[0], pair[1])?;
+            if times[0].years_until(pair[0]) >= times[0].years_until(pair[1]) {
+                return Err(Error::InvalidInput(
+                    "times collapse in floating-point year fractions".into(),
+                ));
+            }
         }
         Self::validate_axis_count(spots.len(), "spots")?;
         validate_local_volatility_surface_size(times.len(), spots.len())?;
@@ -182,16 +174,6 @@ impl LocalVolatilitySurface {
             let [right_min, right_max] = extrema[2 * i + 1];
             extrema[i] = [left_min.min(right_min), left_max.max(right_max)];
         }
-        let mut years = Vec::with_capacity(times.len());
-        for chunk in times.chunks(1024) {
-            cancellation::check()?;
-            years.extend(chunk.iter().map(|&t| times[0].years_until(t)));
-        }
-        if has_unordered_pair(&years)? {
-            return Err(Error::InvalidInput(
-                "times collapse in floating-point year fractions".into(),
-            ));
-        }
         let values = values
             .into_iter()
             .map(|row| {
@@ -201,7 +183,6 @@ impl LocalVolatilitySurface {
             .collect::<Result<_>>()?;
         Ok(Self {
             times: times.into(),
-            years: years.into(),
             spots: spots.into(),
             values,
             row_groups: row_groups.into(),
@@ -287,17 +268,10 @@ impl LocalVolatilitySurface {
         if self.times.first() == Some(&start) && self.times.last() == Some(&end) {
             return Ok(self.maximum_volatility());
         }
-        let offset = self.times[0].years_until(start);
-        let duration = start.years_until(end);
         let rows = self.times.len();
         let mut left = rows + self.times.partition_point(|&node| node <= start);
-        let mut right = rows
-            + self
-                .times
-                .partition_point(|&node| start.years_until(node) < duration);
-        let mut maximum = self
-            .row_maximum(offset)?
-            .max(self.row_maximum(offset + duration)?);
+        let mut right = rows + self.times.partition_point(|&node| node < end);
+        let mut maximum = self.row_maximum(start)?.max(self.row_maximum(end)?);
         while left < right {
             if left % 2 != 0 {
                 maximum = maximum.max(self.extrema[left][1]);
@@ -313,8 +287,8 @@ impl LocalVolatilitySurface {
         Ok(maximum)
     }
 
-    fn row_maximum(&self, time: f64) -> Result<f64> {
-        let (row, weight) = bracket(&self.years, time);
+    fn row_maximum(&self, time: Timestamp) -> Result<f64> {
+        let (row, weight) = self.time_bracket(time, 0.0);
         let rows = self.times.len();
         if weight <= 0.0 || self.row_groups[row] == self.row_groups[row + 1] {
             return Ok(self.extrema[rows + row][1]);
@@ -345,7 +319,7 @@ impl LocalVolatilitySurface {
     pub fn volatility(&self, time: Timestamp, spot: f64) -> Result<f64> {
         self.validate_time(time)?;
         finite(spot, true, "spot")?;
-        Ok(self.at_year(self.times[0].years_until(time), spot))
+        Ok(self.at_year(time, 0.0, spot))
     }
 
     pub(crate) fn validate_time(&self, time: Timestamp) -> Result<()> {
@@ -357,8 +331,25 @@ impl LocalVolatilitySurface {
         Ok(())
     }
 
-    pub(crate) fn at_year(&self, time: f64, spot: f64) -> f64 {
-        let (row, time_weight) = bracket(&self.years, time);
+    // Keep sub-step precision by measuring time from valuation, even with historical rows.
+    pub(crate) fn time_bracket(&self, origin: Timestamp, time: f64) -> (usize, f64) {
+        let left = self
+            .times
+            .partition_point(|&node| origin.years_until(node) <= time)
+            .saturating_sub(1)
+            .min(self.times.len() - 2);
+        let start = self.times[left];
+        let end = self.times[left + 1];
+        let weight = if time >= origin.years_until(end) {
+            1.0
+        } else {
+            ((time - origin.years_until(start)) / start.years_until(end)).clamp(0.0, 1.0)
+        };
+        (left, weight)
+    }
+
+    pub(crate) fn at_year(&self, origin: Timestamp, time: f64, spot: f64) -> f64 {
+        let (row, time_weight) = self.time_bracket(origin, time);
         let location = bracket(&self.spots, spot);
         interpolate(
             self.at_spot(row, location),
@@ -367,8 +358,7 @@ impl LocalVolatilitySurface {
         )
     }
 
-    pub(crate) fn stationary_row(&self, time: f64) -> Option<usize> {
-        let (row, _) = bracket(&self.years, time);
+    pub(crate) fn stationary_row(&self, row: usize) -> Option<usize> {
         (self.row_groups[row] == self.row_groups[row + 1]).then_some(self.row_groups[row])
     }
 
@@ -414,12 +404,11 @@ impl LocalVolatilityProjection {
         })
     }
 
-    pub(crate) fn at_year(
+    pub(crate) fn project(
         &mut self,
         surface: &LocalVolatilitySurface,
-        time: f64,
+        (row, weight): (usize, f64),
     ) -> Result<impl Fn(usize) -> f64 + '_> {
-        let (row, weight) = bracket(&surface.years, time);
         if self.rows[0].0 == row + 1 || self.rows[1].0 == row {
             self.rows.swap(0, 1);
         }
@@ -633,17 +622,15 @@ mod tests {
             for last in first + 1..=8 {
                 let from = start.add_days(first)?;
                 let to = start.add_days(last)?;
-                let offset = start.years_until(from);
-                let duration = from.years_until(to);
                 let mut expected = 0.0_f64;
-                for time in [offset, offset + duration].into_iter().chain(
+                for time in [from, to].into_iter().chain(
                     times
                         .iter()
                         .filter(|&&time| from < time && time < to)
-                        .map(|&time| start.years_until(time)),
+                        .copied(),
                 ) {
                     for &spot in surface.spots() {
-                        expected = expected.max(surface.at_year(time, spot));
+                        expected = expected.max(surface.volatility(time, spot)?);
                     }
                 }
                 assert_eq!(

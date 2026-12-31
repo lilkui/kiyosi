@@ -35,6 +35,28 @@ fn close(a: f64, b: f64, tol: f64) {
 }
 
 #[test]
+fn historical_rows_preserve_microsecond_interpolation_and_prices() -> Result<()> {
+    let start = Date::new(2055, 1, 1)?.start_of_day();
+    let end = start.add_micros(2)?;
+    let option = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let price = |times: Vec<Timestamp>| -> Result<f64> {
+        let mut values = vec![vec![0.2; 2]; times.len() - 1];
+        values.push(vec![0.4; 2]);
+        let surface = LocalVolatilitySurface::new(times, vec![80.0, 120.0], values)?;
+        close(surface.volatility(start.add_micros(1)?, 100.0)?, 0.3, 1e-15);
+        let model = LocalVolatilityParameters::new(0.0, 0.0, surface)?;
+        let market = PricingContext::new(model, 100.0, start)?;
+        FiniteDifferenceVanillaEngine::default().price(&option, &market)
+    };
+    close(
+        price(vec![start, end])?,
+        price(vec![dates().0, start, end])?,
+        1e-14,
+    );
+    Ok(())
+}
+
+#[test]
 fn surface_equality_uses_axes_and_values_for_shared_and_independent_tables() -> Result<()> {
     let (start, end) = dates();
     let values = vec![vec![0.2, 0.3], vec![0.4, 0.5]];

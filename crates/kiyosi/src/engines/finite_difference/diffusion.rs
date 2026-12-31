@@ -120,7 +120,7 @@ pub(super) trait Diffusion: Copy {
         1.0
     }
 
-    fn surface(&self) -> Option<(&LocalVolatilitySurface, f64)> {
+    fn surface(&self) -> Option<(&LocalVolatilitySurface, Timestamp)> {
         None
     }
 
@@ -178,13 +178,13 @@ pub(super) trait Diffusion: Copy {
         edges: &[[f64; 2]],
     ) -> Result<()> {
         let scale = self.variance_rate(middle).sqrt();
-        if let Some((surface, offset)) = self.surface() {
+        if let Some((surface, origin)) = self.surface() {
             stepper.advance_local(
                 old,
                 next,
                 space,
                 surface,
-                [offset + middle, scale],
+                (origin, middle, scale),
                 key,
                 edges,
             )
@@ -208,14 +208,14 @@ impl Diffusion for f64 {
 #[derive(Clone, Copy)]
 pub(super) struct LocalDiffusion<'a> {
     surface: &'a LocalVolatilitySurface,
-    offset: f64,
+    origin: Timestamp,
 }
 
 impl<'a> LocalDiffusion<'a> {
     pub fn new(context: &PricingContext, surface: &'a LocalVolatilitySurface) -> Self {
         Self {
             surface,
-            offset: surface.times()[0].years_until(context.valuation_time()),
+            origin: context.valuation_time(),
         }
     }
 }
@@ -223,12 +223,12 @@ impl<'a> LocalDiffusion<'a> {
 impl Diffusion for LocalDiffusion<'_> {
     const LOCAL: bool = true;
 
-    fn surface(&self) -> Option<(&LocalVolatilitySurface, f64)> {
-        Some((self.surface, self.offset))
+    fn surface(&self) -> Option<(&LocalVolatilitySurface, Timestamp)> {
+        Some((self.surface, self.origin))
     }
 
     fn sigma(self, time: f64, spot: f64) -> f64 {
-        self.surface.at_year(self.offset + time, spot)
+        self.surface.at_year(self.origin, time, spot)
     }
 }
 
@@ -247,7 +247,7 @@ impl<'a, D> BusinessDiffusion<'a, D> {
 impl<D: Diffusion> Diffusion for BusinessDiffusion<'_, D> {
     const LOCAL: bool = true;
 
-    fn surface(&self) -> Option<(&LocalVolatilitySurface, f64)> {
+    fn surface(&self) -> Option<(&LocalVolatilitySurface, Timestamp)> {
         self.base.surface()
     }
 

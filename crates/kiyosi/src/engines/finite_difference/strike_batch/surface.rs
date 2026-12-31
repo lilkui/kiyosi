@@ -276,10 +276,6 @@ fn strip_rows(
     let mut current = base[0].clone();
     let mut next = base[0].clone();
     base[2][node] = 1.0;
-    let offset = match model {
-        StripModel::Constant(_) => 0.0,
-        StripModel::Local(surface) => surface.times()[0].years_until(valuation),
-    };
     let clock =
         diffusion::uses_business_time(context).then(|| BusinessDiffusion::new(context, 0.0));
     let advance = |stepper: &mut Stepper,
@@ -298,7 +294,7 @@ fn strip_rows(
                 next,
                 &space,
                 surface,
-                [offset + middle, scale],
+                (valuation, middle, scale),
                 key,
             ),
         }
