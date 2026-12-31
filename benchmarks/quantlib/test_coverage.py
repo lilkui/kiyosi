@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -61,6 +61,30 @@ class CoverageTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "barrier below spot and strike"):
             calibrate_numerical.analytic({**inputs, "barrier": inputs["strike"]}, 50)
+
+    def test_barrier_reference_retains_weighted_gaussian_tails(self):
+        case = load_entries(HERE / "cases/barriers.json")["touch-up-in-cash-hit"]
+        case["inputs"].update(
+            rate=0.1, dividend=0, volatility=0.01, barrier=110.5, payout=1
+        )
+        # Independent first-passage prices use math.erfc for both tails.
+        down = case | {
+            "inputs": case["inputs"]
+            | {
+                "rate": 0,
+                "dividend": 0.1,
+                "direction": "down",
+                "barrier": 90.5,
+                "settlement": "expiry",
+            }
+        }
+        for precision in (90, 110):
+            with self.subTest(precision=precision), localcontext() as context:
+                context.prec = precision
+                price = generate_barrier_references.reference(case)
+                self.assertAlmostEqual(float(price), 0.477889770921411, delta=1e-12)
+                price = generate_barrier_references.reference(down)
+                self.assertAlmostEqual(float(price), 0.5290667012498451, delta=1e-12)
 
     def test_double_knockout_reference_with_empty_paying_range_is_zero(self):
         case = next(

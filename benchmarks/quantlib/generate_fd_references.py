@@ -86,8 +86,6 @@ def main():
                             "precisions": [90, 110],
                             "values": [str(coarse), str(fine)],
                             "precision_delta": str(abs(fine - coarse)),
-                            "normal_tail_cutoff": 16,
-                            "normal_tail_bound": 6.4e-58,
                         },
                     },
                 }

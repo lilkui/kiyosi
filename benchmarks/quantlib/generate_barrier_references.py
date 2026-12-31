@@ -9,20 +9,25 @@ See the barrier and touch section in
 """
 
 from decimal import Decimal as D
-from decimal import localcontext
+from decimal import getcontext, localcontext
 from pathlib import Path
 
-from generate_european_references import normal_cdf, validated_price
+from generate_european_references import PI, normal_cdf, validated_price
 from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
 
 
 def normal(x):
-    """Normal CDF by integrated exponential Taylor series; bounded tail cutoff."""
-    if abs(x) >= 16:
-        return D(int(x > 0))  # Mills bound: omitted probability < 6.4e-58.
-    return normal_cdf(x, absolute_tolerance=D("1e-90"))
+    """Evaluate far tails with Laplace's continued fraction for the Mills ratio."""
+    if abs(x) < 8:
+        return normal_cdf(x, absolute_tolerance=D("1e-90"))
+    # Image and first-passage weights can amplify even very small probabilities.
+    denominator = abs(x)
+    for n in range(2 * getcontext().prec, 0, -1):
+        denominator = abs(x) + n / denominator
+    tail = (-x * x / 2).exp() / ((2 * PI).sqrt() * denominator)
+    return tail if x < 0 else 1 - tail
 
 
 def reference(case, images=8, *, elapsed_days=None):
@@ -51,9 +56,16 @@ def reference(case, images=8, *, elapsed_days=None):
 
     def moment(mean, beta, lo, hi):
         shifted = mean + beta * variance
-        upper = D(1) if hi is None else normal((hi - shifted) / sigma)
-        lower = D(0) if lo is None else normal((lo - shifted) / sigma)
-        return (beta * mean + beta * beta * variance / 2).exp() * (upper - lower)
+        # Reflect right-tail intervals to avoid subtracting two CDFs rounded to 1.
+        if lo is not None and lo > shifted:
+            mass = normal((shifted - lo) / sigma)
+            if hi is not None:
+                mass -= normal((shifted - hi) / sigma)
+        else:
+            mass = D(1) if hi is None else normal((hi - shifted) / sigma)
+            if lo is not None:
+                mass -= normal((lo - shifted) / sigma)
+        return (beta * mean + beta * beta * variance / 2).exp() * mass
 
     def full(beta, lo, hi):
         return moment(x + drift, beta, lo, hi)
@@ -168,8 +180,7 @@ def main():
                         "image_terms_each_side": [8, 12],
                         "refined_value": str(refined),
                         "image_refinement_delta": float(abs(refined - values[1])),
-                        "normal_tail_cutoff": 16,
-                        "normal_tail_bound": 6.4e-58,
+                        "normal_tail_method": "Laplace continued fraction beyond 8 standard deviations",
                     },
                 },
             }
