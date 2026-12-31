@@ -2,110 +2,27 @@
 
 import importlib
 import math
-from datetime import datetime, timedelta
+from datetime import timedelta
 from itertools import product
 
 import pytest
-import QuantLib as ql
 from kiyosi import (
     InvalidInputError,
     RootNotBracketedError,
     UnsupportedOperationError,
     pricing,
 )
-from kiyosi.instruments import DoubleBarrierOption, EuropeanOption
-from kiyosi.market import (
-    BlackScholesMertonParameters,
-    PricingContext,
-)
+from kiyosi.instruments import EuropeanOption
 from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
 from support.terminal import assert_terminal_greeks
+from test_double_barrier import END, START, contract, market, reference
 
-START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
 FIRST = START + timedelta(days=180)
 
 
-def contract(**changes):
-    return DoubleBarrierOption(
-        **(
-            {
-                "option_type": "call",
-                "strike": 100,
-                "effective_time": START,
-                "expiry_time": END,
-                "lower_barrier": 80,
-                "upper_barrier": 120,
-                "barrier_type": "knock_out",
-            }
-            | changes
-        )
-    )
-
-
-def market(spot=100, *, time=START, volatility=0.2, dividend=0.01):
-    return PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0.04, dividend_yield=dividend, volatility=volatility
-        ),
-        spot_price=spot,
-        valuation_time=time,
-    )
-
-
-def continuous_reference(direction, kind, *, spot=100, series=10):
-    """Price a zero-rebate double barrier with QuantLib analytics.
-
-    Parameters
-    ----------
-    direction : {'call', 'put'} or None
-        Terminal payoff direction; touch contracts have no strike direction.
-    kind : type or str
-        Contract class or barrier activation choice used by the test.
-    spot : float, optional
-        Underlying spot price.
-    series : int, optional
-        QuantLib image-series truncation budget.
-
-    Returns
-    -------
-    float
-        Independent discounted payoff value.
-
-    Notes
-    -----
-    Only zero rebates are supported: the QuantLib analytic engine ignores
-    the rebate argument.
-    """
-    with ql.SavedSettings():
-        beginning, expiry = ql.Date(1, 1, 2025), ql.Date(1, 1, 2026)
-        ql.Settings.instance().evaluationDate = beginning
-        day_count = ql.Actual365Fixed()
-        process = ql.BlackScholesMertonProcess(
-            ql.QuoteHandle(ql.SimpleQuote(spot)),
-            ql.YieldTermStructureHandle(ql.FlatForward(beginning, 0.01, day_count)),
-            ql.YieldTermStructureHandle(ql.FlatForward(beginning, 0.04, day_count)),
-            ql.BlackVolTermStructureHandle(
-                ql.BlackConstantVol(beginning, ql.NullCalendar(), 0.2, day_count)
-            ),
-        )
-        option = ql.DoubleBarrierOption(
-            ql.DoubleBarrier.KnockIn
-            if kind == "knock_in"
-            else ql.DoubleBarrier.KnockOut,
-            80,
-            120,
-            0,
-            ql.PlainVanillaPayoff(
-                ql.Option.Call if direction == "call" else ql.Option.Put, 100
-            ),
-            ql.EuropeanExercise(expiry),
-        )
-        option.setPricingEngine(ql.AnalyticDoubleBarrierEngine(process, series))
-        return option.NPV()
-
-
 def continuous_rebate_references(count):
+    # QuantLib's analytic double-barrier engine ignores rebates.
     # Integrate the killed-Brownian kernel in y, then discount -d(survival).
     # Source: https://www.stat.uchicago.edu/~lalley/Courses/312/BrownianMotion312.pdf, exercise 6.
     width = math.log(125 / 80)
@@ -128,9 +45,9 @@ def continuous_rebate_references(count):
 
 def test_continuous_prices_and_greeks_match_stable_independent_references(subtests):
     for direction, kind in product(("call", "put"), ("knock_in", "knock_out")):
-        expected = continuous_reference(direction, kind)
+        expected = reference(direction, kind, series=10)
         assert expected == pytest.approx(
-            continuous_reference(direction, kind, series=20), rel=0, abs=1e-11
+            reference(direction, kind, series=20), rel=0, abs=1e-11
         )
         option = contract(option_type=direction, barrier_type=kind)
         errors = []
@@ -149,8 +66,8 @@ def test_continuous_prices_and_greeks_match_stable_independent_references(subtes
         h = 0.025
         derivatives = []
         for shift in (h, h / 2):
-            high = continuous_reference(direction, kind, spot=100 + shift)
-            low = continuous_reference(direction, kind, spot=100 - shift)
+            high = reference(direction, kind, spot=100 + shift, series=10)
+            low = reference(direction, kind, spot=100 - shift, series=10)
             derivatives.append(
                 ((high - low) / (2 * shift), (high - 2 * expected + low) / shift**2)
             )
