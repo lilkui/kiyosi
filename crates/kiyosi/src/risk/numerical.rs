@@ -137,7 +137,8 @@ pub(crate) fn expiry_greeks(
 /// Time rolls stay within permitted valuation dates, curve coverage and neighboring knots, with
 /// right-hand differences at knots. Automatic time bumps start at one day, are capped at one
 /// eighth of the remaining life, and are halved down to one microsecond when needed
-/// to avoid observations or changes in the deterministic payoff branch. An explicit
+/// to avoid observations or changes in the deterministic payoff branch. Automatic bumps are
+/// unavailable in the final microsecond before expiry. An explicit
 /// bump that crosses one of these boundaries leaves the time Greek unavailable.
 /// Rate stencils are unavailable when the engine's applicability check or pricing
 /// returns [`crate::Error::UnsupportedOperation`] for a bumped market.
@@ -283,7 +284,11 @@ pub(crate) fn time_stencil(
     let mut shift = radius.min(lower.micros_until(upper).max(0));
     if settings.time_shift.is_none() {
         // Near expiry the price is far from linear in time, so keep the stencil away from it.
-        shift = shift.min((time.micros_until(option.expiry_time()) / 8).max(1));
+        let remaining = time.micros_until(option.expiry_time());
+        if remaining <= 1 {
+            return Ok(None);
+        }
+        shift = shift.min((remaining / 8).max(1));
     }
     if before_width > 0 && after_width > 0 {
         shift = shift.min(before_width).min(after_width);

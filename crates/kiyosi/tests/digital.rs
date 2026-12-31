@@ -907,6 +907,21 @@ fn digital_analysis_preserves_settings_solver_and_curve_horizon_failures() {
 }
 
 #[test]
+fn automatic_time_greeks_do_not_sample_the_expiry_jump() -> Result<()> {
+    let (start, _) = dates();
+    let end = start.add_micros(1)?;
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 1.0, start, end)?;
+    let context = market(100.0, 0.0, 0.0, 0.2);
+    let measures = [Greek::Theta, Greek::Charm, Greek::Color];
+    let result =
+        AnalyticDigitalEngine.price_with_greeks(&option, &context, GreeksRequest::new(measures))?;
+    for greek in measures {
+        assert_eq!(result.status(greek), GreekStatus::StencilUnavailable);
+    }
+    Ok(())
+}
+
+#[test]
 fn expiry_reaching_time_stencils_require_smooth_terminal_spot_samples() -> Result<()> {
     let (start, end) = dates();
     let option = DigitalOption::cash_or_nothing(OptionType::Call, 1.0, 10.0, start, end)?;
