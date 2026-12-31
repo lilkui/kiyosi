@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Evaluate independent high-precision digital and continuous Asian formulas."""
 
-import datetime
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from generate_european_references import normal_cdf, validated_price
+from generate_european_references import bsm_inputs, normal_cdf, validated_price
 from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
@@ -16,20 +15,7 @@ def price(case, precision):
     inputs = case["inputs"]
     with localcontext() as context:
         context.prec = precision
-        s, k, r, q, sigma = (
-            Decimal(str(inputs[name]))
-            for name in ("spot", "strike", "rate", "dividend", "volatility")
-        )
-        t = (
-            Decimal(
-                (
-                    datetime.date.fromisoformat(inputs["expiry"])
-                    - datetime.date.fromisoformat(inputs["valuation"])
-                ).days
-            )
-            / 365
-        )
-        sign = Decimal(1 if inputs["option"] == "call" else -1)
+        s, k, r, q, sigma, t, sign = bsm_inputs(inputs)
         discount = (-r * t).exp()
         variance = sigma * sigma
         if case["family"] == "digital_bsm":

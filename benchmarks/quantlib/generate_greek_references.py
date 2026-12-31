@@ -1,6 +1,5 @@
 """Generate price and Greek references outside the measured adapters."""
 
-import datetime
 import json
 import os
 import shlex
@@ -9,7 +8,7 @@ from decimal import Decimal, localcontext
 from itertools import pairwise
 from pathlib import Path
 
-from generate_european_references import PI, normal_cdf
+from generate_european_references import PI, bsm_inputs, normal_cdf
 from run import (
     command,
     finite_float,
@@ -27,20 +26,11 @@ def european_greeks(inputs, precision):
     """Differentiate the flat BSM closed form using independent Decimal arithmetic."""
     with localcontext() as context:
         context.prec = precision
-        s, k, r, q, sigma = (
-            Decimal(str(inputs[name]))
-            for name in ("spot", "strike", "rate", "dividend", "volatility")
-        )
-        days = (
-            datetime.date.fromisoformat(inputs["expiry"])
-            - datetime.date.fromisoformat(inputs["valuation"])
-        ).days
-        t = Decimal(days) / 365
+        s, k, r, q, sigma, t, sign = bsm_inputs(inputs)
         root = t.sqrt()
         width = sigma * root
         d1 = ((s / k).ln() + (r - q + sigma * sigma / 2) * t) / width
         d2 = d1 - width
-        sign = {"call": 1, "put": -1}[inputs["option"]]
         dq, dr = (-q * t).exp(), (-r * t).exp()
         density = (-(d1 * d1) / 2).exp() / (2 * PI).sqrt()
         delta = sign * dq * normal_cdf(sign * d1)

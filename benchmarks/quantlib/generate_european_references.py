@@ -36,23 +36,33 @@ def normal_cdf(x, *, absolute_tolerance=None):
         total = updated
 
 
+def option_sign(option):
+    if option not in ("call", "put"):
+        raise ValueError("option must be call or put")
+    return 1 if option == "call" else -1
+
+
+def bsm_inputs(inputs):
+    """Read flat BSM inputs at the caller's Decimal precision."""
+    s, k, r, q, sigma = (
+        Decimal(str(inputs[name]))
+        for name in ("spot", "strike", "rate", "dividend", "volatility")
+    )
+    days = (
+        datetime.date.fromisoformat(inputs["expiry"])
+        - datetime.date.fromisoformat(inputs["valuation"])
+    ).days
+    return s, k, r, q, sigma, Decimal(days) / 365, option_sign(inputs["option"])
+
+
 def price(inputs, precision):
     """Evaluate the closed form independently of either pricing library."""
     with localcontext() as context:
         context.prec = precision
-        s, k, r, q, sigma = (
-            Decimal(str(inputs[name]))
-            for name in ("spot", "strike", "rate", "dividend", "volatility")
-        )
-        days = (
-            datetime.date.fromisoformat(inputs["expiry"])
-            - datetime.date.fromisoformat(inputs["valuation"])
-        ).days
-        t = Decimal(days) / 365
+        s, k, r, q, sigma, t, direction = bsm_inputs(inputs)
         width = sigma * t.sqrt()
         d1 = ((s / k).ln() + (r - q + sigma * sigma / 2) * t) / width
         d2 = d1 - width
-        direction = Decimal(1 if inputs["option"] == "call" else -1)
         return +(
             direction
             * (

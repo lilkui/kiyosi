@@ -12,7 +12,7 @@ from decimal import Decimal as D
 from decimal import getcontext, localcontext
 from pathlib import Path
 
-from generate_european_references import PI, normal_cdf, validated_price
+from generate_european_references import PI, normal_cdf, option_sign, validated_price
 from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
@@ -120,10 +120,11 @@ def reference(case, images=8, *, elapsed_days=None):
         if family in ("touch_bsm", "double_touch_bsm"):
             beta = int(p.get("payoff") == "asset")
             return integral(beta, None, None) * (1 if beta else p["payout"])
-        lo, hi = (strike, None) if p["option"] == "call" else (None, strike)
+        sign = option_sign(p["option"])
+        lo, hi = (strike, None) if sign > 0 else (None, strike)
         if family in ("single_barrier_bsm", "double_barrier_bsm"):
             value = integral(1, lo, hi) - p["strike"] * integral(0, lo, hi)
-            return value if p["option"] == "call" else -value
+            return sign * value
         beta = int(p["payoff"] == "asset")
         return integral(beta, lo, hi) * (1 if beta else p["payout"])
 

@@ -15,6 +15,7 @@ import calibrate_numerical
 import generate_barrier_references
 import generate_digitals_asian_references
 import generate_european_references
+import generate_greek_references
 import generate_heston_references
 import generate_local_vol_references
 from benchmark_test_support import write_python_adapter
@@ -57,6 +58,22 @@ class CoverageTests(unittest.TestCase):
             case["inputs"]["averaging_start"] = "2025-12-01"
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "averaging_start"):
                 generate_digitals_asian_references.price(case, 50)
+
+    def test_reference_formulas_reject_unknown_option_directions(self):
+        inputs = load_entries(HERE / "cases/european.json")["european-bsm-atm-call"]["inputs"]
+        inputs["option"] = "Call"
+        with self.assertRaisesRegex(ValueError, "option"):
+            generate_european_references.price(inputs, 50)
+        with self.assertRaisesRegex(ValueError, "option"):
+            generate_greek_references.european_greeks(inputs, 50)
+        digital = load_entries(HERE / "cases/digitals_asian.json")["digital-bsm-cash-call"]
+        digital["inputs"]["option"] = "Call"
+        with self.assertRaisesRegex(ValueError, "option"):
+            generate_digitals_asian_references.price(digital, 50)
+        barrier = load_entries(HERE / "cases/barriers.json")["barrier-down-out-call-rebate"]
+        barrier["inputs"]["option"] = "Call"
+        with self.assertRaisesRegex(ValueError, "option"):
+            generate_barrier_references.reference(barrier)
 
     def test_reference_formulas_reject_unsupported_inputs(self):
         barrier = next(iter(load_entries(HERE / "cases/barriers.json").values()))
