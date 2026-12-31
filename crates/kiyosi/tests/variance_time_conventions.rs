@@ -583,6 +583,85 @@ fn missed_weekend_knock_in_leaves_only_an_impossible_expiry_payoff() -> Result<(
 }
 
 #[test]
+fn barriers_cannot_imply_volatility_from_a_nonpaying_weekend_fixing() -> Result<()> {
+    let start = instant(2025, 1, 3, 12);
+    let fixing = start.add_days(1)?;
+    let expiry = start.add_days(2)?;
+    let schedule =
+        ObservationSchedule::new(vec![fixing], start, expiry, &TradingCalendar::all_days())?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.0,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let plain = FiniteDifferenceBarrierEngine::default();
+    let binary = FiniteDifferenceBinaryBarrierEngine::default();
+    for (kind, level) in [
+        (BarrierType::DownAndIn, 99.0),
+        (BarrierType::UpAndOut, 100.0),
+    ] {
+        let option = BarrierOption::new(BarrierOptionTerms {
+            observation_schedule: Some(schedule.clone()),
+            ..BarrierOptionTerms::new(OptionType::Call, 100.0, start, expiry, level, kind)
+        })?;
+        let digital = BinaryBarrierOption::cash(
+            BinaryBarrierTerms {
+                observation_schedule: Some(schedule.clone()),
+                ..BinaryBarrierTerms::new(OptionType::Call, 100.0, start, expiry, level, kind)
+            },
+            1.0,
+        )?;
+        for lower in [0.0, 0.1, 0.2] {
+            let bounds = ImpliedVolatilitySettings::new(lower, 0.4);
+            for result in [
+                implied_volatility(&plain, &option, &context, 0.0, bounds),
+                implied_volatility(&binary, &digital, &context, 0.0, bounds),
+            ] {
+                assert!(
+                    matches!(result, Err(Error::UnsupportedOperation(_))),
+                    "{kind:?} {result:?}"
+                );
+            }
+        }
+        assert_eq!(plain.price(&option, &context)?, 0.0);
+        assert_eq!(binary.price(&digital, &context)?, 0.0);
+        assert_eq!(
+            plain.solve(&option, &context, 95.0..=105.0)?.price(100.0)?,
+            0.0
+        );
+        assert_eq!(
+            binary
+                .solve(&digital, &context, 95.0..=105.0)?
+                .price(100.0)?,
+            0.0
+        );
+    }
+    // Weekend carry can lift an activated call above its strike.
+    let live = BarrierOption::new(BarrierOptionTerms {
+        observation_schedule: Some(schedule),
+        ..BarrierOptionTerms::new(
+            OptionType::Call,
+            100.0,
+            start,
+            expiry,
+            100.0,
+            BarrierType::DownAndIn,
+        )
+    })?;
+    let growth = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.05,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let growing = PricingContext::new(growth, 100.0, start)?;
+    assert!(plain.volatility_affects_price(&live, &growing));
+    Ok(())
+}
+
+#[test]
 fn implied_volatility_rejects_closed_horizon() -> Result<()> {
     let start = instant(2026, 11, 14, 12);
     let end = start.add_days(1)?;

@@ -8,9 +8,11 @@ use super::{
 };
 use crate::engines::analytic::barrier::resolved_price;
 use crate::engines::deterministic::{self, BarrierPrefix, continuation_context};
-use crate::instruments::monitoring::validate_life;
+use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::scaled_signed_cash;
-use crate::{BarrierOption, DoubleBarrierOption, ObservationMode, RebateTiming, Timestamp};
+use crate::{
+    BarrierOption, BarrierType, DoubleBarrierOption, ObservationMode, RebateTiming, Timestamp,
+};
 
 impl PricingEngine<BarrierOption> for FiniteDifferenceBarrierEngine {
     fn greek_method(
@@ -260,6 +262,69 @@ impl PricingEngine<DoubleBarrierOption> for FiniteDifferenceDoubleBarrierEngine 
     }
 }
 
+pub(super) fn fixings_preclude_payoff(
+    monitoring: &Monitoring,
+    upper: Option<f64>,
+    direction: OptionType,
+    strike: f64,
+    context: &PricingContext,
+    end: Timestamp,
+) -> Result<bool> {
+    let times = monitoring.future_observation_times(end);
+    let kind = monitoring.barrier_type();
+    let knock_in = kind.is_knock_in();
+    let level = match (kind, direction, upper) {
+        (BarrierType::DownAndIn, OptionType::Call, None)
+        | (BarrierType::UpAndIn, OptionType::Put, None)
+        | (BarrierType::UpAndOut, OptionType::Call, _)
+        | (BarrierType::DownAndOut, OptionType::Put, _) => monitoring.barrier_level(),
+        (BarrierType::DownAndOut, OptionType::Call, Some(high)) => high,
+        _ => return Ok(false),
+    };
+    let model = context.model_parameters();
+    let clock = model.variance_time_convention();
+    let expiry = monitoring.expiry_time();
+    // With variance frozen, carry maps the barrier at a fixing to a terminal spot.
+    // Every possible activation must rule out exercise, but one mandatory exit suffices.
+    let mut next = expiry;
+    for &fixing in times.iter().rev() {
+        crate::cancellation::check()?;
+        if clock.variance_start(fixing, next)? < next {
+            return Ok(false);
+        }
+        let carry = model.dividend_curve().log_factor(fixing, expiry)?
+            - model.risk_free_curve().log_factor(fixing, expiry)?;
+        let distance = crate::numerics::log_ratio(level, strike) + carry;
+        let excludes = if direction == OptionType::Call {
+            distance <= 0.0
+        } else {
+            distance >= 0.0
+        };
+        if excludes != knock_in {
+            return Ok(excludes);
+        }
+        next = fixing;
+    }
+    Ok(knock_in && !times.is_empty())
+}
+
+fn pending_is_zero(
+    option: &impl Contract,
+    context: &PricingContext,
+    end: Timestamp,
+) -> Result<bool> {
+    let terms = option.monitoring();
+    Ok(terms.rebate() == 0.0
+        && fixings_preclude_payoff(
+            &terms.monitoring,
+            option.upper_barrier(),
+            terms.option_type(),
+            terms.strike(),
+            context,
+            end,
+        )?)
+}
+
 fn volatility_affects_price(option: &impl Contract, context: &PricingContext) -> bool {
     let terms = option.monitoring();
     option.volatility_affects_price(context)
@@ -269,9 +334,10 @@ fn volatility_affects_price(option: &impl Contract, context: &PricingContext) ->
                 if prefix.touched {
                     return knock_in;
                 }
-                !(prefix.finished && knock_in
-                    || option.upper_barrier().is_none()
-                        && terms.impossible_expiry_knock_in(prefix.end))
+                if prefix.finished {
+                    return !knock_in;
+                }
+                !pending_is_zero(option, context, prefix.end).unwrap_or(false)
             })
 }
 
@@ -468,6 +534,9 @@ fn local_resolved_with(
                 request
             };
         return vanilla(request).map(Some);
+    }
+    if pending_is_zero(option, context, prefix.end)? {
+        return PricingResult::new(0.0).map(Some);
     }
     Ok(None)
 }
@@ -1061,7 +1130,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
                 )?;
             } else if touched || finished || fixed {
                 vanilla = true;
-            } else {
+            } else if !pending_is_zero(option, &probe, prefix.end)? {
                 pending = Some(prefix.end);
             }
         } else if option.resolved_price(&probe)?.is_none() {

@@ -222,6 +222,18 @@ fn settlement_through_prefix(
         (prefix.prior, prefix.touched, prefix.finished),
         context.spot_price(),
     );
+    if let (Settlement::Pending, Some(digital)) = (&settlement, contract.digital) {
+        if super::barrier::fixings_preclude_payoff(
+            contract.monitoring,
+            contract.upper_barrier,
+            digital.option_type(),
+            digital.strike(),
+            context,
+            prefix.end,
+        )? {
+            return Ok((Settlement::Value(0.0), prefix.end));
+        }
+    }
     Ok((settlement, prefix.end))
 }
 
