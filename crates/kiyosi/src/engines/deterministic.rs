@@ -1154,7 +1154,8 @@ pub(crate) fn forward_factors(
     let mut previous = start;
     let [mut risk, mut dividend] = [Sum::default(), Sum::default()];
     let advance = move |curve: &RateTermStructure, total: &mut Sum, previous, time| {
-        if curve.nodes().is_empty() {
+        // Calendar quotes count open microseconds exactly before rounding to years.
+        if curve.nodes().is_empty() || curve.calendar_quote().is_some() {
             return curve.log_factor(start, time);
         }
         // Re-anchor at quoted endpoints so earlier fixings cannot move a payoff boundary.

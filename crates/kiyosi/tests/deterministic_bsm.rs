@@ -883,6 +883,34 @@ fn structured_knock_out_preserves_a_forward_just_below_the_barrier() -> Result<(
 }
 
 #[test]
+fn earlier_fixing_preserves_an_exact_touch_under_calendar_accrual() -> Result<()> {
+    let start = Date::new(2025, 1, 2)?.start_of_day();
+    let first = start.add_days(1)?;
+    let end = start.add_days(4)?;
+    let curve = |closed: Timestamp| {
+        let calendar = TradingCalendar::custom(
+            TradingCalendar::all_days(),
+            vec![closed.date()],
+            vec![],
+            None,
+        )?;
+        RateTermStructure::bounded_flat_with_calendar(0.05, start, end, calendar)
+    };
+    // Only dividends accrue on day one. Both curves accrue three days by expiry.
+    let model = BlackScholesMertonParameters::new(curve(start)?, curve(end.add_days(-1)?)?, 0.0)?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let expected = 100.0 * (-0.05_f64 * 3.0 / 365.0).exp();
+    for dates in [vec![end], vec![first, end]] {
+        let mut terms = TouchOptionTerms::new(start, end, 100.0, BarrierType::UpAndIn);
+        terms.observation_schedule = Some(fixture_schedule(dates, None));
+        let option = TouchOption::cash(terms, 100.0)?;
+        let price = FiniteDifferenceBinaryBarrierEngine::default().price(&option, &context)?;
+        assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_touch_preserves_the_exact_final_curve_quote() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_days(365)?;
