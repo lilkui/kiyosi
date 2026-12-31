@@ -9,26 +9,17 @@ See the barrier and touch section in
 """
 
 from decimal import Decimal as D
-from decimal import getcontext, localcontext
+from decimal import localcontext
+from functools import partial
 from pathlib import Path
 
-from generate_european_references import PI, normal_cdf, option_sign, validated_price
+from generate_european_references import normal_cdf, option_sign, validated_price
 from run import load_reference_cases, write_reference_report
 from suite_coverage import validate_barrier_terms
 
 HERE = Path(__file__).resolve().parent
 
-
-def normal(x):
-    """Evaluate far tails with Laplace's continued fraction for the Mills ratio."""
-    if abs(x) < 8:
-        return normal_cdf(x, absolute_tolerance=D("1e-90"))
-    # Image and first-passage weights can amplify even very small probabilities.
-    denominator = abs(x)
-    for n in range(2 * getcontext().prec, 0, -1):
-        denominator = abs(x) + n / denominator
-    tail = (-x * x / 2).exp() / ((2 * PI).sqrt() * denominator)
-    return tail if x < 0 else 1 - tail
+normal = partial(normal_cdf, absolute_tolerance=D("1e-90"))
 
 
 def reference(case, images=8, *, elapsed_days=None):

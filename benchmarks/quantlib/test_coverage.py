@@ -172,41 +172,21 @@ class CoverageTests(unittest.TestCase):
                 generate_barrier_references.main()
             self.assertEqual(reference.read_text(), "previous reference")
 
-    def test_european_generator_preserves_reference_when_tail_precision_fails(self):
-        case = {
-            "id": "tail-call",
-            "inputs": {
-                "spot": 100,
-                "strike": 150,
-                "rate": 0,
-                "dividend": 0,
-                "volatility": 0.02,
-                "option": "call",
-                "valuation": "2025-01-01",
-                "expiry": "2026-01-01",
-            },
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "cases").mkdir()
-            (root / "references").mkdir()
-            reference = root / "references/european.json"
-            reference.write_text("previous reference")
-            for strike, message in [
-                (150, "invalid reference price"),
-                (145, "precision disagreement"),
-            ]:
-                with self.subTest(strike=strike):
-                    case["inputs"]["strike"] = strike
-                    (root / "cases/european.json").write_text(
-                        json.dumps({"schema_version": 1, "cases": [case]})
-                    )
-                    with (
-                        patch.object(generate_european_references, "HERE", root),
-                        self.assertRaisesRegex(ValueError, f"tail-call: {message}"),
-                    ):
-                        generate_european_references.main()
-                    self.assertEqual(reference.read_text(), "previous reference")
+    def test_european_references_retain_both_gaussian_tails(self):
+        price = generate_european_references.price
+        inputs = load_entries(HERE / "cases/european.json")["european-bsm-atm-call"]["inputs"]
+        deep_in = inputs | {"strike": 80, "volatility": 0.01}
+        deep_out = inputs | {"strike": 150, "rate": 0, "dividend": 0, "volatility": 0.02}
+        for precision in (50, 80):
+            with self.subTest(precision=precision):
+                # Discounted forward spread with negligible put value.
+                self.assertAlmostEqual(
+                    float(price(deep_in, precision)), 21.92151337061841, delta=1e-13
+                )
+                # Independent double-precision erfc evaluation of the small call.
+                self.assertAlmostEqual(
+                    float(price(deep_out, precision)), 1.33167098374e-92, delta=1e-101
+                )
 
     def test_reference_uncertainty_covers_refinement_and_float_rounding(self):
         validate = generate_european_references.validated_price

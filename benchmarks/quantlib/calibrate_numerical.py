@@ -216,7 +216,7 @@ def calibrate(executable):
                 "method": (
                     "Independent Decimal BSM absorbing-density reference with bounded Gaussian tails"
                     if barrier
-                    else "Independent Decimal BSM closed form with Gaussian power-series CDF"
+                    else "Independent Decimal BSM closed form with Gaussian power series and continued-fraction tails"
                 ),
                 "source": (
                     "benchmarks/quantlib/generate_barrier_references.py"

@@ -1535,27 +1535,30 @@ class ReportWriteTests(unittest.TestCase):
         self.assertEqual(output.read_bytes(), self.previous)
         self.assertEqual(list(output.parent.iterdir()), [output])
 
-    def test_fd_and_mc_generators_reject_unconverged_prices(self):
+    def test_generators_preserve_references_when_price_validation_fails(self):
         root = self.path.parent
-        for generator, file, case_id in (
-            (generate_fd_references, "fd_bsm.json", "fd-bsm-european-call"),
-            (generate_mc_references, "monte_carlo.json", "mc-european-call"),
+        for generator, file, case_id, price in (
+            (generate_european_references, "european.json", "european-bsm-atm-call", "price"),
+            (generate_fd_references, "fd_bsm.json", "fd-bsm-european-call", "vanilla_price"),
+            (generate_mc_references, "monte_carlo.json", "mc-european-call", "price"),
         ):
-            with self.subTest(generator=generator.__name__):
-                case = run.load_entries(run.HERE / "cases" / file)[case_id]
-                case["inputs"].update(strike=130, rate=0, dividend=0, volatility=0.01)
-                write_report(
-                    root / "cases" / file, {"schema_version": 1, "cases": [case]}
-                )
-                output = root / "references" / file
-                output.parent.mkdir(exist_ok=True)
-                output.write_bytes(self.previous)
-                with (
-                    patch.object(generator, "HERE", root),
-                    self.assertRaisesRegex(ValueError, "precision disagreement"),
-                ):
-                    generator.main()
-                self.assertEqual(output.read_bytes(), self.previous)
+            case = run.load_entries(run.HERE / "cases" / file)[case_id]
+            write_report(root / "cases" / file, {"schema_version": 1, "cases": [case]})
+            output = root / "references" / file
+            output.parent.mkdir(exist_ok=True)
+            output.write_bytes(self.previous)
+            for fine, message in [
+                (Decimal(-1), "invalid reference price"),
+                (Decimal(2), "precision disagreement"),
+            ]:
+                with self.subTest(generator=generator.__name__, message=message):
+                    with (
+                        patch.object(generator, "HERE", root),
+                        patch.object(generator, price, side_effect=[Decimal(1), fine]),
+                        self.assertRaisesRegex(ValueError, f"{case_id}: {message}"),
+                    ):
+                        generator.main()
+                    self.assertEqual(output.read_bytes(), self.previous)
 
     def test_reference_generator_preserves_destination_when_budget_is_exceeded(self):
         root = self.path.parent

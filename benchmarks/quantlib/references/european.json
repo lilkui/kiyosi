@@ -16,7 +16,7 @@
           "dividend": 0.02,
           "volatility": 0.2
         },
-        "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
+        "method": "BSM closed form with independent Python Decimal Gaussian power series and continued-fraction tails",
         "source": "benchmarks/quantlib/generate_european_references.py",
         "version": 1,
         "evidence": {
@@ -45,7 +45,7 @@
           "dividend": 0.02,
           "volatility": 0.2
         },
-        "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
+        "method": "BSM closed form with independent Python Decimal Gaussian power series and continued-fraction tails",
         "source": "benchmarks/quantlib/generate_european_references.py",
         "version": 1,
         "evidence": {
@@ -74,7 +74,7 @@
           "dividend": 0.02,
           "volatility": 0.2
         },
-        "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
+        "method": "BSM closed form with independent Python Decimal Gaussian power series and continued-fraction tails",
         "source": "benchmarks/quantlib/generate_european_references.py",
         "version": 1,
         "evidence": {

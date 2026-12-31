@@ -3,7 +3,7 @@
 
 import datetime
 import math
-from decimal import Decimal, localcontext
+from decimal import Decimal, getcontext, localcontext
 from fractions import Fraction
 from pathlib import Path
 
@@ -16,7 +16,13 @@ PI = Decimal(
 
 
 def normal_cdf(x, *, absolute_tolerance=None):
-    """Integrate the Gaussian density using its convergent power series."""
+    """Use the Gaussian power series centrally and Laplace's continued fraction in the tails."""
+    if abs(x) >= 8:
+        denominator = abs(x)
+        for n in range(2 * getcontext().prec, 0, -1):
+            denominator = abs(x) + n / denominator
+        tail = (-x * x / 2).exp() / ((2 * PI).sqrt() * denominator)
+        return tail if x < 0 else 1 - tail
     term = x
     total = term
     n = 0
@@ -107,7 +113,7 @@ def main():
                 "uncertainty": uncertainty,
                 "provenance": {
                     "inputs": case["inputs"],
-                    "method": "BSM closed form with independent Python Decimal Gaussian power-series integration",
+                    "method": "BSM closed form with independent Python Decimal Gaussian power series and continued-fraction tails",
                     "source": "benchmarks/quantlib/generate_european_references.py",
                     "version": 1,
                     "evidence": {
