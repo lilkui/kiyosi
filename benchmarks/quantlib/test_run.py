@@ -778,6 +778,26 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(record.read_bytes(), b"previous build evidence")
             self.assertEqual(set(root.iterdir()), {root / "target", binary, record})
 
+    def test_early_failure_preserves_target_specific_cargo_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            actual = target / "x86_64-unknown-linux-gnu/release/quantlib_bench"
+            actual.parent.mkdir(parents=True)
+            actual.write_bytes(b"Rust adapter")
+            alias = target / actual.name
+            alias.hardlink_to(actual)
+            predicted = target / "release/quantlib_bench"
+            for report in (actual, alias):
+                with (
+                    patch("run.cargo_rust_executable", return_value=predicted),
+                    patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    run.main(["--report", str(report), "--target-ms", "0"])
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("overlaps --rust-executable", stderr.getvalue())
+                self.assertEqual(report.read_bytes(), b"Rust adapter")
+
     def test_target_specific_cargo_build_preserves_existing_report(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

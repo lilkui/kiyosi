@@ -409,19 +409,13 @@ def protect_build_paths(parser, args, rust_executable=None):
         protect_output_path(parser, "rust-executable", rust_executable, **inputs)
 
 
-def protect_cargo_outputs(parser, args, executable):
-    """Reserve the native and target-specific output paths before Cargo writes."""
+def cargo_outputs(executable, paths):
+    """Find native and target-specific adapter paths, including prospective ones."""
     target = executable.parent.parent.resolve()
-    inputs = {
-        **benchmark_inputs(args),
-        "report": args.report,
-        "quantlib_executable": args.quantlib_executable,
-        "build_record": build_evidence_path(args.quantlib_executable),
-    }
     outputs = {executable, *target.glob(f"*/release/{executable.name}")}
     # Cargo can select a target through configuration we never see in metadata.
     # Also check prospective paths whose target directories do not exist yet.
-    for path in inputs.values():
+    for path in paths:
         path = path.resolve()
         if (
             path.name == executable.name
@@ -429,7 +423,18 @@ def protect_cargo_outputs(parser, args, executable):
             and path.parent.parent.parent == target
         ):
             outputs.add(path)
-    for output in sorted(outputs):
+    return sorted(outputs)
+
+
+def protect_cargo_outputs(parser, args, executable):
+    """Reserve the native and target-specific output paths before Cargo writes."""
+    inputs = {
+        **benchmark_inputs(args),
+        "report": args.report,
+        "quantlib_executable": args.quantlib_executable,
+        "build_record": build_evidence_path(args.quantlib_executable),
+    }
+    for output in cargo_outputs(executable, inputs.values()):
         protect_output_path(parser, "rust-executable", output, **inputs)
 
 
@@ -1068,6 +1073,14 @@ def main(argv=None):
     )
     if not args.no_build:
         protect_build_paths(parser, args)
+    # Even a failed prerequisite can publish a diagnostic report before the build.
+    if report_path.name == "quantlib_bench":
+        try:
+            outputs = cargo_outputs(cargo_rust_executable(), [report_path])
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"cannot check Cargo outputs for --report: {error}")
+        for output in outputs:
+            protect_output_path(parser, "report", args.report, rust_executable=output)
     try:
         snapshots = {report_path: read_if_present(report_path)}
     except OSError as error:
@@ -1098,10 +1111,6 @@ def main(argv=None):
         },
     }
     try:
-        if args.rust_executable is None and report_path.name == "quantlib_bench":
-            protect_output_path(
-                parser, "report", args.report, rust_executable=cargo_rust_executable()
-            )
         if args.no_build:
             report["build"] = read_build_evidence(args.quantlib_executable)
             rust_executable = args.rust_executable or prebuilt_rust_executable(
