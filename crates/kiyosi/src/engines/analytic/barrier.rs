@@ -1,7 +1,8 @@
 use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::{
     LOG_DENSITY, adaptive_simpson, checked, checked_with_scale, log_add, log_difference,
-    log_interval_mass, log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
+    log_interval_mass, log_narrow_interval_mass, log_normal_cdf, log_normal_tail, log_ratio,
+    scaled_cash, scaled_cdf, standardize,
 };
 use crate::{AnalyticEuropeanEngine, Error, OptionType, PricingContext, PricingEngine, Result};
 use crate::{BarrierOption, RebateTiming};
@@ -205,16 +206,40 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
         0.0
     };
     let x = option.strike();
+    let moneyness = log_ratio(spot, x);
     let ([width, _, x2, y1, y2], reflected) =
-        barrier_terms(log_ratio(spot, x), [terminal_ratio, shift], carry, sigma, t);
+        barrier_terms(moneyness, [terminal_ratio, shift], carry, sigma, t);
     let barrier_strike = log_ratio(option.barrier_level(), x);
     let call = option.option_type() == OptionType::Call;
     let eta = if upper { -1.0 } else { 1.0 };
     let phi = if call { 1.0 } else { -1.0 };
-    let b = || {
-        phi * scaled_cdf(spot, -dividend * t, phi * x2)
-            - phi * scaled_cdf(x, -rate * t, phi * x2 - phi * width)
+    let leg = |asset: f64, cash: f64, sign: f64, z: f64, forward: f64| {
+        let difference = asset - cash;
+        // Keep remote reflected tails in their scaled form.
+        if asset > 0.0
+            && difference.abs() <= f64::EPSILON.sqrt() * asset
+            && forward.abs() < 0.5
+            && z >= -55.0
+        {
+            // Separate the forward spread from the probability between the two CDF arguments.
+            if let Some(mass) = log_narrow_interval_mass(z - sign * 0.5 * width, width) {
+                return phi
+                    * (cash * forward.exp_m1()
+                        + sign * scaled_cash(asset, mass - log_normal_cdf(z)));
+            }
+        }
+        phi * difference
     };
+    let b = || {
+        leg(
+            scaled_cdf(spot, -dividend * t, phi * x2),
+            scaled_cdf(x, -rate * t, phi * x2 - phi * width),
+            phi,
+            phi * x2,
+            moneyness + carry * t,
+        )
+    };
+    let reflected_forward = barrier_strike + shift + ratio + carry * t;
     let c = || {
         let asset = reflected(spot, -dividend * t, eta * y1, barrier_strike + shift, true);
         let cash = reflected(
@@ -241,7 +266,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                 return super::european::lognormal_price(
                     spot,
                     x,
-                    barrier_strike + shift + ratio + carry * t,
+                    reflected_forward,
                     (
                         cash_weight + 2.0 * ratio - dividend * t,
                         cash_weight - rate * t,
@@ -252,11 +277,16 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                 );
             }
         }
-        Ok(value)
+        Ok(leg(asset, cash, eta, eta * y1, reflected_forward))
     };
     let d = || {
-        phi * reflected(spot, -dividend * t, eta * y2, shift, true)
-            - phi * reflected(x, -rate * t, eta * y2 - eta * width, shift, false)
+        leg(
+            reflected(spot, -dividend * t, eta * y2, shift, true),
+            reflected(x, -rate * t, eta * y2 - eta * width, shift, false),
+            eta,
+            eta * y2,
+            reflected_forward,
+        )
     };
     let e = || {
         if option.rebate() == 0.0 {

@@ -653,6 +653,48 @@ fn completed_schedules_resolve_before_analytic_applicability_and_do_not_repeat_f
 }
 
 #[test]
+fn tiny_volatility_splits_the_payoff_at_a_nearby_barrier() -> Result<()> {
+    let spot = 1e16;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 1e-15)?,
+        spot,
+        terms(BarrierType::UpAndIn).effective_time,
+    )?;
+    // In the small-width limit the payoff is 10 z. The density below the
+    // one-deviation barrier is normal(z) - normal(2 - z) on surviving paths.
+    for (direction, barrier, inside, outside) in [
+        (
+            OptionType::Call,
+            spot + 10.0,
+            BarrierType::UpAndIn,
+            BarrierType::UpAndOut,
+        ),
+        (
+            OptionType::Put,
+            spot - 10.0,
+            BarrierType::DownAndIn,
+            BarrierType::DownAndOut,
+        ),
+    ] {
+        for (kind, expected) in [
+            (inside, 3.258_012_104_797_44),
+            (outside, 0.731_410_699_216_89),
+        ] {
+            let mut t = terms(kind);
+            t.option_type = direction;
+            t.strike = spot;
+            t.barrier_level = barrier;
+            let price = AnalyticBarrierEngine.price(&BarrierOption::new(t)?, &context)?;
+            assert!(
+                (price - expected).abs() < 1e-10,
+                "{kind:?}: {price} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_knock_in_preserves_nearly_cancelled_reflected_payoff() -> Result<()> {
     let spot = 1e16;
     let context = PricingContext::new(
