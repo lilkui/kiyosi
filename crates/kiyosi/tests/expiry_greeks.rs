@@ -583,6 +583,51 @@ fn terminal_spot_stencils_respect_payoff_kinks_and_request_metadata() -> Result<
 }
 
 #[test]
+fn expiry_knock_in_above_the_downside_strike_has_flat_spot_greeks() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = context(105.0)?.valuation_time();
+    let note = PhoenixOption::new(PhoenixTerms::new(
+        0.01,
+        100.0,
+        105.0,
+        100.0,
+        0.0,
+        start,
+        end,
+        vec![KnockOutObservation::new(end, 110.0)?],
+        vec![CouponObservation::new(end, 0.0)?],
+        KnockInObservation::AtExpiry,
+        TradingCalendar::weekdays(),
+    ))?;
+    let engine = QuadratureAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    for spot in [104.99, 105.0, 105.01] {
+        let deterministic = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+            spot,
+            start,
+        )?;
+        for market in [context(spot)?, deterministic] {
+            let result = engine.price_with_greeks(&note, &market, request)?;
+            assert_eq!(result.require(Greek::Delta)?, 0.0);
+            assert_eq!(result.require(Greek::Gamma)?, 0.0);
+        }
+    }
+    let wide = numerical_greeks(
+        &engine,
+        &note,
+        &context(105.0)?,
+        request,
+        NumericalShiftSettings {
+            spot_shift: Some(6.0),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(wide.status(Greek::Delta), GreekStatus::StencilUnavailable);
+    Ok(())
+}
+
+#[test]
 fn terminal_autocallable_stencils_preserve_knock_in_and_redemption_regimes() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = context(100.0)?.valuation_time();

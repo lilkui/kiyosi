@@ -1484,6 +1484,21 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                     .is_some_and(|d| d.lower_strike < level && level <= d.upper_strike)
     }
 
+    #[expect(
+        clippy::float_cmp,
+        reason = "Only identical expiry payments can share a spot stencil."
+    )]
+    fn expiry_knock_in_changes_payoff(&self, level: f64, crosses: impl Fn(f64) -> bool) -> bool {
+        // Knock-in applies strictly below the level. A wide bump can reach
+        // the sloping redemption even when the payment at the level is flat.
+        self.terminal(level, true) != self.terminal(level, false)
+            || self.view().downside().is_some_and(|d| {
+                d.lower_strike < d.upper_strike
+                    && d.lower_strike < level
+                    && (level <= d.upper_strike || crosses(d.upper_strike))
+            })
+    }
+
     fn crosses_threshold(
         &self,
         context: &PricingContext,
@@ -1570,7 +1585,10 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                             {
                                 return true;
                             }
-                            crosses_knock_in = context.forward_crosses(time, ki.level, radius);
+                            let crosses = |level| context.forward_crosses(time, level, radius);
+                            crosses_knock_in = crosses(ki.level)
+                                && (time != self.expiry_time()
+                                    || self.expiry_knock_in_changes_payoff(ki.level, crosses));
                             crosses_knock_in
                                 || context.forward_carry(time).is_ok_and(|carry| {
                                     context
@@ -1641,7 +1659,10 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
             && self.barrier_state() != Some(AutocallableBarrierState::KnockedIn)
             && self.knock_in_affects_payoff()
             && self.observes_knock_in(context.valuation_time())
-            && self.view().knock_in.is_some_and(|ki| crosses(ki.level))
+            && self.view().knock_in.is_some_and(|ki| {
+                crosses(ki.level)
+                    && (!at_expiry || self.expiry_knock_in_changes_payoff(ki.level, crosses))
+            })
     }
 }
 impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
