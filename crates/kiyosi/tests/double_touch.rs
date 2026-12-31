@@ -1235,6 +1235,33 @@ fn current_prior_and_expiry_payments_resolve_before_grid_validation() {
 }
 
 #[test]
+fn expiry_only_double_touches_resolve_both_tails_under_strong_drift() -> Result<()> {
+    let engine = FiniteDifferenceDoubleTouchEngine::default();
+    for kind in [DoubleBarrierType::KnockIn, DoubleBarrierType::KnockOut] {
+        let mut terms = terms(kind);
+        terms.upper_barrier = 105.5;
+        terms.observation_schedule = Some(fixture_schedule(vec![terms.expiry_time], None));
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.05, 0.0, 0.001)?,
+            100.0,
+            terms.effective_time,
+        )?;
+        let option = DoubleTouchOption::cash(terms, 1.0)?;
+        // Discounted lognormal tail above 105.5. The lower tail rounds to zero.
+        let hit = 0.000_189_394_772_536_404_2;
+        let expected = match kind {
+            DoubleBarrierType::KnockIn => hit,
+            DoubleBarrierType::KnockOut => (-0.05_f64).exp() - hit,
+        };
+        let saved = engine.solve(&option, &context, 95.0..=105.0)?;
+        for price in [engine.price(&option, &context)?, saved.price(100.0)?] {
+            assert!((price - expected).abs() < 1e-12, "{price} != {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_one_two_and_early_fixings_match_independent_integrals() {
     let first = Date::new(2025, 6, 30).unwrap().start_of_day();
     let engine = FiniteDifferenceDoubleTouchEngine::new(FiniteDifferenceSettings {

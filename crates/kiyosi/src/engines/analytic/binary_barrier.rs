@@ -106,13 +106,22 @@ impl Contract<'_> {
     }
     pub(crate) fn expiry_fixing_price(&self, context: &PricingContext) -> Result<f64> {
         let barrier = self.monitoring.barrier_level();
-        let above =
-            self.monitoring.barrier_type().is_up() == self.monitoring.barrier_type().is_knock_in();
-        let (mut lower, mut upper) = if above {
-            (barrier, f64::INFINITY)
-        } else {
-            (0.0, barrier)
-        };
+        let knock_in = self.monitoring.barrier_type().is_knock_in();
+        let expiry = self.monitoring.expiry_time();
+        let (mut lower, mut upper) =
+            if let (Some(upper), Some(amount)) = (self.upper_barrier, self.payout) {
+                if knock_in {
+                    // Sum the two tails directly so rare touches survive rounding.
+                    let (left, discount) = fixing_mass(context, expiry, 0.0, barrier, false)?;
+                    let (right, _) = fixing_mass(context, expiry, upper, f64::INFINITY, false)?;
+                    return checked(scaled_cash(amount, discount + log_add(left, right)));
+                }
+                (barrier, upper)
+            } else if self.monitoring.barrier_type().is_up() == knock_in {
+                (barrier, f64::INFINITY)
+            } else {
+                (0.0, barrier)
+            };
         if let Some(digital) = self.digital {
             match digital.option_type() {
                 OptionType::Call => lower = lower.max(digital.strike()),
@@ -122,13 +131,7 @@ impl Contract<'_> {
         if lower >= upper {
             return Ok(0.0);
         }
-        let (mass, discount) = fixing_mass(
-            context,
-            self.monitoring.expiry_time(),
-            lower,
-            upper,
-            self.payout.is_none(),
-        )?;
+        let (mass, discount) = fixing_mass(context, expiry, lower, upper, self.payout.is_none())?;
         checked(scaled_cash(
             self.payout.unwrap_or(context.spot_price()),
             discount + mass,

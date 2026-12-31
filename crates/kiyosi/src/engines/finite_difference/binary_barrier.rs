@@ -91,7 +91,6 @@ fn uses_exact_expiry_fixing(
     let valuation = context.valuation_time();
     settings.asset_upper_boundary.is_none()
         && settings.scheme != super::FiniteDifferenceScheme::ExplicitEuler
-        && contract.upper_barrier.is_none()
         && context.bsm_parameters().is_ok()
         && valuation < expiry
         && contract.monitoring.touch_state() != Some(crate::BarrierTouchState::Touched)
@@ -361,6 +360,16 @@ fn solve_grid<D: Diffusion>(
             [&risk, &dividend],
             |level| diffusion.sigma(0.0, level),
         )?;
+    }
+    if scheduled && !D::LOCAL {
+        for level in std::iter::once(option.barrier_level()).chain(upper_barrier) {
+            space.validate_scheduled_drift(
+                diffusion.sigma(0.0, 0.0),
+                [&risk, &dividend],
+                time,
+                level,
+            )?;
+        }
     }
     let times = option.future_observation_times(context.valuation_time());
     let observations = diffusion::observation_times(

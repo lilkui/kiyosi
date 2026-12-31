@@ -376,6 +376,9 @@ fd_engine!(
     PyRef<'_, double_barrier::DoubleBarrierOption>,
 );
 fd_engine!(
+    /// With automatic asset bounds, non-explicit BSM schemes use exact terminal
+    /// probabilities for a sole remaining fixing at expiry.
+    ///
     FiniteDifferenceDoubleTouchEngine,
     PyRef<'_, double_touch::DoubleTouchOption>,
 );

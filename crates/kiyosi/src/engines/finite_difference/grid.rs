@@ -253,6 +253,42 @@ impl SpatialGrid {
         Ok(grid)
     }
 
+    pub fn validate_scheduled_drift(
+        &self,
+        sigma: f64,
+        [risk, dividend]: [&Curve; 2],
+        time: f64,
+        barrier: f64,
+    ) -> Result<()> {
+        // Check the cell where the barrier rolls back to after carry.
+        let cell = if self.is_uniform() {
+            &self.stencils[0]
+        } else {
+            let level = scaled_cash(
+                barrier,
+                risk.log_factor(0.0, time) - dividend.log_factor(0.0, time),
+            );
+            &self.stencils[self.nearest(level).clamp(1, self.count - 1) - 1]
+        };
+        let variance = sigma * sigma;
+        for current in std::iter::once(0.0)
+            .chain(risk.ends())
+            .chain(dividend.ends())
+        {
+            crate::cancellation::check()?;
+            let [down, _, up] =
+                cell.coefficients(risk.rate(current), dividend.rate(current), sigma);
+            // A one-sided jump can preserve carry only by adding variance on a coarse grid.
+            if down * cell.left * cell.left + up * cell.right * cell.right > 2.0 * variance {
+                return Err(crate::Error::ComputationFailure(
+                    "scheduled barrier grid drift overwhelms diffusion; increase asset_step_count"
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn resolve_drift_band(&mut self, strike: f64, carry: f64, width: f64) -> Result<()> {
         let left = self.nodes[0];
         let right = self.nodes[self.count];

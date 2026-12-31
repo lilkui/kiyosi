@@ -3318,6 +3318,9 @@ class FiniteDifferenceDoubleTouchEngine(_FiniteDifferenceMethods[DoubleTouchOpti
     undefined at the strike. Surface coverage follows remaining stochastic
     evolution; rate coverage follows required future discounting. Automatic
     local-volatility domains require convergence checks.
+
+    With automatic asset bounds, non-explicit BSM schemes use exact terminal
+    probabilities for a sole remaining fixing at expiry.
     """
 
 class FiniteDifferenceBinaryBarrierEngine(

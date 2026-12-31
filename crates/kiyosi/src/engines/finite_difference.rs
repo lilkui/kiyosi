@@ -1708,7 +1708,7 @@ engine_settings!(
     /// Returns [`Error::InvalidInput`][crate::Error::InvalidInput] outside life or required curve coverage,
     /// for impossible history, invalid grids,
     /// or unstable explicit steps. Returns [`Error::ComputationFailure`][crate::Error::ComputationFailure] for
-    /// numerical failures.
+    /// numerical failures, including excessive drift variance on scheduled grids.
     ///
     /// # Greeks
     ///
@@ -1756,6 +1756,8 @@ engine_settings!(
     /// Prices cash double-touch contracts using both inclusive boundaries and shared history.
     ///
     /// Fits continuous boundaries exactly and projects scheduled events simultaneously.
+    /// With automatic bounds, non-explicit BSM schemes use exact probabilities
+    /// and numerical sensitivities for a sole remaining fixing at expiry.
     /// Prior at-hit payments have zero remaining value; resolved cash uses exact discounts.
     /// Accepts BSM or local volatility with flat or nonconstant rate curves. Surface coverage
     /// follows the stochastic horizon after valuation.
@@ -1773,7 +1775,7 @@ engine_settings!(
     ///
     /// # Greeks
     ///
-    /// Returns spline spot Greeks and completes other sensitivities on the central domain.
+    /// Grid prices use spline spot Greeks and complete other sensitivities on the central domain.
     ///
     /// Stencils crossing either boundary or an observation omit affected measures.
     /// Expiry Greeks follow terminal payoffs. Before expiry at positive BSM volatility,

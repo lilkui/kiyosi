@@ -47,6 +47,28 @@ fn long_dated_down_and_out_binary_put_uses_a_diffusion_aware_upper_edge() -> Res
 }
 
 #[test]
+fn scheduled_touch_rejects_a_grid_that_adds_excess_variance() -> Result<()> {
+    let mut terms = TouchOptionTerms::new(start(), end(), 105.5, BarrierType::UpAndIn);
+    terms.observation_schedule = Some(fixture_schedule(vec![start().add_days(180)?, end()], None));
+    let option = TouchOption::cash(terms, 1.0)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.0, 0.001)?,
+        100.0,
+        start(),
+    )?;
+    let engine = FiniteDifferenceBinaryBarrierEngine::default();
+    assert!(matches!(
+        engine.price(&option, &context),
+        Err(Error::ComputationFailure(_))
+    ));
+    assert!(matches!(
+        engine.solve(&option, &context, 95.0..=105.0),
+        Err(Error::ComputationFailure(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn daily_binary_knock_in_respects_the_continuous_price_bound() -> Result<()> {
     let start = start();
     let calendar = TradingCalendar::all_days();
