@@ -103,6 +103,8 @@ pub(crate) fn resolved_price(
 pub(super) struct AbsorbingDistribution {
     initial: f64,
     upper_distance: f64,
+    terminal_lower: f64,
+    terminal_upper: f64,
     band: f64,
     lower: f64,
     upper: f64,
@@ -121,18 +123,31 @@ impl AbsorbingDistribution {
         let model = context.natural_bsm_parameters()?;
         context.validate_curve_coverage(expiry)?;
         let sigma = model.volatility();
+        let time = context.valuation_time().years_until(expiry);
+        let initial = log_ratio(context.spot_price(), lower);
+        let upper_distance = log_ratio(upper, context.spot_price());
+        let half_variance = 0.5 * sigma * sigma;
+        let drift = model.flat_risk_free_rate()? - model.flat_dividend_yield()? - half_variance;
+        // Keep the mean log spot relative to each wall before scaling by tiny volatility.
+        let terminal = |wall, log_spot| {
+            context
+                .exact_factor_log_forward_moneyness(expiry, wall)
+                .map_or(log_spot + drift * time, |forward| {
+                    forward - half_variance * time
+                })
+        };
         Ok(Self {
-            initial: log_ratio(context.spot_price(), lower),
-            upper_distance: log_ratio(upper, context.spot_price()),
+            initial,
+            upper_distance,
+            terminal_lower: terminal(lower, initial),
+            terminal_upper: terminal(upper, -upper_distance),
             band: log_ratio(upper, lower),
             lower,
             upper,
             spot: context.spot_price(),
             volatility: sigma,
-            drift: model.flat_risk_free_rate()?
-                - model.flat_dividend_yield()?
-                - 0.5 * sigma * sigma,
-            time: context.valuation_time().years_until(expiry),
+            drift,
+            time,
         })
     }
     // Integrate asset^order over terminal spots on paths that survived or touched.
@@ -162,24 +177,28 @@ impl AbsorbingDistribution {
         } = *self;
         // Measure terminal spots inward from the closer wall. Subtracting the
         // lower-wall distance from the band can erase the entire upper-wall gap.
-        let far = initial.max(upper_distance);
-        let (initial, order, drift, payoff_lower, payoff_upper) = if initial <= upper_distance {
-            (
-                initial,
-                f64::from(order),
-                drift,
-                log_ratio(payoff_lower, self.lower),
-                log_ratio(payoff_upper, self.lower),
-            )
-        } else {
-            (
-                upper_distance,
-                -f64::from(order),
-                -drift,
-                log_ratio(self.upper, payoff_upper),
-                log_ratio(self.upper, payoff_lower),
-            )
-        };
+        let (initial, order, drift, payoff_lower, payoff_upper, near_gap, far_gap) =
+            if initial <= upper_distance {
+                (
+                    initial,
+                    f64::from(order),
+                    drift,
+                    log_ratio(payoff_lower, self.lower),
+                    log_ratio(payoff_upper, self.lower),
+                    -self.terminal_lower,
+                    -self.terminal_upper,
+                )
+            } else {
+                (
+                    upper_distance,
+                    -f64::from(order),
+                    -drift,
+                    log_ratio(self.upper, payoff_upper),
+                    log_ratio(self.upper, payoff_lower),
+                    self.terminal_upper,
+                    self.terminal_lower,
+                )
+            };
         let deviation = volatility * time.sqrt();
         let variance = deviation * deviation;
         let ratio = deviation / band;
@@ -193,15 +212,15 @@ impl AbsorbingDistribution {
         let log_spot_weight = order.abs() * spot.ln();
         let base =
             log_spot_weight + order * (drift * time) + 0.5 * order * order * variance + discount;
-        // When drift reaches the opposite wall, subtract it from the direct
-        // spot-to-wall distance before scaling by a potentially tiny deviation.
         let centered = |boundary| {
-            let gap = if boundary == band {
-                far
+            let gap = if boundary == 0.0 {
+                near_gap
+            } else if boundary == band {
+                far_gap
             } else {
-                boundary - initial
+                boundary - initial - drift * time
             };
-            gap - drift * time - order * variance
+            gap - order * variance
         };
         let unrestricted = |a, b| {
             (base + log_interval_mass(centered(a) / deviation, centered(b) / deviation)).exp()
@@ -624,7 +643,11 @@ impl AbsorbingDistribution {
             return super::barrier::hit_value(
                 amount,
                 ratio,
-                self.drift * self.time - ratio,
+                if upper {
+                    self.terminal_upper
+                } else {
+                    self.terminal_lower
+                },
                 self.drift,
                 self.volatility,
                 self.time,
@@ -918,6 +941,8 @@ mod tests {
         let distribution = AbsorbingDistribution {
             initial: 0.5,
             upper_distance: 0.5,
+            terminal_lower: 0.5,
+            terminal_upper: -0.5,
             band: 1.0,
             lower: 1.0,
             upper: std::f64::consts::E,

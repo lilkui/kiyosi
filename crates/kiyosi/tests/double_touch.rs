@@ -152,6 +152,39 @@ fn expiry_touch_retains_the_distance_to_the_wall_reached_by_drift() -> Result<()
 }
 
 #[test]
+fn double_touch_preserves_an_exact_forward_at_either_barrier() -> Result<()> {
+    for (spot, lower, upper, discount) in [(62.5, 30.0, 100.0, 0.625), (100.0, 64.0, 130.0, 1.5625)]
+    {
+        let base = terms(DoubleBarrierType::KnockIn);
+        let start = base.effective_time;
+        let curve = RateTermStructure::new(start, vec![base.expiry_time], vec![discount])?;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(curve, 0.0, 1e-18)?,
+            spot,
+            start,
+        )?;
+        for (kind, timing) in [
+            (DoubleBarrierType::KnockIn, SettlementTiming::AtExpiry),
+            (DoubleBarrierType::KnockIn, SettlementTiming::AtHit),
+            (DoubleBarrierType::KnockOut, SettlementTiming::AtExpiry),
+        ] {
+            let mut terms = terms(kind);
+            terms.lower_barrier = lower;
+            terms.upper_barrier = upper;
+            terms.settlement_timing = timing;
+            let option = DoubleTouchOption::cash(terms, 1.0)?;
+            let price = AnalyticDoubleTouchEngine.price(&option, &context)?;
+            // At vanishing volatility half the paths reach the wall near expiry.
+            assert!(
+                (price - 0.5 * discount).abs() < 1e-14,
+                "{spot} {kind:?} {timing:?}: {price}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn at_hit_double_touch_resolves_sub_ulp_payment_windows() -> Result<()> {
     for (rate, lower, hit_level, sigma) in [
         (0.3, 80.0, 120.0, 1e-18),
