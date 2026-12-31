@@ -8,7 +8,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from run import DEFAULT_QUANTLIB_EXECUTABLE, ROOT, build_rust, prebuilt_rust_executable
+import generate_local_vol_references
+from run import (
+    DEFAULT_QUANTLIB_EXECUTABLE,
+    ROOT,
+    build_rust,
+    load_entries,
+    prebuilt_rust_executable,
+)
 
 SURFACE = {
     "surface_low": 80,
@@ -107,6 +114,19 @@ class QuantLibLocalVolatilityTests(LocalVolatilityTests):
     def setUpClass(cls):
         cls.executable = DEFAULT_QUANTLIB_EXECUTABLE
         cls.rust_executable = prebuilt_rust_executable()
+
+    def test_reference_driver_reproduces_european_call(self):
+        root = ROOT / "benchmarks/quantlib"
+        cases = load_entries(root / "cases/fd_local_vol.json")
+        case_id = "fd-local-vol-european-call"
+        expected = load_entries(root / "references/fd_local_vol.json")[case_id]
+        with tempfile.TemporaryDirectory() as directory:
+            row = generate_local_vol_references.generate(
+                cases, [case_id], Path(directory) / "local_vol_reference"
+            )[case_id]
+        self.assertAlmostEqual(
+            row["value"], expected["value"], delta=expected["uncertainty"]
+        )
 
     def test_inaccurate_profile_suppresses_timing_in_report(self):
         case = json.loads(

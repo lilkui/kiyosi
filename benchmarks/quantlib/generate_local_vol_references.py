@@ -82,7 +82,9 @@ def generate(cases, selected, executable):
                 profile.update(scheme="implicit_euler", damping=0)
             probe = case | {"profiles": {"quantlib": profile}}
             values[name] = {
-                "price": run.native(executable, probe, "quantlib", 1)["price"],
+                "price": run.native(executable, probe, "quantlib", 1, warmup=False)[
+                    "price"
+                ],
                 "profile": profile,
             }
             print(case["id"], name, values[name]["price"], flush=True)

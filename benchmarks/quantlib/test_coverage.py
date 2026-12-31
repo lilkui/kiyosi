@@ -329,7 +329,8 @@ class CoverageTests(unittest.TestCase):
         previous = (HERE / "references/fd_local_vol.json").read_bytes()
         first = next(iter(cases))
 
-        def native(_executable, case, _backend, _iterations):
+        def native(_executable, case, _backend, _iterations, *, warmup):
+            self.assertFalse(warmup)
             if case["id"] != first:
                 raise KeyboardInterrupt
             return {"price": 1.0}
@@ -371,7 +372,8 @@ class CoverageTests(unittest.TestCase):
                 patch("run.native") as native,
             ):
 
-                def price(_executable, case, _backend, _iterations):
+                def price(_executable, case, _backend, _iterations, *, warmup):
+                    self.assertFalse(warmup)
                     if case["id"] == first and native.call_count == 1:
                         command_count = command.call_count
                         with (
@@ -424,7 +426,8 @@ class CoverageTests(unittest.TestCase):
                     row["uncertainty"] *= 2
                 edited = json.dumps(document).encode()
 
-                def price(*_, path=root / changed, contents=edited):
+                def price(*_, warmup, path=root / changed, contents=edited):
+                    self.assertFalse(warmup)
                     path.write_bytes(contents)
                     return {"price": 11.0}
 
