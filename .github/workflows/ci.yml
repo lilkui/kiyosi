@@ -48,6 +48,12 @@ jobs:
           cargo package -p kiyosi --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test -p kiyosi-python --lib --release --locked
+      - name: Check the Rust benchmark adapter against independent references
+        if: runner.os == 'Linux'
+        working-directory: benchmarks/quantlib
+        run: >-
+          python -m unittest test_run.NativeRustTests test_digitals_asian.DigitalAsianTests
+          test_fd.FiniteDifferenceTests test_local_vol.LocalVolatilityTests
 
   python-style:
     runs-on: ubuntu-26.04
