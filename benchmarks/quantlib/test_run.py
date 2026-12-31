@@ -335,7 +335,7 @@ class CommandTests(unittest.TestCase):
 
             with (
                 patch.object(calibrate_numerical, "HERE", root),
-                patch.object(calibrate_numerical, "load_entries", return_value={}),
+                patch.object(run, "load_entries", return_value={}),
                 patch.object(
                     calibrate_numerical, "american_reference", side_effect=reference
                 ),
@@ -345,9 +345,7 @@ class CommandTests(unittest.TestCase):
                     "prebuilt_rust_executable",
                     return_value=rust,
                 ),
-                patch.object(
-                    calibrate_numerical, "write_report", side_effect=publish
-                ) as writer,
+                patch.object(run, "write_report", side_effect=publish) as writer,
             ):
                 calibrate_numerical.main()
 
@@ -2476,6 +2474,9 @@ class ReportWriteTests(unittest.TestCase):
         write_report(references, previous)
         self.write_shared_american_evidence(root)
         previous_references = references.read_bytes()
+        (root / "rust").touch()
+        (root / "build").mkdir()
+        (root / "build/quantlib_bench").touch()
         expected_files = set(root.rglob("*.json"))
 
         def is_selected(experiment, backend, scenario):
@@ -2553,8 +2554,6 @@ class ReportWriteTests(unittest.TestCase):
                         prebuilt_rust_executable=lambda *_args, **_kwargs: (
                             root / "rust"
                         ),
-                        executable_fingerprints=lambda _: {},
-                        executable_fingerprints_changed=lambda *_: False,
                         command=lambda _: "{}",
                         seed_ensemble=ensemble,
                         native=price,

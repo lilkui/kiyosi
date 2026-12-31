@@ -9,33 +9,30 @@ from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
 from run import (
     HERE,
     accuracy,
-    check_file_snapshots,
     command,
     executable_fingerprints,
-    executable_fingerprints_changed,
-    load_entries,
+    load_calibration_inputs,
     match_build_evidence,
     native,
     prebuilt_rust_executable,
     read_build_evidence,
     seed_ensemble,
     validate_reference,
-    write_report,
+    write_calibration_report,
 )
 
 
 def main():
     started = time.monotonic()
-    case_path = HERE / "cases/american_monte_carlo.json"
     output = HERE / "references/american_monte_carlo.json"
+    cases, references, snapshots = load_calibration_inputs(
+        HERE, "american_monte_carlo", output
+    )
     numerical_reference = HERE / NUMERICAL_REFERENCE
-    snapshots = {
-        path: path.read_bytes() for path in (case_path, output, numerical_reference)
-    }
-    cases = load_entries(case_path, contents=snapshots[case_path])
+    snapshots[numerical_reference] = numerical_reference.read_bytes()
     case = cases["mc-american-put"]
     parallel_case = cases["mc-american-put-8-workers"]
-    reference = load_entries(output, contents=snapshots[output])[case["id"]]
+    reference = references[case["id"]]
     american = load_american_evidence(
         HERE, case, contents=snapshots[numerical_reference]
     )
@@ -149,14 +146,7 @@ def main():
         "source": "references/american_monte_carlo.json#calibration",
     }
 
-    def check_inputs():
-        if executable_fingerprints_changed(executables, fingerprints):
-            raise RuntimeError(
-                "native executables changed during American Monte Carlo calibration"
-            )
-        check_file_snapshots(snapshots, "American Monte Carlo calibration")
-
-    write_report(
+    write_calibration_report(
         output,
         {
             "schema_version": 1,
@@ -175,7 +165,10 @@ def main():
             ],
             "calibration": document,
         },
-        before_publish=check_inputs,
+        snapshots,
+        executables,
+        fingerprints,
+        operation="American Monte Carlo calibration",
     )
 
 

@@ -7,30 +7,19 @@ from run import (
     HERE,
     NATIVE_TIMEOUT_SECONDS,
     accuracy,
-    check_executable_fingerprints,
-    check_file_snapshots,
     command,
     executable_fingerprints,
-    load_entries,
+    load_calibration_inputs,
     native,
     prebuilt_rust_executable,
-    read_if_present,
     validate_references,
-    write_report,
+    write_calibration_report,
 )
 
 
 def main():
-    case_path = HERE / "cases/barriers.json"
-    reference_path = HERE / "references/barriers.json"
     output = HERE / "calibration/barriers.json"
-    snapshots = {
-        case_path: case_path.read_bytes(),
-        reference_path: reference_path.read_bytes(),
-        output: read_if_present(output),
-    }
-    cases = load_entries(case_path, contents=snapshots[case_path])
-    references = load_entries(reference_path, contents=snapshots[reference_path])
+    cases, references, snapshots = load_calibration_inputs(HERE, "barriers", output)
     validate_references(cases, references)
     executables = {
         "kiyosi": prebuilt_rust_executable(),
@@ -81,11 +70,7 @@ def main():
             }
         )
 
-    def check_inputs():
-        check_executable_fingerprints(executables, fingerprints, "barrier calibration")
-        check_file_snapshots(snapshots, "barrier calibration")
-
-    write_report(
+    write_calibration_report(
         output,
         {
             "schema_version": 1,
@@ -93,7 +78,10 @@ def main():
             "cases": rows,
             "protocol": "Native public price requests after construction; QuantLib forced recalculate+NPV; 3 warmups, iterations=1; full 15-pair timing verified separately through test_barriers.py.",
         },
-        before_publish=check_inputs,
+        snapshots,
+        executables,
+        fingerprints,
+        operation="barrier calibration",
     )
 
 

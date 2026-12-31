@@ -17,17 +17,16 @@ from run import (
     ROOT,
     build_rust,
     check_executable_fingerprints,
-    check_file_snapshots,
     command,
     executable_fingerprints,
     load_entries,
+    load_reference_cases,
     lock_reference_probe,
     native,
     prebuilt_rust_executable,
-    read_if_present,
     validate_reference,
     validate_reference_inputs,
-    write_report,
+    write_calibration_report,
 )
 
 NUMERICAL_REFERENCE = "references/numerical.json"
@@ -174,9 +173,7 @@ def main():
 def calibrate(executable):
     case_path = HERE / "cases/numerical.json"
     output = HERE / NUMERICAL_REFERENCE
-    case_contents = case_path.read_bytes()
-    previous = read_if_present(output)
-    cases = load_entries(case_path, contents=case_contents)
+    cases, snapshots = load_reference_cases(case_path, output)
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             validate_reference_inputs(
@@ -305,16 +302,13 @@ def calibrate(executable):
             {key: entry["absolute_error"] for key, entry in row["backends"].items()},
         )
 
-    def check_inputs():
-        check_executable_fingerprints(binaries, fingerprints, "numerical calibration")
-        check_file_snapshots(
-            {case_path: case_contents, output: previous}, "numerical calibration"
-        )
-
-    write_report(
+    write_calibration_report(
         output,
         {"schema_version": 1, "cases": references, "calibration": calibration},
-        before_publish=check_inputs,
+        snapshots,
+        binaries,
+        fingerprints,
+        operation="numerical calibration",
     )
 
 
