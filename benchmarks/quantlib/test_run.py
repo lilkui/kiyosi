@@ -1398,10 +1398,13 @@ class ReportWriteTests(unittest.TestCase):
                 "cases": [
                     {
                         "id": "crr-bsm-american-put",
+                        "value": 7.0,
+                        "uncertainty": 0.0001,
                         "provenance": {
                             "inputs": calibrate_numerical.AMERICAN_PROBE_INPUTS,
                             "evidence": {
-                                "quantlib_first_order_time_extrapolation": 7.0
+                                "quantlib_first_order_time_extrapolation": 7.0,
+                                "kiyosi_source": "fixture",
                             },
                         },
                     }
@@ -1735,6 +1738,26 @@ class ReportWriteTests(unittest.TestCase):
                         edit if changed == "destination" else self.previous,
                     )
 
+    def test_fd_generator_uses_the_shared_american_value_and_uncertainty(self):
+        root = self.path.parent
+        file = "cases/fd_bsm.json"
+        case = run.load_entries(run.HERE / file)["fd-bsm-american-put"]
+        write_report(root / file, {"schema_version": 1, "cases": [case]})
+        self.write_shared_american_evidence(root)
+        output = root / "references/fd_bsm.json"
+        with patch.object(generate_fd_references, "HERE", root):
+            generate_fd_references.main()
+            reference = run.load_entries(output)[case["id"]]
+            self.assertEqual(run.reference_values(reference), (7.0, 0.0001))
+            previous = output.read_bytes()
+            source = root / calibrate_numerical.NUMERICAL_REFERENCE
+            bundle = json.loads(source.read_bytes())
+            bundle["cases"][0]["value"] = 8.0
+            write_report(source, bundle)
+            with self.assertRaisesRegex(ValueError, "differs from extrapolation"):
+                generate_fd_references.main()
+            self.assertEqual(output.read_bytes(), previous)
+
     def test_fd_generator_preserves_references_when_american_evidence_changes(self):
         root = self.path.parent
         manifest = root / "cases/fd_bsm.json"
@@ -1747,7 +1770,7 @@ class ReportWriteTests(unittest.TestCase):
         )
         output = root / "references/fd_bsm.json"
         output.write_bytes(self.previous)
-        load_evidence = generate_fd_references.load_american_evidence
+        load_evidence = generate_fd_references.load_american_reference
         edit = evidence.read_bytes() + b"\n"
 
         def edit_during_pricing(*args, **kwargs):
@@ -1758,7 +1781,7 @@ class ReportWriteTests(unittest.TestCase):
             patch.object(generate_fd_references, "HERE", root),
             patch.object(
                 generate_fd_references,
-                "load_american_evidence",
+                "load_american_reference",
                 side_effect=edit_during_pricing,
             ),
             self.assertRaisesRegex(RuntimeError, "reference input changed"),
@@ -2734,7 +2757,7 @@ class ReportWriteTests(unittest.TestCase):
                     )
                     if not failed:
                         return {"price": 7.0}
-                    return {"price": 7.075 if scenario is parallel else 8.0}
+                    return {"price": 7.04995 if scenario is parallel else 7.09995}
 
                 with (
                     patch.multiple(
@@ -2793,8 +2816,8 @@ class ReportWriteTests(unittest.TestCase):
                         [{"price": 7.0}] * 2,
                     )
                     refreshed = run.load_entries(references)[case["id"]]
-                    self.assertEqual(refreshed["value"], 7.0)
                     for reference in bundle["cases"]:
+                        self.assertEqual(run.reference_values(reference), (7.0, 0.0001))
                         self.assertEqual(
                             reference["provenance"]["inputs"], case["inputs"]
                         )

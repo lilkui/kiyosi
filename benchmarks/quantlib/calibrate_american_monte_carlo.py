@@ -4,7 +4,7 @@ import copy
 import statistics
 import time
 
-from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
+from calibrate_numerical import NUMERICAL_REFERENCE, load_american_reference
 from run import (
     HERE,
     accuracy,
@@ -38,10 +38,10 @@ def main():
     case = cases[baseline_id]
     parallel_case = cases[parallel_id]
     reference = references[case["id"]]
-    american = load_american_evidence(
+    value, uncertainty, american = load_american_reference(
         HERE, case, contents=snapshots[numerical_reference]
     )
-    reference["value"] = american["quantlib_first_order_time_extrapolation"]
+    reference.update(value=value, uncertainty=uncertainty)
     reference["provenance"]["inputs"] = case["inputs"]
     reference["provenance"]["source"] = NUMERICAL_REFERENCE
     reference["provenance"]["evidence"] = american

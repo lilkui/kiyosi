@@ -25,6 +25,7 @@ from run import (
     native,
     native_libraries,
     prebuilt_rust_executable,
+    reference_values,
     validate_reference,
     validate_reference_inputs,
     write_calibration_report,
@@ -46,7 +47,7 @@ AMERICAN_PROBE_INPUTS = {
 }
 
 
-def load_american_evidence(root, case, *, contents=None):
+def load_american_reference(root, case, *, contents=None):
     """Read American finite-difference evidence from the reference bundle."""
     reference = load_entries(root / NUMERICAL_REFERENCE, contents=contents)[
         "crr-bsm-american-put"
@@ -57,7 +58,11 @@ def load_american_evidence(root, case, *, contents=None):
     if case["family"] == "mc_american_bsm":
         inputs.setdefault("exercise", "american")
     validate_reference_inputs({**case, "inputs": inputs}, reference)
-    return reference["provenance"]["evidence"]
+    value, uncertainty = reference_values(reference)
+    evidence = reference["provenance"]["evidence"]
+    if value != evidence["quantlib_first_order_time_extrapolation"]:
+        raise ValueError("American reference value differs from extrapolation")
+    return value, uncertainty, evidence
 
 
 def analytic(inputs, precision):

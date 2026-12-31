@@ -4,7 +4,7 @@ import copy
 from decimal import localcontext
 from pathlib import Path
 
-from calibrate_numerical import NUMERICAL_REFERENCE, load_american_evidence
+from calibrate_numerical import NUMERICAL_REFERENCE, load_american_reference
 from generate_barrier_references import reference as barrier_price
 from generate_digitals_asian_references import price as digital_price
 from generate_european_references import price as vanilla_price
@@ -55,14 +55,14 @@ def main():
     rows = []
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
-            evidence = load_american_evidence(
+            value, uncertainty, evidence = load_american_reference(
                 HERE, case, contents=snapshots[evidence_path]
             )
             rows.append(
                 {
                     "id": case["id"],
-                    "value": evidence["quantlib_first_order_time_extrapolation"],
-                    "uncertainty": 5e-5,
+                    "value": value,
+                    "uncertainty": uncertainty,
                     "provenance": {
                         "inputs": case["inputs"],
                         "method": "Independent Rust/QuantLib FD space, time and domain refinement with first-order time extrapolation",
