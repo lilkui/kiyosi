@@ -43,6 +43,7 @@ from run import (
 )
 
 RUNNER = Path(__file__).with_name("run.py")
+MC_LIBRARIES = {"kiyosi": {"skip_warmup": True}, "quantlib": {}}
 
 
 class CommandTests(unittest.TestCase):
@@ -1919,7 +1920,7 @@ class ReportWriteTests(unittest.TestCase):
                         ),
                         patch.object(adapter_module, "native", side_effect=price),
                         patch.object(
-                            adapter_module, "native_libraries", return_value={}
+                            adapter_module, "native_libraries", return_value=MC_LIBRARIES
                         ),
                         patch.object(
                             calibrate_monte_carlo, "seed_ensemble", return_value=sample
@@ -2333,7 +2334,8 @@ class ReportWriteTests(unittest.TestCase):
         quotes = {}
         fail_one_step = False
 
-        def simulate(case, _, __, backend):
+        def simulate(case, _, __, backend, *, warmup):
+            self.assertIs(warmup, backend == "quantlib")
             profile = case["profiles"][backend]
             passed = (
                 profile["path_count"] > 65536
@@ -2365,7 +2367,9 @@ class ReportWriteTests(unittest.TestCase):
             patch.object(
                 calibrate_monte_carlo, "prebuilt_rust_executable", return_value=rust
             ),
-            patch.object(calibrate_monte_carlo, "native_libraries", return_value={}),
+            patch.object(
+                calibrate_monte_carlo, "native_libraries", return_value=MC_LIBRARIES
+            ),
             patch.object(calibrate_monte_carlo, "native", side_effect=native),
             patch.object(calibrate_monte_carlo, "seed_ensemble", side_effect=simulate),
             patch("builtins.print"),
@@ -2415,7 +2419,7 @@ class ReportWriteTests(unittest.TestCase):
                     )
                 }
 
-                def simulate(*_, binary=target):
+                def simulate(*_, warmup, binary=target):
                     binary.write_text("rebuilt adapter")
                     return sample
 
@@ -2431,7 +2435,11 @@ class ReportWriteTests(unittest.TestCase):
                         "prebuilt_rust_executable",
                         return_value=rust,
                     ),
-                    patch.object(calibrate_monte_carlo, "native_libraries", return_value={}),
+                    patch.object(
+                        calibrate_monte_carlo,
+                        "native_libraries",
+                        return_value=MC_LIBRARIES,
+                    ),
                     patch.object(
                         calibrate_monte_carlo, "native", return_value={"price": price}
                     ),
@@ -2611,7 +2619,8 @@ class ReportWriteTests(unittest.TestCase):
             {"executables": run.executable_fingerprints(executables)},
         )
 
-        def sample(_case, _reference, executable, backend):
+        def sample(_case, _reference, executable, backend, *, warmup):
+            self.assertIs(warmup, backend == "quantlib")
             if backend == "quantlib":
                 executable.write_bytes(b"rebuilt QuantLib adapter")
             return {
@@ -2627,7 +2636,7 @@ class ReportWriteTests(unittest.TestCase):
             patch.multiple(
                 calibrate_american_monte_carlo,
                 HERE=root,
-                native_libraries=lambda _: {},
+                native_libraries=lambda _: MC_LIBRARIES,
                 seed_ensemble=sample,
                 native=lambda *_: {"price": 7.0},
             ),
@@ -2731,8 +2740,15 @@ class ReportWriteTests(unittest.TestCase):
                     return replace(temporary, destination)
 
                 def ensemble(
-                    experiment, _reference, _executable, backend, gate=failed_gate
+                    experiment,
+                    _reference,
+                    _executable,
+                    backend,
+                    *,
+                    warmup,
+                    gate=failed_gate,
                 ):
+                    self.assertIs(warmup, backend == "quantlib")
                     result = {
                         "samples": [{"price": 7.0}] * 2,
                         "rmse": 0.0,
@@ -2767,7 +2783,7 @@ class ReportWriteTests(unittest.TestCase):
                         prebuilt_rust_executable=lambda *_args, **_kwargs: (
                             root / "rust"
                         ),
-                        native_libraries=lambda _: {},
+                        native_libraries=lambda _: MC_LIBRARIES,
                         seed_ensemble=ensemble,
                         native=price,
                     ),

@@ -79,7 +79,11 @@ def main():
                 profile = case["profiles"][backend] | refinement
                 experiment = case | {"profiles": {backend: profile}}
                 ensemble = seed_ensemble(
-                    experiment, references[case["id"]], executable, backend
+                    experiment,
+                    references[case["id"]],
+                    executable,
+                    backend,
+                    warmup=libraries[backend].get("skip_warmup") is not True,
                 )
                 timing_batch = native(executable, experiment, backend, 1)
                 repeat = native(executable, experiment, backend, 1)

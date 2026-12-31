@@ -86,7 +86,13 @@ def main():
         for dimension, scenario, refinement in profiles:
             profile = scenario["profiles"][backend] | refinement
             experiment = scenario | {"profiles": {backend: profile}}
-            ensemble = seed_ensemble(experiment, reference, executable, backend)
+            ensemble = seed_ensemble(
+                experiment,
+                reference,
+                executable,
+                backend,
+                warmup=document["libraries"][backend].get("skip_warmup") is not True,
+            )
             timing = native(executable, experiment, backend, 1)
             row = {
                 "case_id": experiment["id"],
