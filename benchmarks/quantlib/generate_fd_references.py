@@ -10,6 +10,7 @@ from generate_digitals_asian_references import price as digital_price
 from generate_european_references import price as vanilla_price
 from generate_european_references import validated_price
 from run import load_reference_cases, write_reference_report
+from suite_coverage import fd_touch_settlement
 
 HERE = Path(__file__).resolve().parent
 
@@ -37,7 +38,7 @@ def analytic(case, precision):
         if inputs["payoff"] == "cash":
             inputs["payout"] = inputs.pop("cash")
     if product == "touch":
-        inputs["settlement"] = inputs["settlement"].removeprefix("at_")
+        inputs["settlement"] = fd_touch_settlement(inputs["activation"], inputs.get("settlement"))
     with localcontext() as context:
         context.prec = precision
         return barrier_price(case)

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from generate_european_references import PI, normal_cdf, option_sign, validated_price
 from run import load_reference_cases, write_reference_report
+from suite_coverage import validate_barrier_terms
 
 HERE = Path(__file__).resolve().parent
 
@@ -31,6 +32,8 @@ def normal(x):
 
 
 def reference(case, images=8, *, elapsed_days=None):
+    family = case["family"]
+    validate_barrier_terms(family, case["inputs"])
     p = {
         key: D(str(value)) if isinstance(value, (float, int)) else value
         for key, value in case["inputs"].items()
@@ -52,7 +55,6 @@ def reference(case, images=8, *, elapsed_days=None):
     discount = (-r).exp()
     x = s.ln()
     strike = p.get("strike", s).ln()
-    family = case["family"]
 
     def moment(mean, beta, lo, hi):
         shifted = mean + beta * variance

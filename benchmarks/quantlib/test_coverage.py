@@ -15,6 +15,7 @@ import calibrate_numerical
 import generate_barrier_references
 import generate_digitals_asian_references
 import generate_european_references
+import generate_fd_references
 import generate_greek_references
 import generate_heston_references
 import generate_local_vol_references
@@ -22,7 +23,7 @@ from benchmark_test_support import write_python_adapter
 from calibrate_fd import domain_probes
 from compare_fd_accuracy import main as compare_fd_accuracy
 from run import load_entries, validate_reference_inputs
-from suite_coverage import GREEK_BUNDLES
+from suite_coverage import GREEK_BUNDLES, REQUIRED, matches
 
 HERE = Path(__file__).resolve().parent
 
@@ -74,6 +75,34 @@ class CoverageTests(unittest.TestCase):
         barrier["inputs"]["option"] = "Call"
         with self.assertRaisesRegex(ValueError, "option"):
             generate_barrier_references.reference(barrier)
+
+    def test_reference_and_coverage_reject_invalid_payoffs_and_barrier_terms(self):
+        digital = load_entries(HERE / "cases/digitals_asian.json")["digital-bsm-cash-call"]
+        digital["inputs"]["payout"] = "casH"
+        with self.assertRaisesRegex(ValueError, "payout"):
+            generate_digitals_asian_references.price(digital, 50)
+        barriers = load_entries(HERE / "cases/barriers.json")
+        for identifier, field, value in (
+            ("barrier-down-out-call-rebate", "activation", "inn"),
+            ("barrier-down-out-call-rebate", "direction", "Down"),
+            ("binary-down-out-cash-call", "payoff", "stock"),
+            ("touch-up-in-cash-hit", "settlement", "at_hit"),
+            ("touch-up-out-cash-expiry", "settlement", "hit"),
+            ("double-touch-out-cash-expiry", "payoff", "asset"),
+        ):
+            case = barriers[identifier]
+            invalid = case | {"inputs": case["inputs"] | {field: value}}
+            with self.subTest(case=identifier, field=field):
+                with self.assertRaisesRegex(ValueError, field):
+                    generate_barrier_references.reference(invalid)
+                self.assertFalse(any(matches(invalid, cell) for cell in REQUIRED))
+
+    def test_fd_touch_requires_native_settlement_spelling(self):
+        case = load_entries(HERE / "cases/fd_bsm.json")["fd-bsm-up-one-touch-cash-hit"]
+        case["inputs"]["settlement"] = "hit"
+        with self.assertRaisesRegex(ValueError, "settlement"):
+            generate_fd_references.analytic(case, 90)
+        self.assertFalse(any(matches(case, cell) for cell in REQUIRED))
 
     def test_reference_formulas_reject_unsupported_inputs(self):
         barrier = next(iter(load_entries(HERE / "cases/barriers.json").values()))

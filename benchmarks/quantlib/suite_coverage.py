@@ -140,17 +140,20 @@ for exercise in ("european", "american"):
 require("MonteCarloBarrierEngine", "mc_barrier_bsm", "barrier")
 
 # Implicit semantics follow the native adapters, not case ID spelling.
-PRODUCTS = {
-    "european_bsm": "vanilla",
-    "european_bsm_greeks": "vanilla",
-    "digital_bsm": "digital",
-    "geometric_asian_bsm": "geometric_asian",
-    "arithmetic_asian_bsm": "arithmetic_asian",
+BARRIER_PRODUCTS = {
     "single_barrier_bsm": "barrier",
     "binary_barrier_bsm": "binary_barrier",
     "touch_bsm": "touch",
     "double_barrier_bsm": "double_barrier",
     "double_touch_bsm": "double_touch",
+}
+PRODUCTS = {
+    **BARRIER_PRODUCTS,
+    "european_bsm": "vanilla",
+    "european_bsm_greeks": "vanilla",
+    "digital_bsm": "digital",
+    "geometric_asian_bsm": "geometric_asian",
+    "arithmetic_asian_bsm": "arithmetic_asian",
     "quadrature_vanilla": "vanilla",
     "quadrature_digital": "digital",
     "crr_vanilla": "vanilla",
@@ -162,6 +165,33 @@ PRODUCTS = {
     "mc_american_bsm": "vanilla",
     "mc_barrier_bsm": "barrier",
 }
+
+
+def validate_barrier_terms(family, inputs):
+    """Check the native barrier choices before pricing or counting a case."""
+    if family not in BARRIER_PRODUCTS:
+        raise ValueError("unsupported barrier reference family")
+    if inputs.get("activation") not in ("in", "out"):
+        raise ValueError("activation must be in or out")
+    if not family.startswith("double_") and inputs.get("direction") not in ("up", "down"):
+        raise ValueError("direction must be up or down")
+    if family in ("binary_barrier_bsm", "touch_bsm"):
+        if inputs.get("payoff") not in ("cash", "asset"):
+            raise ValueError("payoff must be cash or asset")
+    elif "payoff" in inputs:
+        raise ValueError(f"{family} has no payoff selector")
+    if family == "touch_bsm":
+        allowed = ("hit", "expiry") if inputs["activation"] == "in" else ("expiry",)
+        if inputs.get("settlement") not in allowed:
+            raise ValueError("invalid touch settlement")
+    elif "settlement" in inputs:
+        raise ValueError(f"{family} has no settlement selector")
+
+
+def fd_touch_settlement(activation, settlement):
+    if (activation, settlement) not in (("in", "at_hit"), ("out", "at_expiry")):
+        raise ValueError("FD touch settlement requires at_hit for in or at_expiry for out")
+    return settlement.removeprefix("at_")
 
 
 def matches(case, cell):
@@ -199,14 +229,20 @@ def matches(case, cell):
     if family in ("binary_barrier_bsm", "touch_bsm", "quadrature_digital"):
         semantics["payout"] = inputs.get("payoff")
     if "barrier_type" in inputs:
-        if not isinstance(inputs["barrier_type"], str):
+        if inputs["barrier_type"] not in ("up_in", "up_out", "down_in", "down_out"):
             return False
         semantics["activation"] = inputs["barrier_type"].split("_")[-1]
-    if not isinstance(semantics["settlement"], str):
+    try:
+        if family in ("fd_bsm", "fd_local_vol") and semantics["product"] == "touch":
+            semantics["settlement"] = fd_touch_settlement(
+                semantics.get("activation"), inputs.get("settlement")
+            )
+        elif family in BARRIER_PRODUCTS:
+            validate_barrier_terms(family, inputs)
+        elif family == "mc_barrier_bsm":
+            validate_barrier_terms("single_barrier_bsm", inputs)
+    except ValueError:
         return False
-    semantics["settlement"] = {"at_hit": "hit", "at_expiry": "expiry"}.get(
-        semantics["settlement"], semantics["settlement"]
-    )
     if family == "fd_local_vol":
         points = [
             inputs.get(key)

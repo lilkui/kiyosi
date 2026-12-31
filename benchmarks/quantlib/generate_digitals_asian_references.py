@@ -19,6 +19,8 @@ def price(case, precision):
         discount = (-r * t).exp()
         variance = sigma * sigma
         if case["family"] == "digital_bsm":
+            if inputs.get("payout") not in ("cash", "asset"):
+                raise ValueError("payout must be cash or asset")
             width = sigma * t.sqrt()
             d2 = ((s / k).ln() + (r - q - variance / 2) * t) / width
             if inputs["payout"] == "cash":
@@ -26,6 +28,8 @@ def price(case, precision):
                     Decimal(str(inputs["cash"])) * discount * normal_cdf(sign * d2)
                 )
             return +(s * (-q * t).exp() * normal_cdf(sign * (d2 + width)))
+        if case["family"] not in ("geometric_asian_bsm", "arithmetic_asian_bsm"):
+            raise ValueError("unsupported digital or Asian reference family")
         if inputs.get("averaging_start") != inputs["valuation"]:
             raise ValueError("Asian reference requires averaging_start equal to valuation")
         if case["family"] == "geometric_asian_bsm":
