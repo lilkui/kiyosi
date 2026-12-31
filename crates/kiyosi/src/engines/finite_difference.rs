@@ -298,15 +298,11 @@ fn quote_surface_strikes(
     strikes: &[f64],
     quote: impl FnOnce(&[f64]) -> Result<Vec<Vec<f64>>>,
 ) -> Result<Vec<Vec<f64>>> {
-    if strikes.len() <= 1 {
-        return quote(strikes);
-    }
     let groups = StrikeGroups::new(strikes)?;
-    let unique = groups.unique()?;
-    if unique.len() == strikes.len() {
+    if groups.indices.is_empty() {
         return quote(strikes);
     }
-    quote(&unique)?
+    quote(&groups.unique()?)?
         .into_iter()
         .map(|row| groups.restore(row))
         .collect()
@@ -2015,6 +2011,13 @@ mod tests {
 
     #[test]
     fn surface_prices_each_strike_once_and_restores_every_row() -> Result<()> {
+        let shuffled = [110.0, 90.0, 100.0];
+        let rows = quote_surface_strikes(&shuffled, |unique| {
+            assert_eq!(unique, [90.0, 100.0, 110.0]);
+            Ok(vec![vec![3.0, 2.0, 1.0]])
+        })?;
+        assert_eq!(rows, [[1.0, 3.0, 2.0]]);
+
         let strikes = [110.0, 90.0, 110.0, 100.0];
         let rows = quote_surface_strikes(&strikes, |unique| {
             assert_eq!(unique, [90.0, 100.0, 110.0]);
