@@ -23,6 +23,24 @@ const DEFAULT_STEP_COUNT: i32 = 50;
 const SCHEDULED_WORKSPACE_BUDGET: usize = 1 << 30;
 const TERMINAL_PEAK_SCALING_WIDTH: f64 = 25.0;
 
+macro_rules! impl_resolved_seed {
+    () => {
+        /// Returns a replayable engine, drawing a seed only when none is configured.
+        ///
+        /// The returned engine preserves all other sampling settings. See
+        /// [`crate::MonteCarloVanillaEngine::with_resolved_seed`] for an example.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`crate::Error::Io`] if system entropy is unavailable.
+        pub fn with_resolved_seed(&self) -> crate::Result<Self> {
+            Ok(Self {
+                settings: self.settings.with_resolved_seed()?,
+            })
+        }
+    };
+}
+
 macro_rules! prepare_seeded_request {
     ($engine:expr, $settings:expr) => {{
         if $settings.seed.is_some() {

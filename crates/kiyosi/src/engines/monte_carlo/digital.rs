@@ -21,21 +21,7 @@ pub struct MonteCarloDigitalEngine {
 }
 
 impl MonteCarloDigitalEngine {
-    /// Returns a replayable engine, drawing a seed only when none is configured.
-    ///
-    /// The returned engine copies all other controls, including any integration or
-    /// exercise grid. Save it before pricing to replay the calculation within the
-    /// same build. See
-    /// [`crate::MonteCarloVanillaEngine::with_resolved_seed`] for an example.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::Error::Io`] if system entropy is unavailable.
-    pub fn with_resolved_seed(&self) -> crate::Result<Self> {
-        Ok(Self {
-            settings: self.settings.with_resolved_seed()?,
-        })
-    }
+    impl_resolved_seed!();
 
     /// Creates an engine with validated shared CPU sampling settings.
     ///
