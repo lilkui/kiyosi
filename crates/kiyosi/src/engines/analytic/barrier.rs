@@ -210,7 +210,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
     };
     let x = option.strike();
     let moneyness = log_ratio(spot, x);
-    let ([width, _, x2, y1, y2], reflected) =
+    let ([width, x2, y1, y2], reflected) =
         barrier_terms(moneyness, [ratio, shift, forward], carry, sigma, t);
     let barrier_strike = log_ratio(option.barrier_level(), x);
     let call = option.option_type() == OptionType::Call;
@@ -383,7 +383,7 @@ pub(super) fn barrier_terms(
     carry: f64,
     sigma: f64,
     time: f64,
-) -> ([f64; 5], impl Fn(f64, f64, f64, f64, bool) -> f64) {
+) -> ([f64; 4], impl Fn(f64, f64, f64, f64, bool) -> f64) {
     let root = time.sqrt();
     let width = sigma * root;
     let mu = carry / sigma / sigma - 0.5;
@@ -422,7 +422,6 @@ pub(super) fn barrier_terms(
     (
         [
             width,
-            argument(moneyness),
             standardize(forward, sigma, root) + 0.5 * width,
             argument(2.0 * ratio + moneyness),
             argument(ratio + shift),

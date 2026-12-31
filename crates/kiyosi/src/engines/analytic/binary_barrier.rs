@@ -225,13 +225,17 @@ impl Contract<'_> {
         let strike_above = strike > option.barrier_level();
         let direction = digital.map(DigitalOption::option_type);
         let call = direction == Some(OptionType::Call);
-        let ([width, x1, x2, y1, y2], reflected) = barrier_terms(
+        let ([width, x2, y1, y2], reflected) = barrier_terms(
             log_ratio(spot, strike),
             [ratio, shift, forward],
             carry,
             sigma,
             t,
         );
+        let x1 = digital.map_or(x2, |_| {
+            let gap = context.log_forward_moneyness(option.expiry_time(), strike, carry * t);
+            standardize(gap, sigma, t.sqrt()) + 0.5 * width
+        });
         let barrier_strike = log_ratio(option.barrier_level(), strike);
         let phi = if direction.is_some() {
             if call { 1.0 } else { -1.0 }

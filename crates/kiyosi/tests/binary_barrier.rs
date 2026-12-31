@@ -1038,6 +1038,30 @@ fn cash_one_touch_preserves_probability_at_the_forward_barrier() -> Result<()> {
 }
 
 #[test]
+fn remote_knock_out_preserves_the_digital_price_at_an_exact_forward_strike() -> Result<()> {
+    let start = day(2025, 1, 1);
+    let end = day(2026, 1, 1);
+    let curve = |factor| RateTermStructure::new(start, vec![end], vec![factor]);
+    let discount = 0.9375;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(curve(discount)?, curve(0.96875)?, 1e-18)?,
+        93.75,
+        start,
+    )?;
+    for (direction, level, kind) in [
+        (OptionType::Call, 30.0, BarrierType::DownAndOut),
+        (OptionType::Put, 150.0, BarrierType::UpAndOut),
+    ] {
+        let terms = BinaryBarrierTerms::new(direction, 96.875, start, end, level, kind);
+        let option = BinaryBarrierOption::cash(terms, 1.0)?;
+        let price = AnalyticBinaryBarrierEngine.price(&option, &context)?;
+        // The remote barrier has negligible hit probability. Half the paths pay.
+        assert!((price - 0.5 * discount).abs() < 1e-14, "{kind:?}: {price}");
+    }
+    Ok(())
+}
+
+#[test]
 fn continuous_touch_includes_the_expiry_fixing_at_an_exact_forward_barrier() -> Result<()> {
     let start = day(2025, 1, 1);
     let end = day(2026, 1, 1);
