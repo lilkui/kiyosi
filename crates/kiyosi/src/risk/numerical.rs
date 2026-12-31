@@ -83,6 +83,20 @@ pub(crate) fn expiry_greeks(
         .into_iter()
         .any(|g| request.has(g))
     {
+        let two_h = 2.0 * h;
+        let speed_available = request.has(Greek::Speed)
+            && two_h.is_finite()
+            && spot > two_h
+            && symmetric_shift(spot, two_h) == two_h
+            && !option.at_spot_discontinuity(context, two_h);
+        if let Some(delta) = option.linear_expiry_delta(spot) {
+            result.set(request, Greek::Delta, delta)?;
+            result.set(request, Greek::Gamma, 0.0)?;
+            if speed_available {
+                result.set(request, Greek::Speed, 0.0)?;
+            }
+            return Ok(result);
+        }
         let shifted_price = |spot| {
             price(&context.replace(PricingContextChanges {
                 spot_price: Some(spot),
@@ -98,13 +112,7 @@ pub(crate) fn expiry_greeks(
             Greek::Gamma,
             ((up - center) - (center - down)) / h / h,
         )?;
-        let two_h = 2.0 * h;
-        if request.has(Greek::Speed)
-            && two_h.is_finite()
-            && spot > two_h
-            && symmetric_shift(spot, two_h) == two_h
-            && !option.at_spot_discontinuity(context, two_h)
-        {
+        if speed_available {
             let up2 = shifted_price(spot + two_h)?;
             let down2 = shifted_price(spot - two_h)?;
             result.set(

@@ -472,7 +472,6 @@ fn native_terminal_greeks_honor_spot_bumps_through_trait_and_direct_calls() -> R
 #[test]
 fn terminal_vanilla_greeks_match_payoff_derivatives_across_engines() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
-    let context = context(120.0)?;
     let sampling = MonteCarloSettings {
         path_count: 32,
         seed: Some(42),
@@ -495,7 +494,13 @@ fn terminal_vanilla_greeks_match_payoff_derivatives_across_engines() -> Result<(
     ];
     macro_rules! check {
         ($contract:ident, $engines:expr) => {
-            for direction in [OptionType::Call, OptionType::Put] {
+            for (direction, spot, delta) in [
+                (OptionType::Call, 120.0, 1.0),
+                (OptionType::Put, 120.0, 0.0),
+                (OptionType::Put, 0.0001, -1.0),
+                (OptionType::Put, 0.000001, -1.0),
+            ] {
+                let context = context(spot)?;
                 let option = $contract::new(direction, 100.0, start, context.valuation_time())?;
                 for engine in &$engines {
                     let result = engine.price_with_greeks_with_settings(
@@ -504,16 +509,7 @@ fn terminal_vanilla_greeks_match_payoff_derivatives_across_engines() -> Result<(
                         GreeksRequest::all(),
                         Default::default(),
                     )?;
-                    assert!(
-                        (result.require(Greek::Delta)?
-                            - if direction == OptionType::Call {
-                                1.0
-                            } else {
-                                0.0
-                            })
-                        .abs()
-                            < 1e-10
-                    );
+                    assert_eq!(result.require(Greek::Delta)?, delta);
                     for greek in [
                         Greek::Gamma,
                         Greek::Speed,
@@ -533,13 +529,12 @@ fn terminal_vanilla_greeks_match_payoff_derivatives_across_engines() -> Result<(
                         engine.as_ref(),
                         &option,
                         &context,
-                        GreeksRequest::new([Greek::Delta]),
+                        GreeksRequest::new([Greek::Delta, Greek::Gamma, Greek::Speed]),
                         Default::default(),
                     )?;
-                    assert!(
-                        (bumped.require(Greek::Delta)? - result.require(Greek::Delta)?).abs()
-                            < 1e-10
-                    );
+                    assert_eq!(bumped.require(Greek::Delta)?, delta);
+                    assert_eq!(bumped.require(Greek::Gamma)?, 0.0);
+                    assert_eq!(bumped.require(Greek::Speed)?, 0.0);
                 }
             }
         };

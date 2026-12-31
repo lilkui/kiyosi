@@ -12,6 +12,19 @@ pub enum OptionType {
     Put,
 }
 
+impl OptionType {
+    #[expect(
+        clippy::float_cmp,
+        reason = "Exact strike equality locates the terminal payoff kink."
+    )]
+    pub(crate) fn expiry_delta(self, spot: f64, strike: f64) -> Option<f64> {
+        (spot != strike).then(|| match self {
+            Self::Call => f64::from(spot > strike),
+            Self::Put => -f64::from(spot < strike),
+        })
+    }
+}
+
 /// Owns a validated European vanilla contract.
 ///
 /// Fixed strike and terminal settlement permit valuation before its effective
@@ -160,6 +173,14 @@ pub trait OptionContract {
         None
     }
 
+    /// Returns the exact slope on a linear segment of the expiry payoff.
+    ///
+    /// [`crate::numerical_greeks`] checks [`Self::at_spot_discontinuity`] before
+    /// using this slope and zero higher derivatives. The default uses price bumps.
+    fn linear_expiry_delta(&self, _spot: f64) -> Option<f64> {
+        None
+    }
+
     /// Reports whether every Greek is unavailable at a pre-expiry spot discontinuity.
     ///
     /// Defaults to deterministic BSM discontinuities from [`Self::at_spot_discontinuity`]
@@ -222,6 +243,9 @@ impl OptionContract for EuropeanOption {
     }
     fn valuation_start(&self) -> Option<Timestamp> {
         None
+    }
+    fn linear_expiry_delta(&self, spot: f64) -> Option<f64> {
+        self.option_type().expiry_delta(spot, self.strike())
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         (context.valuation_time() == self.expiry_time()
@@ -544,6 +568,9 @@ impl OptionContract for AmericanOption {
             OptionType::Call => (spot - strike).max(0.0),
             OptionType::Put => (strike - spot).max(0.0),
         })
+    }
+    fn linear_expiry_delta(&self, spot: f64) -> Option<f64> {
+        self.option_type().expiry_delta(spot, self.strike())
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
         let end = self.expiry_time();
