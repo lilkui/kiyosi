@@ -312,20 +312,34 @@ pub(crate) fn time_stencil(
     if before_width > 0 && after_width > 0 {
         shift = shift.min(before_width).min(after_width);
     }
-    let mut before = time.add_micros(-shift.min(before_width))?;
-    let mut after = time.add_micros(shift.min(after_width))?;
-    while settings.time_shift.is_none()
-        && shift > 1
-        && !option.time_stencil_available(context, before, after)
-    {
+    let initial_shift = shift;
+    loop {
+        let before = time.add_micros(-shift.min(before_width))?;
+        let after = time.add_micros(shift.min(after_width))?;
+        if before != after && option.time_stencil_available(context, before, after) {
+            return Ok(Some((before, after)));
+        }
+        if settings.time_shift.is_some() || shift <= 1 {
+            return Ok(None);
+        }
+        // Deterministic payoffs need a centered step near a change in payout.
+        if !crate::engines::deterministic::enabled(context)
+            && shift <= initial_shift / 64
+            && before < time
+            && time < after
+        {
+            let step = shift * 8;
+            for (left, right) in [
+                (time, time.add_micros(step)?),
+                (time.add_micros(-step)?, time),
+            ] {
+                if option.time_stencil_available(context, left, right) {
+                    return Ok(Some((left, right)));
+                }
+            }
+        }
         shift /= 2;
-        before = time.add_micros(-shift.min(before_width))?;
-        after = time.add_micros(shift.min(after_width))?;
     }
-    Ok(
-        (before != after && option.time_stencil_available(context, before, after))
-            .then_some((before, after)),
-    )
 }
 
 pub(crate) fn complete_greeks(

@@ -1309,6 +1309,47 @@ fn numerical_stencils_keep_feasible_measures_and_fail_on_feasible_pricing_errors
 }
 
 #[test]
+fn time_greeks_after_the_last_barrier_fixing_match_vanilla() -> Result<()> {
+    let (vanilla, market) = market();
+    let start = vanilla.effective_time();
+    let end = vanilla.expiry_time();
+    let fixing = start.add_days(33)?;
+    let mut terms = BarrierOptionTerms::new(
+        OptionType::Call,
+        100.0,
+        start,
+        end,
+        80.0,
+        BarrierType::DownAndOut,
+    );
+    terms.observation_schedule = Some(ObservationSchedule::new(
+        vec![fixing],
+        start,
+        end,
+        &TradingCalendar::weekdays(),
+    )?);
+    terms.touch_state = Some(BarrierTouchState::Untouched);
+    let option = BarrierOption::new(terms)?;
+    let request = GreeksRequest::new([Greek::Color, Greek::Charm, Greek::Theta]);
+    for micros in [1, 2, 1000] {
+        let context = market.replace(PricingContextChanges {
+            valuation_time: Some(fixing.add_micros(micros)?),
+            ..Default::default()
+        })?;
+        let exact = AnalyticEuropeanEngine.price_with_greeks(&vanilla, &context, request)?;
+        let actual = AnalyticBarrierEngine.price_with_greeks(&option, &context, request)?;
+        for (greek, tolerance) in [
+            (Greek::Color, 5e-5),
+            (Greek::Charm, 1e-4),
+            (Greek::Theta, 0.005),
+        ] {
+            assert!((actual.require(greek)? - exact.require(greek)?).abs() < tolerance);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn numerical_time_greeks_remain_stable_near_curve_boundaries() -> Result<()> {
     let (option, _) = market();
     let start = option.effective_time();
