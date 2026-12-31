@@ -4,8 +4,8 @@ use crate::engines::analytic::barrier::resolved_price_with_state;
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
     GAUSS_LEGENDRE_UNIT_5, LOG_DENSITY, Sum, adaptive_simpson, checked, log_difference,
-    log_interval_mass, log_mean_exponential, log_normal_tail, log_ratio, scaled_cash,
-    scaled_signed_cash,
+    log_interval_mass, log_mean_exponential, log_narrow_interval_mass, log_normal_tail, log_ratio,
+    scaled_cash, scaled_signed_cash,
 };
 use crate::{
     AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOptionChanges, BarrierType, Error,
@@ -222,21 +222,22 @@ impl AbsorbingDistribution {
         // make the spectral sum ill-conditioned.
         let mild_tilt = ((drift / volatility) * (band / volatility) + order * band).abs() <= 4.0;
         if ratio < 0.5 && !(near_wall && ratio >= 0.0625 && mild_tilt) {
-            let image = |k: f64, reflected: bool| {
+            let slope = (drift / volatility) / volatility + order;
+            let log_image = |k: f64, reflected: bool| {
                 let shift = k * band;
                 let distance = if reflected { initial + shift } else { shift };
                 let exponent = if distance == 0.0 {
                     base
                 } else {
-                    base - 2.0 * distance * ((drift / volatility) / volatility + order)
+                    base - 2.0 * distance * slope
                 };
                 let low = (centered(lower) + 2.0 * distance) / deviation;
                 let high = (centered(upper) + 2.0 * distance) / deviation;
                 if low >= high {
-                    return 0.0;
+                    return f64::NEG_INFINITY;
                 }
                 if low <= 10.0 && high >= -10.0 {
-                    return (exponent + log_interval_mass(low, high)).exp();
+                    return exponent + log_interval_mass(low, high);
                 }
                 // Combine reflection and Gaussian exponents before low-volatility cancellation.
                 let tail = |boundary: f64, z: f64| {
@@ -263,31 +264,51 @@ impl AbsorbingDistribution {
                 } else {
                     tail(upper, -high)
                 };
-                log_difference(large, small).exp()
+                log_difference(large, small)
+            };
+            let change = -2.0 * initial * slope;
+            let pair = |k: f64| {
+                let direct = log_image(k, false);
+                if !near_wall || change.abs() > 0.25 {
+                    return [direct.exp(), -log_image(k, true).exp()];
+                }
+                // Reflection shifts both interval ends by twice the initial gap.
+                // Separate its weight change from the two narrow strips of mass.
+                let shift = k * band;
+                let weight = base - 2.0 * shift * slope + change;
+                let span = 2.0 * initial / deviation;
+                let strip = |boundary| {
+                    let low = (centered(boundary) + 2.0 * shift) / deviation;
+                    let mass = log_narrow_interval_mass(low + 0.5 * span, span)
+                        .unwrap_or_else(|| log_interval_mass(low, low + span));
+                    (weight + mass).exp()
+                };
+                [
+                    scaled_signed_cash(-change.exp_m1(), direct),
+                    strip(lower) - strip(upper),
+                ]
             };
             if complement {
                 // Terminal spots outside the band have touched. Inside, the
                 // unrestricted density cancels the original image exactly.
                 sum.add(unrestricted(payoff_lower, lower));
                 sum.add(unrestricted(upper, payoff_upper));
+                sum.add(log_image(0.0, true).exp());
             } else {
-                sum.add(image(0.0, false));
+                for term in pair(0.0) {
+                    sum.add(term);
+                }
             }
             let orientation = if complement { -1.0 } else { 1.0 };
-            sum.add(-orientation * image(0.0, true));
             scale = 1.0_f64.max(sum.total().abs());
             for index in 1..=64 {
                 let k = f64::from(index);
-                let terms = [
-                    image(k, false),
-                    image(k, true),
-                    image(-k, false),
-                    image(-k, true),
-                ];
-                for (term, sign) in terms.into_iter().zip([1.0, -1.0, 1.0, -1.0]) {
-                    sum.add(orientation * sign * term);
+                let mut magnitude = 0.0;
+                for term in pair(k).into_iter().chain(pair(-k)) {
+                    sum.add(orientation * term);
+                    magnitude += term.abs();
                 }
-                if index >= 2 && terms.iter().sum::<f64>() <= 1e-16 * scale {
+                if index >= 2 && magnitude <= 1e-16 * scale {
                     converged = true;
                     break;
                 }

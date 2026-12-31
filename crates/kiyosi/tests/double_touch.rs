@@ -25,6 +25,35 @@ fn market(spot: f64) -> PricingContext {
 }
 
 #[test]
+fn double_no_touch_preserves_survival_next_to_the_lower_wall_under_drift() -> Result<()> {
+    let spot = 100.0_f64;
+    let lower = f64::from_bits(spot.to_bits() - 1);
+    // 90-digit image sums with the exact binary lower level and 12 image pairs.
+    for (rate, sigma, upper, expected) in [
+        (0.05, 0.1, 250.0, 1.794_261_624_681_121e-7),
+        (0.2, 0.2, 250.0, 1.162_892_353_444_160_5e-7),
+        (0.3, 0.1, 130.0, 1.128_298_192_628_714_8e-7),
+        (-0.15, 0.1, 160.0, 8.626_595_019_092_038e-9),
+    ] {
+        let mut terms = terms(DoubleBarrierType::KnockOut);
+        terms.lower_barrier = lower;
+        terms.upper_barrier = upper;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, sigma)?,
+            spot,
+            terms.effective_time,
+        )?;
+        let option = DoubleTouchOption::cash(terms, 1e8)?;
+        let price = AnalyticDoubleTouchEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-11,
+            "{rate}: {price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn double_no_touch_retains_the_gap_to_the_upper_wall() -> Result<()> {
     let spot = 100.0_f64;
     let upper = f64::from_bits(spot.to_bits() + 1);
