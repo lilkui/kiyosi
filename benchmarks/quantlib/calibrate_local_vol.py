@@ -8,6 +8,26 @@ from calibrate_fd import domain_probes
 HERE = Path(__file__).resolve().parent
 
 
+def reference_probes(case):
+    """Refine time, space and domain for the two reference grids."""
+    grids = {
+        "fd-local-vol-asset-digital-put": (6400, "domain_constant_spacing"),
+        "fd-local-vol-terminal-up-in-asset": (3200, "continuation_constant_spacing"),
+    }
+    if case["id"] not in grids:
+        return {}
+    space, domain = grids[case["id"]]
+    probes = {
+        f"reference_time_{time}": {"space": space, "time": time}
+        for time in (space // 4, space // 2, space)
+    }
+    probes[f"reference_space_{2 * space}"] = {"space": 2 * space, "time": space}
+    profile = case["profiles"]["kiyosi"] | {"space": 2 * space}
+    expanded = domain_probes(case | {"profiles": {"kiyosi": profile}})[domain]
+    probes["reference_domain_600"] = expanded | {"time": space}
+    return probes
+
+
 def main():
     """Check separately refined native profiles against independent references."""
     destination = HERE / "calibration/fd_local_vol.json"
@@ -73,46 +93,7 @@ def main():
             if backend == "kiyosi":
                 variants["initial_time_400"] = {"time": 400}
                 variants.update(domain_probes(case))
-                if case["id"] == "fd-local-vol-asset-digital-put":
-                    variants.update(
-                        {
-                            "reference_time_1600": {"space": 6400, "time": 1600},
-                            "reference_time_3200": {"space": 6400, "time": 3200},
-                            "reference_time_6400": {"space": 6400, "time": 6400},
-                            "reference_space_12800": {"space": 12800, "time": 6400},
-                            "reference_domain_600": {
-                                **domain_probes(
-                                    {
-                                        **case,
-                                        "profiles": {
-                                            "kiyosi": {**profile, "space": 12800}
-                                        },
-                                    }
-                                )["domain_constant_spacing"],
-                                "time": 6400,
-                            },
-                        }
-                    )
-                if case["id"] == "fd-local-vol-terminal-up-in-asset":
-                    variants.update(
-                        {
-                            "reference_time_800": {"space": 3200, "time": 800},
-                            "reference_time_1600": {"space": 3200, "time": 1600},
-                            "reference_time_3200": {"space": 3200, "time": 3200},
-                            "reference_space_6400": {"space": 6400, "time": 3200},
-                            "reference_domain_600": {
-                                **domain_probes(
-                                    {
-                                        **case,
-                                        "profiles": {
-                                            "kiyosi": {**profile, "space": 6400}
-                                        },
-                                    }
-                                )["continuation_constant_spacing"],
-                                "time": 3200,
-                            },
-                        }
-                    )
+                variants.update(reference_probes(case))
             else:
                 variants["mesher_040"] = {"mesher_vol": 0.4}
                 variants["mesher_060"] = {"mesher_vol": 0.6}

@@ -714,6 +714,22 @@ class CoverageTests(unittest.TestCase):
             },
         )
 
+    def test_local_vol_reference_probes_match_calibrated_grids(self):
+        cases = load_entries(HERE / "cases/fd_local_vol.json")
+        calibration = load_entries(HERE / "calibration/fd_local_vol.json")
+        for identifier, case in cases.items():
+            with self.subTest(case=identifier):
+                profile = case["profiles"]["kiyosi"]
+                probes = calibrate_local_vol.reference_probes(case)
+                self.assertEqual(
+                    {name: profile | changes for name, changes in probes.items()},
+                    {
+                        name: row["profile"]
+                        for name, row in calibration[identifier]["backends"]["kiyosi"].items()
+                        if name.startswith("reference_")
+                    },
+                )
+
     def test_fd_domain_probes_only_change_active_grids(self):
         bsm = load_entries(HERE / "cases/fd_bsm.json")
         local = load_entries(HERE / "cases/fd_local_vol.json")
