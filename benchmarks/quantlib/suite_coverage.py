@@ -1,5 +1,7 @@
 """Independent product/model coverage required by the counterpart inventory."""
 
+import math
+
 # Keep this inventory independent of cases/: deleting a scenario must expose a gap.
 REQUIRED = []
 
@@ -174,6 +176,22 @@ PRODUCTS = {
 }
 
 
+def finite_number(value):
+    """Accept JSON numbers without bool-to-number coercion."""
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def validate_double_barrier_levels(family, inputs):
+    """Both native adapters require an interior strike even for a zero payoff."""
+    lower, upper = inputs.get("lower"), inputs.get("upper")
+    if not finite_number(lower) or not finite_number(upper) or not 0 < lower < upper:
+        raise ValueError("invalid lower or upper barrier")
+    fields = ("spot", "strike") if family == "double_barrier_bsm" else ("spot",)
+    for field in fields:
+        if not finite_number(inputs.get(field)) or not lower < inputs[field] < upper:
+            raise ValueError(f"{field} must be between barriers")
+
+
 def validate_barrier_terms(family, inputs):
     """Check the native barrier choices before pricing or counting a case."""
     if family not in BARRIER_PRODUCTS:
@@ -225,6 +243,14 @@ def matches(case, cell):
     profiles = case.get("profiles")
     if not isinstance(inputs, dict) or not isinstance(profiles, dict):
         return False
+    if case["model"] == "bsm":
+        if not all(
+            finite_number(inputs.get(key))
+            for key in ("spot", "rate", "dividend", "volatility")
+        ):
+            return False
+        if inputs["spot"] <= 0 or inputs["volatility"] <= 0:
+            return False
     if not all(
         valid_profile(family, inputs, profiles.get(backend))
         for backend in ("kiyosi", "quantlib")
@@ -265,6 +291,8 @@ def matches(case, cell):
             )
         elif family in BARRIER_PRODUCTS:
             validate_barrier_terms(family, inputs)
+            if family.startswith("double_"):
+                validate_double_barrier_levels(family, inputs)
         elif family == "mc_barrier_bsm":
             validate_barrier_terms("single_barrier_bsm", inputs)
     except ValueError:
@@ -291,16 +319,10 @@ def matches(case, cell):
         return False
     if family == "arithmetic_asian_bsm":
         # Both native adapters exclude near-zero Levy denominators.
-        if any(
-            type(inputs.get(key)) not in (int, float)
-            for key in ("rate", "dividend", "volatility")
-        ):
-            return False
         carry = inputs["rate"] - inputs["dividend"]
         variance = inputs["volatility"] * inputs["volatility"]
         if (
-            inputs["volatility"] <= 0
-            or abs(carry) < 1e-6
+            abs(carry) < 1e-6
             or abs(carry + variance) < 1e-6
             or abs(2 * carry + variance) < 1e-6
         ):

@@ -57,6 +57,22 @@ class CoverageTests(unittest.TestCase):
                     )
                     self.assertLess(abs(price - Decimal(expected)), Decimal("1e-40"))
 
+    def test_coverage_excludes_markets_and_strikes_rejected_by_native_adapters(self):
+        cases = load_entries(HERE / "cases/digitals_asian.json")
+        barrier = load_entries(HERE / "cases/barriers.json")["double-barrier-out-call"]
+        for case, field, value in (
+            (cases["digital-bsm-cash-call"], "volatility", 0),
+            (cases["geometric-asian-bsm-call"], "volatility", 0),
+            (cases["digital-bsm-cash-call"], "spot", False),
+            (barrier, "strike", barrier["inputs"]["lower"]),
+            (barrier, "strike", barrier["inputs"]["upper"]),
+            (barrier, "strike", None),
+            (barrier, "spot", barrier["inputs"]["upper"]),
+        ):
+            with self.subTest(case=case["id"], field=field, value=value):
+                invalid = case | {"inputs": case["inputs"] | {field: value}}
+                self.assertFalse(any(matches(invalid, cell) for cell in REQUIRED))
+
     def test_arithmetic_asian_coverage_excludes_singular_native_cases(self):
         case = load_entries(HERE / "cases/digitals_asian.json")[
             "arithmetic-asian-bsm-call"

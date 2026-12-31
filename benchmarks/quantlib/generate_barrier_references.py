@@ -23,7 +23,7 @@ from generate_european_references import (
     validated_price,
 )
 from run import load_reference_cases, write_reference_report
-from suite_coverage import validate_barrier_terms
+from suite_coverage import validate_barrier_terms, validate_double_barrier_levels
 
 HERE = Path(__file__).resolve().parent
 
@@ -200,11 +200,8 @@ def main():
     rows = []
     for case in cases.values():
         identifier = case["id"]
-        if case["family"] == "double_barrier_bsm":
-            # Both native adapters require an interior strike, even for a zero payoff.
-            inputs = case["inputs"]
-            if not inputs["lower"] < inputs["strike"] < inputs["upper"]:
-                raise ValueError("strike must be between barriers")
+        if case["family"].startswith("double_"):
+            validate_double_barrier_levels(case["family"], case["inputs"])
         uncertainty = 1e-12
         values = []
         for precision in (90, 110):

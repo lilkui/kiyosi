@@ -3080,7 +3080,7 @@ class ReportTests(unittest.TestCase):
                 "family": "european_bsm",
                 "engine": "AnalyticEuropeanEngine",
                 "model": "bsm",
-                "inputs": {},
+                "inputs": {"spot": 100, "volatility": 0.2, "rate": 0, "dividend": 0},
                 "profiles": {"kiyosi": {}, "quantlib": {}},
                 "error_budget": 0.01,
             }

@@ -19,7 +19,14 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from suite_coverage import GREEK_BUNDLES, REQUIRED, audit, matches, valid_profile
+from suite_coverage import (
+    GREEK_BUNDLES,
+    REQUIRED,
+    audit,
+    finite_number,
+    matches,
+    valid_profile,
+)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -145,11 +152,6 @@ def source_state():
 def reject_constant(value):
     """Reject nonfinite JSON numbers at the manifest boundary."""
     raise ValueError(f"nonfinite JSON number: {value}")
-
-
-def finite_number(value):
-    """Accept JSON numbers without bool-to-number coercion."""
-    return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
 def finite_float(value):
