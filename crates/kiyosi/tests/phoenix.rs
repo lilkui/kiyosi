@@ -47,6 +47,32 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn offsetting_expiry_coupon_and_loss_leave_volatility_unidentifiable() -> Result<()> {
+    let end = date(4, 1);
+    let note = PhoenixOption::new(PhoenixTerms {
+        knock_in_level: 75.0,
+        lower_strike: 75.0,
+        coupon_per_period: -0.25,
+        knock_out_observations: vec![KnockOutObservation::new(end, 103.0)?],
+        coupon_observations: vec![CouponObservation::new(end, 75.0)?],
+        ..terms()
+    })?;
+    let context = market(100.0, date(1, 1));
+    let engine = QuadratureAutocallableEngine::default();
+    let target = 0.75 * (-0.04_f64 * 90.0 / 365.0).exp();
+    assert!((engine.price(&note, &context)? - target).abs() < 1e-12);
+    let bounds = ImpliedVolatilitySettings::new(0.1, 0.5);
+    assert!(matches!(
+        implied_volatility(&engine, &note, &context, target, bounds),
+        Err(Error::UnsupportedOperation(_))
+    ));
+    let live = note.with_coupon(-0.20)?;
+    let price = engine.price(&live, &context)?;
+    assert!((implied_volatility(&engine, &live, &context, price, bounds)? - 0.3).abs() < 1e-5);
+    Ok(())
+}
+
+#[test]
 fn quadrature_keeps_coupons_between_daily_knock_in_observations() -> Result<()> {
     let start = date(1, 1);
     let noon = date(1, 2).add_micros(43_200_000_000)?;

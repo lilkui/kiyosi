@@ -53,17 +53,23 @@ pub(crate) fn expiry_payment<T: AutocallableTerms>(
     knocked_in: bool,
     record: Option<&ObservationEvent>,
 ) -> f64 {
+    settlement_with_coupon(note, spot, record, || {
+        knocked_in || note.observes_knock_in(note.expiry_time()) && note.view().below_knock_in(spot)
+    })
+}
+
+fn settlement_with_coupon<T: AutocallableTerms>(
+    note: &AutocallableNote<T>,
+    spot: f64,
+    record: Option<&ObservationEvent>,
+    knocked_in: impl FnOnce() -> bool,
+) -> f64 {
     let coupon = record.map_or(0.0, |r| note.observation_coupon(r, |level| spot >= level));
     coupon
         + if let Some(r) = record.filter(|r| r.has_knock_out() && spot >= r.knock_out_level()) {
             note.knock_out_payment(r)
         } else {
-            note.terminal(
-                spot,
-                knocked_in
-                    || note.observes_knock_in(note.expiry_time())
-                        && note.view().below_knock_in(spot),
-            )
+            note.terminal(spot, knocked_in())
         }
 }
 
@@ -149,31 +155,40 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
                 note.expiry_time().add_micros(-1).ok()?,
             )
             .ok()?;
-    let pending_knock_in =
-        earlier_knock_in || time < note.expiry_time() && note.observes_knock_in(note.expiry_time());
-    let expiry_out = note
-        .event_at(note.expiry_time())
-        .filter(|r| r.has_knock_out());
-    let knocked_in = knocked_in
-        || pending_knock_in && expiry_out.is_some_and(|r| note.knock_in_below_expiry_knock_out(r));
-    // An expiry-only hit below the lower strike always pays the capped loss.
-    // Earlier hits can recover above the strike before settlement.
-    if !knocked_in
-        && pending_knock_in
-        && note.knock_in_affects_payoff()
-        && (earlier_knock_in
-            || t.knock_in?.level > t.downside()?.lower_strike
-            || note.terminal(0.0, true) != note.terminal(0.0, false))
-    {
+    let expiry = note.expiry_time();
+    let event = note.event_at(expiry);
+    let out = event
+        .filter(|r| r.has_knock_out())
+        .map(ObservationEvent::knock_out_level);
+    let hit = t
+        .knock_in
+        .filter(|_| note.knock_in_affects_payoff() && note.observes_knock_in(expiry))
+        .map(|ki| ki.level);
+    // A previous hit leaves the whole downside active until knock-out.
+    let limit = if knocked_in || earlier_knock_in {
+        f64::INFINITY
+    } else {
+        hit.unwrap_or(0.0)
+    };
+    if t.downside().is_some_and(|d| {
+        d.lower_strike < d.upper_strike.min(limit).min(out.unwrap_or(f64::INFINITY))
+    }) {
         return None;
     }
-    if knocked_in
-        && t.downside().is_some_and(|d| {
-            d.lower_strike != d.upper_strike
-                && expiry_out.is_none_or(|r| r.knock_out_level() > d.lower_strike)
+    // With no sloping region, the combined payment can change only at these barriers.
+    let payment = |spot, prior| {
+        settlement_with_coupon(note, spot, event, || {
+            prior || hit.is_some_and(|level| spot < level)
         })
-    {
-        return None;
+    };
+    let redemption = payment(0.0, knocked_in);
+    let coupon = event.and_then(ObservationEvent::coupon_barrier_level);
+    for spot in [Some(0.0), hit, out, coupon].into_iter().flatten() {
+        if payment(spot, knocked_in) != redemption
+            || earlier_knock_in && payment(spot, true) != redemption
+        {
+            return None;
+        }
     }
     let discount = |date: Timestamp| {
         context
@@ -182,13 +197,16 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
             .factor(time, date)
             .ok()
     };
-    // Zero samples the capped redemption even when today's spot exceeds the expiry knock-out.
-    let value = note.terminal(0.0, knocked_in) * discount(note.expiry_time())?;
-    if !value.is_finite() {
+    let factor = discount(expiry)?;
+    let value = redemption * factor;
+    if !factor.is_normal() || !value.is_finite() {
         return None;
     }
     let mut coupons = 0.0;
     for record in note.events().iter().rev().take_while(|r| r.time > time) {
+        if record.time == expiry {
+            continue;
+        }
         crate::cancellation::check().ok()?;
         let discount = discount(record.time)?;
         if !discount.is_normal()
@@ -208,8 +226,7 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
             }
         }
     }
-    let discount = discount(note.expiry_time())?;
-    discount.is_normal().then_some(value + coupons)
+    Some(value + coupons)
 }
 
 #[cfg(test)]
