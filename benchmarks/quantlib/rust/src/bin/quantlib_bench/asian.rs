@@ -16,20 +16,7 @@ pub fn prepare(request: &mut Request, arithmetic: bool) -> Result<Price, Failure
             "Asian benchmark requires future expiry and averaging_start equal to valuation".into(),
         );
     }
-    let spot: f64 = request.number("spot")?;
-    let strike: f64 = request.number("strike")?;
-    let rate: f64 = request.number("rate")?;
-    let dividend: f64 = request.number("dividend")?;
-    let volatility: f64 = request.number("volatility")?;
-    if !spot.is_finite()
-        || spot <= 0.0
-        || !strike.is_finite()
-        || strike <= 0.0
-        || !volatility.is_finite()
-        || volatility <= 0.0
-    {
-        return Err("positive finite spot, strike and volatility required".into());
-    }
+    let [spot, strike, rate, dividend, volatility] = request.bsm_inputs()?;
     let carry = rate - dividend;
     if arithmetic
         && (carry.abs() < 1e-6

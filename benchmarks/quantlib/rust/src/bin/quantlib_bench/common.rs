@@ -100,6 +100,24 @@ impl Request {
         Ok(self.take(key)?.parse()?)
     }
 
+    pub fn bsm_inputs(&mut self) -> Result<[f64; 5], Failure> {
+        let spot: f64 = self.number("spot")?;
+        let strike: f64 = self.number("strike")?;
+        let rate: f64 = self.number("rate")?;
+        let dividend: f64 = self.number("dividend")?;
+        let volatility: f64 = self.number("volatility")?;
+        if !spot.is_finite()
+            || spot <= 0.0
+            || !strike.is_finite()
+            || strike <= 0.0
+            || !volatility.is_finite()
+            || volatility <= 0.0
+        {
+            return Err("positive finite spot, strike and volatility required".into());
+        }
+        Ok([spot, strike, rate, dividend, volatility])
+    }
+
     pub fn date(&mut self, key: &str) -> Result<Timestamp, Failure> {
         let value = self.take(key)?;
         let parts: Vec<&str> = value.split('-').collect();

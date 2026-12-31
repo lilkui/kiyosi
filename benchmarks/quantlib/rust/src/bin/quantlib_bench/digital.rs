@@ -9,20 +9,7 @@ pub fn prepare(request: &mut Request) -> Result<Price, Failure> {
     if expiry <= valuation {
         return Err("benchmark expiry must follow valuation".into());
     }
-    let spot: f64 = request.number("spot")?;
-    let strike: f64 = request.number("strike")?;
-    let rate: f64 = request.number("rate")?;
-    let dividend: f64 = request.number("dividend")?;
-    let volatility: f64 = request.number("volatility")?;
-    if !spot.is_finite()
-        || spot <= 0.0
-        || !strike.is_finite()
-        || strike <= 0.0
-        || !volatility.is_finite()
-        || volatility <= 0.0
-    {
-        return Err("positive finite spot, strike and volatility required".into());
-    }
+    let [spot, strike, rate, dividend, volatility] = request.bsm_inputs()?;
     let option = match request.take("payout")?.as_str() {
         "cash" => DigitalOption::cash_or_nothing(
             option_type,
