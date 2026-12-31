@@ -74,7 +74,6 @@ impl PricingEngine<DoubleTouchOption> for AnalyticDoubleTouchEngine {
     /// Reuses [`crate::numerical_greeks`] validation and propagates pricing failures.
     ///
     fn price(&self, option: &DoubleTouchOption, context: &PricingContext) -> Result<f64> {
-        context.natural_bsm_parameters()?;
         self.validate_applicability(context)?;
         validate_life(option, context)?;
         if crate::engines::deterministic::enabled(context) {

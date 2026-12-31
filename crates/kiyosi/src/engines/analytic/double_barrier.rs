@@ -69,7 +69,6 @@ impl PricingEngine<DoubleBarrierOption> for AnalyticDoubleBarrierEngine {
     ///
     /// Reuses [`crate::numerical_greeks`] validation and propagates pricing failures.
     fn price(&self, option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
-        context.natural_bsm_parameters()?;
         self.validate_applicability(context)?;
         validate_life(&option.lower, context)?;
         if crate::engines::deterministic::enabled(context) {
