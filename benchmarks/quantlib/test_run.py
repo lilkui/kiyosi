@@ -1344,6 +1344,7 @@ class ReportWriteTests(unittest.TestCase):
                 edited = b'{"concurrent_update": true}\n'
                 measurement = {
                     "status": "passed",
+                    "sample_order": [list(run.BACKENDS)],
                     "backends": {
                         name: {
                             "timing": {"median_ns": 100},

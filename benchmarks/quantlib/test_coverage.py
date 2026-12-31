@@ -577,6 +577,7 @@ class CoverageTests(unittest.TestCase):
     def test_fd_accuracy_times_each_distinct_comparison_once(self):
         measurement = {
             "status": "passed",
+            "sample_order": [["quantlib", "kiyosi"]],
             "backends": {
                 "kiyosi": {
                     "timing": {"median_ns": 1000},
@@ -613,6 +614,9 @@ class CoverageTests(unittest.TestCase):
             document = json.loads(report.read_text())
         self.assertTrue(document["passed"])
         self.assertEqual(measure.call_count, 8)
+        for row in document["cases"]:
+            for comparison in row["comparisons"].values():
+                self.assertEqual(comparison["sample_order"], [["after", "before"]])
         self.assertEqual(
             {row["id"]: set(row["comparisons"]) for row in document["cases"]},
             {

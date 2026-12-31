@@ -58,11 +58,12 @@ def main(argv=None):
         "executables": fingerprints,
         "cpu_affinity": [cpu],
         "machine": run.optional_command(["lscpu"]),
-        "protocol": "Cargo release, thin LTO; one thread; 3 warmups per process; 15 alternating pairs, adaptive >=20 ms batches; inclusive IQR; both executables are Kiyosi",
+        "protocol": "Cargo release, thin LTO; one thread; 3 warmups per process; paired samples, adaptive >=20 ms batches; inclusive IQR; both executables are Kiyosi",
         "latency_tolerance": 0.05,
         "cases": [],
     }
     passed = True
+    labels = {"kiyosi": "before", "quantlib": "after"}
     for case_path, reference_path in manifests:
         cases = run.load_entries(case_path, contents=snapshots[case_path])
         references = run.load_entries(
@@ -96,7 +97,7 @@ def main(argv=None):
                     row["comparisons"][name] = {"failure": measurement}
                     passed = False
                     continue
-                old, new = (measurement["backends"][key] for key in run.BACKENDS)
+                old, new = (measurement["backends"][key] for key in labels)
                 ratio = new["timing"]["median_ns"] / old["timing"]["median_ns"]
                 improved = (
                     new["accuracy"]["absolute_error"]
@@ -112,8 +113,8 @@ def main(argv=None):
                     "latency_passed": ratio <= 1.05,
                     "accuracy_improved": improved,
                     "sample_order": [
-                        ["before", "after"] if i % 2 == 0 else ["after", "before"]
-                        for i in range(15)
+                        [labels[backend] for backend in pair]
+                        for pair in measurement["sample_order"]
                     ],
                 }
                 requires_improvement = name in ("call_policy", "core_explicit")
