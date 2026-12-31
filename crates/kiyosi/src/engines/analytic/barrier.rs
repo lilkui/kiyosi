@@ -243,12 +243,17 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
         )
     };
     let reflected_forward = barrier_strike + shift + ratio + carry * t;
+    let narrow_band = upper == call && barrier_strike.abs() <= width;
+    // Complement paired CDFs, keeping the original leg scale for narrow knock-out quadrature.
+    let complement =
+        call == upper && (knock_in || !narrow_band) && eta * y1 > 0.0 && eta * (y1 - width) > 0.0;
+    let side = if complement { -eta } else { eta };
     let c = || {
-        let asset = reflected(spot, -dividend * t, eta * y1, barrier_strike + shift, true);
+        let asset = reflected(spot, -dividend * t, side * y1, barrier_strike + shift, true);
         let cash = reflected(
             x,
             -rate * t,
-            eta * y1 - eta * width,
+            side * y1 - side * width,
             barrier_strike + shift,
             false,
         );
@@ -280,16 +285,17 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                 );
             }
         }
-        Ok(leg(asset, cash, eta, eta * y1, reflected_forward))
+        Ok(eta * side * leg(asset, cash, side, side * y1, reflected_forward))
     };
     let d = || {
-        leg(
-            reflected(spot, -dividend * t, eta * y2, shift, true),
-            reflected(x, -rate * t, eta * y2 - eta * width, shift, false),
-            eta,
-            eta * y2,
-            reflected_forward,
-        )
+        eta * side
+            * leg(
+                reflected(spot, -dividend * t, side * y2, shift, true),
+                reflected(x, -rate * t, side * y2 - side * width, shift, false),
+                side,
+                side * y2,
+                reflected_forward,
+            )
     };
     let e = || {
         if option.rebate() == 0.0 {
@@ -335,13 +341,7 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                 context,
                 crate::engines::QuadratureSettings {
                     // Include representable tails when the quadrature can use the exact paying interval.
-                    integration_standard_deviations: if upper == call
-                        && barrier_strike.abs() <= width
-                    {
-                        55.0
-                    } else {
-                        12.0
-                    },
+                    integration_standard_deviations: if narrow_band { 55.0 } else { 12.0 },
                     ..Default::default()
                 },
                 0.0,

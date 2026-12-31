@@ -312,24 +312,14 @@ impl Contract<'_> {
         }
         let f1 = || scaled_cdf(amount, discount, phi * x1 - phi * payoff_shift);
         let f2 = || scaled_cdf(amount, discount, phi * x2 - phi * payoff_shift);
-        let f3 = || {
-            reflected(
-                amount,
-                discount,
-                eta * y1 - eta * payoff_shift,
-                barrier_strike + shift,
-                asset,
-            )
+        // Only paired reflections can use complementary tails without a constant term.
+        let complement = direction.is_some() && upper == call && eta * (y1 - payoff_shift) > 0.0;
+        let side = if complement { -eta } else { eta };
+        let reflected_payoff = |y: f64, gap| {
+            eta * side * reflected(amount, discount, side * (y - payoff_shift), gap, asset)
         };
-        let f4 = || {
-            reflected(
-                amount,
-                discount,
-                eta * y2 - eta * payoff_shift,
-                shift,
-                asset,
-            )
-        };
+        let f3 = || reflected_payoff(y1, barrier_strike + shift);
+        let f4 = || reflected_payoff(y2, shift);
         let value = if direction.is_none() {
             if knock_in { f2() + f4() } else { f2() - f4() }
         } else {

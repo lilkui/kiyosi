@@ -323,6 +323,43 @@ fn binary_knock_out_preserves_the_narrow_paying_band() -> Result<()> {
 }
 
 #[test]
+fn binary_barriers_preserve_remote_payoff_tails() -> Result<()> {
+    // 100-digit Decimal prices from generate_barrier_references.py.
+    for (kind, cash, asset) in [
+        (
+            BarrierType::DownAndIn,
+            7.251_623_680_694_244e-24,
+            7.244_513_748_577_225e-22,
+        ),
+        (
+            BarrierType::DownAndOut,
+            7.081_875_178_139_378e-29,
+            7.081_643_013_616_497e-27,
+        ),
+    ] {
+        let mut t = terms(kind);
+        t.barrier_level = 99.99;
+        t.option_type = OptionType::Put;
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.1, 0.0, 0.01)?,
+            100.0,
+            t.effective_time,
+        )?;
+        for (option, expected) in [
+            (BinaryBarrierOption::cash(t.clone(), 1.0)?, cash),
+            (BinaryBarrierOption::asset(t)?, asset),
+        ] {
+            let price = AnalyticBinaryBarrierEngine.price(&option, &context)?;
+            assert!(
+                (price / expected - 1.0).abs() < 1e-8,
+                "{price} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn adjacent_knock_out_retains_a_small_fraction_of_surviving_cash() -> Result<()> {
     let mut t = terms(BarrierType::UpAndOut);
     t.barrier_level = 100.0;

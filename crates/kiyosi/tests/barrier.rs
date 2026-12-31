@@ -251,6 +251,50 @@ fn remaining_barrier_fixings_determine_the_price() -> Result<()> {
 }
 
 #[test]
+fn analytic_barriers_preserve_remote_payoff_tails() -> Result<()> {
+    // 100-digit Decimal prices from generate_barrier_references.py.
+    for (side, barrier, rate, dividend, prices) in [
+        (
+            OptionType::Put,
+            99.99,
+            0.1,
+            0.0,
+            [
+                (BarrierType::DownAndIn, 7.109_932_117_019_533e-25),
+                (BarrierType::DownAndOut, 2.321_645_228_797_335_6e-31),
+            ],
+        ),
+        (
+            OptionType::Call,
+            100.01,
+            0.0,
+            0.1,
+            [
+                (BarrierType::UpAndIn, 7.109_932_117_936_488e-25),
+                (BarrierType::UpAndOut, 2.320_728_274_338_644_6e-31),
+            ],
+        ),
+    ] {
+        for (kind, expected) in prices {
+            let mut t = terms(kind);
+            t.barrier_level = barrier;
+            t.option_type = side;
+            let context = PricingContext::new(
+                BlackScholesMertonParameters::new(rate, dividend, 0.01)?,
+                100.0,
+                t.effective_time,
+            )?;
+            let price = AnalyticBarrierEngine.price(&BarrierOption::new(t)?, &context)?;
+            assert!(
+                (price / expected - 1.0).abs() < 1e-9,
+                "{price} vs {expected}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_knock_out_preserves_narrow_paying_interval() -> Result<()> {
     let adjacent = libm::nextafter(100.0, 0.0);
     for (scale, strike, dividend, reference) in [
