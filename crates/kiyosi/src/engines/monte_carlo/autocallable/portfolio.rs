@@ -673,6 +673,7 @@ fn price_coupon_families<T: AutocallableTerms>(
             if plan.note.shares_portfolio_terms(
                 group[families[candidate][0]].1.note,
                 PortfolioVariation::Coupon,
+                plan.valuation,
             )? {
                 family = Some(candidate);
                 break;
@@ -895,7 +896,7 @@ fn threshold_families<T: AutocallableTerms>(
                         && plan.state.knocked_in == reference.state.knocked_in))
                 && plan
                     .note
-                    .shares_portfolio_terms(reference.note, variation)?
+                    .shares_portfolio_terms(reference.note, variation, plan.valuation)?
             {
                 family = Some(candidate);
                 break;
@@ -962,7 +963,10 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             Some(key) => key,
             None => calendar_key(self.note, |visits| work.charge_visits(visits))?,
         };
-        Ok((calendar, self.note.portfolio_family_key(variation)?))
+        Ok((
+            calendar,
+            self.note.portfolio_family_key(variation, self.valuation)?,
+        ))
     }
 
     fn shared_daily_grid(&self) -> bool {
@@ -1704,6 +1708,36 @@ mod tests {
             },
             TradingCalendar::weekdays(),
         ))
+    }
+
+    #[test]
+    fn family_matching_ignores_only_events_before_valuation() -> Result<()> {
+        let mut terms = daily_terms()?;
+        terms.barrier_state = Some(crate::AutocallableBarrierState::NoEvent);
+        let note = SnowballOption::new(terms.clone())?;
+        let observation = terms.effective_time.add_days(1)?;
+        terms
+            .autocall_observations
+            .insert(0, SnowballObservation::new(observation, 110.0, 0.08)?);
+        let other = SnowballOption::new(terms)?;
+        for variation in [
+            PortfolioVariation::Coupon,
+            PortfolioVariation::KnockIn,
+            PortfolioVariation::KnockOut,
+        ] {
+            for (valuation, matches) in [(observation, false), (observation.add_micros(1)?, true)] {
+                assert_eq!(
+                    note.portfolio_family_key(variation, valuation)?
+                        == other.portfolio_family_key(variation, valuation)?,
+                    matches
+                );
+                assert_eq!(
+                    note.shares_portfolio_terms(&other, variation, valuation)?,
+                    matches
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

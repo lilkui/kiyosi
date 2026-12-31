@@ -1205,7 +1205,17 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
         }
     }
 
-    pub(crate) fn portfolio_family_key(&self, variation: PortfolioVariation) -> Result<u64> {
+    fn portfolio_events(&self, valuation: Timestamp) -> &[ObservationEvent] {
+        // History is reflected in the validated barrier state. Today's events still pay.
+        let events = self.events();
+        &events[events.partition_point(|event| event.time < valuation)..]
+    }
+
+    pub(crate) fn portfolio_family_key(
+        &self,
+        variation: PortfolioVariation,
+        valuation: Timestamp,
+    ) -> Result<u64> {
         use std::hash::{DefaultHasher, Hash, Hasher};
 
         // Equality accepts both signed zeros.
@@ -1250,7 +1260,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                 }
             }
         }
-        for events in self.events().chunks(1024) {
+        for events in self.portfolio_events(valuation).chunks(1024) {
             crate::cancellation::check()?;
             for event in events {
                 (
@@ -1279,7 +1289,13 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
         &self,
         other: &Self,
         variation: PortfolioVariation,
+        valuation: Timestamp,
     ) -> Result<bool> {
+        if std::ptr::eq(self, other) {
+            return Ok(true);
+        }
+        let left_events = self.portfolio_events(valuation);
+        let right_events = other.portfolio_events(valuation);
         let a = self.view();
         let b = other.view();
         let compare_knock_in = |mut terms: KnockIn| {
@@ -1299,11 +1315,11 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
             || a.principal_redemption_ratio != b.principal_redemption_ratio
             || a.rebate_rate != b.rebate_rate
             || a.annual_rebate_rate != b.annual_rebate_rate
-            || self.events().len() != other.events().len()
+            || left_events.len() != right_events.len()
         {
             return Ok(false);
         }
-        for (left, right) in self.events().chunks(1024).zip(other.events().chunks(1024)) {
+        for (left, right) in left_events.chunks(1024).zip(right_events.chunks(1024)) {
             crate::cancellation::check()?;
             if left.iter().zip(right).any(|(a, b)| {
                 if variation == PortfolioVariation::KnockOut {

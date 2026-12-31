@@ -367,6 +367,7 @@ impl MonteCarloAutocallableEngine {
                 }
                 return Ok(Sample::Path(PathPlan {
                     note,
+                    valuation,
                     state,
                     steps,
                     initial_spot,
@@ -424,6 +425,7 @@ impl MonteCarloAutocallableEngine {
             };
         Ok(Sample::Path(PathPlan {
             note,
+            valuation,
             state,
             steps: Arc::new(steps),
             initial_spot,
@@ -443,6 +445,7 @@ enum Sample<'a, T: AutocallableTerms> {
 
 struct PathPlan<'a, T: AutocallableTerms> {
     note: &'a AutocallableNote<T>,
+    valuation: Timestamp,
     state: Initial,
     steps: Arc<Vec<PathStep>>,
     initial_spot: f64,
