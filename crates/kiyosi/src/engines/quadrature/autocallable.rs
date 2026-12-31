@@ -658,7 +658,14 @@ fn prepare_rollback<T: AutocallableTerms>(
         (upper - lower) / f64::from(settings.asset_step_count),
         layer_count,
     )?;
-    if layers {
+    // Up to a week of extra daily fixings keeps interpolation errors common to both legs.
+    let cash_dates = if layers {
+        let cash_dates = future_event_times(note, context, false)?;
+        (dates.len() > cash_dates.len() + 7).then_some(cash_dates)
+    } else {
+        None
+    };
+    if cash_dates.is_some() {
         let mut write = 0;
         for i in 0..dates.len() {
             if i % 1024 == 0 {
@@ -685,18 +692,7 @@ fn prepare_rollback<T: AutocallableTerms>(
     )?;
     let interpolation = CubicInterpolation::new(&nodes);
 
-    let cash_dates;
-    let cash_schedule = if layers {
-        cash_dates = future_event_times(note, context, false)?;
-        // Keep both legs on the same mesh when few daily fixings can be skipped.
-        if dates.len() <= cash_dates.len() + 2 {
-            &dates
-        } else {
-            &cash_dates
-        }
-    } else {
-        &dates
-    };
+    let cash_schedule = cash_dates.as_deref().unwrap_or(&dates);
     for (schedule, payoffs) in [(cash_schedule, &cash), (&dates, &exposure)] {
         for payoff in payoffs {
             transitions.validate_scheduled_work(

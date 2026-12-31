@@ -47,6 +47,38 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn quadrature_keeps_coupons_between_daily_knock_in_observations() -> Result<()> {
+    let start = date(1, 1);
+    let noon = date(1, 2).add_micros(43_200_000_000)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.3)?,
+        100.0,
+        start,
+    )?;
+    let engine = QuadratureAutocallableEngine::default();
+    for days in [2, 3, 4, 5, 6, 7, 30] {
+        let expiry = start.add_days(days)?;
+        let note = PhoenixOption::new(PhoenixTerms {
+            expiry_time: expiry,
+            coupon_per_period: 0.05,
+            knock_out_observations: vec![KnockOutObservation::new(expiry, 110.0)?],
+            coupon_observations: vec![CouponObservation::new(noon, 0.0)?],
+            knock_in_observation: KnockInObservation::EveryTradingDay {
+                observation_clock_time: start.time_of_day(),
+            },
+            calendar: TradingCalendar::all_days(),
+            ..terms()
+        })?;
+        let base = engine.price(&note.with_coupon(0.0)?, &context)?;
+        assert!((engine.price(&note, &context)? - base - 0.05).abs() < 1e-12);
+        let quote =
+            implied_phoenix_coupon(&engine, &note, &context, base + 0.07, Default::default())?;
+        assert!((quote - 0.07).abs() < 1e-8);
+    }
+    Ok(())
+}
+
+#[test]
 fn quadrature_resolves_daily_knock_in_under_negative_carry() -> Result<()> {
     let start = date(1, 1);
     let dates = [start.add_days(2)?, start.add_days(4)?];
