@@ -140,9 +140,8 @@ fn price(
     if let Some(value) = settlement {
         return finite_price(value);
     }
-    if let Some(price) = unmonitored_accumulator_value(option, context, quantity, [rate, dividend])?
-    {
-        return Ok(price);
+    if option.can_price_fixings_independently(context.valuation_time()) {
+        return unmonitored_accumulator_value(option, context, quantity, [rate, dividend]);
     }
     context.validate_curve_horizon(option.expiry_time())?;
     let horizon = context.valuation_time().years_until(option.expiry_time());
@@ -490,17 +489,7 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
     context: &PricingContext,
     quantity: f64,
     [rate, dividend]: [f64; 2],
-) -> Result<Option<f64>> {
-    if !option.knock_out_observation_times().is_some_and(|dates| {
-        dates
-            .get(dates.partition_point(|&time| time <= context.valuation_time()))
-            .is_none_or(|&time| {
-                !option
-                    .knock_out_changes_payoff(time, option.accumulates_at(time, option.calendar()))
-            })
-    }) {
-        return Ok(None);
-    }
+) -> Result<f64> {
     let valuation = context.valuation_time();
     let expiry = option.expiry_time();
     context.validate_curve_horizon(expiry)?;
@@ -575,5 +564,5 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
             }
         }
     }
-    finite_price(sum.total()).map(Some)
+    finite_price(sum.total())
 }

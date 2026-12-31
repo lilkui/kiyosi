@@ -533,6 +533,15 @@ impl Accumulator {
         self.observes_knock_out(time, accumulates)
             && (time < self.expiry_time() || accumulates && self.daily_quantity() != 0.0)
     }
+    pub(crate) fn can_price_fixings_independently(&self, valuation: Timestamp) -> bool {
+        self.knock_out_observation_times().is_some_and(|dates| {
+            dates
+                .get(dates.partition_point(|&time| time <= valuation))
+                .is_none_or(|&time| {
+                    !self.knock_out_changes_payoff(time, self.accumulates_at(time, self.calendar()))
+                })
+        })
+    }
     pub(crate) fn current_observation(&self, context: &PricingContext) -> bool {
         self.accumulates_at(context.valuation_time(), self.calendar())
     }

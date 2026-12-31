@@ -6,15 +6,31 @@ use super::{
     SpatialGrid, analysis, diffusion, diffusion_upper, grid::Spline, local_volatility,
     validate_work,
 };
-use crate::{Accumulator, Timestamp, engines::deterministic};
+use crate::{Accumulator, GreekMethod, Timestamp, engines::deterministic};
+
+fn direct_fixing_rates(
+    option: &Accumulator,
+    context: &PricingContext,
+    settings: FiniteDifferenceSettings,
+) -> Option<[f64; 2]> {
+    if settings != FiniteDifferenceSettings::default() {
+        return None;
+    }
+    let (rate, dividend) = crate::engines::flat_rates(context).ok()?;
+    option
+        .can_price_fixings_independently(context.valuation_time())
+        .then_some([rate, dividend])
+}
 
 impl PricingEngine<Accumulator> for FiniteDifferenceAccumulatorEngine {
-    fn greek_method(
-        &self,
-        option: &Accumulator,
-        context: &PricingContext,
-    ) -> Result<crate::GreekMethod> {
-        local_volatility::greek_method(option, context)
+    fn greek_method(&self, option: &Accumulator, context: &PricingContext) -> Result<GreekMethod> {
+        let method = local_volatility::greek_method(option, context)?;
+        if method == GreekMethod::Mixed
+            && direct_fixing_rates(option, context, self.settings).is_some()
+        {
+            return Ok(GreekMethod::Numerical);
+        }
+        Ok(method)
     }
 
     fn validate_applicability(&self, context: &PricingContext) -> Result<()> {
@@ -140,17 +156,11 @@ fn native(
         request,
         shifts,
         |rolled, quantity, request, shifts| {
-            if settings == FiniteDifferenceSettings::default() {
-                if let Ok((rate, dividend)) = crate::engines::flat_rates(rolled) {
-                    if let Some(price) = crate::engines::quadrature::unmonitored_accumulator_value(
-                        option,
-                        rolled,
-                        quantity,
-                        [rate, dividend],
-                    )? {
-                        return PricingResult::new(price);
-                    }
-                }
+            if let Some(rates) = direct_fixing_rates(option, rolled, settings) {
+                let price = crate::engines::quadrature::unmonitored_accumulator_value(
+                    option, rolled, quantity, rates,
+                )?;
+                return PricingResult::new(price);
             }
             let grid = diffusion::with_diffusion!(rolled, |diffusion| {
                 solve_grid(option, rolled, settings, diffusion, rolled.spot_price())

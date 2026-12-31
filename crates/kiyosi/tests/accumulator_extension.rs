@@ -1230,6 +1230,26 @@ fn knock_out_after_the_last_fixed_purchase_leaves_volatility_unidentified_at_zer
 }
 
 #[test]
+fn accumulator_greek_method_distinguishes_direct_fixings_from_grid_pricing() -> Result<()> {
+    let option = Accumulator::new(terms(OptionType::Call, Some(vec![])))?;
+    let context = market(101.0, day(2), 0.2);
+    let fd = FiniteDifferenceAccumulatorEngine::default();
+    assert_eq!(fd.greek_method(&option, &context)?, GreekMethod::Numerical);
+    let grid = FiniteDifferenceAccumulatorEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 1600,
+        ..Default::default()
+    })?;
+    assert_eq!(grid.greek_method(&option, &context)?, GreekMethod::Mixed);
+    let monitored = Accumulator::new(terms(OptionType::Call, Some(vec![day(3)])))?;
+    assert_eq!(fd.greek_method(&monitored, &context)?, GreekMethod::Mixed);
+    assert_eq!(
+        fd.greek_method(&option, &market(101.0, day(6), 0.2))?,
+        GreekMethod::Terminal
+    );
+    Ok(())
+}
+
+#[test]
 fn unmonitored_daily_accumulator_matches_the_conditional_digital_portfolio() -> Result<()> {
     let start = day(1);
     let end = start.add_days(365)?;
