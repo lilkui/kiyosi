@@ -225,6 +225,52 @@ fn short_scheduled_binary_knock_out_matches_the_plain_digital() -> Result<()> {
 }
 
 #[test]
+fn redundant_current_knock_in_preserves_business_time_digital_gamma() -> Result<()> {
+    let start = start();
+    let expiry = start.add_days(1)?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.0,
+        0.0,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let engine = FiniteDifferenceBinaryBarrierEngine::default();
+    let request = GreeksRequest::new([Greek::Gamma]);
+    let shifts = NumericalShiftSettings {
+        spot_shift: Some(0.001),
+        ..Default::default()
+    };
+    for (direction, kind, strike) in [
+        (OptionType::Call, BarrierType::UpAndIn, 101.2_f64),
+        (OptionType::Put, BarrierType::DownAndIn, 98.8),
+    ] {
+        let mut terms = BinaryBarrierTerms::new(direction, strike, start, expiry, 100.0, kind);
+        terms.observation_schedule = Some(fixture_schedule(vec![start, expiry], None));
+        let option = BinaryBarrierOption::cash(terms, 1.0)?;
+        // Every paying expiry spot activates the digital. Differentiate its normal CDF.
+        let width = 0.2 / 261.0_f64.sqrt();
+        let d2 = (100.0 / strike).ln() / width - 0.5 * width;
+        let density = (-0.5 * d2 * d2).exp() / (2.0 * std::f64::consts::PI).sqrt();
+        let sign = if direction == OptionType::Call {
+            1.0
+        } else {
+            -1.0
+        };
+        let expected = -sign * density * (1.0 + d2 / width) / (10000.0 * width);
+        let saved = engine.solve(&option, &context, 95.0..=105.0)?;
+        for result in [
+            engine.price_with_greeks_with_settings(&option, &context, request, shifts)?,
+            saved.price_with_greeks(100.0, request, shifts.spot_shift)?,
+        ] {
+            let gamma = result.require(Greek::Gamma)?;
+            assert!((gamma - expected).abs() < 1e-7, "{gamma} != {expected}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn short_two_fixing_binary_uses_the_exact_payoff_when_expiry_implies_touch() -> Result<()> {
     let start = start();
     let expiry = start.add_days(1)?;

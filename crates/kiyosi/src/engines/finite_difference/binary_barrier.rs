@@ -176,6 +176,10 @@ fn evaluate_contract(
     let (settlement, window) = priced_settlement(contract, context, &mut plan.window)?;
     match settlement {
         Settlement::Value(value) => PricingResult::new(value),
+        // A redundant touch must use the same formula on both sides of a spot bump.
+        Settlement::AtExpiry if plan.exact_expiry_fixing && contract.payoff_requires_touch() => {
+            PricingResult::new(contract.expiry_fixing_price(context)?)
+        }
         Settlement::AtExpiry => {
             let spot = context.spot_price();
             if context.valuation_time() == expiry {
@@ -738,7 +742,9 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     let mut pending = None;
     let mut cached = None;
     let mut digital = false;
-    let local = uses_local_diffusion(context);
+    let exact_expiry_fixing = uses_exact_expiry_fixing(&contract, context, settings);
+    let needs_continuation =
+        uses_local_diffusion(context) && !(exact_expiry_fixing && contract.payoff_requires_touch());
     let mut levels = deterministic::barrier_probe_levels(
         contract.monitoring,
         contract.upper_barrier,
@@ -752,7 +758,7 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
         match settlement {
             Settlement::Pending => pending = Some(window),
             Settlement::AtExpiry => {
-                digital |= local
+                digital |= needs_continuation
                     && contract.digital.is_some()
                     && context.valuation_time() < contract.monitoring.expiry_time();
             }
@@ -772,7 +778,6 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     } else {
         None
     };
-    let exact_expiry_fixing = uses_exact_expiry_fixing(&contract, context, settings);
     let grid = if let Some(window) = pending.filter(|_| !exact_expiry_fixing) {
         if crate::engines::deterministic::enabled_until(context, contract.monitoring.expiry_time())?
         {
