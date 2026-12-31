@@ -108,6 +108,34 @@ fn expiry_greeks_follow_payoff_on_both_sides_of_knock_out() -> Result<()> {
 }
 
 #[test]
+fn coincident_downside_strikes_have_zero_spot_greeks_after_knock_in() -> Result<()> {
+    let note = SnowballOption::new(SnowballTerms {
+        lower_strike: 100.0,
+        knock_in_level: 105.0,
+        knock_in_observation: KnockInObservation::AtExpiry,
+        ..terms()
+    })?;
+    let engine = QuadratureAutocallableEngine::default();
+    let greeks = [Greek::Delta, Greek::Gamma, Greek::Speed];
+    for time in [note.expiry_time(), note.effective_time()] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+            100.0,
+            time,
+        )?;
+        let result = engine.price_with_greeks(&note, &context, GreeksRequest::new(greeks))?;
+        assert!((result.price() - 1.0).abs() < 1e-14);
+        for greek in greeks {
+            assert!(
+                result.require(greek)?.abs() < 1e-14,
+                "{greek:?} at {time:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn deterministic_snowball_greeks_ignore_events_after_redemption() -> Result<()> {
     let redemption = date(2, 3);
     let mut t = terms();

@@ -1585,6 +1585,7 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                     }
                     if let Redemption::Downside(d) = ki.redemption {
                         if knocked_in
+                            && d.lower_strike < d.upper_strike
                             && until == self.expiry_time()
                             && (context.forward_crosses(self.expiry_time(), d.lower_strike, radius)
                                 || context.forward_crosses(
@@ -1607,7 +1608,8 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                         && self.view().below_knock_in(spot))
                     && match ki.redemption {
                         Redemption::Downside(d) => {
-                            crosses(d.upper_strike) || crosses(d.lower_strike)
+                            d.lower_strike < d.upper_strike
+                                && (crosses(d.upper_strike) || crosses(d.lower_strike))
                         }
                         Redemption::FixedCoupon(_) => false,
                     }
