@@ -966,9 +966,9 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
         context: &PricingContext,
     ) -> Result<crate::GreekMethod> {
         <Self as PricingEngine<BarrierOption>>::validate_applicability(self, context)?;
-        let method = if crate::engines::deterministic::enabled(context) {
-            crate::GreekMethod::NativeWithSpotControl
-        } else if self.aligned_settings(option, context)?.is_none() {
+        let method = if crate::engines::deterministic::enabled(context)
+            || self.aligned_settings(option, context)?.is_none()
+        {
             crate::GreekMethod::NumericalWithSpotControl
         } else {
             crate::GreekMethod::Native

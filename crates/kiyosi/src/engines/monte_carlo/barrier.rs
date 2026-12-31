@@ -557,7 +557,7 @@ macro_rules! barrier_pricing {
                 context: &PricingContext,
             ) -> Result<crate::GreekMethod> {
                 <Self as PricingEngine<$option>>::validate_applicability(self, context)?;
-                Ok(crate::GreekMethod::for_valuation(
+                Ok(crate::engines::spot_greek_method(
                     option,
                     context,
                     crate::GreekMethod::NativeWithSpotControl,

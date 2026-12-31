@@ -864,14 +864,10 @@ macro_rules! asian_pricing {
                 if $geometric && context.valuation_time() != option.expiry_time() {
                     crate::engines::flat_rates(context)?;
                 }
-                Ok(crate::GreekMethod::for_valuation(
+                Ok(crate::engines::spot_greek_method(
                     option,
                     context,
-                    if crate::engines::deterministic::enabled(context) {
-                        crate::GreekMethod::NativeWithSpotControl
-                    } else {
-                        crate::GreekMethod::Native
-                    },
+                    crate::GreekMethod::Native,
                 ))
             }
 

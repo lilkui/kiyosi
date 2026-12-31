@@ -171,6 +171,19 @@ fn flat_rates(context: &PricingContext) -> Result<(f64, f64)> {
     Ok((model.flat_risk_free_rate()?, model.flat_dividend_yield()?))
 }
 
+fn spot_greek_method(
+    option: &impl OptionContract,
+    context: &PricingContext,
+    native: crate::GreekMethod,
+) -> crate::GreekMethod {
+    let method = if deterministic::enabled(context) {
+        crate::GreekMethod::NumericalWithSpotControl
+    } else {
+        native
+    };
+    crate::GreekMethod::for_valuation(option, context, method)
+}
+
 fn greeks<I: OptionContract>(
     engine: &impl PricingEngine<I>,
     option: &I,

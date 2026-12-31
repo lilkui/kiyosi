@@ -2315,6 +2315,18 @@ fn greek_methods_report_estimators_and_active_controls() -> Result<()> {
         AnalyticEuropeanEngine.greek_method(&option, &zero)?,
         GreekMethod::Numerical
     );
+    let asian =
+        GeometricAveragePriceOption::new(OptionType::Call, 100.0, start, start, expiry, None)?;
+    for method in [
+        CoxRossRubinsteinDigitalEngine::default().greek_method(&digital, &zero)?,
+        CoxRossRubinsteinBarrierEngine::default().greek_method(&barrier, &zero)?,
+        MonteCarloDigitalEngine::default().greek_method(&digital, &zero)?,
+        MonteCarloBarrierEngine::default().greek_method(&barrier, &zero)?,
+        MonteCarloAsianEngine::default().greek_method(&asian, &zero)?,
+    ] {
+        assert_eq!(method, GreekMethod::NumericalWithSpotControl);
+        assert_eq!(method.active_controls(), &["spot_shift"]);
+    }
     for (context, expected) in [
         (&zero, GreekMethod::Numerical),
         (&context, GreekMethod::Mixed),

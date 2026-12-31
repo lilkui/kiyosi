@@ -205,14 +205,10 @@ impl PricingEngine<DigitalOption> for MonteCarloDigitalEngine {
         context: &PricingContext,
     ) -> Result<crate::GreekMethod> {
         <Self as PricingEngine<DigitalOption>>::validate_applicability(self, context)?;
-        Ok(crate::GreekMethod::for_valuation(
+        Ok(crate::engines::spot_greek_method(
             option,
             context,
-            if crate::engines::deterministic::enabled(context) {
-                crate::GreekMethod::NativeWithSpotControl
-            } else {
-                crate::GreekMethod::Native
-            },
+            crate::GreekMethod::Native,
         ))
     }
 
