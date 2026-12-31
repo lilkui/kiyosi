@@ -567,6 +567,20 @@ class CommandTests(unittest.TestCase):
         )
         native.assert_not_called()
 
+    def test_reference_inputs_distinguish_booleans_from_numbers(self):
+        for expected, recorded in [(0, False), (1.0, True), (False, 0)]:
+            case = {"id": "fixture", "inputs": {"rebate": expected}}
+            reference = {"provenance": {"inputs": {"rebate": recorded}}}
+            with (
+                self.subTest(expected=expected, recorded=recorded),
+                self.assertRaisesRegex(ValueError, "reference inputs differ"),
+            ):
+                run.validate_reference_inputs(case, reference)
+        run.validate_reference_inputs(
+            {"id": "fixture", "inputs": {"rebate": 0}},
+            {"provenance": {"inputs": {"rebate": 0.0}}},
+        )
+
     def test_measure_rejects_reference_without_recorded_inputs(self):
         case = {"id": "fixture", "inputs": {"spot": 100}}
         for provenance in (None, {"method": "fixture"}, {"inputs": []}):

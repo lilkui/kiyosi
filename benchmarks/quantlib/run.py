@@ -532,6 +532,12 @@ def build(args, parser):
     return rust_executable, evidence
 
 
+def valid_native_parameters(parameters):
+    return all(
+        type(value) is str or finite_number(value) for value in parameters.values()
+    )
+
+
 def native(executable, case, backend, iterations, *, warmup=True):
     """Invoke the public native batch protocol outside its timed region."""
     inputs = case["inputs"]
@@ -548,11 +554,7 @@ def native(executable, case, backend, iterations, *, warmup=True):
     }
     if not warmup:
         parameters["skip_warmup"] = "true"
-    if any(
-        type(value) not in (int, float, str)
-        or (type(value) in (int, float) and not finite_number(value))
-        for value in parameters.values()
-    ):
+    if not valid_native_parameters(parameters):
         raise ValueError(
             f"native parameters must be scalar numbers or strings: {case['id']}"
         )
@@ -600,7 +602,11 @@ def validate_reference_inputs(case, reference):
         raise TypeError(
             f"reference inputs missing or invalid for benchmark case {case['id']}"
         )
-    if inputs != case["inputs"]:
+    if (
+        inputs != case["inputs"]
+        or not valid_native_parameters(inputs)
+        or not valid_native_parameters(case["inputs"])
+    ):
         raise ValueError(f"reference inputs differ from benchmark case {case['id']}")
 
 
