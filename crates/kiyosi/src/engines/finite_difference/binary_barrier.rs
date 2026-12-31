@@ -810,20 +810,6 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     };
     super::FiniteDifferenceSolution::with_anchor_check(option, context, range, state, &anchor)
 }
-macro_rules! binary_solution {
-    ($engine:ty, $option:ty) => {
-        impl super::FiniteDifferenceEngine<$option> for $engine {
-            fn solve(
-                &self,
-                option: &$option,
-                context: &PricingContext,
-                range: std::ops::RangeInclusive<f64>,
-            ) -> Result<super::FiniteDifferenceSolution> {
-                prepare_solution(option, context, self.settings, range)
-            }
-        }
-    };
-}
-binary_solution!(FiniteDifferenceBinaryBarrierEngine, BinaryBarrierOption);
-binary_solution!(FiniteDifferenceBinaryBarrierEngine, TouchOption);
-binary_solution!(FiniteDifferenceDoubleTouchEngine, DoubleTouchOption);
+barrier_solution!(FiniteDifferenceBinaryBarrierEngine, BinaryBarrierOption);
+barrier_solution!(FiniteDifferenceBinaryBarrierEngine, TouchOption);
+barrier_solution!(FiniteDifferenceDoubleTouchEngine, DoubleTouchOption);

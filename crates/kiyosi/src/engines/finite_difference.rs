@@ -10,6 +10,21 @@ use crate::{
     instruments::OptionContract,
 };
 
+macro_rules! barrier_solution {
+    ($engine:ty, $option:ty) => {
+        impl super::FiniteDifferenceEngine<$option> for $engine {
+            fn solve(
+                &self,
+                option: &$option,
+                context: &PricingContext,
+                range: std::ops::RangeInclusive<f64>,
+            ) -> Result<super::FiniteDifferenceSolution> {
+                prepare_solution(option, context, self.settings, range)
+            }
+        }
+    };
+}
+
 mod accumulator;
 mod autocallable;
 mod barrier;

@@ -1271,19 +1271,5 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
     };
     super::FiniteDifferenceSolution::with_anchor_check(option, context, range, state, &anchor)
 }
-macro_rules! barrier_solution {
-    ($engine:ty, $option:ty) => {
-        impl super::FiniteDifferenceEngine<$option> for $engine {
-            fn solve(
-                &self,
-                option: &$option,
-                context: &PricingContext,
-                range: std::ops::RangeInclusive<f64>,
-            ) -> Result<super::FiniteDifferenceSolution> {
-                prepare_solution(option, context, self.settings, range)
-            }
-        }
-    };
-}
 barrier_solution!(FiniteDifferenceBarrierEngine, BarrierOption);
 barrier_solution!(FiniteDifferenceDoubleBarrierEngine, DoubleBarrierOption);
