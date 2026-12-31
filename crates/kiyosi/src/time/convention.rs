@@ -135,6 +135,22 @@ impl VarianceTimeConvention {
         Ok(end)
     }
 
+    pub(crate) fn variance_end(&self, start: Timestamp, end: Timestamp) -> Result<Timestamp> {
+        let Some(calendar) = self.calendar() else {
+            return Ok(end);
+        };
+        let mut current = end;
+        while current > start {
+            crate::cancellation::check()?;
+            let date = current.add_micros(-1)?.date();
+            if calendar.is_trading_day(date) {
+                break;
+            }
+            current = date.start_of_day().max(start);
+        }
+        Ok(current)
+    }
+
     pub(crate) fn variance_rate(&self, date: Date) -> f64 {
         match self {
             Self::Actual365Fixed => 1.0,

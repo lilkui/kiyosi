@@ -270,7 +270,6 @@ pub(super) fn fixings_preclude_payoff(
     context: &PricingContext,
     end: Timestamp,
 ) -> Result<bool> {
-    let times = monitoring.future_observation_times(end);
     let kind = monitoring.barrier_type();
     let knock_in = kind.is_knock_in();
     let level = match (kind, direction, upper) {
@@ -285,21 +284,41 @@ pub(super) fn fixings_preclude_payoff(
     let clock = model.variance_time_convention();
     let expiry = monitoring.expiry_time();
     // With variance frozen, carry maps the barrier at a fixing to a terminal spot.
-    // Every possible activation must rule out exercise, but one mandatory exit suffices.
-    let mut next = expiry;
-    for &fixing in times.iter().rev() {
+    let excludes_exercise = |fixing| -> Result<bool> {
         crate::cancellation::check()?;
-        if clock.variance_start(fixing, next)? < next {
-            return Ok(false);
-        }
         let carry = model.dividend_curve().log_factor(fixing, expiry)?
             - model.risk_free_curve().log_factor(fixing, expiry)?;
         let distance = crate::numerics::log_ratio(level, strike) + carry;
-        let excludes = if direction == OptionType::Call {
+        Ok(if direction == OptionType::Call {
             distance <= 0.0
         } else {
             distance >= 0.0
-        };
+        })
+    };
+    if monitoring.continuous() {
+        // A knock-in can activate before the closure. A knock-out must survive
+        // every carry extremum from the last trading instant through expiry.
+        if knock_in {
+            return Ok(false);
+        }
+        let close = clock.variance_end(end.max(monitoring.effective_time()), expiry)?;
+        if close < expiry {
+            for time in std::iter::once(close).chain(context.rate_checkpoints(close, expiry)) {
+                if excludes_exercise(time)? {
+                    return Ok(true);
+                }
+            }
+        }
+        return Ok(false);
+    }
+    // Every possible activation must rule out exercise, but one mandatory exit suffices.
+    let times = monitoring.future_observation_times(end);
+    let mut next = expiry;
+    for &fixing in times.iter().rev() {
+        if clock.variance_start(fixing, next)? < next {
+            return Ok(false);
+        }
+        let excludes = excludes_exercise(fixing)?;
         if excludes != knock_in {
             return Ok(excludes);
         }

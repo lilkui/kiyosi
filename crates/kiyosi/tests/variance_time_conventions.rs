@@ -662,6 +662,63 @@ fn barriers_cannot_imply_volatility_from_a_nonpaying_weekend_fixing() -> Result<
 }
 
 #[test]
+fn continuous_knock_out_excludes_exercise_during_the_final_closure() -> Result<()> {
+    let start = instant(2025, 1, 3, 12);
+    let close = instant(2025, 1, 4, 0);
+    let expiry = start.add_days(2)?;
+    let put = BarrierOption::new(BarrierOptionTerms::new(
+        OptionType::Put,
+        100.01,
+        start,
+        expiry,
+        100.0,
+        BarrierType::DownAndOut,
+    ))?;
+    let digital = BinaryBarrierOption::cash(
+        BinaryBarrierTerms::new(
+            OptionType::Put,
+            100.01,
+            start,
+            expiry,
+            100.0,
+            BarrierType::DownAndOut,
+        ),
+        1.0,
+    )?;
+    let plain = FiniteDifferenceBarrierEngine::default();
+    let binary = FiniteDifferenceBinaryBarrierEngine::default();
+    // A survivor must finish above 100 * exp(0.05 * 1.5 / 365).
+    // On the second curve only the interior weekend low rules out exercise.
+    let reversal = RateTermStructure::new(
+        start,
+        vec![close, close.add_days(1)?, expiry],
+        vec![1.0, 1.001, 1.0],
+    )?;
+    for rate in [RateTermStructure::flat(0.05, None)?, reversal] {
+        let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+            rate,
+            0.0,
+            0.1,
+            VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+        )?;
+        let context = PricingContext::new(model, 100.5, start)?;
+        let bounds = ImpliedVolatilitySettings::new(0.1, 0.4);
+        for result in [
+            implied_volatility(&plain, &put, &context, 0.0, bounds),
+            implied_volatility(&binary, &digital, &context, 0.0, bounds),
+        ] {
+            assert!(
+                matches!(result, Err(Error::UnsupportedOperation(_))),
+                "{result:?}"
+            );
+        }
+        assert_eq!(plain.price(&put, &context)?, 0.0);
+        assert_eq!(binary.price(&digital, &context)?, 0.0);
+    }
+    Ok(())
+}
+
+#[test]
 fn implied_volatility_rejects_closed_horizon() -> Result<()> {
     let start = instant(2026, 11, 14, 12);
     let end = start.add_days(1)?;
