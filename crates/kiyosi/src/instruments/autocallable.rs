@@ -1695,7 +1695,7 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        if self.prior(before).is_err() {
+        if self.prior(before).is_err() || self.prior(after).is_err() {
             return false;
         }
         if self.barrier_state() == Some(AutocallableBarrierState::KnockedOut) {

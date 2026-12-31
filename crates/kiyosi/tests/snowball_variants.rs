@@ -603,6 +603,30 @@ fn fixed_variants_keep_history_analysis_and_failure_guarantees() {
 }
 
 #[test]
+fn first_daily_fixing_limits_theta_even_when_knock_in_leaves_the_coupon_unchanged() -> Result<()> {
+    let start = date(1, 1);
+    let note = TernarySnowballOption::new(TernarySnowballTerms::new(
+        0.05,
+        0.05,
+        80.0,
+        start,
+        date(4, 1),
+        observations(),
+        KnockInObservation::EveryTradingDay {
+            observation_clock_time: start.time_of_day(),
+        },
+        TradingCalendar::weekdays(),
+    ))?;
+    let context = market(100.0, start);
+    let engine = QuadratureAutocallableEngine::default();
+    let result = engine.price_with_greeks(&note, &context, GreeksRequest::all())?;
+    assert_eq!(result.price(), engine.price(&note, &context)?);
+    assert!(result.require(Greek::Delta)?.is_finite());
+    assert_eq!(result.status(Greek::Theta), GreekStatus::StencilUnavailable);
+    Ok(())
+}
+
+#[test]
 fn ternary_daily_layers_converge_and_retain_recovered_knock_in_history() {
     let mut terms = TernarySnowballTerms::new(
         0.06,
