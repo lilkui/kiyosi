@@ -337,6 +337,23 @@ def test_monitoring_schedules_round_trip_for_continuous_and_scheduled_contracts(
                 scheduled.replace(observation_times=times)
 
 
+def test_raw_monitoring_times_use_the_replacement_contract_dates(subtests):
+    start, end = datetime(2024, 12, 31), datetime(2026, 1, 2)
+    for factory, fields in contract_inputs():
+        for name in {
+            "observation_schedule",
+            "knock_out_observation_schedule",
+        } & fields.keys():
+            with subtests.test(contract=factory.__name__):
+                original = factory(**fields)
+                updated = original.replace(
+                    effective_time=start, expiry_time=end, **{name: [start, end]}
+                )
+                assert getattr(updated, name).times == (start, end)
+                with pytest.raises(InvalidInputError):
+                    original.replace(**{name: [start, end]})
+
+
 def test_every_field_replaces_without_mutating_omitted_terms_or_history(subtests):
     for original in contracts():
         factory = type(original)

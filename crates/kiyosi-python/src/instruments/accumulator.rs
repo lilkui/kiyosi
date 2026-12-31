@@ -118,15 +118,7 @@ value_methods!(@documented Accumulator, AccumulatorChanges,
             end
         },
         observation_clock_time: observation_clock_time.map(crate::conversions::clock_time).transpose()?,
-        knock_out_observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
-                knock_out_observation_schedule,
-                start.unwrap_or_else(|| self.0.effective_time()),
-                end.unwrap_or_else(|| self.0.expiry_time()),
-            )?;
-            times = raw_times;
-            schedule
-        },
+        knock_out_observation_schedule: replacement_schedule!(self, knock_out_observation_schedule, start, end, times),
     }, [
     /// Return a validated replacement.
     ///

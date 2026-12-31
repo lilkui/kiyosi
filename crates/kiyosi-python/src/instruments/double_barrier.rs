@@ -75,15 +75,7 @@ monitoring_properties!(
         barrier_type: barrier_type.map(crate::instruments::double_barrier::kind).transpose()?,
         rebate: rebate.map(crate::conversions::real).transpose()?,
         rebate_timing: rebate_timing.map(crate::instruments::barrier::timing).transpose()?,
-        observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
-                observation_schedule,
-                start.unwrap_or_else(|| self.0.effective_time()),
-                end.unwrap_or_else(|| self.0.expiry_time()),
-            )?;
-            times = raw_times;
-            schedule
-        },
+        observation_schedule: replacement_schedule!(self, observation_schedule, start, end, times),
         touch_state: touch_state.map(crate::instruments::barrier::history).transpose()?,
     }
     [

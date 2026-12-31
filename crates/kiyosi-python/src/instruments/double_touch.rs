@@ -59,15 +59,7 @@ monitoring_properties!(
         upper_barrier: upper_barrier.map(crate::conversions::real).transpose()?,
         barrier_type: barrier_type.map(crate::instruments::double_barrier::kind).transpose()?,
         settlement_timing: settlement_timing.map(crate::instruments::binary_barrier::settlement).transpose()?,
-        observation_schedule: {
-            let (schedule, raw_times) = crate::conversions::monitoring_schedule(
-                observation_schedule,
-                start.unwrap_or_else(|| self.0.effective_time()),
-                end.unwrap_or_else(|| self.0.expiry_time()),
-            )?;
-            times = raw_times;
-            schedule
-        },
+        observation_schedule: replacement_schedule!(self, observation_schedule, start, end, times),
         touch_state: touch_state.map(crate::instruments::barrier::history).transpose()?,
         payout: payout.map(crate::conversions::real).transpose()?,
     }

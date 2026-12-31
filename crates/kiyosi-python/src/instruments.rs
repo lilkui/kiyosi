@@ -18,6 +18,18 @@ macro_rules! construct_with_monitoring {
     }};
 }
 
+macro_rules! replacement_schedule {
+    ($slf:ident, $value:ident, $start:ident, $end:ident, $times:ident) => {{
+        let (schedule, raw_times) = $crate::conversions::monitoring_schedule(
+            $value,
+            $start.unwrap_or_else(|| $slf.0.effective_time()),
+            $end.unwrap_or_else(|| $slf.0.expiry_time()),
+        )?;
+        $times = raw_times;
+        schedule
+    }};
+}
+
 fn monitoring_work(
     schedule: Option<&kiyosi::ObservationSchedule>,
     times: Option<&[kiyosi::Timestamp]>,
