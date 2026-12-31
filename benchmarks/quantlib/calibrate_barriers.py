@@ -30,15 +30,12 @@ def main():
         evidence = {}
         for backend, executable in executables.items():
             refinements = []
-            counts = (
-                (3, 5, 10, 20)
-                if backend == "quantlib" and case["family"] == "double_barrier_bsm"
-                else (None,)
-            )
-            for count in counts:
-                profile = dict(case["profiles"][backend])
-                if count is not None:
-                    profile["series"] = count
+            selected = case["profiles"][backend]
+            profiles = [selected]
+            if backend == "quantlib" and case["family"] == "double_barrier_bsm":
+                counts = dict.fromkeys((3, 5, 10, 20, selected["series"]))
+                profiles = [selected | {"series": count} for count in counts]
+            for profile in profiles:
                 probe = case | {"profiles": {backend: profile}}
                 price = native(executable, probe, backend, 1)["price"]
                 check = accuracy(price, reference, case["error_budget"])

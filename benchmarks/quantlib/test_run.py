@@ -2468,8 +2468,27 @@ class ReportWriteTests(unittest.TestCase):
                 self.assertEqual(output.read_bytes(), self.previous)
             write_python_adapter(quantlib, f"print({json.dumps(ql)!r})")
             calibrate_barriers.main()
-            self.assertEqual(json.loads(output.read_bytes())["cases"][0]["id"], case_id)
+            row = json.loads(output.read_bytes())["cases"][0]
+            self.assertEqual(row["id"], case_id)
+            self.assertEqual(
+                [trial["profile"]["series"] for trial in row["backends"]["quantlib"]],
+                [3, 5, 10, 20],
+            )
             output.write_bytes(self.previous)
+            case = run.load_entries(case_path)[case_id]
+            case["profiles"]["quantlib"]["series"] = 1
+            write_report(case_path, {"schema_version": 1, "cases": [case]})
+
+            def inaccurate_selected_series(_, probe, backend, iterations):
+                count = probe["profiles"][backend].get("series")
+                return {"price": price + 1 if count == 1 else price}
+
+            with (
+                patch.object(calibrate_barriers, "native", inaccurate_selected_series),
+                self.assertRaisesRegex(RuntimeError, "quantlib: accuracy failed"),
+            ):
+                calibrate_barriers.main()
+            self.assertEqual(output.read_bytes(), self.previous)
             for target, message in (
                 (rust, "native executables changed"),
                 (quantlib, "native executables changed"),
