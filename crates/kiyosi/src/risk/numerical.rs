@@ -9,7 +9,8 @@ use crate::{
     reason = "Exact equality verifies a representably symmetric finite-difference stencil."
 )]
 pub(crate) fn symmetric_shift(value: f64, requested: f64) -> f64 {
-    // Reconstruct the bump so both stencil legs use the same representable distance.
+    // Round the leg farther from zero first, where floating-point spacing is coarser.
+    let value = value.abs();
     let shift_at = |bump| (value + bump) - value;
     let shift = shift_at(requested);
     if !shift.is_finite() || shift <= 0.0 {
