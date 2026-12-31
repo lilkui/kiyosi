@@ -111,8 +111,9 @@ def recorded_holidays():
 def holidays():
     recorded = recorded_holidays()
     closed = {day for day in recorded if day.year <= LAST_YEAR}
-    for year in range(recorded[-1].year + 1, LAST_YEAR + 1):
-        closed.update(forecast(year))
+    first_forecast_year = recorded[-1].year + 1
+    for year in range(first_forecast_year, LAST_YEAR + 1):
+        closed.update(day for day in forecast(year) if day.year >= first_forecast_year)
     return [int(day.strftime("%Y%m%d")) for day in sorted(closed) if day.weekday() < 5]
 
 

@@ -25,20 +25,21 @@ def test_rust_data_rendering():
 
 def test_live_list_sets_forecast_boundary():
     source = (
-        b'precomputed_shanghai_holidays = pd.to_datetime(["1991-01-01", "2027-01-01"])'
+        b'precomputed_shanghai_holidays = pd.to_datetime(["1991-01-01", "2029-01-01"])'
     )
     with (
-        patch.object(generator, "LAST_YEAR", 2028),
+        patch.object(generator, "LAST_YEAR", 2030),
         patch.object(
             generator.urllib.request, "urlopen", return_value=io.BytesIO(source)
         ) as fetch,
         patch.object(
-            generator, "forecast", return_value={date(2028, 1, 3)}
+            generator, "forecast", return_value=generator.long_weekend(date(2030, 1, 1))
         ) as forecast,
     ):
-        assert generator.holidays() == [19910101, 20270101, 20280103]
+        # Tuesday's forecast break starts in December, inside recorded history.
+        assert generator.holidays() == [19910101, 20290101, 20300101]
     fetch.assert_called_once_with(generator.SOURCE, timeout=30)
-    forecast.assert_called_once_with(2028)
+    forecast.assert_called_once_with(2030)
 
 
 def test_calendar_update_preserves_table_when_replacement_fails(tmp_path):
