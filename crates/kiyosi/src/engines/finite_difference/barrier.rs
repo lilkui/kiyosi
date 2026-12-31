@@ -119,13 +119,18 @@ trait Contract: OptionContract {
     }
     fn resolved_price(&self, context: &PricingContext) -> Result<Option<f64>>;
     fn payoff_requires_touch(&self) -> bool;
-    fn prefix(&self, context: &PricingContext) -> Result<BarrierPrefix> {
+    fn prefix(
+        &self,
+        context: &PricingContext,
+        cached: &mut Option<BarrierWindow>,
+    ) -> Result<BarrierPrefix> {
         let terms = self.monitoring();
         deterministic::barrier_prefix(
             &terms.monitoring,
             self.upper_barrier(),
             context,
             terms.rebate_timing() == RebateTiming::AtHit && terms.rebate() != 0.0,
+            cached,
         )
     }
 }
@@ -403,7 +408,7 @@ fn pending_price(
 fn volatility_affects_price(option: &impl Contract, context: &PricingContext) -> bool {
     let terms = option.monitoring();
     option.volatility_affects_price(context)
-        && option.prefix(context).is_ok_and(|prefix| {
+        && option.prefix(context, &mut None).is_ok_and(|prefix| {
             let knock_in = terms.barrier_type().is_knock_in();
             if prefix.touched {
                 return knock_in;
@@ -438,7 +443,7 @@ fn native_barrier(
         forced_by: None,
     };
     if uses_local_diffusion(context) {
-        let prefix = option.prefix(context)?;
+        let prefix = option.prefix(context, &mut None)?;
         if let Some(result) =
             local_resolved_with(option, context, &prefix, request, shifts, |request| {
                 Ok(super::native(
@@ -1106,6 +1111,7 @@ pub(super) fn project_event(
 
 #[derive(PartialEq)]
 struct BarrierState {
+    window: Option<BarrierWindow>,
     grid: Option<BarrierGrid>,
     vanilla: Option<super::VanillaState>,
 }
@@ -1134,7 +1140,8 @@ impl<I: Contract> super::solution::Backend<I> for BarrierState {
         }
         let mut end = context.valuation_time();
         if uses_local_diffusion(context) {
-            let prefix = option.prefix(context)?;
+            let mut window = self.window;
+            let prefix = option.prefix(context, &mut window)?;
             if let Some(result) =
                 local_resolved_with(option, context, &prefix, request, shifts, |request| {
                     let state = self.vanilla.as_ref().ok_or_else(super::unstable)?;
@@ -1183,6 +1190,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
     let terms = option.monitoring();
     let local = uses_local_diffusion(context);
     let mut pending = None;
+    let mut window = None;
     let mut vanilla = false;
     let levels = deterministic::barrier_probe_levels(
         &terms.monitoring,
@@ -1193,7 +1201,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
     for spot in super::solution::probes(&range, levels) {
         let probe = super::solution::at_spot(context, spot)?;
         if local {
-            let prefix = option.prefix(&probe)?;
+            let prefix = option.prefix(&probe, &mut window)?;
             let (touched, finished) = (prefix.touched, prefix.finished);
             let knock_in = terms.barrier_type().is_knock_in();
             let fixed = terms.rebate() == 0.0 && option.payoff_requires_touch();
@@ -1254,6 +1262,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
         None
     };
     let state = BarrierState {
+        window,
         grid,
         vanilla: continuation,
     };

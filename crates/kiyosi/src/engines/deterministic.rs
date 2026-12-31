@@ -1014,6 +1014,7 @@ pub(super) fn barrier_prefix(
     upper: Option<f64>,
     context: &PricingContext,
     needs_hit_time: bool,
+    cached: &mut Option<BarrierWindow>,
 ) -> Result<BarrierPrefix> {
     let (prior, touched, finished) = monitoring.state(context, upper)?;
     let mut prefix = BarrierPrefix {
@@ -1027,7 +1028,10 @@ pub(super) fn barrier_prefix(
         },
     };
     if !touched && !finished {
-        let end = monitoring_prefix_end(monitoring, context)?;
+        let end = match *cached {
+            Some(window) => window.start,
+            None => monitoring_prefix_end(monitoring, context)?,
+        };
         prefix.window.start = end;
         if end > context.valuation_time() {
             prefix.hit = first_touch(monitoring, upper, context, end)?;
@@ -1035,7 +1039,14 @@ pub(super) fn barrier_prefix(
             prefix.finished = end == monitoring_end(monitoring);
         }
         if let Some(upper) = upper.filter(|_| !prefix.touched && !prefix.finished) {
-            prefix.window.forced_by = forced_touch_by(monitoring, upper, context, end)?;
+            // The calendar and carry are fixed across spot queries. Cache only
+            // after checking this spot's history and deterministic prefix.
+            if let Some(window) = *cached {
+                prefix.window = window;
+            } else {
+                prefix.window.forced_by = forced_touch_by(monitoring, upper, context, end)?;
+                *cached = Some(prefix.window);
+            }
             let risk = context.model_parameters().risk_free_curve();
             // Only the timing of a discounted at-hit payment remains uncertain.
             prefix.touched = prefix.window.forced_by.is_some()

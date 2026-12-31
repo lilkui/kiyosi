@@ -662,6 +662,61 @@ fn barriers_cannot_imply_volatility_from_a_nonpaying_weekend_fixing() -> Result<
 }
 
 #[test]
+fn saved_double_barriers_avoid_repeated_calendar_scans() -> Result<()> {
+    let start = instant(2025, 1, 3, 0);
+    let expiry = start.add_days(365)?;
+    // Individual quotes still check the valuation and final trading dates.
+    let last_day = expiry.add_days(-1)?.date();
+    let interior_calls = Arc::new(AtomicUsize::new(0));
+    let weekdays = TradingCalendar::weekdays();
+    let calendar = TradingCalendar::new(
+        {
+            let calls = Arc::clone(&interior_calls);
+            move |date| {
+                if date > start.date() && date < last_day {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                }
+                weekdays.is_trading_day(date)
+            }
+        },
+        261,
+    )?;
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.02,
+        0.01,
+        0.2,
+        VarianceTimeConvention::Business(calendar),
+    )?;
+    let context = PricingContext::new(model, 100.0, start)?;
+    let touch = DoubleTouchOption::cash(
+        DoubleTouchOptionTerms::new(start, expiry, 70.0, 130.0, DoubleBarrierType::KnockIn),
+        1.0,
+    )?;
+    let call = DoubleBarrierOption::new(DoubleBarrierOptionTerms::new(
+        OptionType::Call,
+        100.0,
+        start,
+        expiry,
+        70.0,
+        130.0,
+        DoubleBarrierType::KnockOut,
+    ))?;
+    let binary =
+        FiniteDifferenceDoubleTouchEngine::default().solve(&touch, &context, 65.0..=135.0)?;
+    let plain =
+        FiniteDifferenceDoubleBarrierEngine::default().solve(&call, &context, 65.0..=135.0)?;
+    assert!(interior_calls.swap(0, Ordering::Relaxed) > 0);
+    let spots = [65.0, 100.0, 135.0];
+    let hits = binary.price_many(&spots)?;
+    let calls = plain.price_many(&spots)?;
+    assert_eq!(hits[0], hits[2]);
+    assert!(hits[1] < hits[0]);
+    assert!(calls[0] == 0.0 && calls[1] > 0.0 && calls[2] == 0.0);
+    assert_eq!(interior_calls.load(Ordering::Relaxed), 0);
+    Ok(())
+}
+
+#[test]
 fn weekend_carry_forces_a_double_barrier_touch_before_trading_resumes() -> Result<()> {
     let start = instant(2025, 1, 3, 0);
     let close = start.add_days(1)?;

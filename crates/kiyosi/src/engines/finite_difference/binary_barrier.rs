@@ -33,15 +33,15 @@ macro_rules! binary_pricing {
             }
             fn volatility_affects_price(&self, option: &$option, context: &PricingContext) -> bool {
                 let contract = option.contract();
-                settlement_through_prefix(&contract, context).is_ok_and(|(settlement, window)| {
-                    match settlement {
+                settlement_through_prefix(&contract, context, &mut None).is_ok_and(
+                    |(settlement, window)| match settlement {
                         Settlement::Pending => {
                             contract.volatility_affects_pending_price(window.start)
                         }
                         Settlement::AtExpiry => contract.digital.is_some(),
                         Settlement::Value(_) => false,
-                    }
-                })
+                    },
+                )
             }
             fn price(&self, option: &$option, context: &PricingContext) -> Result<f64> {
                 Ok(native(
@@ -125,7 +125,10 @@ fn native(
         context,
         request,
         shifts,
-        uses_exact_expiry_fixing(contract, context, settings),
+        BinaryPlan {
+            exact_expiry_fixing: uses_exact_expiry_fixing(contract, context, settings),
+            window: None,
+        },
         uses_local_diffusion(context).then_some(digital),
         |context, request, shifts, forced| {
             let (grid, upper) = diffusion::with_diffusion!(context, |diffusion| solve_grid(
@@ -143,12 +146,18 @@ fn native(
     Ok((result, asset_upper))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct BinaryPlan {
+    exact_expiry_fixing: bool,
+    window: Option<BarrierWindow>,
+}
+
 fn evaluate_contract(
     contract: &Contract<'_>,
     context: &PricingContext,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
-    exact_expiry_fixing: bool,
+    mut plan: BinaryPlan,
     digital_continuation: Option<
         impl FnOnce(&DigitalOption, GreeksRequest) -> Result<PricingResult>,
     >,
@@ -163,7 +172,7 @@ fn evaluate_contract(
     if deterministic::enabled_until(context, expiry)? {
         return PricingResult::new(deterministic::binary(contract, context)?);
     }
-    let (settlement, window) = priced_settlement(contract, context)?;
+    let (settlement, window) = priced_settlement(contract, context, &mut plan.window)?;
     match settlement {
         Settlement::Value(value) => PricingResult::new(value),
         Settlement::AtExpiry => {
@@ -193,7 +202,7 @@ fn evaluate_contract(
                     .price(digital, diffusion::analytic_context(context)?.as_ref())?,
             )
         }
-        Settlement::Pending if exact_expiry_fixing => {
+        Settlement::Pending if plan.exact_expiry_fixing => {
             PricingResult::new(contract.expiry_fixing_price(context)?)
         }
         Settlement::Pending => evaluate_after_prefix(
@@ -210,8 +219,9 @@ fn evaluate_contract(
 fn priced_settlement(
     contract: &Contract<'_>,
     context: &PricingContext,
+    cached: &mut Option<BarrierWindow>,
 ) -> Result<(Settlement, BarrierWindow)> {
-    let (settlement, window) = settlement_through_prefix(contract, context)?;
+    let (settlement, window) = settlement_through_prefix(contract, context, cached)?;
     if let (Settlement::Pending, Some(amount)) = (&settlement, contract.payout) {
         if let Some(value) = super::barrier::forced_pair_price(
             contract.monitoring,
@@ -229,12 +239,14 @@ fn priced_settlement(
 fn settlement_through_prefix(
     contract: &Contract<'_>,
     context: &PricingContext,
+    cached: &mut Option<BarrierWindow>,
 ) -> Result<(Settlement, BarrierWindow)> {
     let prefix = deterministic::barrier_prefix(
         contract.monitoring,
         contract.upper_barrier,
         context,
         contract.timing == SettlementTiming::AtHit,
+        cached,
     )?;
     if let Some(hit) = prefix
         .hit
@@ -674,7 +686,7 @@ saved_binary!(DoubleTouchOption);
 struct BinaryState {
     grid: Option<BinaryGrid>,
     digital: Option<super::VanillaState>,
-    exact_expiry_fixing: bool,
+    plan: BinaryPlan,
 }
 impl<I: BinaryInstrument> super::solution::Backend<I> for BinaryState {
     fn query_work(&self, option: &I, context: &PricingContext) -> usize {
@@ -694,7 +706,7 @@ impl<I: BinaryInstrument> super::solution::Backend<I> for BinaryState {
             context,
             request,
             shifts,
-            self.exact_expiry_fixing,
+            self.plan,
             self.digital.as_ref().map(|saved| {
                 move |digital: &DigitalOption, request| {
                     super::solution::Backend::evaluate(saved, digital, context, request, shifts)
@@ -723,6 +735,7 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     let anchor = super::solution::at_spot(context, *range.end())?;
     validate_life(contract.monitoring, &anchor)?;
     let mut pending = None;
+    let mut cached = None;
     let mut digital = false;
     let local = uses_local_diffusion(context);
     let mut levels = deterministic::barrier_probe_levels(
@@ -734,7 +747,7 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     levels.extend(contract.digital.map(DigitalOption::strike));
     for spot in super::solution::probes(&range, levels) {
         let probe = super::solution::at_spot(context, spot)?;
-        let (settlement, window) = priced_settlement(&contract, &probe)?;
+        let (settlement, window) = priced_settlement(&contract, &probe, &mut cached)?;
         match settlement {
             Settlement::Pending => pending = Some(window),
             Settlement::AtExpiry => {
@@ -784,7 +797,10 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     let state = BinaryState {
         grid,
         digital,
-        exact_expiry_fixing,
+        plan: BinaryPlan {
+            exact_expiry_fixing,
+            window: cached,
+        },
     };
     super::FiniteDifferenceSolution::with_anchor_check(option, context, range, state, &anchor)
 }
