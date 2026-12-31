@@ -28,10 +28,15 @@ def main():
     cases, references, snapshots = load_calibration_inputs(
         HERE, "american_monte_carlo", output
     )
+    baseline_id, parallel_id = "mc-american-put", "mc-american-put-8-workers"
+    if cases.keys() != {baseline_id, parallel_id} or not (
+        {baseline_id} <= references.keys() <= cases.keys()
+    ):
+        raise ValueError("case IDs differ from the fixed American Monte Carlo calibration")
     numerical_reference = HERE / NUMERICAL_REFERENCE
     snapshots[numerical_reference] = numerical_reference.read_bytes()
-    case = cases["mc-american-put"]
-    parallel_case = cases["mc-american-put-8-workers"]
+    case = cases[baseline_id]
+    parallel_case = cases[parallel_id]
     reference = references[case["id"]]
     american = load_american_evidence(
         HERE, case, contents=snapshots[numerical_reference]

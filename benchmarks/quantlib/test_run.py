@@ -2349,6 +2349,25 @@ class ReportWriteTests(unittest.TestCase):
                     )
                     self.assertEqual(list(output.parent.iterdir()), [output])
 
+    def test_american_calibration_rejects_extra_cases_before_replacing_references(self):
+        root = self.path.parent
+        manifest = root / "cases/american_monte_carlo.json"
+        output = root / "references/american_monte_carlo.json"
+        rows = [{"id": "mc-american-put"}, {"id": "mc-american-put-8-workers"}]
+        extra = {"id": "mc-american-put-4-workers"}
+        for path in (manifest, output):
+            with self.subTest(extra=path.parent.name):
+                for target in (manifest, output):
+                    cases = [*rows, extra] if target == path else rows
+                    write_report(target, {"schema_version": 1, "cases": cases})
+                previous = output.read_bytes()
+                with (
+                    patch.object(calibrate_american_monte_carlo, "HERE", root),
+                    self.assertRaisesRegex(ValueError, "case IDs"),
+                ):
+                    calibrate_american_monte_carlo.main()
+                self.assertEqual(output.read_bytes(), previous)
+
     def test_american_calibration_preserves_outputs_when_an_adapter_changes(self):
         root = self.path.parent
         case = {
