@@ -40,6 +40,7 @@ pub(crate) fn register(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult
             SnowballOption,
             BinarySnowballOption,
             TernarySnowballOption,
+            PhoenixOption,
             SnowballOption.standard,
             SnowballOption.european,
             SnowballOption.step_down,
@@ -66,12 +67,6 @@ pub(crate) fn register(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult
         annual_rebate_rate = DEFAULT_AUTOCALLABLE_REBATE_RATE,
         principal_redemption_ratio = DEFAULT_PRINCIPAL_REDEMPTION_RATIO,
         lockout_periods = DEFAULT_PHOENIX_LOCKOUT_PERIODS,
-    );
-    register!(
-        [PhoenixOption],
-        rebate_rate = DEFAULT_AUTOCALLABLE_REBATE_RATE,
-        annual_rebate_rate = DEFAULT_AUTOCALLABLE_REBATE_RATE,
-        principal_redemption_ratio = DEFAULT_PRINCIPAL_REDEMPTION_RATIO
     );
     register!(
         [Accumulator],
