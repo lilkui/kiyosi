@@ -95,6 +95,34 @@ fn driftless_survival(lower: f64, upper: f64, distance: f64, sigma: f64) -> f64 
 }
 
 #[test]
+fn expiry_touch_retains_the_distance_to_the_wall_reached_by_drift() -> Result<()> {
+    for (rate, lower, upper) in [
+        (0.2_f64.ln_1p(), 95.0, 120.0),
+        (0.2_f64.ln_1p(), 99.0, 120.0),
+        (-0.25_f64.ln_1p(), 80.0, 101.0),
+    ] {
+        for kind in [DoubleBarrierType::KnockIn, DoubleBarrierType::KnockOut] {
+            let mut terms = terms(kind);
+            terms.lower_barrier = lower;
+            terms.upper_barrier = upper;
+            let context = PricingContext::new(
+                BlackScholesMertonParameters::new(rate, 0.0, 1e-16)?,
+                100.0,
+                terms.effective_time,
+            )?;
+            let option = DoubleTouchOption::cash(terms, 1.0)?;
+            let price = AnalyticDoubleTouchEngine.price(&option, &context)?;
+            // Drift equals the log distance to the wall. The reflected tail is O(sigma).
+            assert!(
+                (price - 0.5 * (-rate).exp()).abs() < 1e-14,
+                "{kind:?} {lower} {upper}: {price}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn at_hit_double_touch_resolves_sub_ulp_payment_windows() -> Result<()> {
     for (rate, lower, hit_level, sigma) in [
         (0.3, 80.0, 120.0, 1e-18),

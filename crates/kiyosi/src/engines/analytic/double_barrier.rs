@@ -162,6 +162,7 @@ impl AbsorbingDistribution {
         } = *self;
         // Measure terminal spots inward from the closer wall. Subtracting the
         // lower-wall distance from the band can erase the entire upper-wall gap.
+        let far = initial.max(upper_distance);
         let (initial, order, drift, payoff_lower, payoff_upper) = if initial <= upper_distance {
             (
                 initial,
@@ -192,9 +193,19 @@ impl AbsorbingDistribution {
         let log_spot_weight = order.abs() * spot.ln();
         let base =
             log_spot_weight + order * (drift * time) + 0.5 * order * order * variance + discount;
-        let mean = initial + drift * time + order * variance;
-        let unrestricted =
-            |a, b| (base + log_interval_mass((a - mean) / deviation, (b - mean) / deviation)).exp();
+        // When drift reaches the opposite wall, subtract it from the direct
+        // spot-to-wall distance before scaling by a potentially tiny deviation.
+        let centered = |boundary| {
+            let gap = if boundary == band {
+                far
+            } else {
+                boundary - initial
+            };
+            gap - drift * time - order * variance
+        };
+        let unrestricted = |a, b| {
+            (base + log_interval_mass(centered(a) / deviation, centered(b) / deviation)).exp()
+        };
         if lower >= upper {
             return if complement {
                 checked(unrestricted(payoff_lower, payoff_upper))
@@ -214,14 +225,13 @@ impl AbsorbingDistribution {
             let image = |k: f64, reflected: bool| {
                 let shift = k * band;
                 let distance = if reflected { initial + shift } else { shift };
-                let center = mean - 2.0 * distance;
                 let exponent = if distance == 0.0 {
                     base
                 } else {
                     base - 2.0 * distance * ((drift / volatility) / volatility + order)
                 };
-                let low = (lower - center) / deviation;
-                let high = (upper - center) / deviation;
+                let low = (centered(lower) + 2.0 * distance) / deviation;
+                let high = (centered(upper) + 2.0 * distance) / deviation;
                 if low >= high {
                     return 0.0;
                 }
@@ -230,7 +240,7 @@ impl AbsorbingDistribution {
                 }
                 // Combine reflection and Gaussian exponents before low-volatility cancellation.
                 let tail = |boundary: f64, z: f64| {
-                    let free_z = (boundary - mean) / deviation;
+                    let free_z = centered(boundary) / deviation;
                     let reflected_boundary = if reflected {
                         boundary + shift
                     } else {
