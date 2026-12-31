@@ -1092,23 +1092,36 @@ impl MonteCarloVanillaEngine {
         if terminal_only && uses_terminal_sampling(option, rate, dividend) {
             let passes =
                 1 + usize::from(parameters[0][2] * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH);
-            charge_work(
-                batch_work,
-                settings.path_count.unsigned_abs() as usize * N * passes,
-            )?;
+            if N > 1 && passes > 1 {
+                return scalar();
+            }
+            let paths = settings.path_count.unsigned_abs() as usize;
             let mut prices = immediate;
-            let mut seed = None;
-            for ((price, context), strike) in prices.iter_mut().zip(contexts).zip(strikes) {
-                let contract = contract(strike)?;
-                let (value, used_seed) = <Self as PricingEngine<EuropeanOption>>::price_with_seed(
+            if N == 1 {
+                charge_work(batch_work, paths * passes)?;
+                let (value, seed) = <Self as PricingEngine<EuropeanOption>>::price_with_seed(
                     self,
-                    contract.vanilla(),
+                    contract(strikes[0])?.vanilla(),
                     context,
                 )?;
-                *price = price.max(value);
-                seed = used_seed;
+                prices[0] = prices[0].max(value);
+                return Ok((prices, seed));
             }
-            return Ok((prices, seed));
+            let mut payoffs = Vec::with_capacity(N);
+            for (scenario, strike) in contexts.into_iter().zip(strikes) {
+                let super::EuropeanPayoff::Sampled(payoff) =
+                    super::EuropeanPayoff::new(contract(strike)?.vanilla(), scenario)?
+                else {
+                    return scalar();
+                };
+                payoffs.push(payoff);
+            }
+            charge_work(batch_work, paths * N)?;
+            let (values, seed) = self.terminal_prices::<N>(&payoffs)?;
+            for (price, value) in prices.iter_mut().zip(values) {
+                *price = price.max(value.price());
+            }
+            return Ok((prices, Some(seed)));
         }
         let intervals = step_count as usize;
         let paths = settings.path_count as usize;

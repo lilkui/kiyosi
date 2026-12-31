@@ -1204,7 +1204,7 @@ impl MonteCarloVanillaEngine {
         Ok((total, pairs, payoff.log_scale, Some(seed)))
     }
 
-    fn european_greek_prices<const N: usize>(
+    fn terminal_prices<const N: usize>(
         &self,
         payoffs: &[TerminalPayoff],
     ) -> Result<(Vec<PricingResult>, u64)> {
@@ -1460,11 +1460,11 @@ impl PricingEngine for MonteCarloVanillaEngine {
         // The full stencil fits at most 21 scenarios. Smaller batches avoid
         // carrying that many moment accumulators for selectively requested Greeks.
         let result = match payoffs.len() {
-            2..=3 => engine.european_greek_prices::<3>(&payoffs),
-            4..=5 => engine.european_greek_prices::<5>(&payoffs),
-            6..=9 => engine.european_greek_prices::<9>(&payoffs),
-            10..=15 => engine.european_greek_prices::<15>(&payoffs),
-            16..=21 => engine.european_greek_prices::<21>(&payoffs),
+            2..=3 => engine.terminal_prices::<3>(&payoffs),
+            4..=5 => engine.terminal_prices::<5>(&payoffs),
+            6..=9 => engine.terminal_prices::<9>(&payoffs),
+            10..=15 => engine.terminal_prices::<15>(&payoffs),
+            16..=21 => engine.terminal_prices::<21>(&payoffs),
             _ => return scalar(),
         };
         let (prices, seed) = match result {

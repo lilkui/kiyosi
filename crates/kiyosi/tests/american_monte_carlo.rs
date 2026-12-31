@@ -1159,6 +1159,15 @@ fn american_monte_carlo_strike_batch_replays_scalar_paths() -> Result<()> {
             step_count: 32,
         };
         let engine = MonteCarloVanillaEngine::new(settings)?;
+        for (kind, terminal) in [
+            (OptionType::Call, market(0.05, 0.0, 0.25, 100.0)),
+            (OptionType::Put, market(0.0, 0.02, 0.25, 100.0)),
+        ] {
+            let prices = engine.price_strikes(&option(kind, 100.0), &terminal, &strikes)?;
+            for (&strike, price) in strikes.iter().zip(prices) {
+                assert_eq!(price, engine.price(&option(kind, strike), &terminal)?);
+            }
+        }
         let prices = engine.price_strikes(&template, &snapshot, &strikes)?;
         let expected = strikes
             .iter()
