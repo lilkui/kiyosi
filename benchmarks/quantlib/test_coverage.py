@@ -26,6 +26,11 @@ from run import load_entries, validate_reference_inputs
 from suite_coverage import GREEK_BUNDLES, REQUIRED, matches
 
 HERE = Path(__file__).resolve().parent
+FD_INFO = {
+    "library": "kiyosi",
+    "version": "1.0",
+    "families": ["fd_bsm", "fd_local_vol"],
+}
 
 
 class CoverageTests(unittest.TestCase):
@@ -536,6 +541,35 @@ class CoverageTests(unittest.TestCase):
                 generate_local_vol_references.main()
             self.assertEqual(fixture.read_bytes(), previous)
 
+    def test_fd_accuracy_rejects_wrong_library_before_measurement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline, updated = root / "baseline", root / "updated"
+            baseline.touch()
+            updated.touch()
+            report = root / "comparison.json"
+            for role in ("baseline", "updated"):
+                info = {"baseline": FD_INFO, "updated": FD_INFO}
+                info[role] = FD_INFO | {"library": "QuantLib"}
+                with (
+                    self.subTest(role=role),
+                    patch("run.command", side_effect=map(json.dumps, info.values())),
+                    patch("run.measure") as measure,
+                    self.assertRaisesRegex(ValueError, f"wrong native library for {role}"),
+                ):
+                    compare_fd_accuracy(
+                        [
+                            "--baseline-executable",
+                            str(baseline),
+                            "--updated-executable",
+                            str(updated),
+                            "--report",
+                            str(report),
+                        ]
+                    )
+                measure.assert_not_called()
+                self.assertFalse(report.exists())
+
     def test_fd_accuracy_times_each_distinct_comparison_once(self):
         measurement = {
             "status": "passed",
@@ -559,7 +593,7 @@ class CoverageTests(unittest.TestCase):
                     create=True,
                 ),
                 patch("compare_fd_accuracy.os.sched_setaffinity", create=True),
-                patch("run.command", return_value="{}"),
+                patch("run.command", return_value=json.dumps(FD_INFO)),
                 patch("run.measure", return_value=measurement) as measure,
             ):
                 compare_fd_accuracy(
@@ -640,10 +674,7 @@ class CoverageTests(unittest.TestCase):
                     create=True,
                 ),
                 patch("compare_fd_accuracy.os.sched_setaffinity", create=True),
-                patch(
-                    "run.command",
-                    return_value=json.dumps({"families": ["fd_bsm", "fd_local_vol"]}),
-                ),
+                patch("run.command", return_value=json.dumps(FD_INFO)),
                 patch("run.native", side_effect=native),
                 self.assertRaisesRegex(RuntimeError, "executables changed"),
             ):
@@ -684,8 +715,8 @@ class CoverageTests(unittest.TestCase):
                 patch(
                     "run.command",
                     side_effect=[
-                        json.dumps({"families": ["fd_bsm", "fd_local_vol"]}),
-                        json.dumps({"families": ["fd_local_vol"]}),
+                        json.dumps(FD_INFO),
+                        json.dumps(FD_INFO | {"families": ["fd_local_vol"]}),
                         "revision",
                         "cpu",
                     ],

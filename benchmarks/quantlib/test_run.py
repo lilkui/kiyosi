@@ -1326,7 +1326,12 @@ class ReportWriteTests(unittest.TestCase):
                     patch.object(compare_fd_accuracy, "HERE", root),
                     patch("os.sched_getaffinity", return_value={0}),
                     patch("os.sched_setaffinity"),
-                    patch("run.command", return_value="{}"),
+                    patch(
+                        "run.command",
+                        return_value=json.dumps(
+                            {"library": "kiyosi", "version": "1.0", "families": []}
+                        ),
+                    ),
                     patch("run.measure", return_value=measurement),
                     patch("run.json.dump", side_effect=stage),
                     patch("builtins.print"),

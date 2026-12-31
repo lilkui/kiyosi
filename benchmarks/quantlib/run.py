@@ -809,6 +809,22 @@ def seed_ensemble(case, reference, executable, backend, *, warmup=True):
     }
 
 
+def validate_native_registry(backend, metadata, expected_library):
+    """Check the adapter registry and library identity before measuring."""
+    if (
+        not isinstance(metadata, dict)
+        or not isinstance(metadata.get("version"), str)
+        or not isinstance(metadata.get("families"), list)
+        or any(not isinstance(family, str) for family in metadata["families"])
+    ):
+        raise ValueError(f"invalid native registry: {backend}")
+    if metadata.get("library") != expected_library:
+        raise ValueError(
+            f"wrong native library for {backend}: expected {expected_library}, "
+            f"got {metadata.get('library')!r}"
+        )
+
+
 def native_family_error(family, backend, metadata):
     """Return the reason a native adapter cannot benchmark a family."""
     if family not in metadata["families"]:
@@ -1168,19 +1184,8 @@ def main(argv=None):
         }
         report["libraries"] = info
         for backend, metadata in info.items():
-            if (
-                not isinstance(metadata, dict)
-                or not isinstance(metadata.get("version"), str)
-                or not isinstance(metadata.get("families"), list)
-                or any(not isinstance(family, str) for family in metadata["families"])
-            ):
-                raise ValueError(f"invalid native registry: {backend}")
             expected_library = "QuantLib" if backend == "quantlib" else "kiyosi"
-            if metadata.get("library") != expected_library:
-                raise ValueError(
-                    f"wrong native library for {backend}: expected {expected_library}, "
-                    f"got {metadata.get('library')!r}"
-                )
+            validate_native_registry(backend, metadata, expected_library)
         for cell in report["coverage"]["cells"]:
             cell["native_support"] = {
                 backend: native_family_error(cell["family"], backend, info[backend])

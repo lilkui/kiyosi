@@ -42,14 +42,16 @@ def main(argv=None):
     ]
     snapshots = {report_path: run.read_if_present(report_path)}
     snapshots.update((path, path.read_bytes()) for pair in manifests for path in pair)
-    cpu = min(os.sched_getaffinity(0))
-    os.sched_setaffinity(0, {cpu})
     executables = {"baseline": baseline, "updated": updated}
     fingerprints = run.executable_fingerprints(executables)
     info = {
         executable: json.loads(run.command([str(executable), "--info"]))
         for executable in dict.fromkeys((baseline, updated))
     }
+    for role, executable in executables.items():
+        run.validate_native_registry(role, info[executable], "kiyosi")
+    cpu = min(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, {cpu})
     evidence = {
         "schema_version": 1,
         "utc": datetime.datetime.now(datetime.UTC).isoformat(),
