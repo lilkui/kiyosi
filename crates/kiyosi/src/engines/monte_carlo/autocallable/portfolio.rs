@@ -879,7 +879,8 @@ fn threshold_families<T: AutocallableTerms>(
         let mut family = None;
         for &candidate in &*candidates {
             let reference = &notes[families[candidate][0].1].1;
-            if Arc::ptr_eq(&plan.steps, &reference.steps)
+            // Shared grids already match through the shorter maturity, even after cache eviction.
+            if plan.steps.len() == reference.steps.len()
                 && (variation != PortfolioVariation::KnockOut
                     || (plan.state.coupon == reference.state.coupon
                         && plan.state.knocked_in == reference.state.knocked_in))

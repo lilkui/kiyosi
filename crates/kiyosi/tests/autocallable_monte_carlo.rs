@@ -1143,6 +1143,42 @@ fn shared_daily_grid_settles_notes_at_their_own_maturities() -> Result<()> {
 }
 
 #[test]
+fn shared_grid_reuses_thresholds_across_interleaved_maturities() -> Result<()> {
+    let start = date(1, 1);
+    let (terms, _, _) =
+        autocallable_support::multi_event_terms(KnockInObservation::EveryTradingDay {
+            observation_clock_time: start.time_of_day(),
+        });
+    let notes = (0..2_000)
+        .map(|i| {
+            let expiry_time = date(1, 6 + i % 5);
+            SnowballOption::new(SnowballTerms {
+                expiry_time,
+                knock_in_level: 90.0 + f64::from(i) * 0.005,
+                autocall_observations: vec![SnowballObservation::new(expiry_time, 110.0, 0.1)?],
+                ..terms.clone()
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let engine = MonteCarloAutocallableEngine::new(MonteCarloSettings {
+        path_count: 131_072,
+        seed: Some(42),
+        max_active_workers: 1,
+        ..Default::default()
+    })?;
+    let context = market(100.0, start);
+    let mut batch = notes.iter().collect::<Vec<_>>();
+    let actual = engine.price_many_on_shared_grid(&batch, &context)?;
+    batch.sort_by_key(|note| note.expiry_time());
+    let grouped = engine.price_many_on_shared_grid(&batch, &context)?;
+    for (i, price) in actual.iter().enumerate() {
+        let expected = grouped[(i % 5) * (notes.len() / 5) + i / 5];
+        assert_eq!(price.to_bits(), expected.to_bits(), "note {i}");
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_knock_in_strip_matches_individual_thresholds_in_a_mixed_book() -> Result<()> {
     let (terms, _, _) =
         autocallable_support::multi_event_terms(KnockInObservation::EveryTradingDay {
