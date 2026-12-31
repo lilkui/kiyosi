@@ -209,18 +209,24 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
         }
         crate::cancellation::check().ok()?;
         let discount = discount(record.time)?;
-        if !discount.is_normal()
-            || record.has_knock_out()
-                && note.knock_out_payment(record) * discount != value + coupons
+        if !discount.is_normal() {
+            return None;
+        }
+        // A coupon triggered exactly on knock-out belongs only to the redemption leg.
+        let conditional = note.observation_coupon(record, |level| level > 0.0);
+        if conditional != 0.0
+            && (!record.has_knock_out()
+                || record.coupon_barrier_level() != Some(record.knock_out_level()))
         {
             return None;
         }
-        if let Some(level) = record.coupon_barrier_level() {
-            let coupon = note.period_coupon();
-            if coupon != 0.0 && level != 0.0 {
-                return None;
-            }
-            coupons += coupon * discount;
+        if record.has_knock_out()
+            && (note.knock_out_payment(record) + conditional) * discount != value + coupons
+        {
+            return None;
+        }
+        if record.coupon_barrier_level() == Some(0.0) {
+            coupons += note.period_coupon() * discount;
             if !coupons.is_finite() {
                 return None;
             }

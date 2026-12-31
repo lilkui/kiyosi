@@ -47,6 +47,37 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn early_knock_out_coupon_can_replace_the_remaining_coupon() -> Result<()> {
+    let early = date(2, 3);
+    let note = PhoenixOption::new(PhoenixTerms {
+        lower_strike: 100.0,
+        coupon_per_period: 0.25,
+        knock_out_observations: vec![KnockOutObservation::new(early, 103.0)?],
+        coupon_observations: vec![
+            CouponObservation::new(early, 103.0)?,
+            CouponObservation::new(date(4, 1), 0.0)?,
+        ],
+        ..terms()
+    })?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.3)?,
+        100.0,
+        date(1, 1),
+    )?;
+    let engine = QuadratureAutocallableEngine::default();
+    let bounds = ImpliedVolatilitySettings::new(0.1, 0.5);
+    assert!(matches!(
+        implied_volatility(&engine, &note, &context, 1.25, bounds),
+        Err(Error::UnsupportedOperation(_))
+    ));
+    assert_eq!(engine.price(&note, &context)?, 1.25);
+    let live = market(100.0, date(1, 1));
+    let price = engine.price(&note, &live)?;
+    assert!((implied_volatility(&engine, &note, &live, price, bounds)? - 0.3).abs() < 1e-5);
+    Ok(())
+}
+
+#[test]
 fn offsetting_expiry_coupon_and_loss_leave_volatility_unidentifiable() -> Result<()> {
     let end = date(4, 1);
     let note = PhoenixOption::new(PhoenixTerms {
