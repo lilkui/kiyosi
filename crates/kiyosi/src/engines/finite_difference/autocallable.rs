@@ -291,6 +291,10 @@ struct BinaryRedemption {
     diffusion: (f64, f64),
 }
 
+fn minimum_grid_scale(years: f64) -> f64 {
+    0.001 * (years * 365.0).min(1.0).sqrt()
+}
+
 // With just one terminal call level and no knock-in, redemption is cash
 // plus a digital. Preserve quoted forward gaps narrower than a spot node.
 fn narrow_redemption<T: AutocallableTerms>(
@@ -319,8 +323,11 @@ fn narrow_redemption<T: AutocallableTerms>(
         sign: if above >= below { 1.0 } else { -1.0 },
         kind: PayoffKind::Digital(crate::BinaryPayoff::Cash((above - below).abs())),
     };
+    let expiry = note.expiry_time();
+    let resolution = minimum_grid_scale(context.valuation_time().years_until(expiry))
+        .max(super::DIGITAL_RESOLUTION);
     Ok(
-        super::narrow_digital_diffusion(payoff, context, note.expiry_time(), settings)?.map(
+        super::narrow_digital_diffusion(payoff, context, expiry, settings, resolution)?.map(
             |diffusion| BinaryRedemption {
                 base: below.min(above),
                 payoff,
@@ -713,7 +720,7 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
     } else if settings.scheme != FiniteDifferenceScheme::ExplicitEuler {
         // Avoid resolving a tiny fraction of the diffusion width and amplifying roundoff in gamma.
         let diffusion_scale = 0.01 * diffusion.sigma(0.0, highest) * nearest.sqrt();
-        let scale = (0.001 * (nearest * 365.0).min(1.0).sqrt())
+        let scale = minimum_grid_scale(nearest)
             .max(diffusion_scale)
             .max(64.0 * f64::EPSILON);
         super::grid::concentrate(&mut space, levels, scale)?;

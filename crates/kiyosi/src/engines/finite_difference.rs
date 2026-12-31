@@ -421,7 +421,9 @@ fn native(
             None,
         ));
     }
-    if let Some(diffusion) = narrow_digital_diffusion(payoff, context, expiry, settings)? {
+    if let Some(diffusion) =
+        narrow_digital_diffusion(payoff, context, expiry, settings, DIGITAL_RESOLUTION)?
+    {
         return Ok((
             AnalyticDigitalEngine::lognormal(payoff, context, expiry, diffusion, request)?,
             None,
@@ -451,11 +453,15 @@ fn native(
     })
 }
 
+// Near a discontinuous payoff, represented spot nodes can swamp a narrow transition.
+const DIGITAL_RESOLUTION: f64 = 1e-9;
+
 fn narrow_digital_diffusion(
     payoff: Payoff,
     context: &PricingContext,
     expiry: Timestamp,
     settings: FiniteDifferenceSettings,
+    resolution: f64,
 ) -> Result<Option<(f64, f64)>> {
     let start = context.valuation_time();
     if !payoff.is_digital()
@@ -480,8 +486,7 @@ fn narrow_digital_diffusion(
         .variance_time_convention()
         .year_fraction(start, expiry)?
         .sqrt();
-    // Near a discontinuous payoff, represented spot nodes can swamp a narrow transition.
-    Ok((root > 0.0 && sigma > 0.0 && sigma * root < 1e-9).then_some((sigma, root)))
+    Ok((root > 0.0 && sigma > 0.0 && sigma * root < resolution).then_some((sigma, root)))
 }
 
 struct TimeSlices {
@@ -937,7 +942,7 @@ fn prepare_vanilla_state(
     let exact_digital = if deterministic {
         None
     } else {
-        narrow_digital_diffusion(payoff, context, expiry, settings)?
+        narrow_digital_diffusion(payoff, context, expiry, settings, DIGITAL_RESOLUTION)?
     };
     let grid = if deterministic || exact_digital.is_some() {
         None

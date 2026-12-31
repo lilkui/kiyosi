@@ -1161,6 +1161,40 @@ fn snowball_spot_greeks_resolve_off_grid_price_maximum() -> Result<()> {
 }
 
 #[test]
+fn terminal_binary_recovers_coupon_when_one_day_diffusion_is_narrow() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    let note = terminal_binary(start, end, 100.0)?;
+    let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 0.1, start, end)?;
+    let engine = FiniteDifferenceAutocallableEngine::default();
+    for (sigma, spot) in [(1e-5, 99.99995), (1e-4, 100.0005)] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, sigma)?,
+            spot,
+            end.add_days(-1)?,
+        )?;
+        let expected = 1.0 + AnalyticDigitalEngine.price(&digital, &context)?;
+        let saved = engine.solve(&note, &context, 95.0..=105.0)?;
+        for price in [engine.price(&note, &context)?, saved.price(spot)?] {
+            assert!((price - expected).abs() < 1e-12, "{price} != {expected}");
+        }
+        let quote = implied_snowball_coupon(
+            &engine,
+            &note,
+            &context,
+            expected,
+            CouponQuoteConvention::PreserveMaturityCoupon,
+            Default::default(),
+        )?;
+        assert!(
+            (quote.first_observation_coupon - 0.1).abs() < 1e-7,
+            "{quote:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn narrow_terminal_binary_retains_the_quoted_forward_gap() -> Result<()> {
     let start = date(1, 1);
     let end = start.add_days(365)?;
