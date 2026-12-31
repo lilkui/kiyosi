@@ -207,8 +207,12 @@ fn settlement_through_prefix(
     contract: &Contract<'_>,
     context: &PricingContext,
 ) -> Result<(Settlement, Timestamp)> {
-    let prefix =
-        deterministic::barrier_prefix(contract.monitoring, contract.upper_barrier, context)?;
+    let prefix = deterministic::barrier_prefix(
+        contract.monitoring,
+        contract.upper_barrier,
+        context,
+        contract.timing == SettlementTiming::AtHit,
+    )?;
     if let Some(hit) = prefix
         .hit
         .filter(|_| contract.timing == SettlementTiming::AtHit)

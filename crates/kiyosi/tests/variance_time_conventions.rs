@@ -662,6 +662,101 @@ fn barriers_cannot_imply_volatility_from_a_nonpaying_weekend_fixing() -> Result<
 }
 
 #[test]
+fn weekend_carry_forces_a_double_barrier_touch_before_trading_resumes() -> Result<()> {
+    let start = instant(2025, 1, 3, 0);
+    let close = start.add_days(1)?;
+    let reopen = start.add_days(3)?;
+    let expiry = reopen.add_days(1)?;
+    let schedule = ObservationSchedule::new(
+        vec![close, reopen],
+        start,
+        expiry,
+        &TradingCalendar::all_days(),
+    )?;
+    let context = |rate| {
+        let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+            rate,
+            0.0,
+            0.01,
+            VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+        )?;
+        PricingContext::new(model, 100.0, start)
+    };
+    let growing = context(RateTermStructure::flat(0.1, None)?)?;
+    let flat = context(RateTermStructure::flat(0.0, None)?)?;
+    let plain = FiniteDifferenceDoubleBarrierEngine::default();
+    let binary = FiniteDifferenceDoubleTouchEngine::default();
+    // Any Saturday survivor is above 99.975 * exp(0.1 * 2 / 365) > 100.025 on Monday.
+    for end in [reopen, expiry] {
+        let call = DoubleBarrierOption::new(DoubleBarrierOptionTerms {
+            observation_schedule: Some(schedule.clone()),
+            ..DoubleBarrierOptionTerms::new(
+                OptionType::Call,
+                90.0,
+                start,
+                end,
+                99.975,
+                100.025,
+                DoubleBarrierType::KnockOut,
+            )
+        })?;
+        let no_touch = DoubleTouchOption::cash(
+            DoubleTouchOptionTerms {
+                observation_schedule: Some(schedule.clone()),
+                ..DoubleTouchOptionTerms::new(
+                    start,
+                    end,
+                    99.975,
+                    100.025,
+                    DoubleBarrierType::KnockOut,
+                )
+            },
+            1.0,
+        )?;
+        assert!(binary.volatility_affects_price(&no_touch, &flat));
+        assert_eq!(plain.price(&call, &growing)?, 0.0);
+        assert_eq!(binary.price(&no_touch, &growing)?, 0.0);
+        assert_eq!(
+            plain.solve(&call, &growing, 99.0..=101.0)?.price(100.0)?,
+            0.0
+        );
+        assert_eq!(
+            binary
+                .solve(&no_touch, &growing, 99.0..=101.0)?
+                .price(100.0)?,
+            0.0
+        );
+        let bounds = ImpliedVolatilitySettings::new(0.0, 0.01);
+        for result in [
+            implied_volatility(&plain, &call, &growing, 0.001, bounds),
+            implied_volatility(&binary, &no_touch, &growing, 0.001, bounds),
+        ] {
+            assert!(
+                matches!(result, Err(Error::UnsupportedOperation(_))),
+                "{result:?}"
+            );
+        }
+    }
+    // Only continuous monitoring sees the Sunday reversal.
+    let reversal = context(RateTermStructure::new(
+        start,
+        vec![close, close.add_days(1)?, reopen, expiry],
+        vec![1.0, 1.001, 1.0, 1.0],
+    )?)?;
+    let mut terms =
+        DoubleTouchOptionTerms::new(start, expiry, 99.975, 100.025, DoubleBarrierType::KnockIn);
+    let continuous = DoubleTouchOption::cash(terms.clone(), 1.0)?;
+    assert_eq!(binary.price(&continuous, &reversal)?, 1.0);
+    terms.observation_schedule = Some(schedule);
+    assert!(
+        binary.volatility_affects_price(&DoubleTouchOption::cash(terms.clone(), 1.0)?, &reversal)
+    );
+    terms.settlement_timing = SettlementTiming::AtHit;
+    assert!(binary.volatility_affects_price(&DoubleTouchOption::cash(terms, 1.0)?, &growing));
+    Ok(())
+}
+
+#[test]
 fn continuous_knock_out_excludes_exercise_during_the_final_closure() -> Result<()> {
     let start = instant(2025, 1, 3, 12);
     let close = instant(2025, 1, 4, 0);

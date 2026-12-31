@@ -941,10 +941,73 @@ fn monitoring_prefix_end(monitoring: &Monitoring, context: &PricingContext) -> R
         .map(|end| end.max(start))
 }
 
+fn closure_forces_touch(
+    monitoring: &Monitoring,
+    upper: f64,
+    context: &PricingContext,
+    end: Timestamp,
+) -> Result<bool> {
+    let model = context.model_parameters();
+    let clock = model.variance_time_convention();
+    let Some(calendar) = clock.calendar() else {
+        return Ok(false);
+    };
+    // During a closure every path has the same log return. It cannot stay
+    // strictly inside the band if the range of those returns spans its width.
+    let width = log_ratio(upper, monitoring.barrier_level());
+    let mut previous = end;
+    let mut anchor = end;
+    let mut low = 0.0_f64;
+    let mut high = 0.0_f64;
+    let mut observe = |time| -> Result<bool> {
+        crate::cancellation::check()?;
+        let reset = previous == end || clock.variance_start(previous, time)? < time;
+        previous = time;
+        if reset {
+            anchor = time;
+            low = 0.0;
+            high = 0.0;
+            return Ok(false);
+        }
+        let carry = model.dividend_curve().log_factor(anchor, time)?
+            - model.risk_free_curve().log_factor(anchor, time)?;
+        low = low.min(carry);
+        high = high.max(carry);
+        Ok(high - low >= width)
+    };
+    if monitoring.continuous() {
+        let mut start = end.max(monitoring.effective_time());
+        let expiry = monitoring.expiry_time();
+        for stop in clock
+            .transitions(start, expiry)?
+            .into_iter()
+            .chain([expiry])
+        {
+            if !calendar.is_trading_day(start.date()) {
+                observe(start)?;
+                for time in context.rate_checkpoints(start, stop) {
+                    if observe(time)? {
+                        return Ok(true);
+                    }
+                }
+            }
+            start = stop;
+        }
+    } else {
+        for &time in monitoring.future_observation_times(end) {
+            if observe(time)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn barrier_prefix(
     monitoring: &Monitoring,
     upper: Option<f64>,
     context: &PricingContext,
+    needs_hit_time: bool,
 ) -> Result<BarrierPrefix> {
     let (prior, touched, finished) = monitoring.state(context, upper)?;
     let mut prefix = BarrierPrefix {
@@ -960,6 +1023,11 @@ pub(super) fn barrier_prefix(
             prefix.hit = first_touch(monitoring, upper, context, prefix.end)?;
             prefix.touched = prefix.hit.is_some();
             prefix.finished = prefix.end == monitoring_end(monitoring);
+        }
+    }
+    if let Some(upper) = upper {
+        if !needs_hit_time && !prefix.touched && !prefix.finished {
+            prefix.touched = closure_forces_touch(monitoring, upper, context, prefix.end)?;
         }
     }
     Ok(prefix)
