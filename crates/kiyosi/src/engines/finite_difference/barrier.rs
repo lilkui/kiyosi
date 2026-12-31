@@ -123,7 +123,11 @@ impl Contract for BarrierOption {
         self
     }
     fn resolved_price(&self, context: &PricingContext) -> Result<Option<f64>> {
-        resolved_price(self, diffusion::analytic_context(context)?.as_ref())
+        let value = resolved_price(self, diffusion::analytic_context(context)?.as_ref())?;
+        if value.is_none() && self.impossible_expiry_knock_in(context.valuation_time()) {
+            return Ok(Some(0.0));
+        }
+        Ok(value)
     }
     fn payoff_requires_touch(&self) -> bool {
         self.payoff_requires_touch()
@@ -659,39 +663,43 @@ fn solve_grid<D: Diffusion>(
         }
         edges
     };
-    let average_payoff = !scheduled && upper_barrier.is_none();
-    let initial: Vec<_> = (0..=space.count)
-        .map(|i| {
-            if average_payoff {
-                project_payoff(&space, &[terms.strike()], i, payoff)
-            } else {
-                payoff(space.asset(i))
-            }
-        })
-        .collect();
     let levels: Vec<_> = std::iter::once(terms.barrier_level())
         .chain(upper_barrier)
         .collect();
     let breaks: Vec<_> = levels.iter().copied().chain([terms.strike()]).collect();
-    let project = |values: &mut [f64], event: f64, terminal: bool| {
+    let expiry_fixing = scheduled && observations.last() == Some(&time);
+    // Parity needs the same cell averages on both sides of the strike and barrier.
+    let initial = |events: bool| -> Vec<f64> {
+        (0..=space.count)
+            .map(|i| {
+                if expiry_fixing {
+                    project_payoff(&space, &breaks, i, |asset| {
+                        if events && knocked(asset) != local_in {
+                            terms.rebate()
+                        } else {
+                            payoff(asset)
+                        }
+                    })
+                } else if events && !scheduled && knocked(space.asset(i)) {
+                    terms.rebate()
+                } else if !scheduled && upper_barrier.is_none() {
+                    project_payoff(&space, &[terms.strike()], i, payoff)
+                } else {
+                    payoff(space.asset(i))
+                }
+            })
+            .collect()
+    };
+    let project = |values: &mut [f64], event: f64| {
         project_event(
             &space,
             &breaks,
             &levels,
             values,
-            !terminal && upper_barrier.is_none(),
+            upper_barrier.is_none(),
             |asset| knocked(asset).then_some(event),
-            |values, asset| {
-                if terminal {
-                    payoff(asset)
-                } else {
-                    space.linear(values, asset)
-                }
-            },
+            |values, asset| space.linear(values, asset),
         );
-    };
-    let observe = |values: &mut [f64], current, terminal| {
-        project(values, rebate_at(current), terminal);
     };
     let parameters = [
         risk.rate(0.0),
@@ -699,18 +707,8 @@ fn solve_grid<D: Diffusion>(
         volatility.sigma(0.0, 0.0),
     ];
     let derivatives = tangent_coefficients(&space, parameters, bumps)?;
-    let march = |mut values: Vec<f64>, events: bool| -> Result<_> {
-        if events && (!scheduled || observations.last() == Some(&time)) {
-            if scheduled {
-                observe(&mut values, time, true);
-            } else {
-                for (i, value) in values.iter_mut().enumerate() {
-                    if knocked(space.asset(i)) {
-                        *value = terms.rebate();
-                    }
-                }
-            }
-        }
+    let march = |events: bool| -> Result<_> {
+        let values = initial(events);
         // Parity needs the same time discretization for the vanilla and knock-out legs.
         let dates = if scheduled { &observations[..] } else { &[] };
         let unshifted_edges = |current| edges(current, events, [0.0; 3], None);
@@ -727,7 +725,7 @@ fn solve_grid<D: Diffusion>(
                 unshifted_edges,
                 |values, current| {
                     if events {
-                        observe(values, current, false);
+                        project(values, rebate_at(current));
                     }
                 },
             )
@@ -756,7 +754,7 @@ fn solve_grid<D: Diffusion>(
                 if !events {
                     return;
                 }
-                observe(values, current, false);
+                project(values, rebate_at(current));
                 for (lane, tangent) in tangents
                     .iter_mut()
                     .enumerate()
@@ -767,7 +765,7 @@ fn solve_grid<D: Diffusion>(
                     } else {
                         0.0
                     };
-                    project(tangent, rebate, false);
+                    project(tangent, rebate);
                 }
             },
         )
@@ -782,14 +780,18 @@ fn solve_grid<D: Diffusion>(
         )?;
         let continuation: Vec<_> = (0..=full_space.count)
             .map(|i| {
-                if average_payoff {
+                if !scheduled && upper_barrier.is_none() {
                     project_payoff(&full_space, &[terms.strike()], i, payoff)
                 } else {
                     payoff(full_space.asset(i))
                 }
             })
             .collect();
-        let mut unactivated = vec![terms.rebate(); space.count + 1];
+        let mut unactivated = if expiry_fixing {
+            initial(true)
+        } else {
+            vec![terms.rebate(); space.count + 1]
+        };
         let observe_in = |values: &mut [f64], vanilla: &[f64], _: f64| {
             project_event(
                 &space,
@@ -801,9 +803,7 @@ fn solve_grid<D: Diffusion>(
                 |values, asset| space.linear(values, asset),
             );
         };
-        if scheduled && observations.last() == Some(&time) {
-            observe_in(&mut unactivated, &continuation, time);
-        } else if !scheduled {
+        if !scheduled {
             for i in [0, space.count] {
                 if knocked(space.asset(i)) {
                     unactivated[i] = payoff(space.asset(i));
@@ -851,10 +851,10 @@ fn solve_grid<D: Diffusion>(
         )?;
         (values, std::array::from_fn(|_| Vec::new()))
     } else {
-        march(initial.clone(), true)?
+        march(true)?
     };
     if knock_in && !local_in {
-        let (vanilla, vanilla_tangents) = march(initial, false)?;
+        let (vanilla, vanilla_tangents) = march(false)?;
         let cash = scaled(terms.rebate(), risk.log_factor(0.0, time));
         for (value, vanilla) in values.iter_mut().zip(vanilla) {
             *value = vanilla - *value + cash;

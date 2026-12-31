@@ -52,6 +52,32 @@ fn continuous_upper_edge_uses_barrier_for_scalar_and_saved_prices() -> Result<()
 }
 
 #[test]
+fn expiry_knock_ins_preserve_zero_and_narrow_payoff_bands() -> Result<()> {
+    let context = market(100.0);
+    let engine = FiniteDifferenceBarrierEngine::default();
+    for (kind, direction, sign) in [
+        (BarrierType::DownAndIn, OptionType::Call, 1.0),
+        (BarrierType::UpAndIn, OptionType::Put, -1.0),
+    ] {
+        let mut t = terms(kind, direction);
+        t.observation_schedule = Some(fixture_schedule(vec![t.expiry_time], None));
+        for width in [0.0, 0.05] {
+            t.barrier_level = t.strike + sign * width;
+            let option = BarrierOption::new(t.clone())?;
+            let expected = AnalyticBarrierEngine.price(&option, &context)?;
+            let saved = engine.solve(&option, &context, 90.0..=110.0)?;
+            for price in [engine.price(&option, &context)?, saved.price(100.0)?] {
+                assert!(
+                    (price - expected).abs() <= expected * 0.001,
+                    "{kind:?} {price} != {expected}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_knock_in_uses_matching_rollback_steps_for_parity() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_days(30)?;
