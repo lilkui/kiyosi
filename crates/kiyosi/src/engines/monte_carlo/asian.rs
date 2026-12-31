@@ -202,10 +202,7 @@ impl MonteCarloAsianEngine {
         }
         crate::cancellation::check()?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
+        crate::engines::validate_strikes(strikes)?;
         super::quote_distinct_strikes(strikes, |unique| {
             self.price_distinct_arithmetic_strikes(template, context, unique, stochastic)
         })

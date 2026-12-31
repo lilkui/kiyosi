@@ -215,10 +215,7 @@ impl AnalyticHestonEuropeanEngine {
         crate::binding_support::validate_strike_batch_count(strikes.len())?;
         let model = validate_market(option, context)?;
         crate::cancellation::check()?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
+        crate::engines::validate_strikes(strikes)?;
         crate::engines::quote_distinct_strikes(strikes, |unique| {
             self.price_distinct_strikes(option, context, model, unique)
         })

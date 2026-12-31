@@ -909,10 +909,7 @@ fn price_strikes(
         return Ok(Vec::new());
     }
     let expiry = option.expiry_time();
-    for &strike in strikes {
-        crate::cancellation::check()?;
-        crate::error::finite(strike, true, "strike")?;
-    }
+    crate::engines::validate_strikes(strikes)?;
     if context.valuation_time() == expiry {
         let spot = context.spot_price();
         return strikes

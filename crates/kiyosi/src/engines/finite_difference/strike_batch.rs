@@ -161,10 +161,7 @@ impl FiniteDifferenceVanillaEngine {
         local_volatility::validate_model(context)?;
         validate_life(option, context)?;
         super::validate_finite_difference_strike_batch_size(strikes.len())?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
+        crate::engines::validate_strikes(strikes)?;
         if strikes.is_empty() {
             return Ok(Vec::new());
         }
@@ -272,10 +269,7 @@ impl FiniteDifferenceVanillaEngine {
         local_volatility::validate_model(context)?;
         validate_life(option, context)?;
         super::validate_finite_difference_strike_batch_size(strikes.len())?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
+        crate::engines::validate_strikes(strikes)?;
         if strikes.is_empty() {
             return Ok(Vec::new());
         }

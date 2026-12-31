@@ -35,6 +35,14 @@ pub use monte_carlo::{
 };
 pub use quadrature::{QuadratureSettings, QuadratureVanillaSettings};
 
+fn validate_strikes(strikes: &[f64]) -> Result<()> {
+    for &strike in strikes {
+        crate::cancellation::check()?;
+        crate::error::finite(strike, true, "strike")?;
+    }
+    Ok(())
+}
+
 fn quote_distinct_strikes(
     strikes: &[f64],
     quote: impl FnOnce(&[f64]) -> Result<Vec<f64>>,

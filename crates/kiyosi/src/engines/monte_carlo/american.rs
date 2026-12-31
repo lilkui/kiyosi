@@ -743,10 +743,7 @@ impl MonteCarloVanillaEngine {
         crate::instruments::monitoring::validate_life(option, context)?;
         validate_curve_coverage(context, option.expiry_time())?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
+        crate::engines::validate_strikes(strikes)?;
         if strikes.is_empty() {
             return Ok(Vec::new());
         }

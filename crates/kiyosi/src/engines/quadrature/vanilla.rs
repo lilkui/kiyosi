@@ -187,10 +187,7 @@ impl QuadratureVanillaEngine {
         validate_life(option, context)?;
         let expiry = option.expiry_time();
         context.validate_curve_coverage(expiry)?;
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            crate::error::finite(strike, true, "strike")?;
-        }
+        crate::engines::validate_strikes(strikes)?;
         crate::engines::quote_distinct_strikes(strikes, |strikes| {
             self.price_distinct_strikes(option, context, strikes, (rate, dividend))
         })
