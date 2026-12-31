@@ -318,6 +318,10 @@ def test_all_greeks_and_volatility_recovery_against_digital_formula(subtests):
             [end], [100], knock_out_coupon_rates=[0.1]
         ),
     )
+    assert_digital_payoff(note, subtests)
+
+
+def assert_digital_payoff(note, subtests):
     engine = QuadratureAutocallableEngine()
     spot, vol, rate = 103, 0.3, -0.04
 

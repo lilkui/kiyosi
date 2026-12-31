@@ -2,7 +2,6 @@
 
 import inspect
 import math
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from datetime import time as clock_time
 from functools import partial
@@ -11,7 +10,6 @@ import pytest
 from kiyosi import (
     InvalidInputError,
     MissingHistoryError,
-    RootNotBracketedError,
     UnsupportedOperationError,
 )
 from kiyosi.instruments import (
@@ -31,7 +29,7 @@ from kiyosi.pricing import (
     numerical_greeks,
 )
 from support.assertions import assert_decimal_equal, assert_rejection
-from test_snowball import market
+from test_snowball import assert_digital_payoff, market
 
 GREEKS = (
     "delta",
@@ -509,96 +507,7 @@ def test_all_greeks_and_volatility_recovery_against_digital_formula(subtests):
             CouponObservation(at, level) for at, level in zip([end], [100], strict=True)
         ],
     )
-    engine = QuadratureAutocallableEngine()
-    spot, vol, rate = 103, 0.3, -0.04
-
-    def value(s=spot, sigma=vol, rf=rate, t=1):
-        d2 = (math.log(s / 100) + (rf - 0.01 - sigma**2 / 2) * t) / (
-            sigma * math.sqrt(t)
-        )
-        return math.exp(-rf * t) * (1 + 0.1 * math.erfc(-d2 / math.sqrt(2)) / 2)
-
-    h, v, r = 0.25, (vol + 0.002) - vol, (rate + 0.001) - rate
-
-    def delta(sigma=vol, t=1):
-        return (value(spot + h, sigma, t=t) - value(spot - h, sigma, t=t)) / (2 * h)
-
-    def gamma(sigma=vol, t=1):
-        return (
-            value(spot + h, sigma, t=t)
-            - 2 * value(sigma=sigma, t=t)
-            + value(spot - h, sigma, t=t)
-        ) / h**2
-
-    dt = 1 / 365
-    # At the effective date the shared contract uses a forward time stencil.
-    expected = {
-        "delta": delta(),
-        "gamma": gamma(),
-        "speed": (
-            value(spot + 2 * h)
-            - 2 * value(spot + h)
-            + 2 * value(spot - h)
-            - value(spot - 2 * h)
-        )
-        / (2 * h**3),
-        "vega": (value(sigma=vol + v) - value(sigma=vol - v)) / (2 * v),
-        "vanna": (delta(vol + v) - delta(vol - v)) / (2 * v),
-        "zomma": (gamma(vol + v) - gamma(vol - v)) / (2 * v),
-        "rho": (value(rf=rate + r) - value(rf=rate - r)) / (2 * r),
-        "theta": (value(t=1 - dt) - value()) / dt,
-        "charm": (delta(t=1 - dt) - delta()) / dt,
-        "color": (gamma(t=1 - dt) - gamma()) / dt,
-    }
-    context = market(spot, volatility=vol, rate=rate)
-    result = numerical_greeks(
-        engine,
-        note,
-        context,
-        greeks="all",
-        spot_shift=h,
-        volatility_shift=0.002,
-        rate_shift=0.001,
-    )
-    for greek, target in expected.items():
-        with subtests.test(greek=greek):
-            assert getattr(result, greek) == pytest.approx(
-                target, rel=0, abs=1e-9 + 1e-5 * abs(target)
-            )
-    quote = value()
-    solved = implied_volatility(
-        engine,
-        note,
-        context,
-        quote,
-        lower_bound=0.25,
-        upper_bound=0.4,
-        price_tolerance=1e-11,
-    )
-    assert solved == pytest.approx(vol, rel=0, abs=1e-7)
-    assert_rejection(
-        RootNotBracketedError,
-        implied_volatility,
-        engine,
-        note,
-        context,
-        10,
-        lower_bound=0.1,
-        upper_bound=0.5,
-    )
-    assert context.model_parameters.volatility == vol
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        prices = list(
-            pool.map(
-                lambda s: engine.price(
-                    note,
-                    market(s, volatility=vol, rate=rate),
-                ),
-                [90, 100, 110],
-            )
-        )
-    for s, actual in zip([90, 100, 110], prices, strict=True):
-        assert actual == pytest.approx(value(s=s), rel=0, abs=1e-12)
+    assert_digital_payoff(note, subtests)
 
 
 def test_coupon_above_knock_out_zero_coupon_and_expiry_without_observation():
