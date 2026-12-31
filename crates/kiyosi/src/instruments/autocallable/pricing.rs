@@ -141,20 +141,30 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
     knocked_in: bool,
 ) -> Option<f64> {
     let t = note.view();
-    let pending_knock_in = if t.daily_knock_in() {
-        time < note.expiry_time()
-            && note
-                .has_daily_observation(time.add_micros(1).ok()?, note.expiry_time())
-                .ok()?
-    } else {
-        t.knock_in.is_some() && time < note.expiry_time()
-    };
+    let earlier_knock_in = t.daily_knock_in()
+        && time < note.expiry_time()
+        && note
+            .has_daily_observation(
+                time.add_micros(1).ok()?,
+                note.expiry_time().add_micros(-1).ok()?,
+            )
+            .ok()?;
+    let pending_knock_in =
+        earlier_knock_in || time < note.expiry_time() && note.observes_knock_in(note.expiry_time());
     let expiry_out = note
         .event_at(note.expiry_time())
         .filter(|r| r.has_knock_out());
     let knocked_in = knocked_in
         || pending_knock_in && expiry_out.is_some_and(|r| note.knock_in_below_expiry_knock_out(r));
-    if !knocked_in && pending_knock_in && note.knock_in_affects_payoff() {
+    // An expiry-only hit below the lower strike always pays the capped loss.
+    // Earlier hits can recover above the strike before settlement.
+    if !knocked_in
+        && pending_knock_in
+        && note.knock_in_affects_payoff()
+        && (earlier_knock_in
+            || t.knock_in?.level > t.downside()?.lower_strike
+            || note.terminal(0.0, true) != note.terminal(0.0, false))
+    {
         return None;
     }
     if knocked_in

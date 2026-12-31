@@ -38,7 +38,7 @@ fn market(spot: f64, valuation: Timestamp) -> PricingContext {
 }
 
 #[test]
-fn implied_volatility_rejects_a_downside_capped_by_expiry_knock_out() -> Result<()> {
+fn implied_volatility_rejects_downside_capped_by_either_expiry_barrier() -> Result<()> {
     let start = date(1, 1);
     let end = start.add_days(365)?;
     let context = PricingContext::new(
@@ -47,16 +47,24 @@ fn implied_volatility_rejects_a_downside_capped_by_expiry_knock_out() -> Result<
         start,
     )?;
     let engine = QuadratureAutocallableEngine::default();
-    for level in [75.0, 80.0, 85.0] {
+    for (knock_in_level, knock_out_level, maturity_coupon_rate) in [
+        (90.0, 75.0, 0.06),
+        (90.0, 80.0, 0.06),
+        (90.0, 85.0, 0.06),
+        (75.0, 110.0, -0.2),
+        (80.0, 110.0, -0.2),
+        (85.0, 110.0, -0.2),
+    ] {
         let note = SnowballOption::new(SnowballTerms {
             lower_strike: 80.0,
-            knock_in_level: 90.0,
+            knock_in_level,
+            maturity_coupon_rate,
             knock_in_observation: KnockInObservation::AtExpiry,
             expiry_time: end,
-            autocall_observations: vec![SnowballObservation::new(end, level, -0.2)?],
+            autocall_observations: vec![SnowballObservation::new(end, knock_out_level, -0.2)?],
             ..terms()
         })?;
-        if level > 80.0 {
+        if knock_in_level.min(knock_out_level) > 80.0 {
             assert!(engine.price(&note, &context)? > 0.8);
             continue;
         }
@@ -74,6 +82,24 @@ fn implied_volatility_rejects_a_downside_capped_by_expiry_knock_out() -> Result<
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn daily_knock_in_can_recover_above_the_cap_until_the_last_fixing() -> Result<()> {
+    let end = date(1, 1).add_days(365)?;
+    let note = SnowballOption::new(SnowballTerms {
+        lower_strike: 80.0,
+        knock_in_level: 75.0,
+        maturity_coupon_rate: -0.2,
+        expiry_time: end,
+        autocall_observations: vec![SnowballObservation::new(end, 110.0, -0.2)?],
+        barrier_state: Some(AutocallableBarrierState::NoEvent),
+        ..terms()
+    })?;
+    assert!(note.volatility_affects_price(&market(100.0, end.add_days(-2)?)));
+    assert!(!note.volatility_affects_price(&market(100.0, end.add_days(-1)?)));
+    assert!(note.volatility_affects_price(&market(70.0, end.add_days(-1)?)));
     Ok(())
 }
 
