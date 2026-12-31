@@ -323,6 +323,36 @@ fn binary_knock_out_preserves_the_narrow_paying_band() -> Result<()> {
 }
 
 #[test]
+fn binary_knock_out_preserves_survival_when_drift_carries_spot_past_the_barrier() -> Result<()> {
+    let mut t = terms(BarrierType::UpAndOut);
+    t.barrier_level = 110.0;
+    let start = t.effective_time;
+    let touch = TouchOptionTerms::new(start, t.expiry_time, t.barrier_level, t.barrier_type);
+    let no_touch = TouchOption::cash(touch, 1.0)?;
+    let call = BinaryBarrierOption::cash(t, 1.0)?;
+    let engine = AnalyticBinaryBarrierEngine;
+    // Decimal prices from generate_barrier_references.py.
+    for (rate, expected) in [
+        (0.26, 4.017_445_538_538_974e-17),
+        (0.27, 5.280_458_882_830_267e-19),
+    ] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, 0.02)?,
+            100.0,
+            start,
+        )?;
+        let price = engine.price(&call, &context)?;
+        let bound = engine.price(&no_touch, &context)?;
+        assert!(price <= bound * (1.0 + 1e-12), "{price} exceeds {bound}");
+        assert!(
+            (price / expected - 1.0).abs() < 1e-12,
+            "{price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn binary_barriers_preserve_remote_payoff_tails() -> Result<()> {
     // 100-digit Decimal prices from generate_barrier_references.py.
     for (kind, cash, asset) in [

@@ -312,6 +312,11 @@ impl Contract<'_> {
         }
         let f1 = || scaled_cdf(amount, discount, phi * x1 - phi * payoff_shift);
         let f2 = || scaled_cdf(amount, discount, phi * x2 - phi * payoff_shift);
+        // Both cumulative probabilities can round to one in the same tail.
+        let direct_band = || {
+            let mass = log_interval_mass(phi * (x2 - payoff_shift), phi * (x1 - payoff_shift));
+            scaled_cash(amount, discount + mass)
+        };
         // Only paired reflections can use complementary tails without a constant term.
         let complement = direction.is_some() && upper == call && eta * (y1 - payoff_shift) > 0.0;
         let side = if complement { -eta } else { eta };
@@ -327,10 +332,10 @@ impl Contract<'_> {
                 (true, true, true, true) | (false, true, false, false) => f1(),
                 (true, true, true, false) | (false, true, false, true) => f2() - f3() + f4(),
                 (true, true, false, true) | (false, true, true, false) => f3(),
-                (true, true, false, false) | (false, true, true, true) => f1() - f2() + f4(),
+                (true, true, false, false) | (false, true, true, true) => direct_band() + f4(),
                 (true, false, true, true) | (false, false, false, false) => 0.0,
                 (true, false, true, false) | (false, false, false, true) => {
-                    f1() - f2() + f3() - f4()
+                    direct_band() + f3() - f4()
                 }
                 (true, false, false, true) | (false, false, true, false) => f1() - f3(),
                 (true, false, false, false) | (false, false, true, true) => f2() - f4(),
