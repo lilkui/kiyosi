@@ -266,7 +266,6 @@ pub(in crate::engines) fn continuous_price(
         && rebate == 0.0
         && up == (sign > 0.0)
         && sign * band_normal > 0.0
-        && band_normal.abs() <= 1.0
         && strike_normal.min(strike_normal + band_normal) >= -extent
         && strike_normal.max(strike_normal + band_normal) <= upper
     {

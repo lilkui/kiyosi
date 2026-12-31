@@ -295,6 +295,31 @@ fn analytic_barriers_preserve_remote_payoff_tails() -> Result<()> {
 }
 
 #[test]
+fn analytic_knock_out_integrates_payoffs_beyond_twelve_standard_deviations() -> Result<()> {
+    let mut t = terms(BarrierType::UpAndOut);
+    t.barrier_level = 110.0;
+    let start = t.effective_time;
+    let option = BarrierOption::new(t)?;
+    // Decimal prices from generate_barrier_references.py.
+    for (rate, expected) in [
+        (0.33, 1.485_684_453_102_981e-31),
+        (0.35, 6.313_509_062_453_169e-37),
+    ] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, 0.02)?,
+            100.0,
+            start,
+        )?;
+        let price = AnalyticBarrierEngine.price(&option, &context)?;
+        assert!(
+            (price / expected - 1.0).abs() < 1e-9,
+            "{price} vs {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn analytic_knock_out_preserves_narrow_paying_interval() -> Result<()> {
     let adjacent = libm::nextafter(100.0, 0.0);
     for (scale, strike, dividend, reference) in [

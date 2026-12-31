@@ -336,16 +336,16 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
         let payoff = a - b + c - d;
         let scale = legs.into_iter().map(f64::abs).fold(0.0, f64::max);
         if scale > 0.0 && scale.is_finite() && payoff.abs() <= f64::EPSILON.sqrt() * scale {
+            let mut settings = crate::engines::QuadratureSettings {
+                // A bounded payoff can lie entirely in the remote tail.
+                integration_standard_deviations: if upper == call { 55.0 } else { 12.0 },
+                ..Default::default()
+            };
+            if upper == call && !narrow_band {
+                settings.asset_step_count = 8192;
+            }
             let payoff = crate::engines::quadrature::continuous_barrier_price(
-                option,
-                context,
-                crate::engines::QuadratureSettings {
-                    // Include representable tails when the quadrature can use the exact paying interval.
-                    integration_standard_deviations: if narrow_band { 55.0 } else { 12.0 },
-                    ..Default::default()
-                },
-                0.0,
-                shift,
+                option, context, settings, 0.0, shift,
             )?;
             return Ok(payoff + rebate());
         }
