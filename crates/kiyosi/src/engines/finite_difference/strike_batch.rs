@@ -841,6 +841,46 @@ mod tests {
     use crate::engines::FiniteDifferenceSettings;
 
     #[test]
+    fn local_surface_stops_at_the_first_failed_expiry_pair() -> Result<()> {
+        let start = crate::Date::new(2025, 1, 1)?.start_of_day();
+        let end = start.add_days(365)?;
+        let option = AmericanOption::new(crate::OptionType::Put, 100.0, start, end)?;
+        let surface = crate::LocalVolatilitySurface::new(
+            vec![start, end],
+            vec![80.0, 120.0],
+            vec![vec![0.2, 0.3], vec![0.4, 0.5]],
+        )?;
+        let model = crate::LocalVolatilityParameters::new(0.0, 0.0, surface)?;
+        let context = PricingContext::new(model.clone(), 100.0, start)?;
+        let expiries = [start.add_days(90)?, start.add_days(120)?, end];
+        for asset_step_count in [4097, 800] {
+            let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+                asset_step_count,
+                ..Default::default()
+            })?;
+            let result = american::local_surface(
+                &engine,
+                &option,
+                &context,
+                (&model, &expiries, &[100.0]),
+                |dates, _| {
+                    if dates[0] == end {
+                        // Only parallel workers can start this pair before the first fails.
+                        assert_eq!(asset_step_count, 800);
+                        return Err(crate::Error::InvalidInput("later pair".into()));
+                    }
+                    Err(crate::Error::InvalidInput("first pair".into()))
+                },
+                &RollbackWork::default(),
+            );
+            assert!(
+                matches!(result, Err(crate::Error::InvalidInput(message)) if message == "first pair")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn market_strip_budgets_exact_boundary_quotes_and_fallback_scans() -> Result<()> {
         let start = crate::Date::new(2025, 1, 1)?.start_of_day();
         let end = start.add_days(365)?;

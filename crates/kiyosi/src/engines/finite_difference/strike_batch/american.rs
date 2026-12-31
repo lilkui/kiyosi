@@ -297,20 +297,32 @@ pub(super) fn local_surface(
         && [model.risk_free_curve(), model.dividend_curve()]
             .iter()
             .all(|curve| curve.nodes().len() <= 4096);
-    let groups = if let Some((pool, _)) = parallel.then(crate::engines::rollback_pool).flatten() {
+    let mut rows = Vec::with_capacity(expiries.len());
+    if let Some((pool, _)) = parallel.then(crate::engines::rollback_pool).flatten() {
         let tokens = crate::cancellation::current();
-        pool.install(|| {
+        rows.resize_with(expiries.len(), Vec::new);
+        // Preserve expiry order when several workers encounter different errors.
+        let error = pool.install(|| {
             expiries
                 .par_chunks(EXPIRY_LANES)
-                .map(|dates| crate::cancellation::with_tokens(tokens.clone(), || paired(dates)))
-                .collect::<Vec<_>>()
-        })
+                .zip(rows.par_chunks_mut(EXPIRY_LANES))
+                .find_map_first(|(dates, output)| {
+                    match crate::cancellation::with_tokens(tokens.clone(), || paired(dates)) {
+                        Ok(mut group) => {
+                            output.swap_with_slice(&mut group);
+                            None
+                        }
+                        Err(error) => Some(error),
+                    }
+                })
+        });
+        if let Some(error) = error {
+            return Err(error);
+        }
     } else {
-        expiries.chunks(EXPIRY_LANES).map(paired).collect()
-    };
-    let mut rows = Vec::with_capacity(expiries.len());
-    for group in groups {
-        rows.extend(group?);
+        for dates in expiries.chunks(EXPIRY_LANES) {
+            rows.extend(paired(dates)?);
+        }
     }
     Ok(rows)
 }
