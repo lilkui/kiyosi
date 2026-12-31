@@ -24,9 +24,8 @@ def test_rust_data_rendering():
 
 
 def test_live_list_sets_forecast_boundary():
-    source = (
-        b'precomputed_shanghai_holidays = pd.to_datetime(["1991-01-01", "2029-01-01"])'
-    )
+    recorded = [f"{year}-01-01" for year in range(1991, 2030)]
+    source = f"precomputed_shanghai_holidays = pd.to_datetime({recorded})".encode()
     with (
         patch.object(generator, "LAST_YEAR", 2030),
         patch.object(
@@ -37,9 +36,22 @@ def test_live_list_sets_forecast_boundary():
         ) as forecast,
     ):
         # Tuesday's forecast break starts in December, inside recorded history.
-        assert generator.holidays() == [19910101, 20290101, 20300101]
+        assert generator.holidays()[-2:] == [20290101, 20300101]
     fetch.assert_called_once_with(generator.SOURCE, timeout=30)
     forecast.assert_called_once_with(2030)
+
+
+def test_calendar_rejects_missing_year_in_recorded_history():
+    source = (
+        b'precomputed_shanghai_holidays = pd.to_datetime(["1991-01-01", "1993-01-01"])'
+    )
+    with (
+        patch.object(
+            generator.urllib.request, "urlopen", return_value=io.BytesIO(source)
+        ),
+        pytest.raises(ValueError, match="1992"),
+    ):
+        generator.recorded_holidays()
 
 
 def test_calendar_update_preserves_table_when_replacement_fails(tmp_path):

@@ -105,6 +105,10 @@ def recorded_holidays():
         raise ValueError(
             "XSHG holiday list is empty, unsorted, or changed its starting year"
         )
+    years = {day.year for day in recorded}
+    for year in range(recorded[0].year, recorded[-1].year):
+        if year not in years:
+            raise ValueError(f"XSHG holiday list is missing {year}")
     return recorded
 
 
