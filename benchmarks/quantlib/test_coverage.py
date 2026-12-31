@@ -57,6 +57,24 @@ class CoverageTests(unittest.TestCase):
                     )
                     self.assertLess(abs(price - Decimal(expected)), Decimal("1e-40"))
 
+    def test_arithmetic_asian_coverage_excludes_singular_native_cases(self):
+        case = load_entries(HERE / "cases/digitals_asian.json")[
+            "arithmetic-asian-bsm-call"
+        ]
+        for changes in (
+            {"dividend": 0.04},
+            {"dividend": 0.0400005},
+            {"dividend": 0.06},
+            {"dividend": 0.08},
+            {"volatility": 0},
+            {"rate": None},
+        ):
+            with self.subTest(changes=changes):
+                invalid = case | {"inputs": case["inputs"] | changes}
+                self.assertFalse(any(matches(invalid, cell) for cell in REQUIRED))
+        case["inputs"]["dividend"] = 0.040002
+        self.assertTrue(any(matches(case, cell) for cell in REQUIRED))
+
     def test_asian_references_require_averaging_from_valuation(self):
         cases = load_entries(HERE / "cases/digitals_asian.json")
         for kind in ("geometric", "arithmetic"):

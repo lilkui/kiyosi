@@ -289,6 +289,22 @@ def matches(case, cell):
         "averaging_start"
     ) != inputs.get("valuation"):
         return False
+    if family == "arithmetic_asian_bsm":
+        # Both native adapters exclude near-zero Levy denominators.
+        if any(
+            type(inputs.get(key)) not in (int, float)
+            for key in ("rate", "dividend", "volatility")
+        ):
+            return False
+        carry = inputs["rate"] - inputs["dividend"]
+        variance = inputs["volatility"] * inputs["volatility"]
+        if (
+            inputs["volatility"] <= 0
+            or abs(carry) < 1e-6
+            or abs(carry + variance) < 1e-6
+            or abs(2 * carry + variance) < 1e-6
+        ):
+            return False
     return all(semantics.get(key) == value for key, value in cell["selector"].items())
 
 
