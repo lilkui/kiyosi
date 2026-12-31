@@ -1741,7 +1741,7 @@ pub(super) fn accumulator_through(
     context: &PricingContext,
     end: Timestamp,
 ) -> Result<(f64, Option<f64>)> {
-    accumulator_through_prepared(option, context, end, None)
+    accumulator_through_prepared(option, context, end, None, None)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1779,7 +1779,6 @@ fn accumulator_fixings<'a>(
 pub(super) struct AccumulatorPrefix {
     fixings: Vec<AccumulatorFixing>,
     index: Option<AccumulatorIndex>,
-    accrues: bool,
 }
 
 #[derive(PartialEq)]
@@ -1836,13 +1835,8 @@ pub(super) fn prepare_accumulator_prefix(
             });
         }
     }
-    let accrues = option.accrues(context);
     crate::cancellation::check()?;
-    Ok(Some(AccumulatorPrefix {
-        fixings,
-        index,
-        accrues,
-    }))
+    Ok(Some(AccumulatorPrefix { fixings, index }))
 }
 
 pub(super) fn accumulator_through_prepared(
@@ -1850,9 +1844,10 @@ pub(super) fn accumulator_through_prepared(
     context: &PricingContext,
     end: Timestamp,
     prepared: Option<&AccumulatorPrefix>,
+    accrues: Option<bool>,
 ) -> Result<(f64, Option<f64>)> {
     let (quantity, settlement) = option.initial_with_accrual(context, || {
-        prepared.map_or_else(|| option.accrues(context), |prefix| prefix.accrues)
+        accrues.unwrap_or_else(|| option.accrues(context))
     });
     if let Some(value) = settlement {
         return Ok((quantity, Some(finite(value)?)));

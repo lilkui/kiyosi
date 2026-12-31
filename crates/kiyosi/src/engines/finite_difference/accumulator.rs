@@ -1,8 +1,7 @@
 use super::{
     Diffusion, FiniteDifferenceAccumulatorEngine, FiniteDifferenceSettings, Greek, GreeksRequest,
-    NumericalShiftSettings, OptionContract, PricingContext, PricingEngine, PricingResult, Result,
-    SpatialGrid, analysis, diffusion, diffusion_upper, grid::Spline, local_volatility,
-    validate_work,
+    NumericalShiftSettings, PricingContext, PricingEngine, PricingResult, Result, SpatialGrid,
+    analysis, diffusion, diffusion_upper, grid::Spline, local_volatility, validate_work,
 };
 use crate::{Accumulator, GreekMethod, Timestamp, engines::deterministic};
 
@@ -174,7 +173,7 @@ fn evaluate_after_observations(
     option: &Accumulator,
     context: &PricingContext,
     start: Timestamp,
-    prefix: Option<&deterministic::AccumulatorPrefix>,
+    state: Option<&AccumulatorState>,
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
     evaluate: impl FnOnce(
@@ -184,8 +183,10 @@ fn evaluate_after_observations(
         NumericalShiftSettings,
     ) -> Result<PricingResult>,
 ) -> Result<PricingResult> {
+    let accrues = state.map(|state| state.accrues);
+    let prefix = state.and_then(|state| state.prefix.as_ref());
     let (quantity, settlement) =
-        deterministic::accumulator_through_prepared(option, context, start, prefix)?;
+        deterministic::accumulator_through_prepared(option, context, start, prefix, accrues)?;
     if let Some(value) = settlement {
         return PricingResult::new(value);
     }
@@ -194,7 +195,7 @@ fn evaluate_after_observations(
         start,
         request,
         shifts,
-        |radius| option.at_spot_discontinuity(context, radius),
+        |radius| option.crosses_threshold(context, radius, true, accrues),
         |rolled, request, shifts| evaluate(rolled, quantity, request, shifts),
     )
 }
@@ -237,7 +238,8 @@ fn solve_grid<D: Diffusion>(
     };
     let trading = diffusion::observation_times(context.valuation_time(), expiry, &dates)?;
     let grid = diffusion::time_grid(context, expiry, settings, &risk, &dividend, &trading)?;
-    let count = if option.accrues(context) { 2 } else { 1 };
+    let accrues = option.accrues(context);
+    let count = if accrues { 2 } else { 1 };
     validate_work(
         space.count as u64 * count as u64,
         grid.rollback_steps(settings.scheme, &trading)?,
@@ -432,13 +434,18 @@ fn solve_grid<D: Diffusion>(
         }
     }
     let layers = layers.map(|layer| space.spline(layer));
-    Ok(AccumulatorGrid { space, layers })
+    Ok(AccumulatorGrid {
+        space,
+        layers,
+        accrues,
+    })
 }
 
 #[derive(PartialEq)]
 struct AccumulatorGrid {
     space: SpatialGrid,
     layers: [Spline; 2],
+    accrues: bool,
 }
 impl AccumulatorGrid {
     fn evaluate(
@@ -449,7 +456,11 @@ impl AccumulatorGrid {
         request: GreeksRequest,
         shifts: NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        let Self { space, layers } = self;
+        let Self {
+            space,
+            layers,
+            accrues,
+        } = self;
         let upper = space.upper;
         let sample = |spot| {
             let slope = space.sample(&layers[0], spot);
@@ -464,7 +475,9 @@ impl AccumulatorGrid {
         let value = sample(spot);
         let mut result = PricingResult::new(value[0])?;
         let h = crate::risk::numerical::symmetric_shift(spot, shifts.spot_shift_at(spot));
-        if request != GreeksRequest::new([]) && !option.at_spot_discontinuity(context, h) {
+        if request != GreeksRequest::new([])
+            && !option.crosses_threshold(context, h, true, Some(*accrues))
+        {
             result.set(request, Greek::Delta, value[1])?;
             result.set(request, Greek::Gamma, value[2])?;
             if request.has(Greek::Speed) && h > 0.0 && spot - h > space.lower && spot + h < upper {
@@ -482,10 +495,20 @@ impl AccumulatorGrid {
 #[derive(PartialEq)]
 struct AccumulatorState {
     start: Timestamp,
+    accrues: bool,
     grid: Option<AccumulatorGrid>,
     prefix: Option<deterministic::AccumulatorPrefix>,
 }
 impl super::solution::Backend<Accumulator> for AccumulatorState {
+    fn at_spot_discontinuity(
+        &self,
+        option: &Accumulator,
+        context: &PricingContext,
+        radius: f64,
+    ) -> bool {
+        option.crosses_threshold(context, radius, true, Some(self.accrues))
+    }
+
     fn query_work(&self, option: &Accumulator, context: &PricingContext) -> usize {
         let valuation = context.valuation_time();
         if self.start <= valuation || option.knock_out_settled() == Some(true) {
@@ -510,7 +533,7 @@ impl super::solution::Backend<Accumulator> for AccumulatorState {
             option,
             context,
             self.start,
-            self.prefix.as_ref(),
+            Some(self),
             request,
             shifts,
             |rolled, quantity, request, shifts| {
@@ -536,13 +559,22 @@ impl super::FiniteDifferenceEngine<Accumulator> for FiniteDifferenceAccumulatorE
         option.validate_pricing(&anchor)?;
         let start = anchor.deterministic_until(option.expiry_time())?;
         let prefix = deterministic::prepare_accumulator_prefix(option, context, start)?;
+        // Future purchases depend on the calendar even when there is no deterministic prefix.
+        let accrues = option.accrues(context);
+        crate::cancellation::check()?;
         let points = super::solution::probes(&range, [option.strike(), option.knock_out_level()]);
         let mut pending = false;
         for spot in points {
             let probe = super::solution::at_spot(context, spot)?;
-            if deterministic::accumulator_through_prepared(option, &probe, start, prefix.as_ref())?
-                .1
-                .is_none()
+            if deterministic::accumulator_through_prepared(
+                option,
+                &probe,
+                start,
+                prefix.as_ref(),
+                Some(accrues),
+            )?
+            .1
+            .is_none()
             {
                 pending = true;
                 break;
@@ -563,6 +595,7 @@ impl super::FiniteDifferenceEngine<Accumulator> for FiniteDifferenceAccumulatorE
         };
         let state = AccumulatorState {
             start,
+            accrues,
             grid,
             prefix,
         };

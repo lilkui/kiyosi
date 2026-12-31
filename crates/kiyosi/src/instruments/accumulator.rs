@@ -640,11 +640,12 @@ impl Accumulator {
         clippy::float_cmp,
         reason = "An acceleration factor of exactly one removes the strike discontinuity."
     )]
-    fn crosses_threshold(
+    pub(crate) fn crosses_threshold(
         &self,
         context: &PricingContext,
         radius: f64,
         include_current: bool,
+        accrues: Option<bool>,
     ) -> bool {
         if self.knock_out_settled() == Some(true) {
             return false;
@@ -655,7 +656,7 @@ impl Accumulator {
         if (!accumulates || self.daily_quantity() == 0.0)
             && (self.accumulated_quantity().unwrap_or(0.0) == 0.0
                 || self.has_zero_rates_through_expiry(context))
-            && !self.accrues(context)
+            && !accrues.unwrap_or_else(|| self.accrues(context))
         {
             return false;
         }
@@ -722,10 +723,10 @@ impl OptionContract for Accumulator {
     fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
         // Rate bumps leave the current fixing unchanged.
         crate::engines::deterministic::enabled(context)
-            && self.crosses_threshold(context, 0.0, false)
+            && self.crosses_threshold(context, 0.0, false, None)
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
-        self.crosses_threshold(context, radius, true)
+        self.crosses_threshold(context, radius, true, None)
     }
     fn time_stencil_available(
         &self,

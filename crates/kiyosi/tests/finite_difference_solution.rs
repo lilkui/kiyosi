@@ -90,6 +90,41 @@ fn saved_barrier_batches_cap_observation_replay_work() -> Result<()> {
 }
 
 #[test]
+fn saved_accumulator_reuses_future_purchase_check_across_spots() -> Result<()> {
+    let (start, end) = dates();
+    let visits = Arc::new(AtomicUsize::new(0));
+    let calendar_visits = Arc::clone(&visits);
+    let mut terms = AccumulatorTerms::new(
+        100.0,
+        95.0,
+        1.0,
+        0.0,
+        start,
+        end,
+        start.add_micros(1)?.time_of_day(),
+    );
+    terms.calendar = Some(TradingCalendar::new(
+        move |_| {
+            calendar_visits.fetch_add(1, Ordering::Relaxed);
+            true
+        },
+        365,
+    )?);
+    let option = Accumulator::new(terms)?;
+    let solution =
+        FiniteDifferenceAccumulatorEngine::default().solve(&option, &market(85.0), 80.0..=90.0)?;
+    visits.store(0, Ordering::Relaxed);
+    let spots = [82.0, 85.0, 88.0];
+    assert_eq!(solution.price_many(&spots)?, vec![0.0; spots.len()]);
+    let request = GreeksRequest::new([Greek::Delta]);
+    for result in solution.price_many_with_greeks(&spots, request, None)? {
+        assert_eq!(result.require(Greek::Delta)?, 0.0);
+    }
+    assert_eq!(visits.load(Ordering::Relaxed), 0);
+    Ok(())
+}
+
+#[test]
 fn saved_accumulator_matches_scalar_deterministic_fixings() -> Result<()> {
     let (start, end) = dates();
     let engine = FiniteDifferenceAccumulatorEngine::default();
