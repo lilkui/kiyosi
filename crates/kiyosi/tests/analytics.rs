@@ -1309,6 +1309,37 @@ fn numerical_stencils_keep_feasible_measures_and_fail_on_feasible_pricing_errors
 }
 
 #[test]
+fn numerical_time_greeks_remain_stable_near_curve_boundaries() -> Result<()> {
+    let (option, _) = market();
+    let start = option.effective_time();
+    let knot = start.add_days(100)?;
+    let curve = RateTermStructure::new(start, vec![knot, option.expiry_time()], vec![0.99, 0.95])?;
+    let model = BlackScholesMertonParameters::new(curve, 0.02, 0.2)?;
+    for time in [
+        start.add_micros(1000)?,
+        knot.add_micros(-1000)?,
+        knot.add_micros(1000)?,
+    ] {
+        let context = PricingContext::new(model.clone(), 100.0, time)?;
+        let request = GreeksRequest::new([Greek::Color, Greek::Charm, Greek::Theta]);
+        let engine = AnalyticEuropeanEngine;
+        let exact = engine.price_with_greeks(&option, &context, request)?;
+        let result = numerical_greeks(&engine, &option, &context, request, Default::default())?;
+        for (greek, tolerance) in [
+            (Greek::Color, 5e-5),
+            (Greek::Charm, 1e-4),
+            (Greek::Theta, 0.005),
+        ] {
+            assert!(
+                (result.require(greek)? - exact.require(greek)?).abs() < tolerance,
+                "{greek:?}: {result:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn curve_knots_use_right_hand_time_sensitivities_and_parallel_rho() {
     let (option, original) = market();
     let start = option.effective_time();

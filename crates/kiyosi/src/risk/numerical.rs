@@ -136,7 +136,8 @@ pub(crate) fn expiry_greeks(
 /// retains [`crate::GreekStatus::Undefined`].
 /// Time rolls stay within permitted valuation dates, curve coverage and neighboring knots, with
 /// right-hand differences at knots. Automatic time bumps start at one day, are capped at one
-/// eighth of the remaining life, and are halved down to one microsecond when needed
+/// eighth of the remaining life, and use a one-sided difference close to a boundary
+/// to limit roundoff. Bumps are halved down to one microsecond when needed
 /// to avoid observations or changes in the deterministic payoff branch. Automatic bumps are
 /// unavailable in the final microsecond before expiry. An explicit
 /// bump that crosses one of these boundaries leaves the time Greek unavailable.
@@ -279,8 +280,8 @@ pub(crate) fn time_stencil(
             upper = upper.min(boundary);
         }
     }
-    let before_width = lower.micros_until(time);
-    let after_width = time.micros_until(upper);
+    let mut before_width = lower.micros_until(time);
+    let mut after_width = time.micros_until(upper);
     let mut shift = radius.min(lower.micros_until(upper).max(0));
     if settings.time_shift.is_none() {
         // Near expiry the price is far from linear in time, so keep the stencil away from it.
@@ -289,6 +290,16 @@ pub(crate) fn time_stencil(
             return Ok(None);
         }
         shift = shift.min((remaining / 8).max(1));
+        // Avoid amplifying spot-difference noise with a tiny central time step.
+        let wider = shift.min(before_width.max(after_width));
+        if before_width.min(after_width) > 0 && before_width.min(after_width) < wider / 64 {
+            shift = wider / 8;
+            if before_width < after_width {
+                before_width = 0;
+            } else {
+                after_width = 0;
+            }
+        }
     }
     if before_width > 0 && after_width > 0 {
         shift = shift.min(before_width).min(after_width);
