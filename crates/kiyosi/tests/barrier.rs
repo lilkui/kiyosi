@@ -50,6 +50,48 @@ fn implied_volatility_rejects_an_impossible_expiry_knock_in() -> Result<()> {
 }
 
 #[test]
+fn impossible_expiry_knock_ins_have_zero_greeks_across_the_barrier() -> Result<()> {
+    let mut terms = terms(BarrierType::DownAndIn);
+    let start = terms.effective_time;
+    let expiry = terms.expiry_time;
+    terms.barrier_level = 90.0;
+    terms.observation_schedule = Some(fixture_schedule(vec![expiry], None));
+    let binary = BinaryBarrierOption::cash(
+        BinaryBarrierTerms {
+            observation_schedule: terms.observation_schedule.clone(),
+            ..BinaryBarrierTerms::new(
+                OptionType::Call,
+                100.0,
+                start,
+                expiry,
+                90.0,
+                BarrierType::DownAndIn,
+            )
+        },
+        1.0,
+    )?;
+    let plain = BarrierOption::new(terms)?;
+    let greeks = [Greek::Delta, Greek::Gamma, Greek::Rho, Greek::Theta];
+    let request = GreeksRequest::new(greeks);
+    for spot in [90.0, 90.005] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+            spot,
+            start.add_days(1)?,
+        )?;
+        for result in [
+            AnalyticBarrierEngine.price_with_greeks(&plain, &context, request)?,
+            AnalyticBinaryBarrierEngine.price_with_greeks(&binary, &context, request)?,
+        ] {
+            for greek in greeks {
+                assert_eq!(result.get(greek), Some(0.0), "{greek:?} at {spot}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn unsupported_calendar_rate_bumps_preserve_available_barrier_greeks() -> Result<()> {
     let mut terms = terms(BarrierType::DownAndOut);
     terms.barrier_level = 85.0;

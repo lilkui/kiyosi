@@ -304,6 +304,11 @@ impl BarrierOption {
             || self.vanilla.rate_stencil_available(low, high)?)
     }
 
+    fn zero_expiry_only_payoff(&self) -> bool {
+        self.monitoring.observation_times() == [self.expiry_time()]
+            && self.impossible_expiry_knock_in(self.expiry_time())
+    }
+
     pub(crate) fn impossible_expiry_knock_in(&self, valuation: Timestamp) -> bool {
         self.rebate() == 0.0
             && self.monitoring.expiry_knock_in_payoff_is_impossible(
@@ -332,8 +337,9 @@ impl OptionContract for BarrierOption {
         self.expiry_time()
     }
     fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
-        if context.valuation_time() == self.expiry_time()
-            && self.impossible_expiry_knock_in(context.valuation_time())
+        if self.zero_expiry_only_payoff()
+            || context.valuation_time() == self.expiry_time()
+                && self.impossible_expiry_knock_in(context.valuation_time())
         {
             return false;
         }
@@ -355,6 +361,9 @@ impl OptionContract for BarrierOption {
         )
     }
     fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
+        if self.zero_expiry_only_payoff() {
+            return false;
+        }
         self.monitoring.payoff_discontinuity(
             context,
             0.0,
@@ -376,16 +385,20 @@ impl OptionContract for BarrierOption {
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.monitoring.time_stencil_preserves_payoff(
-            context,
-            [before, after],
-            None,
-            self.touch_timing_for_greeks(),
-            self.payoff_requires_touch() && self.rebate() == 0.0,
-            Some(&self.vanilla),
-        )
+        self.zero_expiry_only_payoff()
+            || self.monitoring.time_stencil_preserves_payoff(
+                context,
+                [before, after],
+                None,
+                self.touch_timing_for_greeks(),
+                self.payoff_requires_touch() && self.rebate() == 0.0,
+                Some(&self.vanilla),
+            )
     }
     fn rate_stencil_available(&self, low: &PricingContext, high: &PricingContext) -> Result<bool> {
+        if self.zero_expiry_only_payoff() {
+            return Ok(true);
+        }
         self.rate_stencil_preserves_payoff(None, self.payoff_requires_touch(), low, high)
     }
 }

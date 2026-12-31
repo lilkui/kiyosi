@@ -420,8 +420,9 @@ macro_rules! monitoring_accessors {
             }
             fn at_spot_discontinuity(&self, context: &PricingContext, radius: f64) -> bool {
                 let contract = self.contract();
-                if context.valuation_time() == self.expiry_time()
-                    && contract.impossible_expiry_knock_in(context.valuation_time())
+                if contract.zero_expiry_only_payoff()
+                    || context.valuation_time() == self.expiry_time()
+                        && contract.impossible_expiry_knock_in(context.valuation_time())
                 {
                     return false;
                 }
@@ -440,6 +441,9 @@ macro_rules! monitoring_accessors {
             }
             fn all_greeks_unavailable(&self, context: &PricingContext) -> bool {
                 let contract = self.contract();
+                if contract.zero_expiry_only_payoff() {
+                    return false;
+                }
                 self.monitoring.payoff_discontinuity(
                     context,
                     0.0,
@@ -493,20 +497,26 @@ pub(crate) enum Settlement {
 }
 
 impl Contract<'_> {
+    fn zero_expiry_only_payoff(&self) -> bool {
+        let expiry = self.monitoring.expiry_time();
+        self.monitoring.observation_times() == [expiry] && self.impossible_expiry_knock_in(expiry)
+    }
+
     pub(crate) fn time_stencil_available(
         &self,
         context: &PricingContext,
         before: Timestamp,
         after: Timestamp,
     ) -> bool {
-        self.monitoring.time_stencil_preserves_payoff(
-            context,
-            [before, after],
-            self.upper_barrier,
-            self.timing,
-            self.payoff_requires_touch(),
-            self.digital,
-        )
+        self.zero_expiry_only_payoff()
+            || self.monitoring.time_stencil_preserves_payoff(
+                context,
+                [before, after],
+                self.upper_barrier,
+                self.timing,
+                self.payoff_requires_touch(),
+                self.digital,
+            )
     }
 
     pub(crate) fn rate_stencil_available(
@@ -514,6 +524,9 @@ impl Contract<'_> {
         low: &PricingContext,
         high: &PricingContext,
     ) -> Result<bool> {
+        if self.zero_expiry_only_payoff() {
+            return Ok(true);
+        }
         let touched = if self.payoff_requires_touch() {
             true
         } else {
