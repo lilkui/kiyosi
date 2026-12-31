@@ -40,6 +40,8 @@ def price(case, precision):
                     Decimal(str(inputs["cash"])) * discount * normal_cdf(sign * d2)
                 )
             return +(s * (-q * t).exp() * normal_cdf(sign * (d2 + width)))
+        if inputs.get("averaging_start") != inputs["valuation"]:
+            raise ValueError("Asian reference requires averaging_start equal to valuation")
         if case["family"] == "geometric_asian_bsm":
             log_variance = variance * t / 3
             forward = s * ((r - q - variance / 2) * t / 2 + log_variance / 2).exp()

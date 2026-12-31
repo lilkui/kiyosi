@@ -50,6 +50,14 @@ class CoverageTests(unittest.TestCase):
                     )
                     self.assertLess(abs(price - Decimal(expected)), Decimal("1e-40"))
 
+    def test_asian_references_require_averaging_from_valuation(self):
+        cases = load_entries(HERE / "cases/digitals_asian.json")
+        for kind in ("geometric", "arithmetic"):
+            case = cases[f"{kind}-asian-bsm-call"]
+            case["inputs"]["averaging_start"] = "2025-12-01"
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "averaging_start"):
+                generate_digitals_asian_references.price(case, 50)
+
     def test_reference_formulas_reject_unsupported_inputs(self):
         barrier = next(iter(load_entries(HERE / "cases/barriers.json").values()))
         barrier["inputs"]["expiry"] = "2025-07-01"
