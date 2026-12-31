@@ -145,6 +145,28 @@ class CoverageTests(unittest.TestCase):
                 price = generate_barrier_references.reference(down)
                 self.assertAlmostEqual(float(price), 0.5290667012498451, delta=1e-12)
 
+    def test_remote_knock_in_preserves_the_tail_at_expiry(self):
+        cases = load_entries(HERE / "cases/barriers.json")
+        single = cases["touch-up-in-cash-expiry"]
+        double = cases["double-touch-in-cash-expiry"]
+        single["inputs"].update(rate=0, dividend=0, barrier=10000, payout=1e120)
+        double["inputs"].update(
+            rate=0, dividend=0, lower=0.01, upper=10000, payout=1e120
+        )
+        # At zero rates the first-passage price applies at expiry too.
+        # The lower barrier is over 45 standard deviations away.
+        for case in (single, double):
+            for precision in (90, 110):
+                with (
+                    self.subTest(case=case["id"], precision=precision),
+                    localcontext() as context,
+                ):
+                    context.prec = precision
+                    value = generate_barrier_references.reference(case)
+                    self.assertAlmostEqual(
+                        float(value), 255.55893089933193, delta=1e-12
+                    )
+
     def test_double_knockout_reference_with_empty_paying_range_is_zero(self):
         case = next(
             case

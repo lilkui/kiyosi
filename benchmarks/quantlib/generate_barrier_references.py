@@ -81,44 +81,30 @@ def reference(case, images=8, *, elapsed_days=None):
                 mass -= normal((lo - shifted) / sigma)
         return (beta * mean + beta * beta * variance / 2).exp() * mass
 
-    def full(beta, lo, hi):
-        return moment(x + drift, beta, lo, hi)
-
     if family.startswith("double_"):
         lower, upper = p["lower"].ln(), p["upper"].ln()
         width = upper - lower
 
-        def survive(beta, lo, hi):
-            lo = lower if lo is None else max(lower, lo)
-            hi = upper if hi is None else min(upper, hi)
-            if lo >= hi:
-                return D(0)
+        def reflected(beta, lo, hi):
             total = D(0)
             for n in range(-images, images + 1):
                 for sign, mean in [
-                    (1, x - 2 * n * width),
-                    (-1, 2 * lower - x - 2 * n * width),
+                    (-1, x - 2 * n * width),
+                    (1, 2 * lower - x - 2 * n * width),
                 ]:
+                    if n == 0 and sign == -1:
+                        continue  # The unrestricted density is integrated separately.
                     weight = (drift * (mean - x) / variance).exp()
                     total += sign * weight * moment(mean + drift, beta, lo, hi)
             return total
     else:
         barrier = p["barrier"].ln()
         up = p["direction"] == "up"
+        lower, upper = (None, barrier) if up else (barrier, None)
 
-        def survive(beta, lo, hi):
-            lo = barrier if lo is None and not up else lo
-            hi = barrier if hi is None and up else hi
-            if not up and lo is not None:
-                lo = max(barrier, lo)
-            if up and hi is not None:
-                hi = min(barrier, hi)
-            if lo is not None and hi is not None and lo >= hi:
-                return D(0)
+        def reflected(beta, lo, hi):
             weight = (2 * drift * (barrier - x) / variance).exp()
-            return full(beta, lo, hi) - weight * moment(
-                2 * barrier - x + drift, beta, lo, hi
-            )
+            return weight * moment(2 * barrier - x + drift, beta, lo, hi)
 
         def first_passage():
             distance = abs(barrier - x)
@@ -130,7 +116,30 @@ def reference(case, images=8, *, elapsed_days=None):
                 (-lam - distance) / sigma
             )
 
-    def terminal(integral):
+    def integral(beta, lo, hi, *, knock_in=p["activation"] == "in"):
+        # Outside the barriers every path has hit. Inside, integrate only the
+        # reflected density for knock-ins to retain tails smaller than precision.
+        outside = D(0)
+        if lower is not None and (lo is None or lo < lower):
+            if knock_in:
+                outside += moment(
+                    x + drift, beta, lo, lower if hi is None else min(hi, lower)
+                )
+            lo = lower
+        if upper is not None and (hi is None or hi > upper):
+            if knock_in:
+                outside += moment(
+                    x + drift, beta, upper if lo is None else max(lo, upper), hi
+                )
+            hi = upper
+        if lo is not None and hi is not None and lo >= hi:
+            return outside
+        hit = reflected(beta, lo, hi)
+        if knock_in:
+            return outside + hit
+        return moment(x + drift, beta, lo, hi) - hit
+
+    def terminal():
         if family in ("touch_bsm", "double_touch_bsm"):
             beta = int(p.get("payoff") == "asset")
             return integral(beta, None, None) * (1 if beta else p["payout"])
@@ -146,13 +155,10 @@ def reference(case, images=8, *, elapsed_days=None):
         return first_passage() * (
             p["barrier"] if p["payoff"] == "asset" else p["payout"]
         )
-    survived = terminal(survive)
-    value = discount * (
-        terminal(full) - survived if p["activation"] == "in" else survived
-    )
+    value = discount * terminal()
     if family == "single_barrier_bsm" and p["rebate"] != 0:
         value += p["rebate"] * (
-            discount * survive(0, None, None)
+            discount * integral(0, None, None, knock_in=False)
             if p["activation"] == "in"
             else first_passage()
         )
