@@ -74,6 +74,20 @@ fn assert_prices<T: AutocallableTerms>(
 }
 
 #[test]
+fn full_downside_keeps_small_redemptions_and_rebates() -> kiyosi::Result<()> {
+    let mut terms = snowball();
+    terms.lower_strike = 0.0;
+    for rebate in [0.0, 2e-17] {
+        terms.rebate_rate = rebate;
+        let note = SnowballOption::new(terms.clone())?;
+        let price =
+            QuadratureAutocallableEngine::default().price(&note, &market(1e-15, end(), 0.2))?;
+        assert!((price - (1e-17 + rebate)).abs() < 1e-32);
+    }
+    Ok(())
+}
+
+#[test]
 fn rebates_add_to_every_terminal_redemption_and_coupon_outcome() {
     let years = 90.25 / 365.0;
     for (flat, annual) in [(0.0, 0.0), (0.02, 0.0), (0.0, 0.06), (0.02, 0.06)] {

@@ -1429,15 +1429,23 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
             && calendar.is_trading_day(time.date())
     }
 
+    #[expect(
+        clippy::float_cmp,
+        reason = "Only matching contract terms cancel exactly."
+    )]
     pub(crate) fn terminal(&self, spot: f64, knocked_in: bool) -> f64 {
         let t = self.view();
         let coupon = if knocked_in {
             match t.redemption() {
                 Redemption::Downside(d) => {
+                    let clamped = spot.clamp(d.lower_strike, d.upper_strike);
+                    let rebate = self.rebate_payment(t.expiry_time);
+                    if t.principal_redemption_ratio == 1.0 && d.upper_strike == d.initial_spot {
+                        return clamped / d.initial_spot + rebate;
+                    }
                     return t.principal_redemption_ratio
-                        + self.rebate_payment(t.expiry_time)
-                        + (spot.clamp(d.lower_strike, d.upper_strike) - d.upper_strike)
-                            / d.initial_spot;
+                        + rebate
+                        + (clamped - d.upper_strike) / d.initial_spot;
                 }
                 Redemption::FixedCoupon(coupon) => coupon,
             }
