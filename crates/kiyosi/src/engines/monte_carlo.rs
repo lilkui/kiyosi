@@ -296,6 +296,16 @@ mod tests {
     }
 
     #[test]
+    fn increasing_strikes_reach_the_pricer_without_copying() -> Result<()> {
+        let strikes = [90.0, 100.0, 110.0];
+        quote_distinct_strikes(&strikes, |unique| {
+            assert!(std::ptr::eq(unique, strikes.as_slice()));
+            Ok(vec![1.0, 2.0, 3.0])
+        })?;
+        Ok(())
+    }
+
+    #[test]
     fn strike_batch_quotes_each_strike_once_and_preserves_order() -> Result<()> {
         let prices = quote_distinct_strikes(&[110.0, 90.0, 110.0, 100.0, 90.0], |unique| {
             assert_eq!(unique, [90.0, 100.0, 110.0]);

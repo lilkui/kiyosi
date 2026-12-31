@@ -143,7 +143,7 @@ impl FiniteDifferenceVanillaEngine {
                 .iter()
                 .map(|_| Vec::with_capacity(unique.len()))
                 .collect();
-            let mut remaining = unique.as_slice();
+            let mut remaining = unique.as_ref();
             while !remaining.is_empty() {
                 crate::cancellation::check()?;
                 let (group, tail) =

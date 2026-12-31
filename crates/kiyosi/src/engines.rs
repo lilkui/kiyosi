@@ -9,6 +9,7 @@ use crate::{
     BinaryPayoff, DigitalOption, Error, Greek, GreeksRequest, NumericalShiftSettings, OptionType,
     PricingContext, PricingEngine, PricingResult, Result, instruments::OptionContract,
 };
+use std::borrow::Cow;
 use std::sync::{
     OnceLock,
     atomic::{AtomicU32, AtomicU64, Ordering},
@@ -47,10 +48,10 @@ fn quote_distinct_strikes(
     strikes: &[f64],
     quote: impl FnOnce(&[f64]) -> Result<Vec<f64>>,
 ) -> Result<Vec<f64>> {
-    if strikes.len() <= 1 {
+    let groups = StrikeGroups::new(strikes)?;
+    if groups.indices.is_empty() {
         return quote(strikes);
     }
-    let groups = StrikeGroups::new(strikes)?;
     groups.restore(quote(&groups.unique()?)?)
 }
 
@@ -62,6 +63,9 @@ struct StrikeGroups<'a> {
 impl<'a> StrikeGroups<'a> {
     fn new(strikes: &'a [f64]) -> Result<Self> {
         let mut indices = Vec::new();
+        if strikes.is_sorted_by(|a, b| a < b) {
+            return Ok(Self { strikes, indices });
+        }
         indices
             .try_reserve_exact(strikes.len())
             .map_err(Self::workspace_error)?;
@@ -80,7 +84,10 @@ impl<'a> StrikeGroups<'a> {
             .chunk_by(|&i, &j| self.strikes[i].to_bits() == self.strikes[j].to_bits())
     }
 
-    fn unique(&self) -> Result<Vec<f64>> {
+    fn unique(&self) -> Result<Cow<'a, [f64]>> {
+        if self.indices.is_empty() {
+            return Ok(Cow::Borrowed(self.strikes));
+        }
         let mut unique = Vec::new();
         unique
             .try_reserve_exact(self.strikes.len())
@@ -89,7 +96,7 @@ impl<'a> StrikeGroups<'a> {
             crate::cancellation::check()?;
             unique.push(self.strikes[group[0]]);
         }
-        Ok(unique)
+        Ok(Cow::Owned(unique))
     }
 
     fn restore(&self, quotes: impl IntoIterator<Item = f64>) -> Result<Vec<f64>> {
@@ -97,6 +104,13 @@ impl<'a> StrikeGroups<'a> {
         prices
             .try_reserve_exact(self.strikes.len())
             .map_err(Self::workspace_error)?;
+        if self.indices.is_empty() {
+            for quote in quotes {
+                crate::cancellation::check()?;
+                prices.push(quote);
+            }
+            return Ok(prices);
+        }
         prices.resize(self.strikes.len(), 0.0);
         for (group, quote) in self.groups().zip(quotes) {
             for chunk in group.chunks(1024) {
