@@ -1612,6 +1612,8 @@ class ReportWriteTests(unittest.TestCase):
             output.parent.mkdir(exist_ok=True)
             output.write_bytes(self.previous)
             for field, value in (
+                ("rate", "Infinity"),
+                ("dividend", "-Infinity"),
                 ("volatility", -0.2),
                 ("volatility", 0),
                 ("spot", 0),
@@ -1626,6 +1628,33 @@ class ReportWriteTests(unittest.TestCase):
                     with patch.object(generator, "HERE", root), self.assertRaises(ValueError):
                         generator.main()
                     self.assertEqual(output.read_bytes(), self.previous)
+
+    def test_invalid_payoffs_and_barriers_preserve_references(self):
+        root = self.path.parent
+        for case_id, field, value in (
+            ("digital-bsm-cash-call", "cash", 0),
+            ("barrier-down-out-call-rebate", "barrier", 100),
+            ("barrier-down-out-call-rebate", "rebate", -1),
+            ("touch-up-in-cash-hit", "spot", 130),
+            ("binary-down-out-cash-call", "payout", 0),
+            ("double-touch-in-cash-expiry", "payout", -1),
+            ("double-touch-in-cash-expiry", "upper", 100),
+            ("double-barrier-out-call", "lower", 0),
+            ("double-barrier-out-call", "strike", 120),
+        ):
+            with self.subTest(case=case_id, field=field):
+                generator, file = generate_barrier_references, "barriers.json"
+                if case_id.startswith("digital-"):
+                    generator, file = generate_digitals_asian_references, "digitals_asian.json"
+                case = run.load_entries(run.HERE / "cases" / file)[case_id]
+                case["inputs"][field] = value
+                write_report(root / "cases" / file, {"schema_version": 1, "cases": [case]})
+                output = root / "references" / file
+                output.parent.mkdir(exist_ok=True)
+                output.write_bytes(self.previous)
+                with patch.object(generator, "HERE", root), self.assertRaises(ValueError):
+                    generator.main()
+                self.assertEqual(output.read_bytes(), self.previous)
 
     def test_reference_generator_preserves_destination_when_budget_is_exceeded(self):
         root = self.path.parent

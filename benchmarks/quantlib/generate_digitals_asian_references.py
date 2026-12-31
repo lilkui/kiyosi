@@ -4,7 +4,12 @@
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from generate_european_references import bsm_inputs, normal_cdf, validated_price
+from generate_european_references import (
+    bsm_inputs,
+    normal_cdf,
+    validate_positive,
+    validated_price,
+)
 from run import load_reference_cases, write_reference_report
 
 HERE = Path(__file__).resolve().parent
@@ -24,9 +29,9 @@ def price(case, precision):
             width = sigma * t.sqrt()
             d2 = ((s / k).ln() + (r - q - variance / 2) * t) / width
             if inputs["payout"] == "cash":
-                return +(
-                    Decimal(str(inputs["cash"])) * discount * normal_cdf(sign * d2)
-                )
+                cash = Decimal(str(inputs["cash"]))
+                validate_positive("cash", cash)
+                return +(cash * discount * normal_cdf(sign * d2))
             return +(s * (-q * t).exp() * normal_cdf(sign * (d2 + width)))
         if case["family"] not in ("geometric_asian_bsm", "arithmetic_asian_bsm"):
             raise ValueError("unsupported digital or Asian reference family")

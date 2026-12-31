@@ -17,6 +17,8 @@ from generate_european_references import (
     normal_cdf,
     option_sign,
     validate_bsm_inputs,
+    validate_finite,
+    validate_positive,
     validated_price,
 )
 from run import load_reference_cases, write_reference_report
@@ -41,7 +43,22 @@ def reference(case, images=8, *, elapsed_days=None):
                 f"{case['id']}: barrier reference requires the one-year fixture dates"
             )
         elapsed_days = 365
-    validate_bsm_inputs(s, p.get("strike", s), sigma, elapsed_days)
+    validate_bsm_inputs(s, p.get("strike", s), r, q, sigma, elapsed_days)
+    if family.startswith("double_"):
+        validate_positive("lower", p["lower"])
+        validate_positive("upper", p["upper"])
+        if not p["lower"] < s < p["upper"]:
+            raise ValueError("spot must be between barriers")
+    else:
+        validate_positive("barrier", p["barrier"])
+        if (s >= p["barrier"] if p["direction"] == "up" else s <= p["barrier"]):
+            raise ValueError("barrier must be initially untouched")
+    if family == "single_barrier_bsm":
+        validate_finite("rebate", p["rebate"])
+        if p["rebate"] < 0:
+            raise ValueError("rebate must be nonnegative")
+    if family == "double_touch_bsm" or p.get("payoff") == "cash":
+        validate_positive("payout", p["payout"])
     # Normalize to a unit interval using integrated rates and volatility.
     time = D(elapsed_days) / 365
     r, q, sigma = r * time, q * time, sigma * time.sqrt()
@@ -149,6 +166,11 @@ def main():
     rows = []
     for case in cases.values():
         identifier = case["id"]
+        if case["family"] == "double_barrier_bsm":
+            # Both native adapters require an interior strike, even for a zero payoff.
+            inputs = case["inputs"]
+            if not inputs["lower"] < inputs["strike"] < inputs["upper"]:
+                raise ValueError("strike must be between barriers")
         uncertainty = 1e-12
         values = []
         for precision in (90, 110):
