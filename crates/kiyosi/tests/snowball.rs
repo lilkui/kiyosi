@@ -111,12 +111,24 @@ fn expiry_greeks_follow_payoff_on_both_sides_of_knock_out() -> Result<()> {
     let engine = QuadratureAutocallableEngine::default();
     let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
     let expiry = t.expiry_time;
+    let contexts = |spot| -> Result<_> {
+        Ok([
+            market(spot, expiry),
+            PricingContext::new(
+                BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+                spot,
+                date(1, 1),
+            )?,
+        ])
+    };
     let flat = SnowballOption::new(t.clone())?;
     for spot in [109.99, 110.0, 110.01] {
-        let result = engine.price_with_greeks(&flat, &market(spot, expiry), request)?;
-        assert!((result.price() - 1.0).abs() < 1e-14);
-        assert!(result.require(Greek::Delta)?.abs() < 1e-14);
-        assert!(result.require(Greek::Gamma)?.abs() < 1e-14);
+        for context in contexts(spot)? {
+            let result = engine.price_with_greeks(&flat, &context, request)?;
+            assert!((result.price() - 1.0).abs() < 1e-14);
+            assert!(result.require(Greek::Delta)?.abs() < 1e-14);
+            assert!(result.require(Greek::Gamma)?.abs() < 1e-14);
+        }
     }
 
     t.maturity_coupon_rate = 0.1;
@@ -126,9 +138,35 @@ fn expiry_greeks_follow_payoff_on_both_sides_of_knock_out() -> Result<()> {
     t.knock_in_level = 120.0;
     let kink = SnowballOption::new(t)?;
     for note in [jump, kink] {
-        let result = engine.price_with_greeks(&note, &market(110.0, expiry), request)?;
-        assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
-        assert_eq!(result.status(Greek::Gamma), GreekStatus::Undefined);
+        for context in contexts(110.0)? {
+            let result = engine.price_with_greeks(&note, &context, request)?;
+            assert_eq!(result.status(Greek::Delta), GreekStatus::Undefined);
+            assert_eq!(result.status(Greek::Gamma), GreekStatus::Undefined);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn projected_expiry_knock_out_uses_prior_daily_knock_in() -> Result<()> {
+    let start = date(1, 1);
+    let expiry = start.add_days(365)?;
+    let note = SnowballOption::new(SnowballTerms {
+        expiry_time: expiry,
+        maturity_coupon_rate: 0.0,
+        upper_strike: 120.0,
+        autocall_observations: vec![SnowballObservation::new(expiry, 110.0, 0.0)?],
+        ..terms()
+    })?;
+    // Both paths finish at 110. Only the path starting at 75 knocks in first.
+    for spot in [75.0, 90.0] {
+        let rate = (110.0_f64 / spot).ln();
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
+            spot,
+            start,
+        )?;
+        assert_eq!(note.at_spot_discontinuity(&context, 0.01), spot < 80.0);
     }
     Ok(())
 }

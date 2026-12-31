@@ -1456,10 +1456,9 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
         clippy::float_cmp,
         reason = "The terminal payments must match exactly to ignore a knock-out boundary."
     )]
-    fn expiry_knock_out_changes_payoff(&self, record: &ObservationEvent) -> bool {
+    fn expiry_knock_out_changes_payoff(&self, record: &ObservationEvent, knocked_in: bool) -> bool {
         let level = record.knock_out_level();
-        let knocked_in_below = self.barrier_state() == Some(AutocallableBarrierState::KnockedIn)
-            || self.knock_in_below_expiry_knock_out(record);
+        let knocked_in_below = knocked_in || self.knock_in_below_expiry_knock_out(record);
         // At the inclusive knock-out level, compare with the limit from below.
         self.knock_out_payment(record) != self.terminal(level, knocked_in_below)
             || knocked_in_below
@@ -1494,7 +1493,8 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
         let upper_spot = spot + radius;
         let crosses = |level| lower_spot <= level && level <= upper_spot;
         let at_expiry = context.valuation_time() == self.expiry_time();
-        let mut expiry_knock_out = f64::INFINITY;
+        let mut knocked_in = self.barrier_state() == Some(AutocallableBarrierState::KnockedIn);
+        let mut expiry_crossing = None;
         if let Some(record) = self.event_at(context.valuation_time()) {
             if self.period_coupon() != 0.0
                 && record
@@ -1505,14 +1505,14 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
             }
             if record.has_knock_out() {
                 let level = record.knock_out_level();
-                if crosses(level) && (!at_expiry || self.expiry_knock_out_changes_payoff(record)) {
-                    return true;
-                }
                 if lower_spot > level {
                     return false;
                 }
-                if at_expiry {
-                    expiry_knock_out = level;
+                if crosses(level) {
+                    if !at_expiry {
+                        return true;
+                    }
+                    expiry_crossing = Some(record);
                 }
             }
         }
@@ -1544,18 +1544,26 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                             return false;
                         }
                         if compare(upper_spot).is_some_and(std::cmp::Ordering::is_ge) {
-                            return true;
+                            if record.time != self.expiry_time() {
+                                return true;
+                            }
+                            // Compare settlement after resolving earlier deterministic knock-ins.
+                            expiry_crossing = Some(record);
                         }
                     }
                 }
             }
             if until > context.valuation_time() && self.knock_in_affects_payoff() {
                 if let Some(ki) = self.view().knock_in {
-                    let mut knocked_in =
-                        self.barrier_state() == Some(AutocallableBarrierState::KnockedIn);
                     if !knocked_in {
                         let mut crosses_knock_in = false;
                         let mut stops_scan = |time| {
+                            if time == self.expiry_time()
+                                && expiry_crossing
+                                    .is_some_and(|out| ki.level >= out.knock_out_level())
+                            {
+                                return true;
+                            }
                             crosses_knock_in = context.forward_crosses(time, ki.level, radius);
                             crosses_knock_in
                                 || context.forward_carry(time).is_ok_and(|carry| {
@@ -1584,15 +1592,14 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                         }
                     }
                     if let Redemption::Downside(d) = ki.redemption {
+                        let crosses_strike = |level| {
+                            expiry_crossing.is_none_or(|out| level < out.knock_out_level())
+                                && context.forward_crosses(self.expiry_time(), level, radius)
+                        };
                         if knocked_in
                             && d.lower_strike < d.upper_strike
                             && until == self.expiry_time()
-                            && (context.forward_crosses(self.expiry_time(), d.lower_strike, radius)
-                                || context.forward_crosses(
-                                    self.expiry_time(),
-                                    d.upper_strike,
-                                    radius,
-                                ))
+                            && (crosses_strike(d.lower_strike) || crosses_strike(d.upper_strike))
                         {
                             return true;
                         }
@@ -1600,7 +1607,14 @@ impl<T: AutocallableTerms> OptionContract for AutocallableNote<T> {
                 }
             }
         }
-        let crosses = |level| level < expiry_knock_out && crosses(level);
+        if expiry_crossing.is_some_and(|out| self.expiry_knock_out_changes_payoff(out, knocked_in))
+        {
+            return true;
+        }
+        let crosses = |level| {
+            (!at_expiry || expiry_crossing.is_none_or(|out| level < out.knock_out_level()))
+                && crosses(level)
+        };
         if at_expiry
             && self.view().knock_in.is_some_and(|ki| {
                 (self.barrier_state() == Some(AutocallableBarrierState::KnockedIn)
