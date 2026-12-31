@@ -466,10 +466,10 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
     let (risk, dividend) = diffusion::rate_curves(context, expiry, settings)?;
     let event_times =
         crate::instruments::autocallable::pricing::future_event_times(note, context, daily)?;
-    let mut observations: Vec<_> = note
-        .events()
+    let events = note.events();
+    let pending = &events[events.partition_point(|r| r.time() <= context.valuation_time())..];
+    let mut observations: Vec<_> = pending
         .iter()
-        .filter(|r| r.time() > context.valuation_time())
         .map(|r| context.valuation_time().years_until(r.time()))
         .collect();
     let mut trading = Vec::new();
@@ -623,9 +623,7 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
     if let Some(d) = t.downside() {
         levels.extend([d.lower_strike, d.upper_strike]);
     }
-    let events = note.events();
-    let first = events.partition_point(|r| r.time() <= context.valuation_time());
-    for r in &events[first..] {
+    for r in pending {
         crate::cancellation::check()?;
         if r.has_knock_out() {
             levels.push(r.knock_out_level());
@@ -700,7 +698,7 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
                 [d.lower_strike, d.upper_strike].map(|level| super::scaled(level, -terminal)),
             );
         }
-        for r in &events[first..] {
+        for r in pending {
             let carry = carry_at(context.valuation_time().years_until(r.time()));
             if r.has_knock_out() {
                 levels.push(super::scaled(r.knock_out_level(), -carry));
