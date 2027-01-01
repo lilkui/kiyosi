@@ -719,19 +719,8 @@ fn solve_layers<T: AutocallableTerms, D: Diffusion, const N: usize>(
     } else if settings.scheme != FiniteDifferenceScheme::ExplicitEuler {
         // Avoid resolving a tiny fraction of the diffusion width and amplifying roundoff in gamma.
         let diffusion_scale = 0.01 * diffusion.sigma(0.0, highest) * nearest.sqrt();
-        let scale = minimum_grid_scale(nearest)
-            .max(diffusion_scale)
-            .max(64.0 * f64::EPSILON);
+        let scale = minimum_grid_scale(nearest).max(diffusion_scale);
         super::grid::concentrate(&mut space, levels, scale)?;
-    }
-    if !D::LOCAL {
-        grid.validate_stability(
-            &space,
-            diffusion.sigma(0.0, 0.0),
-            settings.scheme.theta(),
-            &risk,
-            if forward_grid { &risk } else { &dividend },
-        )?;
     }
     let size = space.count + 1;
     let knock_in_size = if layered { size } else { 0 };

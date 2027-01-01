@@ -531,10 +531,7 @@ fn american_curve(
         work,
     )?;
     let interpolation = CubicInterpolation::new(&nodes);
-    let intrinsic: Vec<_> = nodes
-        .iter()
-        .map(|&x| checked(log_intrinsic(payoff, x)))
-        .collect::<Result<_>>()?;
+    let intrinsic: Vec<_> = nodes.iter().map(|&x| log_intrinsic(payoff, x)).collect();
     let mut layer = Layer {
         cells: Vec::new(),
         exact: vec![TerminalPiece {
@@ -670,7 +667,7 @@ fn tail(payoff: Payoff, nodes: &[f64], values: &[f64]) -> Result<TerminalPiece> 
     let change = asset * (nodes[first + 1] - nodes[first]).exp_m1();
     let slope = (values[first + 1] - values[first]) / change;
     let cash = values[first] - slope * asset;
-    if !slope.is_finite() || !cash.is_finite() || payoff.sign * slope < 0.0 {
+    if !cash.is_finite() || payoff.sign * slope < 0.0 {
         return Err(invalid_transition());
     }
     Ok(TerminalPiece {

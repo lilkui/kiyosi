@@ -13,7 +13,7 @@ use crate::engines::deterministic::{
 };
 use crate::engines::{HestonIntegrationSettings, rollback_pool};
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::{checked_with_scale, log_ratio, scaled_cash};
+use crate::numerics::{log_ratio, scaled_cash};
 use crate::{
     AmericanOption, Error, EuropeanOption, GreeksRequest, HestonParameterChanges, HestonParameters,
     PricingContext, PricingContextChanges, PricingEngine, PricingResult, Result, Timestamp,
@@ -2063,11 +2063,9 @@ impl HestonState {
                 }
                 let start = context.valuation_time();
                 let end = option.expiry_time();
-                let model = context.model_parameters();
-                let discounts = [
-                    model.risk_free_curve().log_factor(start, end)?,
-                    model.dividend_curve().log_factor(start, end)?,
-                ];
+                let model = context.model_parameters().as_heston()?;
+                let (risk, dividend) = context.covered_log_discounts(end)?;
+                let discounts = [risk, dividend];
                 let integrate = |payoff| {
                     budget.recover_price(
                         spot,
@@ -2093,7 +2091,7 @@ impl HestonState {
                         *scale,
                         spot / scale,
                         discounts,
-                        model.as_heston()?,
+                        model,
                         start.years_until(end),
                     )
                 };
@@ -2114,10 +2112,7 @@ impl HestonState {
                         sign: -payoff.sign,
                         ..*payoff
                     })?;
-                    checked_european_grid_price(
-                        crate::numerics::checked(value + requested[0])?,
-                        requested,
-                    )
+                    checked_european_grid_price(value + requested[0], requested)
                 })();
                 if let Some(recovery) = recovery {
                     if grid_quote.as_ref().is_err_and(|error| {
@@ -2183,9 +2178,6 @@ fn grid_price(
     spot: f64,
 ) -> Result<f64> {
     let spot = spot / scale;
-    if spot == 0.0 {
-        return Err(unstable());
-    }
     let price = asset.sample(spline, spot)[0];
     if !payoff.is_american() {
         return Ok(scale * price);
@@ -2196,7 +2188,7 @@ fn grid_price(
     } else {
         price.max(exercise)
     };
-    checked_with_scale(scale * price, scale)
+    crate::numerics::checked(scale * price)
 }
 
 impl<I: OptionContract> super::solution::Backend<I> for HestonState {

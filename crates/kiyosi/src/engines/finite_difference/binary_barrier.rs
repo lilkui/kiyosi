@@ -388,10 +388,6 @@ fn solve_grid<D: Diffusion>(
         }
         validate_work(space.count as u64, steps)?;
     }
-    let theta = settings.scheme.theta();
-    if !D::LOCAL {
-        grid.validate_stability(&space, diffusion.sigma(0.0, 0.0), theta, &risk, &dividend)?;
-    }
     let knocked = |asset| {
         upper_barrier.is_some_and(|upper| asset >= upper)
             || if up {

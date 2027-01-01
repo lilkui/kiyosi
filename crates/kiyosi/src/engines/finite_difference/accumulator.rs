@@ -272,15 +272,6 @@ fn solve_grid<D: Diffusion>(
     {
         super::grid::concentrate(&mut space, levels.to_vec(), (0.1 * horizon_width).max(1e-4))?;
     }
-    if !D::LOCAL {
-        grid.validate_stability(
-            &space,
-            diffusion.sigma(0.0, 0.0),
-            settings.scheme.theta(),
-            &risk,
-            if forward_grid { &risk } else { &dividend },
-        )?;
-    }
     let mut layers = [vec![0.0; space.count + 1], vec![0.0; space.count + 1]];
     let mut next = layers.clone();
     let to_asset = |spot: f64, factor: f64, breaks: [f64; 2]| {

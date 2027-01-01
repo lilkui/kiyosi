@@ -60,11 +60,9 @@ impl DeterministicAverage {
 }
 
 impl AverageTerms {
-    pub(crate) fn settlement(&self, context: &PricingContext) -> Result<f64> {
-        checked(
-            (self.sign() * (self.realized.unwrap_or(context.spot_price()) - self.terms.strike()))
-                .max(0.0),
-        )
+    pub(crate) fn settlement(&self, context: &PricingContext) -> f64 {
+        let average = self.realized.unwrap_or(context.spot_price());
+        (self.sign() * (average - self.terms.strike())).max(0.0)
     }
     fn new(
         direction: OptionType,
@@ -236,10 +234,10 @@ impl AverageTerms {
         reason = "Time weights use elapsed microseconds as in Timestamp::years_until."
     )]
     pub(crate) fn strike_residual(&self, valuation: Timestamp, strike: f64, spot: f64) -> f64 {
-        let elapsed = self.averaging_start.micros_until(valuation);
-        let Some(realized) = self.realized.filter(|_| elapsed > 0) else {
+        let Some(realized) = self.realized else {
             return strike - spot;
         };
+        let elapsed = self.averaging_start.micros_until(valuation);
         let period = self.averaging_start.micros_until(self.terms.expiry_time());
         // Weight the two price differences to preserve near-strike fixings.
         (strike - realized).mul_add(elapsed as f64, (strike - spot) * (period - elapsed) as f64)

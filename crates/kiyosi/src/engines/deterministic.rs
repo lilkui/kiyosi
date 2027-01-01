@@ -410,26 +410,12 @@ pub(super) fn discounted_intrinsic(
     risk_log: f64,
     moneyness: f64,
 ) -> Result<f64> {
-    let price = if spot == 0.0 {
-        if payoff.sign < 0.0 {
-            scaled_cash(payoff.strike, risk_log)
-        } else {
-            0.0
-        }
-    } else if payoff.strike == 0.0 {
-        if payoff.sign > 0.0 {
-            scaled_cash(spot, dividend_log)
-        } else {
-            0.0
-        }
+    let price = if payoff.sign * moneyness <= 0.0 {
+        0.0
+    } else if payoff.sign > 0.0 {
+        scaled_cash(spot, dividend_log) * -(-moneyness).exp_m1()
     } else {
-        if payoff.sign * moneyness <= 0.0 {
-            0.0
-        } else if payoff.sign > 0.0 {
-            scaled_cash(spot, dividend_log) * -(-moneyness).exp_m1()
-        } else {
-            scaled_cash(payoff.strike, risk_log) * -moneyness.exp_m1()
-        }
+        scaled_cash(payoff.strike, risk_log) * -moneyness.exp_m1()
     };
     checked(price)
 }
@@ -774,9 +760,6 @@ fn exercise_value_on_knots(
         let r = risk.log_factor(start, end);
         return discounted_intrinsic(payoff, spot, d, r, moneyness(d, r, None));
     }
-    if spot == 0.0 && payoff.sign > 0.0 {
-        return Ok(0.0);
-    }
     let mut best = payoff.value(spot);
     // Check only local maxima so a nearby knot on the same smooth branch cannot look like a tie.
     let time_slope = |r: f64, q: f64, moneyness: f64| {
@@ -805,7 +788,7 @@ fn exercise_value_on_knots(
         let middle = a.midpoint(b);
         let r = risk.rate(middle);
         let q = dividend.rate(middle);
-        if spot > 0.0 && r != 0.0 && q != 0.0 && r.signum() == q.signum() && r != q {
+        if r != 0.0 && q != 0.0 && r.signum() == q.signum() && r != q {
             let log =
                 log_ratio(r.abs(), q.abs()) + log_ratio(payoff.strike, spot) + risk_log.total()
                     - dividend_log.total();

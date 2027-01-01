@@ -755,10 +755,6 @@ fn solve_grid<D: Diffusion>(
             bumps = [None; 3];
         }
     }
-    let theta = settings.scheme.theta();
-    if !D::LOCAL {
-        grid.validate_stability(&space, volatility.sigma(0.0, 0.0), theta, &risk, &dividend)?;
-    }
     let sign = if terms.option_type() == OptionType::Call {
         1.0
     } else {

@@ -983,18 +983,21 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
             let (rate, dividend) = flat_rates(context)?;
             let time = context.valuation_time().years_until(option.expiry_time());
             context.validate_curve_coverage(option.expiry_time())?;
-            let admissible = |volatility| -> Result<bool> {
+            let admissible = |volatility| {
+                let market = (rate, dividend, volatility);
+                self.aligned_settings(option, context, market)
+                    .is_none_or(|tree| {
+                        parameters(market, time / f64::from(tree.step_count)).is_ok()
+                    })
+            };
+            let admissible_bound = |volatility| -> Result<bool> {
                 if volatility == 0.0 {
                     return Ok(false);
                 }
                 crate::error::finite(volatility, true, "volatility")?;
-                let market = (rate, dividend, volatility);
-                let Some(tree) = self.aligned_settings(option, context, market) else {
-                    return Ok(true);
-                };
-                Ok(parameters(market, time / f64::from(tree.step_count)).is_ok())
+                Ok(admissible(volatility))
             };
-            if admissible(settings.lower_bound)? {
+            if admissible_bound(settings.lower_bound)? {
                 return Ok(settings);
             }
             // Cap the search at the ordinary tree's lower bound when it lies
@@ -1004,7 +1007,7 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
             let ceiling = nominal
                 .as_ref()
                 .map_or(settings.upper_bound, |s| s.lower_bound);
-            if admissible(ceiling)? {
+            if admissible_bound(ceiling)? {
                 settings.lower_bound =
                     first_admissible_volatility(settings.lower_bound, ceiling, admissible)?;
                 return Ok(settings);

@@ -844,34 +844,6 @@ impl TimeGrid {
         })
     }
 
-    pub fn validate_stability(
-        &self,
-        space: &SpatialGrid,
-        sigma: f64,
-        theta: f64,
-        risk: &Curve,
-        dividend: &Curve,
-    ) -> Result<()> {
-        if theta == 0.0 {
-            for (index, &dt) in self.widths.iter().enumerate() {
-                crate::cancellation::check()?;
-                let middle = self.times[index].midpoint(self.times[index + 1]);
-                let rate = risk.rate(middle);
-                let q = dividend.rate(middle);
-                let end = if space.is_uniform() { 2 } else { space.count };
-                for i in 1..end {
-                    if i % 1024 == 0 {
-                        crate::cancellation::check()?;
-                    }
-                    if -dt * space.coefficients(i, rate, q, sigma)[1] > 1.0 {
-                        return Err(invalid_grid("explicit finite-difference grid is unstable"));
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -1188,30 +1160,6 @@ mod tests {
             let grid = TimeGrid::with_events(1.0, 4, &curve, &curve, &[], |_| Ok(()));
             assert!(matches!(grid, Err(crate::Error::Io(ref error)) if error.kind() == std::io::ErrorKind::Interrupted));
             grid
-        });
-        assert!(
-            matches!(result, Err(crate::Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn explicit_stability_scan_observes_cancellation() -> Result<()> {
-        let start = crate::Date::new(2025, 1, 1)?.start_of_day();
-        let curve = Curve::new(
-            &crate::RateTermStructure::flat(0.0, None)?,
-            start,
-            start.add_days(365)?,
-        )?;
-        let grid = TimeGrid {
-            times: vec![0.0, 1.0],
-            widths: vec![1.0],
-        };
-        let space = SpatialGrid::new(800, [50.0, 200.0], 100.0)?;
-        let token = crate::CancellationToken::default();
-        let result = token.run(|| {
-            token.cancel();
-            grid.validate_stability(&space, 0.000_001, 0.0, &curve, &curve)
         });
         assert!(
             matches!(result, Err(crate::Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)

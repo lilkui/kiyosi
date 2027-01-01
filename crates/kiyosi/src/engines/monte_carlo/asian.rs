@@ -410,7 +410,7 @@ impl MonteCarloAsianEngine {
         let model = context.natural_bsm_parameters()?;
         let tau = o.validate(context)?;
         if tau == 0.0 {
-            return Ok(Prepared::Known(PricingResult::new(o.settlement(context)?)?));
+            return Ok(Prepared::Known(PricingResult::new(o.settlement(context))?));
         }
         let rates = if geometric {
             Some((model.flat_risk_free_rate()?, model.flat_dividend_yield()?))

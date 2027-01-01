@@ -509,8 +509,7 @@ fn prepare_implied(
             None
         };
         if let Some(ceiling) = admissible_ceiling {
-            settings.lower_bound =
-                first_admissible_volatility(lower, ceiling, |volatility| Ok(valid(volatility)))?;
+            settings.lower_bound = first_admissible_volatility(lower, ceiling, valid)?;
         } else if settings.lower_bound > settings.upper_bound {
             return Err(Error::RootNotBracketed(
                 "volatility bounds exclude the tree domain".into(),
@@ -523,14 +522,14 @@ fn prepare_implied(
 fn first_admissible_volatility(
     lower: f64,
     ceiling: f64,
-    admissible: impl Fn(f64) -> Result<bool>,
+    admissible: impl Fn(f64) -> bool,
 ) -> Result<f64> {
     // Nonnegative float bits are ordered. The lower endpoint is inadmissible.
     let (mut low, mut high) = (lower.abs().to_bits(), ceiling.to_bits());
     while high - low > 1 {
         crate::cancellation::check()?;
         let mid = low.midpoint(high);
-        if admissible(f64::from_bits(mid))? {
+        if admissible(f64::from_bits(mid)) {
             high = mid;
         } else {
             low = mid;

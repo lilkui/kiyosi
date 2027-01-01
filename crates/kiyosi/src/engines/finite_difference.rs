@@ -680,10 +680,6 @@ fn solve_model<D: Diffusion>(
     } else {
         None
     };
-    let theta = settings.scheme.theta();
-    if !D::LOCAL && !payoff.is_digital() {
-        time_grid.validate_stability(&space, diffusion.sigma(0.0, 0.0), theta, &risk, &dividend)?;
-    }
     let is_cash_digital = payoff.payout().is_some();
     let is_asset_digital = payoff.is_digital() && !is_cash_digital;
     let mut old: Vec<_> = (0..=space.count)

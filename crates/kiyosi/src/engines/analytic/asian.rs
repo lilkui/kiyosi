@@ -101,7 +101,7 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         let o = &option.0;
         let tau = o.validate(context)?;
         if tau == 0.0 {
-            return o.settlement(context);
+            return Ok(o.settlement(context));
         }
         if model.volatility() == 0.0 {
             return crate::engines::deterministic::average(o, context, true);
@@ -212,7 +212,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         let o = &option.0;
         let tau = o.validate(context)?;
         if tau == 0.0 {
-            return o.settlement(context);
+            return Ok(o.settlement(context));
         }
         let (rate, dividend) = (model.flat_risk_free_rate()?, model.flat_dividend_yield()?);
         if model.volatility() == 0.0 {
@@ -227,7 +227,6 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         let period = o.period();
         let valuation = context.valuation_time();
         let lead = valuation.years_until(o.averaging_start).max(0.0);
-        let elapsed = o.averaging_start.years_until(valuation);
         let delta = valuation
             .max(o.averaging_start)
             .years_until(o.terms.expiry_time());
@@ -240,7 +239,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             ));
         }
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
-        let scale = if elapsed > 0.0 { tau / period } else { 1.0 };
+        let scale = delta / period;
         let log_asset = log_mean + scale.ln();
         let log_discount = -rate * tau;
         let log_asset_discount = if carry > 0.0 {
