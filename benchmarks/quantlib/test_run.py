@@ -102,6 +102,25 @@ class RunnerTests(unittest.TestCase):
             status = run.main(args)
             return status, json.loads(run.REPORT.read_bytes())
 
+    def test_runtime_version_check_preserves_spaces_in_library_path(self):
+        executables = {"kiyosi": {"path": "kiyosi"}, "quantlib": {}}
+        path = "/opt/QuantLib 1.43/libQuantLib.so.1.43"
+        with (
+            patch.object(run, "build", return_value={"executables": executables}),
+            patch.object(run, "fingerprints", return_value=executables),
+            patch.object(
+                run,
+                "command",
+                side_effect=[
+                    '{"library":"kiyosi","fd_greeks_single_rollback":true}',
+                    '{"library":"QuantLib","version":"1.44"}',
+                    f"libQuantLib.so => {path} (0x1234)",
+                ],
+            ),
+            self.assertRaisesRegex(ValueError, "QuantLib 1.44 required"),
+        ):
+            run.adapters({"source": {}}, no_build=False)
+
     def test_changed_executable_invalidates_all_timed_cases(self):
         keys = [self.key, "fd-bsm-american-put"]
         status, report = self.run_report(
