@@ -266,11 +266,11 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         };
         let vol2 = sigma * sigma;
         let variance_increment = vol2 * delta;
+        let log1p_ratio = |x: f64| if x == 0.0 { 1.0 } else { x.ln_1p() / x };
         let adjusted_vol = if large_carry {
             // After normalizing by the squared mean, the log moment ratio is
             // h - log1p(h/y) - log1p(h/(2y)), with h = variance_increment and
             // y = carry_time. Terms proportional to exp(-y) are below roundoff.
-            let log1p_ratio = |x: f64| if x == 0.0 { 1.0 } else { x.ln_1p() / x };
             let relative = variance_increment / carry_time;
             let normalized_time =
                 1.0 - (log1p_ratio(relative) + 0.5 * log1p_ratio(0.5 * relative)) / carry_time;
@@ -281,21 +281,8 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
                 * delta
                 * divided_exprel_increment_ratio(2.0 * carry_time, carry_time, variance_increment)
                 / (mean * mean);
-            let excess = vol2 * coefficient;
-            let variance_time = lead
-                + coefficient
-                    * if excess == 0.0 {
-                        1.0
-                    } else {
-                        excess.ln_1p() / excess
-                    };
-            let log_variance = vol2 * variance_time;
-            if !log_variance.is_finite() || log_variance < -1e-12 {
-                return Err(Error::ComputationFailure(
-                    "invalid arithmetic variance".into(),
-                ));
-            }
-            sigma * (variance_time / tau).max(0.0).sqrt()
+            let variance_time = lead + coefficient * log1p_ratio(vol2 * coefficient);
+            sigma * (variance_time / tau).sqrt()
         } else {
             let second_argument = 2.0 * carry_time + variance_increment;
             let log_divided = if second_argument > 512.0 {
@@ -306,12 +293,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             };
             let variance =
                 vol2 * lead + std::f64::consts::LN_2 + log_divided - 2.0 * log_average_growth;
-            if !variance.is_finite() || variance < -1e-12 {
-                return Err(Error::ComputationFailure(
-                    "invalid arithmetic variance".into(),
-                ));
-            }
-            (variance.max(0.0) / tau).sqrt()
+            (variance / tau).sqrt()
         };
         if !adjusted_vol.is_finite() {
             return Err(Error::ComputationFailure(
