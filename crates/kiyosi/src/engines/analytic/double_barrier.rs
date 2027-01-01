@@ -825,13 +825,10 @@ fn analytic_price(
     let direct_value = if knock_in {
         if option.payoff_requires_touch() {
             Some(AnalyticEuropeanEngine.price(option.vanilla(), context)?)
-        } else if let Ok(Some(surviving)) = density.narrow_knock_out(strike, call, discount) {
-            // Use parity only when both prices are representable and the subtraction is stable.
-            AnalyticEuropeanEngine
-                .price(option.vanilla(), context)
-                .ok()
-                .filter(|&vanilla| surviving <= 0.9999 * vanilla)
-                .map(|vanilla| vanilla - surviving)
+        } else if let Some(surviving) = density.narrow_knock_out(strike, call, discount)? {
+            // Use parity only when the subtraction is stable.
+            let vanilla = AnalyticEuropeanEngine.price(option.vanilla(), context)?;
+            (surviving <= 0.9999 * vanilla).then_some(vanilla - surviving)
         } else {
             None
         }

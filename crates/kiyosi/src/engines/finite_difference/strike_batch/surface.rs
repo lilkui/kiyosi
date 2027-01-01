@@ -258,8 +258,7 @@ fn strip_rows(
         [&risk, &dividend],
         bounds,
         sign,
-    )?
-    .ok_or_else(unstable)?;
+    )?;
     let stepper = || match model {
         StripModel::Constant(_) => Stepper::new(),
         StripModel::Local(_) => Stepper::new_local(space.count),
@@ -350,7 +349,7 @@ fn strip_rows(
             .iter()
             .map(|&strike| {
                 crate::cancellation::check()?;
-                let mut edge = edges.at(strike, factors).ok_or_else(unstable)?;
+                let mut edge = edges.at(strike, factors)?;
                 for &[cutoff, asset, cash] in &boundary {
                     if sign * (cutoff - strike) > 0.0 {
                         edge[0] += sign * (-strike).mul_add(cash, asset);

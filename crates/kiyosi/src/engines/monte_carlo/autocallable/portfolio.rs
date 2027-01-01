@@ -710,7 +710,7 @@ fn price_coupon_families<T: AutocallableTerms>(
         }
         let width = coupon(high) - coupon(low);
         if !width.is_finite() {
-            continue;
+            return Err(unstable());
         }
         strips.push((family, low, high, width));
         for &index in family {

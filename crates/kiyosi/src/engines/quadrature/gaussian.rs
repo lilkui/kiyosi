@@ -359,8 +359,7 @@ pub(super) fn integration_nodes(
     nodes.extend_from_slice(breaks);
     nodes.sort_unstable_by(f64::total_cmp);
     // Avoid roundoff-sized cells without collapsing the resolution of narrow grids.
-    let minimum_spacing = (64.0 * f64::EPSILON * lower.abs().max(upper.abs()).max(1.0))
-        .min(0.5 * (upper - lower) / f64::from(steps));
+    let minimum_spacing = 64.0 * f64::EPSILON * lower.abs().max(upper.abs());
     nodes.dedup_by(|next, previous| (*next - *previous).abs() <= minimum_spacing);
     if nodes.len() < 4 {
         return Err(invalid());
@@ -1051,7 +1050,7 @@ impl Transition {
             convolution.integrate(
                 &nodes[patch.clone()],
                 &curve[patch.start..patch.end - 1],
-                [self.drift, self.deviation, discount],
+                [self.drift, self.deviation],
                 patch_values,
             )?;
             for value in patch_values {
@@ -1105,7 +1104,7 @@ impl Transition {
                 };
                 sum.add(value * factor);
             }
-            if pruned && (!threshold.is_normal() || sum.total().abs() < threshold) {
+            if sum.total().abs() < threshold {
                 let mean = node + self.drift;
                 let full = direct_ranges(
                     active_cells(nodes, mean, self.deviation),
@@ -1335,7 +1334,7 @@ impl GaussianConvolution {
         &mut self,
         nodes: &[f64],
         curve: &[Polynomial],
-        [drift, deviation, discount]: [f64; 3],
+        [drift, deviation]: [f64; 2],
         values: &mut [f64],
     ) -> Result<()> {
         let Some(fft) = &self.fft else {
@@ -1393,11 +1392,10 @@ impl GaussianConvolution {
         let relative_error = (4.0 * f64::EPSILON).ln();
         let width = deviation / self.grid.spacing;
         let drift_cells = drift / self.grid.spacing;
-        let floor = LOG_HALF_SUBNORMAL - discount.max(0.0);
         tail_values[..=cells].fill(f64::NAN);
         // Small direct bands cost less than a local transform. Scale the
         // convolution only when the spatial grid makes a band wide enough.
-        if first < last && width >= 32.0 && width.is_finite() {
+        if first < last && width >= 32.0 {
             let coefficients = |cell: usize| {
                 let index = regular[cell];
                 if regular[cell + 1] == index + 1 {
@@ -1426,7 +1424,7 @@ impl GaussianConvolution {
                     continue;
                 }
                 let work = 5 * size * size.ilog2() as usize;
-                for start in (target.start..target.end).step_by(rows.max(1)) {
+                for start in (target.start..target.end).step_by(rows) {
                     let end = start.saturating_add(rows).min(target.end);
                     let center = (start as f64).midpoint(end as f64);
                     let tilt = (anchor as f64 - center - drift_cells) / width;
@@ -1536,7 +1534,7 @@ impl GaussianConvolution {
                     let distance = center.clamp(start as f64, end as f64) - center;
                     // Reject unrepresentable Gaussian mass before reading the support.
                     let nearest = (distance.abs() - 1.0).max(0.0) / width;
-                    if log_scale - 0.5 * nearest.powi(2) >= floor {
+                    if log_scale - 0.5 * nearest.powi(2) >= LOG_HALF_SUBNORMAL {
                         let (mut left, mut right, mut bound) = Self::tail_band(
                             center,
                             support.clone(),
@@ -1548,7 +1546,8 @@ impl GaussianConvolution {
                         add(&mut sum, left..right)?;
                         // Widen only as far as the compensated sum needs.
                         for radius in [12.0, 20.0, 36.0, f64::INFINITY] {
-                            let threshold = (sum.total().abs().ln() + relative_error).max(floor);
+                            let threshold =
+                                (sum.total().abs().ln() + relative_error).max(LOG_HALF_SUBNORMAL);
                             if bound <= threshold {
                                 break;
                             }
@@ -1825,18 +1824,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn integration_nodes_merge_roundoff_without_collapsing_narrow_grids() {
+    fn integration_nodes_merge_breaks_within_roundoff() {
         let nodes = integration_nodes(-0.2, 0.2, 512, &[0.0, 1.4e-16], 1).unwrap();
         assert_eq!(nodes.len(), 513);
         assert!(nodes.windows(2).all(|pair| pair[1] - pair[0] > 1e-14));
-
-        let tiny = integration_nodes(-1e-20, 1e-20, 8, &[0.0], 1).unwrap();
-        assert_eq!(tiny.len(), 9);
-        assert_eq!(tiny[0], -1e-20);
-        assert_eq!(tiny[tiny.len() - 1], 1e-20);
-        let values: Vec<_> = tiny.iter().map(|&node| 1.0 + node / 1e-20).collect();
-        let curve = CubicInterpolation::new(&tiny).interpolate(&values);
-        assert!((integrate_curve(&curve, &tiny, 2e-21, 1e-21, 0.0) - 1.2).abs() < 1e-12);
     }
 
     #[test]

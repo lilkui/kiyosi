@@ -1,6 +1,6 @@
 use crate::{Result, numerics::Sum};
 
-use super::Curve;
+use super::{Curve, unstable};
 
 pub(super) const BYTES_PER_STEP: u64 = 256;
 
@@ -20,7 +20,7 @@ impl EdgeWeights {
         [risk, dividend]: [&Curve; 2],
         bounds: [f64; 2],
         sign: f64,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Self> {
         let mut terms = Vec::with_capacity(times.len());
         let mut cutoffs = Vec::with_capacity(2 * times.len());
         for &time in times {
@@ -33,8 +33,8 @@ impl EdgeWeights {
                 let asset = spot * asset;
                 [sign * (asset / cash), asset, cash]
             });
-            if pair.iter().flatten().any(|value| !value.is_normal()) {
-                return Ok(None);
+            if pair.iter().any(|[cutoff, _, _]| !cutoff.is_normal()) {
+                return Err(unstable());
             }
             cutoffs.extend(pair.map(|[cutoff, _, _]| cutoff));
             terms.push(pair);
@@ -53,12 +53,12 @@ impl EdgeWeights {
                 }))
             })
             .collect::<Result<_>>()?;
-        Ok(Some(Self {
+        Ok(Self {
             boundaries,
             tree: vec![[Sum::default(); 4]; cutoffs.len() + 1],
             cutoffs,
             sign,
-        }))
+        })
     }
 
     pub(super) fn add(&mut self, step: usize, weights: [f64; 2]) {
@@ -78,10 +78,10 @@ impl EdgeWeights {
         }
     }
 
-    pub(super) fn at(&self, strike: f64, [risk, dividend]: [f64; 2]) -> Option<[f64; 2]> {
+    pub(super) fn at(&self, strike: f64, [risk, dividend]: [f64; 2]) -> Result<[f64; 2]> {
         let normalized = strike * (risk / dividend);
         if !normalized.is_normal() {
-            return None;
+            return Err(unstable());
         }
         let mut node = self
             .cutoffs
@@ -96,7 +96,7 @@ impl EdgeWeights {
         let [asset, cash, abs_asset, abs_cash] = sums.map(|sum| sum.total());
         let value = self.sign * dividend * (-normalized).mul_add(cash, asset);
         let scale = dividend * normalized.mul_add(abs_cash, abs_asset);
-        Some([value, scale])
+        Ok([value, scale])
     }
 }
 
@@ -121,7 +121,7 @@ mod tests {
         let bounds = [75.0, 125.0];
         let weights = [[0.5, 0.08], [0.2, -0.07], [-0.2, 0.2], [0.05, 0.09]];
         for sign in [-1.0, 1.0] {
-            let mut index = EdgeWeights::new(&times, curves, bounds, sign)?.unwrap();
+            let mut index = EdgeWeights::new(&times, curves, bounds, sign)?;
             for (step, weight) in weights.into_iter().enumerate() {
                 index.add(step, weight);
                 let expiry = times[step] + 1.0;
@@ -135,7 +135,7 @@ mod tests {
                             expected.add(weight * (sign * (spot * asset - strike * cash)).max(0.0));
                         }
                     }
-                    let [actual, scale] = index.at(strike, factors).unwrap();
+                    let [actual, scale] = index.at(strike, factors)?;
                     assert!((actual - expected.total()).abs() <= 1e-14 * scale.max(1.0));
                 }
             }

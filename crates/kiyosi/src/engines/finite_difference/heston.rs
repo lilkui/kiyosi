@@ -1,8 +1,6 @@
 use rayon::prelude::*;
 
-use super::grid::{
-    SpatialGrid, Spline, StrikeMoments, TimeGrid, concentrate, project_payoff, spot_floor,
-};
+use super::grid::{SpatialGrid, Spline, TimeGrid, concentrate, project_payoff, spot_floor};
 use super::{
     Payoff, RollbackWork, WORKSPACE_BUDGET, invalid_grid, prepare_rate_curves, unstable,
     validate_work,
@@ -22,6 +20,7 @@ use crate::{
 
 use super::edge_weights::{self, EdgeWeights};
 use super::solution::QueryBudget;
+use super::strike_batch::{indexed_value, terminal_moments};
 mod american_surface;
 use american_surface::AmericanSurface;
 
@@ -1848,9 +1847,7 @@ fn european_strike_weights(
                 edges[i] += increment;
             }
             edge_weights.push(edges);
-            if let Some(index) = &mut edge_index {
-                index.add(step, edges);
-            }
+            edge_index.add(step, edges);
             std::mem::swap(&mut previous, &mut weights);
             let next = times.times[step + 1];
             while remaining
@@ -1862,7 +1859,7 @@ fn european_strike_weights(
                     &weights,
                     &times.times[..=step],
                     &edge_weights,
-                    edge_index.as_ref(),
+                    &edge_index,
                     &mut quote_work,
                     [risk, dividend],
                     model,
@@ -1902,7 +1899,7 @@ fn european_weighted_prices(
     weights: &[f64],
     times: &[f64],
     edge_weights: &[[f64; 2]],
-    edge_index: Option<&EdgeWeights>,
+    edge_index: &EdgeWeights,
     quote_work: &mut u64,
     [risk, dividend]: [&super::Curve; 2],
     model: &HestonParameters,
@@ -1924,15 +1921,7 @@ fn european_weighted_prices(
     }
     let log_discount = [risk, dividend].map(|curve| curve.log_factor(0.0, end));
     let discount = log_discount.map(f64::exp);
-    let terminal_moments = StrikeMoments::new(
-        asset
-            .spots
-            .iter()
-            .zip(&terminal)
-            .map(|(&spot, &weight)| [spot, weight * spot, weight])
-            .collect(),
-        payoff.sign,
-    );
+    let moments = terminal_moments(asset, &terminal, payoff.sign);
     let mut price = |strike| {
         crate::cancellation::check()?;
         let payoff = Payoff { strike, ..payoff };
@@ -1942,34 +1931,11 @@ fn european_weighted_prices(
             return Ok(payoff_bounds[0]);
         }
         let checked_quote = |price| checked_european_grid_price(scale * price, payoff_bounds);
-        if let Some([boundary, boundary_scale]) =
-            edge_index.and_then(|edges| edges.at(strike, discount))
-        {
-            let [mut value, terminal_scale] = terminal_moments.at(strike);
-            // A strike splits at most one interior control volume.
-            let coordinate = asset.coordinate(strike);
-            let right = asset
-                .nodes
-                .partition_point(|&node| node < coordinate)
-                .min(nx - 1);
-            for (i, &weight) in terminal
-                .iter()
-                .enumerate()
-                .take(right + 1)
-                .skip(right.saturating_sub(1))
-            {
-                let payment = project_payoff(asset, &[strike], i, |spot| payoff.value(spot));
-                value += weight * (payment - payoff.value(asset.asset(i)));
-            }
-            let price = value + boundary;
-            if price.is_finite()
-                && (boundary_scale + terminal_scale == 0.0
-                    || price.abs() > 1e-6 * (boundary_scale + terminal_scale))
-            {
-                return checked_quote(price);
-            }
+        let edge = edge_index.at(strike, discount)?;
+        if let Some(price) = indexed_value(asset, &terminal, &moments, payoff, edge, 0.0) {
+            return checked_quote(price);
         }
-        // Use compensated summation for extreme scales or cancellation.
+        // Sum the individual payoffs when the indexed legs nearly cancel.
         *quote_work = quote_work.saturating_add((times.len() + nx) as u64);
         validate_work(*quote_work, 1)?;
         let mut boundary =

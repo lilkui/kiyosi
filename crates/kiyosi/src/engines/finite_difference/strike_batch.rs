@@ -783,7 +783,7 @@ fn strip_grid(
     Ok((space, node))
 }
 
-fn terminal_moments(space: &SpatialGrid, weights: &[f64], sign: f64) -> StrikeMoments {
+pub(super) fn terminal_moments(space: &SpatialGrid, weights: &[f64], sign: f64) -> StrikeMoments {
     StrikeMoments::new(
         space
             .spots
@@ -795,7 +795,7 @@ fn terminal_moments(space: &SpatialGrid, weights: &[f64], sign: f64) -> StrikeMo
     )
 }
 
-fn indexed_value(
+pub(super) fn indexed_value(
     space: &SpatialGrid,
     weights: &[f64],
     terminal: &StrikeMoments,
@@ -805,6 +805,7 @@ fn indexed_value(
 ) -> Option<f64> {
     let strike = payoff.strike;
     let [mut value, scale] = terminal.at(strike);
+    // A strike splits at most one interior control volume.
     let coordinate = space.coordinate(strike);
     let right = space.nodes.partition_point(|&node| node < coordinate);
     let start = right.saturating_sub(1);
@@ -814,8 +815,7 @@ fn indexed_value(
         value += weight * (payment - payoff.value(space.asset(index)));
     }
     value += edge;
-    (value.is_finite()
-        && (error_budget == 0.0 || value > error_budget)
+    ((error_budget == 0.0 || value > error_budget)
         && (scale + edge_scale == 0.0 || value.abs() > 1e-6 * (scale + edge_scale)))
         .then_some(value)
 }

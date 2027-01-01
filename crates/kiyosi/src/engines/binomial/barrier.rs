@@ -595,12 +595,7 @@ impl BarrierWalk {
                     + log_towards;
             }
         }
-        let price = sum.total();
-        if price.is_finite() {
-            Ok(price)
-        } else {
-            Err(unstable())
-        }
+        Ok(sum.total())
     }
 }
 
