@@ -606,6 +606,48 @@ fn explicit_daily_zero_payoffs_keep_known_statistics_and_skip_grid_validation() 
 }
 
 #[test]
+fn zero_multiplier_preserves_expiry_greeks_when_knock_out_precludes_every_purchase() -> Result<()> {
+    let expiry = day(6);
+    for (direction, barrier, delta) in [
+        (OptionType::Call, 90.0, 3.0),
+        (OptionType::Put, 110.0, -3.0),
+    ] {
+        let option = Accumulator::new(AccumulatorTerms {
+            knock_out_level: barrier,
+            acceleration_factor: 0.0,
+            ..terms(direction, Some(vec![expiry]))
+        })?;
+        for engine in engines() {
+            for spot in [barrier, option.strike()] {
+                let result = engine.price_with_greeks(
+                    &option,
+                    &market(spot, expiry, 0.2),
+                    GreeksRequest::new([Greek::Delta, Greek::Gamma]),
+                )?;
+                assert!((result.price() - delta * (spot - option.strike())).abs() < 1e-12);
+                assert!((result.require(Greek::Delta)? - delta).abs() < 1e-12);
+                assert!(result.require(Greek::Gamma)?.abs() < 1e-12);
+            }
+            let valuation = expiry.add_days(-1)?;
+            let projected = PricingContext::new(
+                BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+                barrier,
+                valuation,
+            )?;
+            let result = engine.price_with_greeks(
+                &option,
+                &projected,
+                GreeksRequest::new([Greek::Delta, Greek::Rho]),
+            )?;
+            let rho = delta * option.strike() * valuation.years_until(expiry);
+            assert!((result.require(Greek::Delta)? - delta).abs() < 1e-9);
+            assert!((result.require(Greek::Rho)? - rho).abs() < 1e-8);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn zero_multiplier_with_inverted_barrier_still_accrues_on_non_knock_out_dates() {
     let at = Timestamp::new(day(1).date(), 12, 0, 0, 0).unwrap();
     for (direction, barrier, spot) in [

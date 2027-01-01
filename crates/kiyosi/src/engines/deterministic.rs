@@ -1949,7 +1949,7 @@ pub(crate) fn accumulator_stencil_available(
             forward, purchase, ..
         } = fixing?;
         // A time stencil can straddle a fixing that leaves the quantity unchanged.
-        if forward.time <= high.valuation_time() {
+        if forward.time <= high.valuation_time() || option.fixed_expiry_quantity(forward.time) {
             continue;
         }
         let (carry, discount) = high.forward_factors(forward.time)?;

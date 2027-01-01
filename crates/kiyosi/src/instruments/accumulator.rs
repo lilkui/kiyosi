@@ -474,12 +474,19 @@ impl Accumulator {
             return false;
         }
         self.any_accumulation(start, self.expiry_time(), |time| {
-            time > start
-                && (self.acceleration_factor() != 0.0
-                    || !self.is_knock_out(self.strike())
-                    || !self.observes_knock_out(time, true))
+            time > start && self.purchase_possible(time)
         })
         .unwrap_or(true)
+    }
+
+    fn purchase_possible(&self, time: Timestamp) -> bool {
+        self.acceleration_factor() != 0.0
+            || !self.is_knock_out(self.strike())
+            || !self.observes_knock_out(time, true)
+    }
+
+    pub(crate) fn fixed_expiry_quantity(&self, time: Timestamp) -> bool {
+        time == self.expiry_time() && !self.purchase_possible(time)
     }
 
     fn any_accumulation(
@@ -655,7 +662,9 @@ impl Accumulator {
         include_current: bool,
         accrues: Option<bool>,
     ) -> bool {
-        if self.knock_out_settled() == Some(true) {
+        if self.knock_out_settled() == Some(true)
+            || self.fixed_expiry_quantity(context.valuation_time())
+        {
             return false;
         }
         let spot = context.spot_price();
@@ -689,6 +698,9 @@ impl Accumulator {
         };
         for time in times {
             if crate::cancellation::check().is_err() {
+                return false;
+            }
+            if self.fixed_expiry_quantity(time) {
                 return false;
             }
             let accumulates = self.accumulates_at(time, self.calendar());
