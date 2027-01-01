@@ -643,6 +643,26 @@ fn market(spot: f64, rate: f64, dividend: f64, sigma: f64) -> PricingContext {
 }
 
 #[test]
+fn cash_digital_gamma_survives_an_overflowing_node_spacing() -> Result<()> {
+    let (start, end) = dates();
+    let engine = CoxRossRubinsteinDigitalEngine::new(BinomialSettings { step_count: 2 })?;
+    let spot = 1e308;
+    let option = DigitalOption::cash_or_nothing(OptionType::Call, spot, spot, start, end)?;
+    for sigma in [0.8, 1.0] {
+        let result = engine.price_with_greeks(
+            &option,
+            &market(spot, 0.0, 0.0, sigma),
+            GreeksRequest::new([Greek::Gamma]),
+        )?;
+        // Only the highest node pays, so the lower slope is zero.
+        let jump = (sigma * 2.0_f64.sqrt()).exp();
+        let expected = 2.0 / (jump - 1.0) / (jump - jump.recip());
+        assert!((spot * result.require(Greek::Gamma)? - expected).abs() < 1e-12);
+    }
+    Ok(())
+}
+
+#[test]
 fn cash_digital_keeps_finite_price_when_discounted_payout_overflows() -> Result<()> {
     let payout = 1.75e308;
     let (start, end) = dates();

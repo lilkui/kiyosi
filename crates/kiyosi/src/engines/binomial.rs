@@ -1108,16 +1108,20 @@ fn tree_result(
             result.set(request, Greek::Delta, (first[1] - first[0]) / denominator)?;
         }
     }
-    if request.has(Greek::Gamma) && steps >= 2 {
-        let upper = spot * (up_squared - 1.0);
-        let lower = spot * (1.0 - down * down);
-        let denominator = 0.5 * spot * (up_squared - down * down);
-        if upper != 0.0 && lower != 0.0 && denominator != 0.0 {
-            let gamma =
-                ((second[2] - second[1]) / upper - (second[1] - second[0]) / lower) / denominator;
-            if gamma.is_finite() {
-                result.set(request, Greek::Gamma, gamma)?;
+    if request.has(Greek::Gamma) && steps >= 2 && up_squared.is_finite() {
+        let slope = |change: f64, width: f64| {
+            let spacing = spot * width;
+            if spacing.is_infinite() {
+                change / width / spot
+            } else {
+                change / spacing
             }
+        };
+        let high = slope(second[2] - second[1], up_squared - 1.0);
+        let low = slope(second[1] - second[0], 1.0 - down * down);
+        let gamma = slope(high - low, 0.5 * (up_squared - down * down));
+        if gamma.is_finite() {
+            result.set(request, Greek::Gamma, gamma)?;
         }
     }
     Ok(result)
