@@ -490,27 +490,9 @@ fn prepare_implied(
         if valid(lower) {
             return Ok(settings);
         }
-        // The solver checks zero separately; positive trials need distinct factors.
-        let minimum = carry.abs().max(f64::EPSILON) / root;
-        if minimum.is_finite() {
-            let minimum = if valid(minimum) {
-                minimum
-            } else {
-                libm::nextafter(minimum, f64::INFINITY)
-            };
-            settings.lower_bound = settings.lower_bound.max(minimum);
-        }
-        let ceiling = settings.lower_bound.min(settings.upper_bound);
-        let admissible_ceiling = if valid(ceiling) {
-            Some(ceiling)
-        } else if valid(settings.upper_bound) {
-            Some(settings.upper_bound)
-        } else {
-            None
-        };
-        if let Some(ceiling) = admissible_ceiling {
-            settings.lower_bound = first_admissible_volatility(lower, ceiling, valid)?;
-        } else if settings.lower_bound > settings.upper_bound {
+        if valid(settings.upper_bound) {
+            settings.lower_bound = first_admissible_volatility(lower, settings.upper_bound, valid)?;
+        } else if settings.upper_bound * root < carry.abs() {
             return Err(Error::RootNotBracketed(
                 "volatility bounds exclude the tree domain".into(),
             ));

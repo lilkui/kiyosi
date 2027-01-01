@@ -168,9 +168,6 @@ impl AbsorbingDistribution {
         discount: f64,
         complement: bool,
     ) -> Result<f64> {
-        if payoff_lower >= payoff_upper {
-            return Ok(0.0);
-        }
         let Self {
             initial,
             upper_distance,

@@ -637,14 +637,6 @@ impl PricingContext {
         self.model_parameters.dividend_curve().validate_time(expiry)
     }
 
-    pub(crate) fn validate_curve_horizon(&self, expiry: Timestamp) -> Result<()> {
-        self.model_parameters
-            .risk_free_curve()
-            .validate_horizon(self.valuation_time, expiry)?;
-        self.model_parameters
-            .dividend_curve()
-            .validate_horizon(self.valuation_time, expiry)
-    }
     /// Returns the positive spot price; see [`Self::new`].
     pub fn spot_price(&self) -> f64 {
         self.spot_price

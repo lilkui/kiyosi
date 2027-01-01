@@ -1,8 +1,7 @@
 use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::{
     LOG_DENSITY, adaptive_simpson, checked, checked_with_scale, log_difference, log_interval_mass,
-    log_narrow_interval_mass, log_normal_cdf, log_normal_tail, log_ratio, scaled_cash, scaled_cdf,
-    standardize,
+    log_normal_tail, log_ratio, scaled_cash, scaled_cdf, standardize,
 };
 use crate::{AnalyticEuropeanEngine, Error, OptionType, PricingContext, PricingEngine, Result};
 use crate::{BarrierOption, RebateTiming};
@@ -216,81 +215,22 @@ fn analytic_price(
     let call = option.option_type() == OptionType::Call;
     let eta = if upper { -1.0 } else { 1.0 };
     let phi = if call { 1.0 } else { -1.0 };
-    let leg = |asset: f64, cash: f64, sign: f64, z: f64, forward: f64| {
-        let difference = asset - cash;
-        // Keep remote reflected tails in their scaled form.
-        if asset > 0.0
-            && difference.abs() <= f64::EPSILON.sqrt() * asset
-            && forward.abs() < 0.5
-            && z >= -55.0
-        {
-            // Separate the forward spread from the probability between the two CDF arguments.
-            if let Some(mass) = log_narrow_interval_mass(z - sign * 0.5 * width, width) {
-                return phi
-                    * (cash * forward.exp_m1()
-                        + sign * scaled_cash(asset, mass - log_normal_cdf(z)));
-            }
-        }
-        phi * difference
-    };
     let b = || {
-        leg(
-            scaled_cdf(spot, -dividend * t, phi * x2),
-            scaled_cdf(x, -rate * t, phi * x2 - phi * width),
-            phi,
-            phi * x2,
-            moneyness + carry * t,
-        )
+        phi * (scaled_cdf(spot, -dividend * t, phi * x2)
+            - scaled_cdf(x, -rate * t, phi * x2 - phi * width))
     };
-    let reflected_forward = barrier_strike + shift + ratio + carry * t;
     let narrow_band = upper == call && barrier_strike.abs() <= width;
     // Complement paired CDFs, keeping the original leg scale for narrow knock-out quadrature.
     let complement =
         call == upper && (knock_in || !narrow_band) && eta * y1 > 0.0 && eta * (y1 - width) > 0.0;
     let side = if complement { -eta } else { eta };
-    let c = || {
-        let asset = reflected(spot, -dividend * t, side * y1, barrier_strike + shift, true);
-        let cash = reflected(
-            x,
-            -rate * t,
-            side * y1 - side * width,
-            barrier_strike + shift,
-            false,
-        );
-        let value = phi * (asset - cash);
-        let scale = asset.max(cash);
-        if call != upper
-            && scale > 0.0
-            && scale.is_finite()
-            && value.abs() <= f64::EPSILON.sqrt() * scale
-        {
-            // The reflected payoff is a full lognormal option when the signs agree.
-            let cash_weight = 2.0 * (carry / sigma / sigma - 0.5) * ratio;
-            return super::european::lognormal_price(
-                spot,
-                x,
-                reflected_forward,
-                (
-                    cash_weight + 2.0 * ratio - dividend * t,
-                    cash_weight - rate * t,
-                ),
-                sigma,
-                t.sqrt(),
-                phi,
-            );
-        }
-        Ok(eta * side * leg(asset, cash, side, side * y1, reflected_forward))
+    let reflected_payoff = |y, distance| {
+        let asset = reflected(spot, -dividend * t, side * y, distance, true);
+        let cash = reflected(x, -rate * t, side * y - side * width, distance, false);
+        eta * side * phi * (asset - cash)
     };
-    let d = || {
-        eta * side
-            * leg(
-                reflected(spot, -dividend * t, side * y2, shift, true),
-                reflected(x, -rate * t, side * y2 - side * width, shift, false),
-                side,
-                side * y2,
-                reflected_forward,
-            )
-    };
+    let c = || reflected_payoff(y1, barrier_strike + shift);
+    let d = || reflected_payoff(y2, shift);
     let e = || {
         if option.rebate() == 0.0 {
             return 0.0;
@@ -354,15 +294,15 @@ fn analytic_price(
     } else {
         match (call, knock_in, upper, strike_above) {
             (true, true, true, true) | (false, true, false, false) => a + e(),
-            (true, true, true, false) | (false, true, false, true) => b() - c()? + d() + e(),
-            (true, true, false, true) | (false, true, true, false) => c()? + e(),
+            (true, true, true, false) | (false, true, false, true) => b() - c() + d() + e(),
+            (true, true, false, true) | (false, true, true, false) => c() + e(),
             (true, true, false, false) | (false, true, true, true) => a - b() + d() + e(),
             (true, false, true, true) | (false, false, false, false) => rebate(),
             (true, false, true, false) | (false, false, false, true) => {
-                knock_out_value([a, b(), c()?, d()])?
+                knock_out_value([a, b(), c(), d()])?
             }
             (true, false, false, true) | (false, false, true, false) => {
-                knock_out_value([a, c()?, 0.0, 0.0])?
+                knock_out_value([a, c(), 0.0, 0.0])?
             }
             (true, false, false, false) | (false, false, true, true) => {
                 knock_out_value([b(), d(), 0.0, 0.0])?
@@ -579,18 +519,8 @@ fn integrated_hit_value(
     if lower == 0.0 {
         return Ok(amount);
     }
-    let endpoint = -0.5 * (lower + drift_width).powi(2) - rate * time;
-    let coefficient = 0.5 * drift_width * drift_width + rate * time;
-    let stationary = if coefficient > 0.0 {
-        (lower * (2.0 * coefficient).sqrt()).sqrt()
-    } else {
-        0.0
-    };
-    let peak = if stationary > lower {
-        -lower * drift_width - lower * (2.0 * coefficient).sqrt()
-    } else {
-        endpoint
-    };
+    // For a nonpositive discriminant the density peaks at the lower endpoint.
+    let peak = -0.5 * (lower + drift_width).powi(2) - rate * time;
     if !peak.is_finite() {
         return Err(Error::ComputationFailure(
             "barrier hit integral is not representable".into(),

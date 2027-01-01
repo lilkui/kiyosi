@@ -133,7 +133,7 @@ impl AverageTerms {
         let start = self.averaging_start.max(valuation);
         let expiry = self.terms.expiry_time();
         let flat = context.model_parameters().has_flat_rate_curves();
-        context.validate_curve_horizon(expiry)?;
+        context.validate_curve_coverage(expiry)?;
         let carry = |from, to| -> Result<f64> {
             Ok(dividend.covered_log_factor(from, to)? - risk.covered_log_factor(from, to)?)
         };

@@ -197,7 +197,7 @@ impl MonteCarloAsianEngine {
         let tau = option.validate(context)?;
         let stochastic = tau > 0.0 && model.volatility() > 0.0;
         if tau > 0.0 {
-            context.validate_curve_horizon(option.terms.expiry_time())?;
+            context.validate_curve_coverage(option.terms.expiry_time())?;
         }
         crate::cancellation::check()?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
@@ -433,7 +433,7 @@ impl MonteCarloAsianEngine {
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
         let affine = !geometric && !single && strike <= 0.0;
         let curves = if flat || single || affine {
-            context.validate_curve_horizon(expiry)?;
+            context.validate_curve_coverage(expiry)?;
             None
         } else {
             Some([

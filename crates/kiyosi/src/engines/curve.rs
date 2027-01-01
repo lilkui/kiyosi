@@ -221,7 +221,28 @@ impl Curve {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Date, RateTermStructure};
+    use crate::{CancellationToken, Date, Error, RateTermStructure};
+    use std::io::ErrorKind;
+
+    #[test]
+    fn curve_construction_observes_active_cancellation() -> Result<()> {
+        let start = Date::new(2025, 1, 1)?.start_of_day();
+        let end = start.add_days(365)?;
+        let curve = RateTermStructure::new(start, vec![end], vec![0.95])?;
+        let token = CancellationToken::default();
+        let interrupted = token.run(|| {
+            token.cancel();
+            let result = Curve::new(&curve, start, end);
+            assert!(
+                matches!(&result, Err(Error::Io(error)) if error.kind() == ErrorKind::Interrupted)
+            );
+            result
+        });
+        assert!(
+            matches!(interrupted, Err(Error::Io(error)) if error.kind() == ErrorKind::Interrupted)
+        );
+        Ok(())
+    }
 
     #[test]
     fn indexed_integrals_match_discount_curve_with_partial_edges() -> Result<()> {

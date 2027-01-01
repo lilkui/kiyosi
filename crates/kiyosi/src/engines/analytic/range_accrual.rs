@@ -91,17 +91,9 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
                 ));
             }
         }
-        let lower = if option.lower_bound() == 0.0 {
-            f64::NEG_INFINITY
-        } else {
-            log_ratio(option.lower_bound(), context.spot_price())
-        };
+        let lower = log_ratio(option.lower_bound(), context.spot_price());
         let upper = log_ratio(option.upper_bound(), context.spot_price());
-        let log_width = if option.lower_bound() > 0.0 {
-            log_ratio(option.upper_bound(), option.lower_bound())
-        } else {
-            f64::INFINITY
-        };
+        let log_width = log_ratio(option.upper_bound(), option.lower_bound());
         let mut expected_hits = Sum::default();
         for date in &dates[future..] {
             crate::cancellation::check()?;
@@ -111,7 +103,7 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
                     crate::engines::deterministic::exact_spot_distance(context, *date, bound)
                         .unwrap_or(carry - log)
                 };
-                if (option.lower_bound() == 0.0 || distance(option.lower_bound(), lower) >= 0.0)
+                if distance(option.lower_bound(), lower) >= 0.0
                     && distance(option.upper_bound(), upper) <= 0.0
                 {
                     hits += 1.0;

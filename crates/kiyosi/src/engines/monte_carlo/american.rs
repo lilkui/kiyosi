@@ -594,11 +594,8 @@ impl MonteCarloVanillaEngine {
         let seed = valuation.settings.sampling.resolved_seed()?;
         training.settings.sampling.seed = Some(seed ^ 0x9e37_79b9_7f4a_7c15);
         let mut policy = Vec::new();
-        let ([training_price], used_seed) =
-            training.american_spots(option, [context], true, Some(&mut policy))?;
-        if used_seed.is_none() || policy.is_empty() {
-            return valuation.price(option, context);
-        }
+        let ([training_price], _) =
+            training.american_spots(option, [context], false, Some(&mut policy))?;
         let strike = option.strike();
         let spot = context.spot_price();
         let payoff = crate::engines::Payoff::vanilla(option.option_type(), strike, true);

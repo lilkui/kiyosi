@@ -671,37 +671,6 @@ impl RateTermStructure {
         let nodes = self.rate_change_nodes();
         &nodes[nodes.partition_point(|&node| node <= time)..]
     }
-
-    pub(crate) fn validate_horizon(&self, valuation: Timestamp, end: Timestamp) -> Result<()> {
-        self.validate_time(end)?;
-        crate::cancellation::check()?;
-        let mut previous = 0.0;
-        let mut previous_time = valuation;
-        for (index, &node) in self
-            .rate_change_nodes_after(valuation)
-            .iter()
-            .take_while(|&&node| node <= end)
-            .enumerate()
-        {
-            if index % 1024 == 1023 {
-                crate::cancellation::check()?;
-            }
-            let time = valuation.years_until(node);
-            if time <= previous {
-                return Err(Error::ComputationFailure(
-                    "curve knots are not distinct in pricing time".into(),
-                ));
-            }
-            previous = time;
-            previous_time = node;
-        }
-        if previous_time < end && valuation.years_until(end) <= previous {
-            return Err(Error::ComputationFailure(
-                "pricing horizon is not distinct from its preceding knot".into(),
-            ));
-        }
-        Ok(())
-    }
 }
 
 /// Checks that a rate curve node follows its predecessor or reference.
@@ -819,24 +788,6 @@ mod tests {
                 .unwrap_err();
             assert_eq!(curve.factors()?.len(), curve.nodes().len());
         }
-        Ok(())
-    }
-
-    #[test]
-    fn curve_horizon_scan_observes_active_cancellation() -> Result<()> {
-        let start = Date::new(2025, 1, 1)?.start_of_day();
-        let end = start.add_days(365)?;
-        let curve = RateTermStructure::new(start, vec![end], vec![0.95])?;
-        let token = CancellationToken::default();
-        let interrupted = token.run(|| {
-            token.cancel();
-            let error = curve.validate_horizon(start, end);
-            assert!(matches!(&error, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted));
-            error
-        });
-        assert!(
-            matches!(interrupted, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted)
-        );
         Ok(())
     }
 }

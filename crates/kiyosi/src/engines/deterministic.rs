@@ -2009,9 +2009,6 @@ pub(super) fn average(
             option.expiry_time(),
         );
     }
-    if !geometric && !context.model_parameters().has_flat_rate_curves() {
-        context.validate_curve_horizon(terms.terms.expiry_time())?;
-    }
     terms.deterministic_average(context, geometric)?.price(
         terms,
         context.valuation_time(),
