@@ -1398,12 +1398,19 @@ fn tree_parameters(
     let up = width.exp();
     let down = 1.0 / up;
     let log_factor = -rate * dt;
-    let p = (carry + width).exp_m1() / (2.0 * width).exp_m1();
+    let span = (2.0 * width).exp_m1();
+    let p = if span.is_finite() {
+        (carry + width).exp_m1() / span
+    } else {
+        // Divide both terms by exp(2 * width). The scaled denominator rounds to one.
+        (carry - width).exp() * -(-(carry + width)).exp_m1()
+    };
     if !up.is_finite()
         || !down.is_finite()
         || up == down
         || !log_factor.is_finite()
         || !(0.0..=1.0).contains(&p)
+        || (p == 0.0 && carry != -width)
     {
         return Err(unstable());
     }

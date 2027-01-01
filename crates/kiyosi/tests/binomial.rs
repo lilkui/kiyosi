@@ -450,6 +450,27 @@ fn banded_american_put_preserves_price_within_the_truncation_budget() -> Result<
 }
 
 #[test]
+fn wide_tree_preserves_the_up_branch_when_the_squared_jump_overflows() -> Result<()> {
+    let (start, end) = dates();
+    let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
+        step_count: 1,
+        ..Default::default()
+    })?;
+    let context = market(100.0, 0.0, 0.0, 355.0);
+    // At zero carry each one-step ATM price is spot * tanh(sigma / 2).
+    for direction in [OptionType::Call, OptionType::Put] {
+        let option = EuropeanOption::new(direction, 100.0, start, end)?;
+        assert!((engine.price(&option, &context)? - 100.0).abs() < 1e-10);
+    }
+    let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    assert!(matches!(
+        engine.price(&call, &market(100.0, 0.0, 300.0, 500.0)),
+        Err(Error::ComputationFailure(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn tree_discounts_preserve_representable_prices_after_factor_rounding() -> Result<()> {
     let (start, end) = dates();
     let settings = BinomialSettings { step_count: 1 };
