@@ -80,7 +80,8 @@ pub(crate) fn log_ratio(numerator: f64, denominator: f64) -> f64 {
     let relative = (numerator - denominator) / denominator;
     // Subtraction is exact for positive inputs within a factor of two.
     if (-0.5..=1.0).contains(&relative) {
-        relative.ln_1p()
+        // Windows ln_1p can shift a forward across a fixing threshold by one ulp.
+        libm::log1p(relative)
     } else {
         numerator.ln() - denominator.ln()
     }

@@ -125,10 +125,11 @@ fn driftless_survival(lower: f64, upper: f64, distance: f64, sigma: f64) -> f64 
 
 #[test]
 fn expiry_touch_retains_the_distance_to_the_wall_reached_by_drift() -> Result<()> {
+    // Correctly rounded ln(120/100) and ln(80/100). One ulp matters at this volatility.
     for (rate, lower, upper) in [
-        (0.2_f64.ln_1p(), 95.0, 120.0),
-        (0.2_f64.ln_1p(), 99.0, 120.0),
-        (-0.25_f64.ln_1p(), 80.0, 101.0),
+        (0.182_321_556_793_954_62, 95.0, 120.0),
+        (0.182_321_556_793_954_62, 99.0, 120.0),
+        (-0.223_143_551_314_209_76, 80.0, 101.0),
     ] {
         for kind in [DoubleBarrierType::KnockIn, DoubleBarrierType::KnockOut] {
             let mut terms = terms(kind);
