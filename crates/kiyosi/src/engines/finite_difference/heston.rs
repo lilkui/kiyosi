@@ -587,10 +587,7 @@ fn variance_nodes(count: i32, upper: f64, initial: f64, scale: f64) -> Result<Ve
         nodes.push(scale * (spacing * f64::from(i)).sinh());
     }
     nodes.push(upper);
-    if nodes
-        .windows(2)
-        .any(|pair| !pair[0].is_finite() || pair[0] >= pair[1])
-    {
+    if !nodes.is_sorted_by(|a, b| a < b) {
         return Err(unstable());
     }
     Ok(nodes)

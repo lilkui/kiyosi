@@ -284,11 +284,7 @@ impl SpatialGrid {
             spots.push(spot);
         }
         spots.push(self.upper);
-        if nodes.len() < 4
-            || nodes.windows(2).any(|pair| pair[0] >= pair[1])
-            || spots
-                .windows(2)
-                .any(|pair| !pair[1].is_finite() || pair[0] >= pair[1])
+        if nodes.len() < 4 || !nodes.is_sorted_by(|a, b| a < b) || !spots.is_sorted_by(|a, b| a < b)
         {
             return Err(invalid_grid(
                 "finite-difference grid nodes are not representably distinct",
