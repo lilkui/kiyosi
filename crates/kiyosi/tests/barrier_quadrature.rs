@@ -576,6 +576,46 @@ fn settings_applicability_and_numerical_failures_leave_inputs_unchanged() {
 }
 
 #[test]
+fn scheduled_volga_is_stable_when_a_grid_point_crosses_the_barrier() -> Result<()> {
+    let mut t = terms(BarrierType::UpAndOut, OptionType::Call);
+    let dates = (1..=250)
+        .map(|i| t.effective_time.add_days(365 * i / 250))
+        .collect::<Result<Vec<_>>>()?;
+    t.calendar = Some(TradingCalendar::all_days());
+    t.observation_schedule = Some(fixture_schedule(dates, t.calendar.as_ref()));
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?,
+        100.0,
+        t.effective_time,
+    )?;
+    let option = BarrierOption::new(t)?;
+    // Independent Simpson integration on log(S/100) up to ln(1.2) at each fixing,
+    // with spacing ln(1.2)/192 and a symmetric volatility shift of 0.0001.
+    for asset_step_count in [511, 512, 513] {
+        let engine = QuadratureBarrierEngine::new(QuadratureSettings {
+            asset_step_count,
+            ..Default::default()
+        })?;
+        let result = engine.price_with_greeks(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Vega, Greek::Volga]),
+        )?;
+        let volga = result.require(Greek::Volga)?;
+        let vega = result.require(Greek::Vega)?;
+        assert!(
+            (volga - 154.624_247).abs() < 0.5,
+            "{asset_step_count}: {volga}"
+        );
+        assert!(
+            (vega + 12.900_995).abs() < 0.02,
+            "{asset_step_count}: {vega}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn greeks_sensitivities_and_solving_share_scalar_semantics() {
     let engine = QuadratureBarrierEngine::new(QuadratureSettings {
         asset_step_count: 1024,

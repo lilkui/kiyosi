@@ -141,13 +141,14 @@ impl PricingEngine<BarrierOption> for QuadratureBarrierEngine {
     /// transitions or results return [`Error::ComputationFailure`].
     /// Exhausted at-hit rebate integration returns [`Error::NonConvergence`].
     fn price(&self, option: &BarrierOption, context: &PricingContext) -> Result<f64> {
-        price(option, context, self.settings, None)
+        price(option, context, context, self.settings, None)
     }
 }
 
 fn price(
     option: &BarrierOption,
     context: &PricingContext,
+    grid_context: &PricingContext,
     settings: QuadratureSettings,
     prepared: Option<&mut Option<PreparedCurve>>,
 ) -> Result<f64> {
@@ -163,7 +164,7 @@ fn price(
     if option.observation_mode() == crate::ObservationMode::Continuous {
         continuous_price(option, context, settings, option.rebate(), 0.0)
     } else {
-        scheduled_price(option, context, settings, prepared)
+        scheduled_price(option, context, grid_context, settings, prepared)
     }
 }
 
@@ -176,8 +177,28 @@ impl PricingEngine<BarrierOption> for BarrierPricer {
         flat_rates(context).map(|_| ())
     }
     fn price(&self, option: &BarrierOption, context: &PricingContext) -> Result<f64> {
-        let mut prepared = self.prepared.borrow_mut();
-        price(option, context, self.settings, Some(&mut prepared))
+        price(
+            option,
+            context,
+            context,
+            self.settings,
+            Some(&mut self.prepared.borrow_mut()),
+        )
+    }
+    fn price_numerical_scenario(
+        &self,
+        option: &BarrierOption,
+        center: &PricingContext,
+        scenario: &PricingContext,
+    ) -> Result<(f64, Option<u64>)> {
+        let value = price(
+            option,
+            scenario,
+            center,
+            self.settings,
+            Some(&mut self.prepared.borrow_mut()),
+        )?;
+        Ok((value, None))
     }
 }
 
@@ -559,6 +580,7 @@ struct PreparedCurve {
 fn scheduled_price(
     option: &BarrierOption,
     context: &PricingContext,
+    grid_context: &PricingContext,
     settings: QuadratureSettings,
     prepared: Option<&mut Option<PreparedCurve>>,
 ) -> Result<f64> {
@@ -605,11 +627,19 @@ fn scheduled_price(
     let sigma = context.natural_bsm_parameters()?.volatility();
     let drift_rate = rate - dividend - 0.5 * sigma * sigma;
     let transition = |time| super::transition(time, drift_rate, sigma, rate);
-    let horizon = context.valuation_time().years_until(option.expiry_time());
-    let extent = settings.integration_standard_deviations * sigma * horizon.sqrt();
+    // Fix the integration nodes across the stencil so a moving node cannot
+    // cross the barrier. Transition probabilities still use the scenario.
+    let (grid_rate, grid_dividend) = flat_rates(grid_context)?;
+    let grid_sigma = grid_context.natural_bsm_parameters()?.volatility();
+    let horizon = grid_context
+        .valuation_time()
+        .years_until(option.expiry_time());
+    let drift = (grid_rate - grid_dividend - 0.5 * grid_sigma * grid_sigma) * horizon;
+    let extent = settings.integration_standard_deviations * grid_sigma * horizon.sqrt();
+    let anchor = log_ratio(grid_context.spot_price(), option.strike());
     let barrier = log_ratio(option.barrier_level(), option.strike());
-    let lower = 0.0_f64.min(barrier).min(current) + (drift_rate * horizon).min(0.0) - extent;
-    let upper = 0.0_f64.max(barrier).max(current) + (drift_rate * horizon).max(0.0) + extent;
+    let lower = 0.0_f64.min(barrier).min(anchor) + drift.min(0.0) - extent;
+    let upper = 0.0_f64.max(barrier).max(anchor) + drift.max(0.0) + extent;
     let nodes = integration_nodes(lower, upper, settings.asset_step_count, &[0.0, barrier], 1)?;
     let terminal_pieces = usize::from(dates.last() == Some(&option.expiry_time()));
     let mut transitions =
