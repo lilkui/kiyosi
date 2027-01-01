@@ -174,22 +174,19 @@ impl Curve {
             .segments
             .partition_point(|segment| segment.end <= start);
         let last = self.segments.partition_point(|segment| segment.end < end);
-        if start == 0.0 && self.from_start[last].is_finite() {
+        if start == 0.0 {
             return self.from_start[last] + self.segments[last].log_factor(start, end);
         }
-        if end == horizon && self.to_end[first].is_finite() {
+        if end == horizon {
             return self.segments[first].log_factor(start, end) + self.to_end[first];
         }
-        let direct = || {
-            self.segments[first..=last]
-                .iter()
-                .map(|segment| segment.log_factor(start, end))
-                .sum()
-        };
         let full_start = (first + 1).div_ceil(Self::BLOCK_SIZE);
         let full_end = last / Self::BLOCK_SIZE;
         if full_start >= full_end {
-            return direct();
+            return self.segments[first..=last]
+                .iter()
+                .map(|segment| segment.log_factor(start, end))
+                .sum();
         }
 
         // Sum just the blocks inside the interval. Subtracting two global
@@ -217,8 +214,7 @@ impl Curve {
         for segment in &self.segments[full_end * Self::BLOCK_SIZE..=last] {
             sum.add(segment.log_factor(start, end));
         }
-        let total = sum.total();
-        if total.is_finite() { total } else { direct() }
+        sum.total()
     }
 }
 
