@@ -347,31 +347,54 @@ def test_applicability_order_and_unidentifiable_volatility():
     )
 
 
-def test_greek_availability_at_boundaries():
-    option = contract()
-    engine = pricing.QuadratureAccumulatorEngine()
+@pytest.mark.parametrize(
+    "engine,expiry",
+    [
+        (pricing.QuadratureAccumulatorEngine(), datetime(2025, 2, 3)),
+        (
+            pricing.FiniteDifferenceAccumulatorEngine(asset_upper_boundary=440),
+            datetime(2025, 4, 1),
+        ),
+        (
+            pricing.MonteCarloAccumulatorEngine(path_count=4096, seed=42),
+            datetime(2025, 1, 6),
+        ),
+    ],
+)
+@pytest.mark.parametrize("spot", [100, 110], ids=["strike", "knock_out"])
+def test_greeks_at_observation_boundaries(engine, expiry, spot):
     boundary = engine.price_with_greeks(
-        option,
-        market(100, START + timedelta(days=1)),
-        greeks="all",
+        contract(expiry), market(spot, START + timedelta(days=1)), greeks="all"
     )
-    for greek in ("delta", "gamma", "speed", "theta"):
+    for greek in ("delta", "gamma", "speed", "vanna", "zomma", "charm", "color"):
+        assert boundary.status(greek) == "undefined", greek
         assert getattr(boundary, greek) is None
+    assert boundary.status("theta") == "stencil_unavailable"
+    assert boundary.theta is None
+    for greek in ("vega", "rho"):
+        assert math.isfinite(boundary.require(greek))
+
+
+@pytest.mark.parametrize(
+    "engine,expiry",
+    [
+        (pricing.QuadratureAccumulatorEngine(), datetime(2025, 2, 3)),
+        (
+            pricing.FiniteDifferenceAccumulatorEngine(asset_upper_boundary=440),
+            datetime(2025, 4, 1),
+        ),
+    ],
+)
+def test_greeks_when_volatility_shift_reaches_zero(engine, expiry):
+    greeks = ["vega", "vanna", "zomma"]
     small = engine.price_with_greeks(
-        option,
+        contract(expiry),
         market(90, volatility=1e-4),
-        greeks=[
-            "vega",
-            "vanna",
-            "zomma",
-        ],
-        volatility_shift=0.0001,
+        greeks=greeks,
+        volatility_shift=1e-4,
     )
-    for greek in (
-        "vega",
-        "vanna",
-        "zomma",
-    ):
+    for greek in greeks:
+        assert small.status(greek) == "stencil_unavailable"
         assert getattr(small, greek) is None
 
 

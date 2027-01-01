@@ -495,8 +495,6 @@ def test_engine_constructors_expose_keyword_only_signatures(stub, subtests):
             if isinstance(member, ast.FunctionDef) and member.name == "__init__"
         )
         expected = tuple(arg.arg for arg in constructor.args.kwonlyargs)
-        if not expected:
-            continue
         factory = getattr(pricing, node.name)
         with subtests.test(engine=node.name):
             signature = inspect.signature(factory)

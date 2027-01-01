@@ -1,6 +1,5 @@
 """Double-touch cash contracts and references independent of the PDE."""
 
-import inspect
 import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -25,6 +24,20 @@ from support.assertions import assert_rejection
 
 START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
 FIRST = START + timedelta(days=180)
+
+# Absolute budgets use the library's per-unit, per-percent and per-day Greek units.
+GREEK_BUDGETS = {
+    "delta": 1e-7,
+    "gamma": 1e-7,
+    "speed": 1e-5,
+    "theta": 0.00000365,
+    "charm": 0.00000365,
+    "color": 0.00000365,
+    "vega": 0.000001,
+    "vanna": 0.00001,
+    "zomma": 0.0001,
+    "rho": 0.000001,
+}
 
 
 def contract(barrier_type="knock_in", **changes):
@@ -397,19 +410,6 @@ def test_near_barrier_greeks_converge_to_independent_series(subtests, spot):
         contract(settlement_timing="at_hit", touch_state="untouched"),
         contract("knock_out", touch_state="untouched"),
     )
-    # Absolute budgets use the library's per-unit, per-percent and per-day Greek units.
-    budgets = {
-        "delta": 1e-7,
-        "gamma": 1e-7,
-        "speed": 1e-5,
-        "theta": 0.00000365,
-        "charm": 0.00000365,
-        "color": 0.00000365,
-        "vega": 0.000001,
-        "vanna": 0.00001,
-        "zomma": 0.0001,
-        "rho": 0.000001,
-    }
     coarse = pricing.FiniteDifferenceDoubleTouchEngine(
         asset_step_count=800, time_step_count=200
     )
@@ -434,7 +434,7 @@ def test_near_barrier_greeks_converge_to_independent_series(subtests, spot):
             assert abs(refined.delta - reference["delta"]) < abs(
                 rough.delta - reference["delta"]
             )
-            for name, budget in budgets.items():
+            for name, budget in GREEK_BUDGETS.items():
                 with subtests.test(greek=name, budget=budget):
                     refined_error = abs(getattr(refined, name) - reference[name])
                     assert refined_error < budget
@@ -518,30 +518,8 @@ def test_analytic_expiry_payments_match_live_quantlib(subtests):
         del saved
 
 
-def test_analytic_greeks_iv_signatures_and_concurrent_pricing(subtests):
+def test_analytic_greeks_iv_and_concurrent_pricing(subtests):
     engine = pricing.AnalyticDoubleTouchEngine()
-    budgets = {
-        "delta": 1e-7,
-        "gamma": 1e-7,
-        "speed": 1e-5,
-        "theta": 0.00000365,
-        "charm": 0.00000365,
-        "color": 0.00000365,
-        "vega": 0.000001,
-        "vanna": 0.00001,
-        "zomma": 0.0001,
-        "rho": 0.000001,
-    }
-    assert str(inspect.signature(type(engine))) == "()"
-    signature = inspect.signature(numerical_greeks)
-    for name in (
-        "spot_shift",
-        "volatility_shift",
-        "rate_shift",
-        "time_shift",
-    ):
-        assert signature.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
-        assert signature.parameters[name].default is Ellipsis
     options = (
         contract(touch_state="untouched"),
         contract(settlement_timing="at_hit", touch_state="untouched"),
@@ -556,7 +534,7 @@ def test_analytic_greeks_iv_signatures_and_concurrent_pricing(subtests):
                         assert result.speed is None
                         continue
                     assert getattr(result, name) == pytest.approx(
-                        value, rel=0, abs=budgets[name]
+                        value, rel=0, abs=GREEK_BUDGETS[name]
                     )
     for option in options:
         price = engine.price(option, market())

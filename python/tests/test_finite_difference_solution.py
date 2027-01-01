@@ -288,30 +288,31 @@ def test_native_spot_greeks_stencils_and_default_controls_match_the_saved_price(
     assert too_wide.status("delta") == "available"
 
 
+def barrier_case(binary, kind, level, *, expiry=END, **changes):
+    fields = {
+        "option_type": "call",
+        "strike": 100,
+        "effective_time": START,
+        "expiry_time": expiry,
+        "barrier_type": kind,
+        "barrier_level": level,
+        "touch_state": "untouched",
+        **changes,
+    }
+    if binary:
+        return (
+            ins.BinaryBarrierOption(**fields, payoff_type="cash", payout=10),
+            pricing.FiniteDifferenceBinaryBarrierEngine,
+        )
+    return ins.BarrierOption(**fields), pricing.FiniteDifferenceBarrierEngine
+
+
 @pytest.mark.parametrize("kind,level", (("up_and_in", 110), ("down_and_in", 90)))
 @pytest.mark.parametrize("binary", (False, True), ids=("vanilla", "binary"))
 def test_local_knockin_uses_saved_continuation_across_current_touch(
     kind, level, binary
 ):
-    fields = {
-        "option_type": "call",
-        "strike": 100,
-        "effective_time": START,
-        "expiry_time": END,
-        "barrier_type": kind,
-        "barrier_level": level,
-        "touch_state": "untouched",
-    }
-    instrument = (
-        ins.BinaryBarrierOption(**fields, payoff_type="cash", payout=10)
-        if binary
-        else ins.BarrierOption(**fields)
-    )
-    factory = (
-        pricing.FiniteDifferenceBinaryBarrierEngine
-        if binary
-        else pricing.FiniteDifferenceBarrierEngine
-    )
+    instrument, factory = barrier_case(binary, kind, level)
     engine = factory(asset_upper_boundary=400)
     snapshot = context("local").replace(
         model_parameters=LocalVolatilityParameters(
@@ -377,25 +378,8 @@ def test_expiry_deterministic_and_settlement_paths_ignore_unused_grid_bounds():
 @pytest.mark.parametrize("binary", (False, True), ids=("vanilla", "binary"))
 def test_finished_scheduled_monitoring_uses_saved_local_continuation(binary):
     valuation = datetime(2025, 1, 5)
-    fields = {
-        "option_type": "call",
-        "strike": 100,
-        "effective_time": START,
-        "expiry_time": END,
-        "barrier_type": "up_and_out",
-        "barrier_level": 110,
-        "observation_schedule": [datetime(2025, 1, 2)],
-        "touch_state": "untouched",
-    }
-    instrument = (
-        ins.BinaryBarrierOption(**fields, payoff_type="cash", payout=10)
-        if binary
-        else ins.BarrierOption(**fields)
-    )
-    factory = (
-        pricing.FiniteDifferenceBinaryBarrierEngine
-        if binary
-        else pricing.FiniteDifferenceBarrierEngine
+    instrument, factory = barrier_case(
+        binary, "up_and_out", 110, observation_schedule=[datetime(2025, 1, 2)]
     )
     engine = factory(asset_upper_boundary=400)
     snapshot = context("local", valuation=valuation)
@@ -475,25 +459,8 @@ def test_heston_degenerate_solutions_preserve_direct_and_one_dimensional_paths(
 @pytest.mark.parametrize("binary", (False, True), ids=("vanilla", "binary"))
 def test_current_scheduled_barrier_events_precede_saved_interpolation(kind, binary):
     valuation, end = datetime(2025, 1, 10), datetime(2025, 1, 20)
-    fields = {
-        "option_type": "call",
-        "strike": 100,
-        "effective_time": START,
-        "expiry_time": end,
-        "barrier_type": "up_and_out",
-        "barrier_level": 110,
-        "observation_schedule": [valuation, end],
-        "touch_state": "untouched",
-    }
-    instrument = (
-        ins.BinaryBarrierOption(**fields, payoff_type="cash", payout=10)
-        if binary
-        else ins.BarrierOption(**fields)
-    )
-    factory = (
-        pricing.FiniteDifferenceBinaryBarrierEngine
-        if binary
-        else pricing.FiniteDifferenceBarrierEngine
+    instrument, factory = barrier_case(
+        binary, "up_and_out", 110, expiry=end, observation_schedule=[valuation, end]
     )
     engine = factory(
         asset_step_count=3200, time_step_count=800, asset_upper_boundary=400

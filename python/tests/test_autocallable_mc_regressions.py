@@ -22,99 +22,10 @@ from kiyosi.market import (
     TradingCalendar,
 )
 from kiyosi.pricing import numerical_greeks
+from support.structured import short_autocallables
 
 
 def test_shared_spot_simulations_match_separate_seeded_prices(subtests):
-    start, end = datetime(2025, 1, 1), datetime(2025, 1, 13)
-    autocall_times = [datetime(2025, 1, 3), datetime(2025, 1, 8), end]
-    knock_out_levels = [101, 100, 99]
-    terms = {
-        "barrier_state": "no_event",
-        "effective_time": start,
-        "expiry_time": end,
-    }
-    cases = [
-        (
-            BinarySnowballOption(
-                calendar=TradingCalendar.weekdays(),
-                maturity_coupon_rate=0.05,
-                **terms,
-                autocall_observations=SnowballObservation.from_columns(
-                    autocall_times,
-                    knock_out_levels,
-                    knock_out_coupon_rates=[0.08] * 3,
-                ),
-            ),
-            pricing.MonteCarloAutocallableEngine,
-        ),
-    ]
-    for mode in ("every_trading_day", "at_expiry"):
-        common = {
-            **terms,
-            "knock_in_level": 99,
-            "knock_in_observation": (
-                KnockInObservation.every_trading_day(clock_time())
-                if mode == "every_trading_day"
-                else KnockInObservation.at_expiry()
-            ),
-        }
-        cases.extend(
-            [
-                (
-                    SnowballOption(
-                        calendar=TradingCalendar.weekdays(),
-                        maturity_coupon_rate=0.06,
-                        initial_spot=100,
-                        upper_strike=100,
-                        lower_strike=60,
-                        **common,
-                        autocall_observations=SnowballObservation.from_columns(
-                            autocall_times,
-                            knock_out_levels,
-                            knock_out_coupon_rates=[0.08] * 3,
-                        ),
-                    ),
-                    pricing.MonteCarloAutocallableEngine,
-                ),
-                (
-                    PhoenixOption(
-                        calendar=TradingCalendar.weekdays(),
-                        coupon_per_period=0.08,
-                        initial_spot=100,
-                        upper_strike=100,
-                        lower_strike=60,
-                        **common,
-                        knock_out_observations=[
-                            KnockOutObservation(at, level)
-                            for at, level in zip(
-                                autocall_times, knock_out_levels, strict=True
-                            )
-                        ],
-                        coupon_observations=[
-                            CouponObservation(at, level)
-                            for at, level in zip(
-                                autocall_times, [100, 99, 98], strict=True
-                            )
-                        ],
-                    ),
-                    pricing.MonteCarloAutocallableEngine,
-                ),
-                (
-                    TernarySnowballOption(
-                        calendar=TradingCalendar.weekdays(),
-                        maturity_coupon_rate=0.06,
-                        minimum_coupon_rate=0.02,
-                        **common,
-                        autocall_observations=SnowballObservation.from_columns(
-                            autocall_times,
-                            knock_out_levels,
-                            knock_out_coupon_rates=[0.08] * 3,
-                        ),
-                    ),
-                    pricing.MonteCarloAutocallableEngine,
-                ),
-            ]
-        )
     parameters = BlackScholesMertonParameters(
         risk_free_rate=0.04, dividend_yield=0.01, volatility=0.8
     )
@@ -128,11 +39,15 @@ def test_shared_spot_simulations_match_separate_seeded_prices(subtests):
         )
         for offset in (0, 1, -1, 2, -2)
     ]
-    for note, engine_type in cases:
+    for mode, note in short_autocallables(binary_coupon=0.05):
         for paths in (1, 31, 32):
             for seed in (42, 2**64 - 1):
-                with subtests.test(note=type(note).__name__, paths=paths, seed=seed):
-                    engine = engine_type(path_count=paths, seed=seed)
+                with subtests.test(
+                    note=type(note).__name__, mode=mode, paths=paths, seed=seed
+                ):
+                    engine = pricing.MonteCarloAutocallableEngine(
+                        path_count=paths, seed=seed
+                    )
                     p, up, down, up2, down2 = [
                         engine.price(note, ctx) for ctx in contexts
                     ]
@@ -224,8 +139,12 @@ def test_contract_calendar_controls_daily_monte_carlo_observations(subtests):
                 knock_out_coupon_rates=[0.08] * len(observations),
             ),
         }
+        binary = BinarySnowballOption(calendar=TradingCalendar.weekdays(), **terms)
+        assert engine.price(binary, context) == engine.price(
+            binary.replace(calendar=TradingCalendar.all_days()), context
+        )
         for mode in ("at_expiry", "every_trading_day"):
-            snowball = SnowballOption(
+            note = SnowballOption(
                 calendar=TradingCalendar.weekdays(),
                 **terms,
                 initial_spot=100,
@@ -238,35 +157,33 @@ def test_contract_calendar_controls_daily_monte_carlo_observations(subtests):
                     else KnockInObservation.at_expiry()
                 ),
             )
-            binary = BinarySnowballOption(calendar=TradingCalendar.weekdays(), **terms)
-            for note in (binary, snowball):
-                with subtests.test(
-                    observations=observations,
-                    note=type(note).__name__,
-                    mode=mode,
-                ):
-                    all_days = note.replace(calendar=TradingCalendar.all_days())
-                    if isinstance(note, SnowballOption) and mode == "every_trading_day":
-                        weekend = datetime(2025, 1, 4)
-                        assert weekend not in note.knock_in_observation_schedule
-                        assert weekend in all_days.knock_in_observation_schedule
-                        estimates = [
-                            engine.price_with_statistics(scheduled, context)
-                            for scheduled in (note, all_days)
-                        ]
-                        for scheduled, estimate in zip(
-                            (note, all_days), estimates, strict=True
-                        ):
-                            # Include sampling uncertainty and spatial quadrature error.
-                            budget = 5 * estimate.standard_error + 0.002
-                            assert estimate.price == pytest.approx(
-                                reference.price(scheduled, context), rel=0, abs=budget
-                            )
-                        assert estimates[0].price != estimates[1].price
-                    else:
-                        assert engine.price(note, context) == engine.price(
-                            all_days, context
+            with subtests.test(
+                observations=observations,
+                note=type(note).__name__,
+                mode=mode,
+            ):
+                all_days = note.replace(calendar=TradingCalendar.all_days())
+                if mode == "every_trading_day":
+                    weekend = datetime(2025, 1, 4)
+                    assert weekend not in note.knock_in_observation_schedule
+                    assert weekend in all_days.knock_in_observation_schedule
+                    estimates = [
+                        engine.price_with_statistics(scheduled, context)
+                        for scheduled in (note, all_days)
+                    ]
+                    for scheduled, estimate in zip(
+                        (note, all_days), estimates, strict=True
+                    ):
+                        # Include sampling uncertainty and spatial quadrature error.
+                        budget = 5 * estimate.standard_error + 0.002
+                        assert estimate.price == pytest.approx(
+                            reference.price(scheduled, context), rel=0, abs=budget
                         )
+                    assert estimates[0].price != estimates[1].price
+                else:
+                    assert engine.price(note, context) == engine.price(
+                        all_days, context
+                    )
 
 
 def check_autocallable(subtests, note, context, expected):

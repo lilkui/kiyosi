@@ -216,9 +216,8 @@ def test_scheduled_bgk_domain_and_event_sensitive_greeks():
             make_context(time=noon),
             greeks="all",
         )
-        for greek in ("theta", "charm", "color"):
-            assert math.isfinite(result.require(greek))
-        assert result.delta is not None
+        for greek in ("delta", "theta", "charm", "color"):
+            assert math.isfinite(result.require(greek)), greek
     option = BarrierOption(**make_terms(touch_state="untouched", rebate=7))
     result = engine.price_with_greeks(option, make_context(120), greeks="all")
     assert result.delta is None
@@ -231,7 +230,7 @@ def test_scheduled_bgk_domain_and_event_sensitive_greeks():
     )
     assert near.delta is None
     assert near.speed is None
-    assert near.vega is not None
+    assert math.isfinite(near.require("vega"))
 
 
 def test_analytic_barrier_price_and_greeks_match_quantlib(subtests):

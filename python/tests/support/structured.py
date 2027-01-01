@@ -120,3 +120,54 @@ def settings(row):
             inputs["integration_standard_deviations"]
         )
     return result
+
+
+def short_autocallables(*, binary_coupon):
+    end = datetime(2025, 1, 13)
+    times = [datetime(2025, 1, 3), datetime(2025, 1, 8), end]
+    levels = [101, 100, 99]
+    common = {
+        "calendar": TradingCalendar.weekdays(),
+        "effective_time": datetime(2025, 1, 1),
+        "expiry_time": end,
+        "barrier_state": "no_event",
+    }
+    calls = instruments.SnowballObservation.from_columns(
+        times, levels, knock_out_coupon_rates=[0.08] * 3
+    )
+    yield (
+        None,
+        instruments.BinarySnowballOption(
+            **common, maturity_coupon_rate=binary_coupon, autocall_observations=calls
+        ),
+    )
+    for mode, observation in (
+        ("at_expiry", KnockInObservation.at_expiry()),
+        ("every_trading_day", KnockInObservation.every_trading_day(clock_time())),
+    ):
+        terms = dict(**common, knock_in_level=99, knock_in_observation=observation)
+        strikes = {"initial_spot": 100, "upper_strike": 100, "lower_strike": 60}
+        coupons = {"maturity_coupon_rate": 0.06, "autocall_observations": calls}
+        yield mode, instruments.SnowballOption(**terms, **strikes, **coupons)
+        yield (
+            mode,
+            instruments.TernarySnowballOption(
+                **terms, **coupons, minimum_coupon_rate=0.02
+            ),
+        )
+        yield (
+            mode,
+            instruments.PhoenixOption(
+                **terms,
+                **strikes,
+                coupon_per_period=0.08,
+                knock_out_observations=[
+                    instruments.KnockOutObservation(at, level)
+                    for at, level in zip(times, levels, strict=True)
+                ],
+                coupon_observations=[
+                    instruments.CouponObservation(at, level)
+                    for at, level in zip(times, [100, 99, 98], strict=True)
+                ],
+            ),
+        )

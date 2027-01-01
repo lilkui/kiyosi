@@ -1,6 +1,5 @@
 """Digital contracts shared by the Rust implementation."""
 
-import importlib
 import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -8,7 +7,6 @@ from fractions import Fraction
 from functools import partial
 
 import pytest
-import QuantLib as ql
 from kiyosi import (
     InvalidInputError,
     RootNotBracketedError,
@@ -108,66 +106,6 @@ def test_prices_greeks_and_volatility_recovery(
     assert option == cls(**base_terms, **extra)
     with pytest.raises(AttributeError):
         option.strike = 105
-
-
-def test_live_quantlib_prices_greeks_and_scalar_differences(base_engine, subtests):
-
-    digital = importlib.import_module("quantlib_reference.digital")
-    oracle = importlib.import_module("quantlib_reference.oracle")
-    differences = importlib.import_module("price_differences").price_differences
-    oracle.require_version()
-    config = oracle.load_fixture("digital.json")
-    cases = dict(digital.scenarios(config))
-    for identifier in ("ql-digital-cash-call-100-365d", "ql-digital-asset-put-100-1d"):
-        inputs = cases[identifier]
-        cls = (
-            CashOrNothingOption if inputs["payoff"] == "cash" else AssetOrNothingOption
-        )
-        option = cls(
-            option_type=inputs["option"],
-            strike=inputs["strike"],
-            effective_time=datetime.fromisoformat(inputs["effective_time"]),
-            expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-            **({"payout": inputs["payout"]} if inputs["payoff"] == "cash" else {}),
-        )
-        context = PricingContext(
-            model_parameters=BlackScholesMertonParameters(
-                risk_free_rate=inputs["rate"],
-                dividend_yield=inputs["dividend"],
-                volatility=inputs["volatility"],
-            ),
-            spot_price=inputs["spot"],
-            valuation_time=datetime.fromisoformat(inputs["valuation"]),
-        )
-        with ql.SavedSettings():
-            reference, uncertainty = oracle.reference(inputs, digital.STABILITY)
-        # Reference time Greeks are unavailable when a whole-day stencil reaches expiry.
-        smooth = (option.expiry_time - context.valuation_time).days > 2
-        names = tuple(reference.keys() - {"price"}) if smooth else ("delta", "gamma")
-        result = base_engine.price_with_greeks(option, context, names)
-        for name, expected in reference.items():
-            if name != "price" and name not in names:
-                continue
-            with subtests.test(case=identifier, measure=name):
-                assert getattr(result, name) == pytest.approx(
-                    expected,
-                    rel=0,
-                    abs=config["profile_defaults"]["tolerances"][name]
-                    + uncertainty[f"uncertainty_{name}"],
-                )
-        if smooth:
-            for bump in (0.01, 0.02):
-                numeric = differences(
-                    base_engine, option, context, names, spot_shift=bump
-                )
-                for name in names:
-                    with subtests.test(case=identifier, measure=name, bump=bump):
-                        assert getattr(numeric, name) == pytest.approx(
-                            reference[name],
-                            rel=0,
-                            abs=config["profile_defaults"]["numerical_tolerances"][name]
-                            + uncertainty[f"uncertainty_{name}"],
-                        )
 
 
 def test_constructor_domains_and_native_representation_errors(base_terms, subtests):

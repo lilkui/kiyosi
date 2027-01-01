@@ -227,7 +227,7 @@ def test_sensitivities_solve_expiry_curves_and_concurrent_reads():
     for option in options:
         context = make_context(time=datetime(2025, 7, 1))
         result = engine.price_with_greeks(option, context, greeks="all")
-        assert all(getattr(result, g) is not None for g in GREEKS)
+        assert all(math.isfinite(result.require(g)) for g in GREEKS)
         sigma = implied_volatility(
             engine,
             option,
@@ -261,7 +261,7 @@ def test_sensitivities_solve_expiry_curves_and_concurrent_reads():
         )
         assert near.delta is None
         assert near.speed is None
-        assert near.vega is not None
+        assert math.isfinite(near.require("vega"))
         expiry = make_context(time=datetime(2026, 1, 1))
         terminal = engine.price_with_greeks(option, expiry, greeks="all")
         assert_terminal_greeks(
@@ -327,8 +327,8 @@ def test_sensitivities_solve_expiry_curves_and_concurrent_reads():
         make_context(time=datetime(2025, 1, 1, 12)),
         greeks="all",
     )
-    assert all(math.isfinite(result.require(g)) for g in ("theta", "charm", "color"))
-    assert result.delta is not None
+    for greek in ("delta", "theta", "charm", "color"):
+        assert math.isfinite(result.require(greek)), greek
 
 
 def test_analytic_binary_and_touch_match_quantlib(subtests, quantlib_settings):

@@ -100,6 +100,10 @@ def test_numerical_greeks_use_shared_defaults_and_request_controls(subtests):
         assert expected.require(greek) == pytest.approx(
             getattr(reference, greek), rel=0, abs=1e-8
         )
+    parameters = inspect.signature(numerical_greeks).parameters
+    for field in controls:
+        assert parameters[field].kind is inspect.Parameter.KEYWORD_ONLY
+        assert parameters[field].default is Ellipsis
     defaults = numerical_greeks(engine, option, context, request)
     assert (
         numerical_greeks(

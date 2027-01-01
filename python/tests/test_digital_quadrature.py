@@ -1,7 +1,5 @@
 """Digital Simpson integration, public contracts and independent references."""
 
-from datetime import datetime
-
 import pytest
 import QuantLib as ql
 from kiyosi import (
@@ -10,58 +8,10 @@ from kiyosi import (
 )
 from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption
 from kiyosi.pricing import numerical_greeks
-from quantlib_reference import digital, oracle
+from quantlib_reference import oracle
 from test_binomial import END, GREEKS, START, contract, market
 
 DIGITAL = (CashOrNothingOption, AssetOrNothingOption)
-
-
-def test_cash_and_asset_prices_and_greeks_match_quantlib(subtests):
-    oracle.require_version()
-    config = oracle.load_fixture("digital.json")
-    profile = next(
-        p for p in config["profiles"] if p["engine"] == "QuadratureDigitalEngine"
-    )
-    engine = pricing.QuadratureDigitalEngine(**profile["settings"])
-    cases = dict(digital.scenarios(config))
-    for identifier in ("ql-digital-cash-call-100-365d", "ql-digital-asset-put-100-1d"):
-        inputs = cases[identifier]
-        kind = (
-            CashOrNothingOption if inputs["payoff"] == "cash" else AssetOrNothingOption
-        )
-        option = kind(
-            option_type=inputs["option"],
-            strike=inputs["strike"],
-            effective_time=datetime.fromisoformat(inputs["effective_time"]),
-            expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-            **({"payout": inputs["payout"]} if inputs["payoff"] == "cash" else {}),
-        )
-        context = market(
-            inputs["spot"],
-            inputs["rate"],
-            inputs["dividend"],
-            inputs["volatility"],
-            datetime.fromisoformat(inputs["valuation"]),
-        )
-        with ql.SavedSettings():
-            reference, uncertainty = oracle.reference(inputs, digital.STABILITY)
-        smooth = (option.expiry_time - context.valuation_time).days > 2
-        names = tuple(reference.keys() - {"price"}) if smooth else ("delta", "gamma")
-        shifts = dict(profile["shifts"])
-        if not smooth:
-            shifts["spot_shift"] = 0.001
-        result = numerical_greeks(engine, option, context, names, **shifts)
-        for name in ("price", *names):
-            with subtests.test(case=identifier, measure=name):
-                assert getattr(result, name) == pytest.approx(
-                    reference[name],
-                    rel=0,
-                    abs=profile["numerical_tolerances"][name]
-                    + uncertainty[f"uncertainty_{name}"],
-                )
-        assert pricing.QuadratureDigitalEngine().price(
-            option, context
-        ) == pytest.approx(reference["price"], rel=0, abs=1e-7)
 
 
 @pytest.mark.parametrize("kind", DIGITAL)

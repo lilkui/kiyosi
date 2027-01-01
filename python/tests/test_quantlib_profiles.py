@@ -19,7 +19,8 @@ from kiyosi.instruments import (
 )
 from kiyosi.market import TradingCalendar
 from kiyosi.pricing import numerical_greeks
-from quantlib_reference import oracle, structured
+from price_differences import price_differences
+from quantlib_reference import digital, oracle, structured
 from test_binomial import market
 
 
@@ -143,6 +144,73 @@ def test_reference_profiles_cover_expected_engines(subtests):
                 engine = getattr(pricing, profile["engine"])(**profile["settings"])
                 for field, value in profile["settings"].items():
                     assert getattr(engine, field) == value
+
+
+@pytest.mark.parametrize(
+    "identifier", ["ql-digital-cash-call-100-365d", "ql-digital-asset-put-100-1d"]
+)
+def test_digital_engines_match_live_quantlib(identifier, subtests):
+    oracle.require_version()
+    config = oracle.load_fixture("digital.json")
+    inputs = dict(digital.scenarios(config))[identifier]
+    kind = getattr(instruments, digital.INSTRUMENTS[inputs["payoff"]])
+    option = kind(
+        option_type=inputs["option"],
+        strike=inputs["strike"],
+        effective_time=datetime.fromisoformat(inputs["effective_time"]),
+        expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
+        **({"payout": inputs["payout"]} if inputs["payoff"] == "cash" else {}),
+    )
+    context = market(
+        inputs["spot"],
+        inputs["rate"],
+        inputs["dividend"],
+        inputs["volatility"],
+        datetime.fromisoformat(inputs["valuation"]),
+    )
+    with ql.SavedSettings():
+        reference, uncertainty = oracle.reference(inputs, digital.STABILITY)
+    # Whole-day time stencils reach expiry for the one-day put.
+    boundary = (option.expiry_time - context.valuation_time).days <= 2
+    names = ["delta", "gamma"] if boundary else sorted(reference.keys() - {"price"})
+
+    def check(result, measures, budgets):
+        for name in measures:
+            with subtests.test(measure=name):
+                assert getattr(result, name) == pytest.approx(
+                    reference[name],
+                    rel=0,
+                    abs=budgets[name] + uncertainty[f"uncertainty_{name}"],
+                )
+
+    for profile in config["profiles"]:
+        name = profile["engine"]
+        settings = profile["settings"]
+        if boundary:
+            settings = settings | profile["boundary_settings"]
+        engine = getattr(pricing, name)(**settings)
+        budgets = profile["numerical_tolerances"]
+        with subtests.test(engine=name):
+            if name == "QuadratureDigitalEngine":
+                shifts = dict(profile["shifts"])
+                if boundary:
+                    shifts["spot_shift"] = 0.001
+                result = numerical_greeks(engine, option, context, names, **shifts)
+                assert pricing.QuadratureDigitalEngine().price(
+                    option, context
+                ) == pytest.approx(reference["price"], rel=0, abs=1e-7)
+            else:
+                result = engine.price_with_greeks(option, context, names)
+            if name == "AnalyticDigitalEngine":
+                if not boundary:
+                    for bump in (0.01, 0.02):
+                        with subtests.test(bump=bump):
+                            numeric = price_differences(
+                                engine, option, context, names, spot_shift=bump
+                            )
+                            check(numeric, names, budgets)
+                budgets = profile["tolerances"]
+            check(result, ["price", *names], budgets)
 
 
 def test_european_engines_match_live_quantlib(subtests):

@@ -31,10 +31,10 @@ def test_native_interpolation_mixed_greeks_and_event_availability():
     assert result.gamma == pytest.approx(
         (high - 2 * result.price + low) / h**2, rel=0, abs=1e-6
     )
-    for greek, dependency, field, bump, scale in (
-        ("speed", "gamma", "spot_price", 0.01, 1),
-        ("vanna", "delta", "volatility", 0.0001, 1),
-        ("zomma", "gamma", "volatility", 0.0001, 1),
+    for greek, dependency, field, bump in (
+        ("speed", "gamma", "spot_price", 0.01),
+        ("vanna", "delta", "volatility", 0.0001),
+        ("zomma", "gamma", "volatility", 0.0001),
     ):
         bumped = []
         center = context.spot_price if field == "spot_price" else 0.2
@@ -55,7 +55,7 @@ def test_native_interpolation_mixed_greeks_and_event_availability():
                 )
             )
         assert getattr(result, greek) == pytest.approx(
-            (bumped[0] - bumped[1]) / (2 * actual_bump * scale), rel=0, abs=1e-10
+            (bumped[0] - bumped[1]) / (2 * actual_bump), rel=0, abs=1e-10
         )
     for greek, dependency in (("charm", "delta"), ("color", "gamma")):
         before, after = [
@@ -81,49 +81,15 @@ def test_native_interpolation_mixed_greeks_and_event_availability():
             ["delta", "gamma", "speed"],
             spot_shift=bump,
         )
-        assert result.delta is not None
         assert native.delta is None
-        assert result.gamma is not None
         assert native.gamma is None
         assert native.speed is None
-    for spot in (100, 110):
-        boundary = engine.price_with_greeks(
-            option,
-            market(spot, START + timedelta(days=1)),
-            greeks="all",
-        )
-        for greek in (
-            "delta",
-            "gamma",
-            "speed",
-            "vanna",
-            "zomma",
-            "theta",
-            "charm",
-            "color",
-        ):
-            assert getattr(boundary, greek) is None
-        assert boundary.vega is not None
-        assert boundary.rho is not None
     sunday = engine.price_with_greeks(
         option,
         market(90, datetime(2025, 1, 5, 23, 59, 59)),
         greeks="all",
     )
     assert math.isfinite(sunday.require("theta"))
-    small = engine.price_with_greeks(
-        option,
-        market(90, volatility=0.0001),
-        [
-            "vega",
-            "vanna",
-            "zomma",
-        ],
-        volatility_shift=0.0001,
-    )
-    assert small.vega is None
-    assert small.vanna is None
-    assert small.zomma is None
 
 
 def test_accumulator_joint_and_single_greek_requests_return_the_same_values(subtests):

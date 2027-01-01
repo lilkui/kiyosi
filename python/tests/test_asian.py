@@ -157,7 +157,7 @@ def test_greek_requests_stencils_and_solver_controls(kind, engine_type):
     )
     active = market(datetime(2025, 7, 1))
     result = engine.price_with_greeks(seasoned, active, greeks="all")
-    assert all(getattr(result, g) is not None for g in GREEKS)
+    assert all(math.isfinite(result.require(g)) for g in GREEKS)
     assert implied_volatility(
         engine,
         seasoned,

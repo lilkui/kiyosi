@@ -68,15 +68,7 @@ def test_shared_greeks_scalar_bumps_and_implied_volatility():
     assert result.gamma == pytest.approx(
         (up - 2 * result.price + down) / 0.25**2, rel=0, abs=rounding
     )
-    for greek in (
-        "speed",
-        "vega",
-        "vanna",
-        "zomma",
-        "rho",
-    ):
-        assert math.isfinite(result.require(greek))
-    for greek in ("theta", "charm", "color"):
+    for greek in ("speed", "vega", "vanna", "zomma", "rho", "theta", "charm", "color"):
         assert math.isfinite(result.require(greek))
     sigma = pricing.implied_volatility(
         engine,
@@ -87,25 +79,6 @@ def test_shared_greeks_scalar_bumps_and_implied_volatility():
         upper_bound=0.3,
     )
     assert sigma == pytest.approx(0.2, rel=0, abs=1e-6)
-    for spot in (100, 110):
-        boundary = engine.price_with_greeks(
-            note,
-            market(spot, START + timedelta(days=1)),
-            greeks="all",
-        )
-        for greek in (
-            "delta",
-            "gamma",
-            "speed",
-            "vanna",
-            "zomma",
-            "theta",
-            "charm",
-            "color",
-        ):
-            assert getattr(boundary, greek) is None
-        assert boundary.vega is not None
-        assert boundary.rho is not None
     expired = engine.price_with_greeks(
         note,
         market(90, note.expiry_time),

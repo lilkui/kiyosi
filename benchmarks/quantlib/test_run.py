@@ -208,8 +208,11 @@ class RunnerTests(unittest.TestCase):
         with patch.object(run, "native", timeout):
             row = run.measure(case, ref, self.tools, False)
         self.assertIsNone(row["ratio"])
-        self.assertIn(f"kiyosi/seed_ensemble: seed {failed_seed}", row["error"])
-        self.assertIn("timed out", row["error"])
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(
+            row["error"],
+            f"kiyosi/seed_ensemble: seed {failed_seed}: adapter timed out after 120 seconds",
+        )
         ensemble = row["backends"]["kiyosi"]["seed_ensemble"]
         self.assertEqual(ensemble["prices"], [ref["value"]] * 2)
 
@@ -222,7 +225,9 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(row["status"], "passed")
         self.assertIsNone(row["ratio"])
         self.assertEqual(
-            self.calls[2:], [(b, 1, False, s) for b in run.BACKENDS for s in seeds]
+            self.calls,
+            [(b, 1, False, None) for b in run.BACKENDS]
+            + [(b, 1, False, s) for b in run.BACKENDS for s in seeds],
         )
 
         def biased(*args, **kwargs):
@@ -235,6 +240,14 @@ class RunnerTests(unittest.TestCase):
 
         with patch.object(run, "native", biased):
             row = run.measure(case, ref, self.tools, False)
-        self.assertIn("seed_ensemble", row["error"])
+        self.assertEqual(row["status"], "failed")
         self.assertIsNone(row["ratio"])
-        self.assertFalse(row["backends"]["kiyosi"]["adaptation"])
+        ensemble = row["backends"]["kiyosi"]["seed_ensemble"]
+        self.assertTrue(row["error"].startswith("kiyosi/seed_ensemble: "))
+        self.assertFalse(ensemble["passed"])
+        limit = case["mc_validation"]["max_abs_bias"]
+        self.assertLess(ensemble["signed_bias"], limit)
+        self.assertGreater(ensemble["signed_bias"] + ref["uncertainty"], limit)
+        for backend in row["backends"].values():
+            self.assertFalse(backend["adaptation"])
+            self.assertFalse(backend["samples"])

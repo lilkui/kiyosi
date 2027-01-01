@@ -30,6 +30,7 @@ from kiyosi.market import (
 )
 from kiyosi.pricing import numerical_greeks
 from price_differences import price_differences
+from support.structured import short_autocallables
 
 
 @pytest.mark.parametrize("mode", ("every_trading_day", "at_expiry"))
@@ -245,21 +246,6 @@ def test_automatic_domains_converge_to_volatile_terminal_portfolios(subtests):
 def test_finite_difference_volatility_trials_refresh_operators_and_isolate_requests(
     subtests,
 ):
-    start, end = datetime(2025, 1, 1), datetime(2025, 1, 13)
-    autocall_times = [datetime(2025, 1, 3), datetime(2025, 1, 8), end]
-    knock_out_levels = [101, 100, 99]
-    common = {
-        "effective_time": start,
-        "expiry_time": end,
-        "barrier_state": "no_event",
-    }
-    coupons = {
-        "maturity_coupon_rate": 0.06,
-        "autocall_observations": SnowballObservation.from_columns(
-            autocall_times, knock_out_levels, knock_out_coupon_rates=[0.08] * 3
-        ),
-    }
-
     def context(volatility):
         return PricingContext(
             model_parameters=BlackScholesMertonParameters(
@@ -271,104 +257,46 @@ def test_finite_difference_volatility_trials_refresh_operators_and_isolate_reque
 
     base = context(0.27)
     bounds = {"lower_bound": 0.1, "upper_bound": 0.4, "price_tolerance": 1e-12}
-    for mode in ("at_expiry", "every_trading_day"):
-        knock_in = {
-            "knock_in_level": 99,
-            "knock_in_observation": (
-                KnockInObservation.every_trading_day(clock_time())
-                if mode == "every_trading_day"
-                else KnockInObservation.at_expiry()
-            ),
-        }
-        cases = (
-            (
-                PhoenixOption,
-                dict(
-                    **knock_in,
-                    initial_spot=100,
-                    upper_strike=100,
-                    lower_strike=60,
-                    coupon_per_period=0.08,
-                    knock_out_observations=[
-                        KnockOutObservation(at, level)
-                        for at, level in zip(
-                            autocall_times, knock_out_levels, strict=True
-                        )
-                    ],
-                    coupon_observations=[
-                        CouponObservation(at, level)
-                        for at, level in zip(autocall_times, [100, 99, 98], strict=True)
-                    ],
-                ),
-                pricing.FiniteDifferenceAutocallableEngine,
-            ),
-            (
-                SnowballOption,
-                dict(
-                    **knock_in,
-                    **coupons,
-                    initial_spot=100,
-                    upper_strike=100,
-                    lower_strike=60,
-                ),
-                pricing.FiniteDifferenceAutocallableEngine,
-            ),
-            (
-                BinarySnowballOption,
-                coupons,
-                pricing.FiniteDifferenceAutocallableEngine,
-            ),
-            (
-                TernarySnowballOption,
-                dict(
-                    **knock_in,
-                    **coupons,
-                    minimum_coupon_rate=0.02,
-                ),
-                pricing.FiniteDifferenceAutocallableEngine,
-            ),
-        )
-        for kind, terms, engine_type in cases:
-            note = kind(calendar=TradingCalendar.weekdays(), **common, **terms)
-            for scheme in (
-                "explicit_euler",
-                "implicit_euler",
-                "crank_nicolson",
-                "rannacher",
-            ):
-                with subtests.test(kind=kind, mode=mode, scheme=scheme):
-                    engine = engine_type(
-                        asset_step_count=32, time_step_count=64, scheme=scheme
+    for mode, note in short_autocallables(binary_coupon=0.06):
+        for scheme in (
+            "explicit_euler",
+            "implicit_euler",
+            "crank_nicolson",
+            "rannacher",
+        ):
+            with subtests.test(kind=type(note).__name__, mode=mode, scheme=scheme):
+                engine = pricing.FiniteDifferenceAutocallableEngine(
+                    asset_step_count=32, time_step_count=64, scheme=scheme
+                )
+                quotes = [
+                    engine.price(
+                        note,
+                        context(volatility),
                     )
-                    quotes = [
-                        engine.price(
-                            note,
-                            context(volatility),
-                        )
-                        for volatility in (0.17, 0.33)
-                    ]
+                    for volatility in (0.17, 0.33)
+                ]
 
-                    def solve(quote, *, engine=engine, note=note):
-                        return pricing.implied_volatility(
-                            engine,
-                            note,
-                            base,
-                            quote,
-                            **{"lower_bound": 0.0, "upper_bound": 4.0, **bounds},
-                        )
+                def solve(quote, *, engine=engine, note=note):
+                    return pricing.implied_volatility(
+                        engine,
+                        note,
+                        base,
+                        quote,
+                        **bounds,
+                    )
 
-                    expected = [solve(quote) for quote in quotes]
-                    for quote, volatility in zip(quotes, expected):
-                        assert engine.price(
-                            note,
-                            context(volatility),
-                        ) == pytest.approx(quote, rel=0, abs=1e-10)
-                    with pytest.raises(RootNotBracketedError) as error:
-                        solve(1e10)
-                    assert type(error.value) is RootNotBracketedError
-                    with ThreadPoolExecutor(max_workers=2) as pool:
-                        recovered = list(pool.map(solve, quotes))
-                    assert recovered == expected
+                expected = [solve(quote) for quote in quotes]
+                for quote, volatility in zip(quotes, expected, strict=True):
+                    assert engine.price(
+                        note,
+                        context(volatility),
+                    ) == pytest.approx(quote, rel=0, abs=1e-10)
+                with pytest.raises(RootNotBracketedError) as error:
+                    solve(1e10)
+                assert type(error.value) is RootNotBracketedError
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    recovered = list(pool.map(solve, quotes))
+                assert recovered == expected
 
 
 @pytest.mark.parametrize("mode", ("at_expiry", "every_trading_day"))
@@ -422,7 +350,6 @@ def test_coupon_endpoint_batches_preserve_layer_changes_and_isolation(subtests, 
                     for at, level in zip(autocall_times, [90, 90], strict=True)
                 ],
             ),
-            pricing.FiniteDifferenceAutocallableEngine,
         ),
         (
             SnowballOption,
@@ -433,12 +360,10 @@ def test_coupon_endpoint_batches_preserve_layer_changes_and_isolation(subtests, 
                 upper_strike=100,
                 lower_strike=100,
             ),
-            pricing.FiniteDifferenceAutocallableEngine,
         ),
         (
             BinarySnowballOption,
             coupons,
-            pricing.FiniteDifferenceAutocallableEngine,
         ),
         (
             TernarySnowballOption,
@@ -447,14 +372,15 @@ def test_coupon_endpoint_batches_preserve_layer_changes_and_isolation(subtests, 
                 **coupons,
                 minimum_coupon_rate=0,
             ),
-            pricing.FiniteDifferenceAutocallableEngine,
         ),
     )
-    for kind, terms, engine_type in cases:
+    for kind, terms in cases:
+        if kind is BinarySnowballOption and mode == "every_trading_day":
+            continue
         note = kind(calendar=TradingCalendar.weekdays(), **common, **terms)
         engines = [
             (
-                engine_type(
+                pricing.FiniteDifferenceAutocallableEngine(
                     asset_step_count=16,
                     time_step_count=8,
                     scheme=scheme,
@@ -807,23 +733,20 @@ def test_expiry_only_knock_in_matches_analytic_terminal_portfolios(subtests, sch
     cases = (
         (
             snowball,
-            pricing.FiniteDifferenceAutocallableEngine,
             downside + 0.06 * digital,
         ),
         (
             phoenix,
-            pricing.FiniteDifferenceAutocallableEngine,
             downside + 0.08 * discount,
         ),
         (
             ternary,
-            pricing.FiniteDifferenceAutocallableEngine,
             1.02 * discount + 0.04 * digital,
         ),
     )
-    for note, engine_type, expected in cases:
+    for note, expected in cases:
         with subtests.test(scheme=scheme, note=type(note).__name__):
-            actual = engine_type(
+            actual = pricing.FiniteDifferenceAutocallableEngine(
                 asset_step_count=200,
                 time_step_count=2000,
                 scheme=scheme,

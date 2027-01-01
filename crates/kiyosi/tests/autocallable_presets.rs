@@ -382,73 +382,31 @@ fn fixed_period_coupons_match_independent_put_and_digital_values_in_all_engines(
         assert!((fd.price(&note, &context).unwrap() - expected).abs() < 3e-5);
         let estimate = mc.price_with_statistics(&note, &context).unwrap();
         assert!((estimate.price() - expected).abs() < 5.0 * estimate.standard_error().unwrap());
-        for actual in [
-            implied_phoenix_coupon(
-                &quad,
-                &note,
-                &context,
-                quad.price(
-                    &note
-                        .replace(PhoenixOptionChanges {
-                            coupon_per_period: Some(-0.02),
-                            ..Default::default()
-                        })
-                        .unwrap(),
-                    &context,
-                )
-                .unwrap(),
-                ImpliedCouponSettings {
-                    lower_bound: -0.05,
-                    upper_bound: 0.05,
-                    ..Default::default()
-                },
-            )
-            .unwrap(),
-            implied_phoenix_coupon(
-                &fd,
-                &note,
-                &context,
-                fd.price(
-                    &note
-                        .replace(PhoenixOptionChanges {
-                            coupon_per_period: Some(-0.02),
-                            ..Default::default()
-                        })
-                        .unwrap(),
-                    &context,
-                )
-                .unwrap(),
-                ImpliedCouponSettings {
-                    lower_bound: -0.05,
-                    upper_bound: 0.05,
-                    ..Default::default()
-                },
-            )
-            .unwrap(),
-            implied_phoenix_coupon(
-                &mc,
-                &note,
-                &context,
-                mc.price(
-                    &note
-                        .replace(PhoenixOptionChanges {
-                            coupon_per_period: Some(-0.02),
-                            ..Default::default()
-                        })
-                        .unwrap(),
-                    &context,
-                )
-                .unwrap(),
-                ImpliedCouponSettings {
-                    lower_bound: -0.05,
-                    upper_bound: 0.05,
-                    ..Default::default()
-                },
-            )
-            .unwrap(),
+        let quoted = note
+            .replace(PhoenixOptionChanges {
+                coupon_per_period: Some(-0.02),
+                ..Default::default()
+            })
+            .unwrap();
+        for (name, engine) in [
+            ("quadrature", &quad as &dyn PricingEngine<PhoenixOption>),
+            ("finite difference", &fd),
+            ("Monte Carlo", &mc),
         ] {
-            let value = actual;
-            assert!((value + 0.02).abs() < 1e-7);
+            let price = engine.price(&quoted, &context).unwrap();
+            let actual = implied_phoenix_coupon(
+                engine,
+                &note,
+                &context,
+                price,
+                ImpliedCouponSettings {
+                    lower_bound: -0.05,
+                    upper_bound: 0.05,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!((actual + 0.02).abs() < 1e-7, "{name}, {preset:?}: {actual}");
         }
     }
 }

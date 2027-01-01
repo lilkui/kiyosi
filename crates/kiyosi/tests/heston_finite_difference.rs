@@ -504,9 +504,10 @@ fn saved_heston_solution_checks_its_upper_spot_endpoint() -> kiyosi::Result<()> 
     Ok(())
 }
 
-#[test]
-fn perfect_correlation_heston_grid_resolves_put_near_terminal_spot_floor() -> kiyosi::Result<()> {
-    let (start, end) = dates();
+fn perfect_correlation_put(
+    start: Timestamp,
+    end: Timestamp,
+) -> kiyosi::Result<(PricingContext, EuropeanOption)> {
     let market = PricingContext::new(
         HestonParameters::new(kiyosi::HestonParameterInputs {
             risk_free_rate: 0.03.into(),
@@ -521,6 +522,13 @@ fn perfect_correlation_heston_grid_resolves_put_near_terminal_spot_floor() -> ki
         start,
     )?;
     let option = EuropeanOption::new(OptionType::Put, 95.0, start, end)?;
+    Ok((market, option))
+}
+
+#[test]
+fn perfect_correlation_heston_grid_resolves_put_near_terminal_spot_floor() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let (market, option) = perfect_correlation_put(start, end)?;
     let engine = FiniteDifferenceHestonVanillaEngine::default();
     let strikes = [95.0, 100.0, 110.0];
     let surface = engine.price_surface(&option, &market, &[end, end.add_days(1)?], &strikes)?;
@@ -543,20 +551,7 @@ fn perfect_correlation_heston_grid_resolves_put_near_terminal_spot_floor() -> ki
 #[test]
 fn saved_heston_batch_reuses_recovery_quotes_and_budgets_distinct_spots() -> kiyosi::Result<()> {
     let (start, end) = dates();
-    let market = PricingContext::new(
-        HestonParameters::new(kiyosi::HestonParameterInputs {
-            risk_free_rate: 0.03.into(),
-            dividend_yield: 0.01.into(),
-            initial_variance: 0.001,
-            long_run_variance: 0.04,
-            mean_reversion_speed: 1.5,
-            vol_of_vol: 0.8,
-            correlation: 1.0,
-        })?,
-        100.0,
-        start,
-    )?;
-    let option = EuropeanOption::new(OptionType::Put, 95.0, start, end)?;
+    let (market, option) = perfect_correlation_put(start, end)?;
     let engine = FiniteDifferenceHestonVanillaEngine::default();
     let saved = engine.solve(&option, &market, 99.9..=115.0)?;
     let spots: Vec<_> = (0..=1000)
@@ -569,8 +564,13 @@ fn saved_heston_batch_reuses_recovery_quotes_and_budgets_distinct_spots() -> kiy
     let results = saved.price_many_with_greeks(&mix, GreeksRequest::all(), None)?;
     assert_eq!(results.len(), mix.len());
     assert!((results[1].price() - 0.028_594_45).abs() < 1e-7);
-    assert_eq!(Some(&results[1]), results.last());
-    assert_eq!(results[4].price().to_bits(), 0.0_f64.to_bits());
+    for (index, (&spot, result)) in mix.iter().zip(&results).enumerate() {
+        if spot.to_bits() == 100.0_f64.to_bits() {
+            assert_eq!(result, &results[1], "index {index}");
+        } else {
+            assert_eq!(result.price().to_bits(), 0.0_f64.to_bits(), "index {index}");
+        }
+    }
     let repeated = saved.price_many(&[100.0; 1001])?;
     assert_eq!(repeated.len(), 1001);
     assert!(

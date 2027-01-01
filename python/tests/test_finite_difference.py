@@ -15,8 +15,6 @@ from kiyosi import (
 )
 from kiyosi.instruments import (
     AmericanOption,
-    AssetOrNothingOption,
-    CashOrNothingOption,
     EuropeanOption,
 )
 from kiyosi.market import RateTermStructure
@@ -225,61 +223,6 @@ def test_implied_volatility_and_solver_failures():
         lower_bound=0.0,
         upper_bound=4.0,
     )
-
-
-def test_existing_quantlib_digital_profiles(subtests):
-
-    digital = importlib.import_module("quantlib_reference.digital")
-    oracle = importlib.import_module("quantlib_reference.oracle")
-    oracle.require_version()
-    config = oracle.load_fixture("digital.json")
-    profile = next(
-        p for p in config["profiles"] if p["engine"] == "FiniteDifferenceDigitalEngine"
-    )
-    cases = dict(digital.scenarios(config))
-    for identifier in ("ql-digital-cash-call-100-365d", "ql-digital-asset-put-100-1d"):
-        inputs = cases[identifier]
-        kind = (
-            CashOrNothingOption if inputs["payoff"] == "cash" else AssetOrNothingOption
-        )
-        option = kind(
-            option_type=inputs["option"],
-            strike=inputs["strike"],
-            effective_time=datetime.fromisoformat(inputs["effective_time"]),
-            expiry_time=datetime.fromisoformat(inputs["expiry_time"]),
-            **({"payout": inputs["payout"]} if kind is CashOrNothingOption else {}),
-        )
-        context = market(
-            inputs["spot"],
-            inputs["rate"],
-            inputs["dividend"],
-            inputs["volatility"],
-            datetime.fromisoformat(inputs["valuation"]),
-        )
-        with ql.SavedSettings():
-            reference, uncertainty = oracle.reference(inputs, digital.STABILITY)
-        boundary = (option.expiry_time - context.valuation_time).days <= 2
-        settings = profile["settings"] | (
-            profile["boundary_settings"] if boundary else {}
-        )
-        # Exercise boundary cases and wide-bump acceptance scenarios.
-        wrapped = (
-            not boundary
-            and inputs["spot"] == 100
-            and inputs["expiry_time"] == "2026-01-06"
-        )
-        names = sorted(reference.keys() - {"price"}) if wrapped else ["delta", "gamma"]
-        result = FiniteDifferenceDigitalEngine(**settings).price_with_greeks(
-            option, context, names
-        )
-        for name in ["price", *names]:
-            with subtests.test(case=identifier, measure=name):
-                assert getattr(result, name) == pytest.approx(
-                    reference[name],
-                    rel=0,
-                    abs=profile["numerical_tolerances"][name]
-                    + uncertainty[f"uncertainty_{name}"],
-                )
 
 
 def test_american_long_expiry_domain_matches_live_quantlib():
