@@ -420,14 +420,6 @@ fn defaults_validation_history_and_node_curves_are_preserved() {
             .settings(),
         defaults
     );
-    assert!(matches!(
-        FiniteDifferenceAutocallableEngine::new(FiniteDifferenceSettings {
-            time_step_count: 0,
-            ..Default::default()
-        })
-        .unwrap_err(),
-        Error::InvalidInput(_)
-    ));
     let start = date(1, 1);
     let end = date(4, 1);
     let note = SnowballOption::new(SnowballTerms::new(

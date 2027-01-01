@@ -167,8 +167,6 @@ def test_representation_domain_validation_and_failure_state(subtests):
         make_touch(barrier_type="up_and_out", settlement_timing="at_hit")
     with pytest.raises(TypeError):
         make_touch(effective_time=datetime(2025, 1, 1).date())
-    with pytest.raises(TypeError):
-        AnalyticBinaryBarrierEngine().price(object(), make_context())
 
 
 def test_scheduled_boundaries_history_and_owned_dates():

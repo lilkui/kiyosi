@@ -571,26 +571,6 @@ fn sampling_settings_counts_and_threads_preserve_prices_and_uncertainty() {
             .standard_error()
             .is_none()
     );
-    for settings in [
-        MonteCarloSettings {
-            path_count: 0,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            max_active_workers: -1,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            path_count: 31,
-            sampling: MonteCarloSampling::Sobol,
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            MonteCarloAutocallableEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
 }
 
 #[test]

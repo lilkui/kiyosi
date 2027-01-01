@@ -1,5 +1,6 @@
 #[path = "support/barrier_risk.rs"]
 mod barrier_risk;
+use barrier_risk::market;
 #[path = "support/observation_schedule.rs"]
 mod schedule_fixture;
 use schedule_fixture::schedule as fixture_schedule;
@@ -410,15 +411,6 @@ fn terms(kind: BarrierType, direction: OptionType) -> BarrierOptionTerms {
         kind,
     )
 }
-fn market(spot: f64) -> PricingContext {
-    PricingContext::new(
-        BlackScholesMertonParameters::new(0.04, 0.01, 0.2).unwrap(),
-        spot,
-        Date::new(2025, 1, 1).unwrap().start_of_day(),
-    )
-    .unwrap()
-}
-
 #[test]
 fn continuous_exact_edges_match_analytic_for_all_payoffs_and_rebates() {
     let engine = FiniteDifferenceBarrierEngine::default();
@@ -555,81 +547,34 @@ fn scheduled_events_match_independent_two_fixing_integrals_and_time_convergence(
 }
 
 #[test]
-fn current_history_expiry_and_resolved_values_precede_grid_validation() {
+fn current_history_expiry_and_resolved_values_precede_grid_validation() -> Result<()> {
     let engine = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
         asset_upper_boundary: Some(1.0),
         ..Default::default()
-    })
-    .unwrap();
+    })?;
     let mut t = terms(BarrierType::UpAndOut, OptionType::Call);
     t.rebate = 3.0;
     t.rebate_timing = RebateTiming::AtHit;
-    let option = BarrierOption::new(t.clone()).unwrap();
-    assert_eq!(
-        engine.price(&option, &market(t.barrier_level)).unwrap(),
-        3.0
-    );
-    let later = market(100.0)
-        .replace(PricingContextChanges {
-            valuation_time: Some(Date::new(2025, 1, 2).unwrap().start_of_day()),
+    let option = BarrierOption::new(t.clone())?;
+    let with_state = |state| {
+        option.replace(BarrierOptionChanges {
+            touch_state: Some(Some(state)),
             ..Default::default()
         })
-        .unwrap();
-    assert!(matches!(
-        engine.price(&option, &later).unwrap_err(),
-        Error::MissingHistory(_)
-    ));
-    let paid = option
-        .replace(BarrierOptionChanges {
-            touch_state: Some(Some(BarrierTouchState::Touched)),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(engine.price(&paid, &later).unwrap(), 0.0);
-    assert!(matches!(
-        engine.price(&paid, &market(100.0)).unwrap_err(),
-        Error::InvalidInput(_)
-    ));
-    assert!(matches!(
-        implied_volatility(
-            &engine,
-            &paid,
-            &later,
-            0.0,
-            kiyosi::ImpliedVolatilitySettings::new(0.0, 4.0)
-        )
-        .unwrap_err(),
-        Error::UnsupportedOperation(_)
-    ));
-    let at_expiry = later
-        .replace(PricingContextChanges {
-            valuation_time: Some(t.expiry_time),
-            ..Default::default()
-        })
-        .unwrap();
-    let untouched = option
-        .replace(BarrierOptionChanges {
-            touch_state: Some(Some(BarrierTouchState::Untouched)),
-            ..Default::default()
-        })
-        .unwrap();
-    let result = engine
-        .price_with_greeks(&untouched, &at_expiry, GreeksRequest::all())
-        .unwrap();
-    assert_eq!(result.price(), 0.0);
-    for greek in [Greek::Theta, Greek::Charm, Greek::Color] {
-        assert_eq!(result.get(greek), None);
-    }
-    for greek in [Greek::Vega, Greek::Volga, Greek::Rho, Greek::DividendRho] {
-        assert_eq!(result.get(greek), Some(0.0), "{greek:?} at expiry");
-    }
+    };
+    barrier_risk::assert_history_before_grid(
+        &engine,
+        &option,
+        t.barrier_level,
+        &with_state(BarrierTouchState::Touched)?,
+        &with_state(BarrierTouchState::Untouched)?,
+    )?;
     t.observation_schedule = Some(fixture_schedule(vec![t.expiry_time], t.calendar.as_ref()));
     assert!(matches!(
-        engine
-            .price(&BarrierOption::new(t).unwrap(), &market(100.0))
-            .unwrap_err(),
-        Error::InvalidInput(_)
+        engine.price(&BarrierOption::new(t)?, &market(100.0)),
+        Err(Error::InvalidInput(_))
     ));
+    Ok(())
 }
 
 #[test]
@@ -645,7 +590,7 @@ fn native_and_mixed_greeks_match_scalar_stencils_and_solver_preserves_inputs() -
 }
 
 #[test]
-fn explicit_stability_uses_the_continuous_domain_and_settings_validate_eagerly() {
+fn explicit_stability_uses_the_continuous_domain() {
     let option = BarrierOption::new(terms(BarrierType::UpAndOut, OptionType::Call)).unwrap();
     let context = market(100.0)
         .replace(PricingContextChanges {
@@ -667,91 +612,33 @@ fn explicit_stability_uses_the_continuous_domain_and_settings_validate_eagerly()
         .unwrap();
         let result = engine.price(&option, &context);
         if stable {
-            assert!(result.is_ok());
+            let expected = AnalyticBarrierEngine.price(&option, &context).unwrap();
+            assert!((result.unwrap() - expected).abs() < 1e-4);
         } else {
             assert!(matches!(result.unwrap_err(), Error::InvalidInput(_)));
         }
     }
-    for settings in [
-        FiniteDifferenceSettings {
-            asset_step_count: 2,
-            ..Default::default()
-        },
-        FiniteDifferenceSettings {
-            time_step_count: 0,
-            ..Default::default()
-        },
-        FiniteDifferenceSettings {
-            asset_upper_boundary: Some(f64::NAN),
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            FiniteDifferenceBarrierEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
 }
 
 #[test]
-fn node_curves_align_with_observations_and_preserve_rebate_discounts() {
+fn node_curves_align_with_observations_and_preserve_rebate_discounts() -> Result<()> {
     let mut t = terms(BarrierType::UpAndOut, OptionType::Call);
-    let first = Date::new(2025, 4, 2).unwrap().start_of_day();
+    let first = Date::new(2025, 4, 2)?.start_of_day();
     t.observation_schedule = Some(fixture_schedule(
         vec![first, t.expiry_time],
         t.calendar.as_ref(),
     ));
     t.rebate = 7.0;
-    let curve = RateTermStructure::new(
-        t.effective_time,
-        vec![first, t.expiry_time],
-        vec![(-0.08_f64 * 91.0 / 365.0).exp(), (-0.01_f64).exp()],
-    )
-    .unwrap();
-    let context = market(150.0)
-        .replace(PricingContextChanges {
-            model_parameters: Some(
-                BlackScholesMertonParameters::new(curve.clone(), curve, 1e-12)
-                    .unwrap()
-                    .into(),
-            ),
-            ..Default::default()
-        })
-        .unwrap();
+    t.rebate_timing = RebateTiming::AtHit;
+    let at_hit = BarrierOption::new(t.clone())?;
+    t.rebate_timing = RebateTiming::AtExpiry;
+    let at_expiry = BarrierOption::new(t)?;
     let engine = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
         time_step_count: 800,
         asset_upper_boundary: Some(400.0),
         ..Default::default()
-    })
-    .unwrap();
-    for timing in [RebateTiming::AtHit, RebateTiming::AtExpiry] {
-        t.rebate_timing = timing;
-        let option = BarrierOption::new(t.clone()).unwrap();
-        let expected = 7.0
-            * if timing == RebateTiming::AtHit {
-                (-0.08_f64 * 91.0 / 365.0).exp()
-            } else {
-                (-0.01_f64).exp()
-            };
-        assert!((engine.price(&option, &context).unwrap() - expected).abs() < 1e-5);
-    }
-    let short = RateTermStructure::new(t.effective_time, vec![first], vec![0.99]).unwrap();
-    let uncovered = context
-        .replace(PricingContextChanges {
-            model_parameters: Some(
-                BlackScholesMertonParameters::new(short, 0.0, 0.2)
-                    .unwrap()
-                    .into(),
-            ),
-            ..Default::default()
-        })
-        .unwrap();
-    assert!(matches!(
-        engine
-            .price(&BarrierOption::new(t).unwrap(), &uncovered)
-            .unwrap_err(),
-        Error::InvalidInput(_)
-    ));
+    })?;
+    barrier_risk::assert_rebate_discounts(&engine, first, &at_hit, &at_expiry)
 }
 
 #[test]
@@ -809,27 +696,13 @@ fn scheduled_damping_restarts_equal_implicit_half_steps_without_new_fixings() {
 }
 
 #[test]
-fn scheduled_explicit_stability_preserves_the_uniform_grid_boundary() {
+fn scheduled_explicit_stability_preserves_the_uniform_grid_boundary() -> Result<()> {
     let mut t = terms(BarrierType::UpAndOut, OptionType::Call);
     t.observation_schedule = Some(fixture_schedule(vec![t.expiry_time], t.calendar.as_ref()));
-    let option = BarrierOption::new(t).unwrap();
-    let settings = FiniteDifferenceSettings {
-        asset_step_count: 200,
-        time_step_count: 100,
-        scheme: FiniteDifferenceScheme::ExplicitEuler,
-        asset_upper_boundary: Some(400.0),
-    };
-    let engine = FiniteDifferenceBarrierEngine::new(settings).unwrap();
-    assert!(matches!(
-        engine.price(&option, &market(100.0)).unwrap_err(),
-        Error::InvalidInput(_)
-    ));
-    let stable = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
-        time_step_count: 800,
-        ..settings
-    })
-    .unwrap();
-    assert!(stable.price(&option, &market(100.0)).unwrap() > 0.0);
+    barrier_risk::assert_explicit_stability(
+        FiniteDifferenceBarrierEngine::new,
+        &BarrierOption::new(t)?,
+    )
 }
 
 #[test]

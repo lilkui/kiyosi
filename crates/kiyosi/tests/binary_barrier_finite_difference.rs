@@ -697,21 +697,6 @@ fn grids_schedules_and_validation_fail_before_mutating_inputs() {
     let option = TouchOption::cash(terms.clone(), 10.0).unwrap();
     for settings in [
         FiniteDifferenceSettings {
-            asset_step_count: 2,
-            ..Default::default()
-        },
-        FiniteDifferenceSettings {
-            time_step_count: 0,
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            FiniteDifferenceBinaryBarrierEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
-    for settings in [
-        FiniteDifferenceSettings {
             asset_upper_boundary: Some(120.0),
             ..Default::default()
         },

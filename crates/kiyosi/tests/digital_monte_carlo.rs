@@ -446,35 +446,7 @@ fn odd_paths_and_shared_sample_sensitivities_and_solves_retain_seed() {
 }
 
 #[test]
-fn settings_reuse_vanilla_validation_and_cash_sampling_variance() {
-    assert_eq!(
-        MonteCarloDigitalEngine::default().settings(),
-        MonteCarloVanillaEngine::default().settings().sampling
-    );
-    for settings in [
-        MonteCarloSettings {
-            path_count: 0,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            path_count: 10_000_001,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            max_active_workers: -1,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            path_count: 3,
-            sampling: MonteCarloSampling::Sobol,
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            MonteCarloDigitalEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
+fn cash_sampling_variance_matches_discounted_bernoulli_payoffs() {
     for direction in [OptionType::Call, OptionType::Put] {
         let option = options(direction)[0].clone();
         let context = market(100.0, 0.05, 0.02, 0.2);

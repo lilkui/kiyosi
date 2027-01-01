@@ -486,15 +486,12 @@ def test_settled_accumulators_have_no_remaining_cashflows(subtests):
         spot_price=100,
         valuation_time=datetime(2025, 1, 3),
     )
-    for factory in (
-        pricing.QuadratureAccumulatorEngine,
-        pricing.FiniteDifferenceAccumulatorEngine,
-        pricing.MonteCarloAccumulatorEngine,
+    for engine in (
+        pricing.QuadratureAccumulatorEngine(),
+        pricing.FiniteDifferenceAccumulatorEngine(),
+        pricing.MonteCarloAccumulatorEngine(seed=42),
     ):
-        engine = factory()
-        if isinstance(engine, pricing.MonteCarloAccumulatorEngine):
-            engine = engine.with_resolved_seed()
-        with subtests.test(engine=factory.__name__):
+        with subtests.test(engine=type(engine).__name__):
             assert engine.price(settled, context) == 0
             assert (
                 engine.price(
@@ -798,7 +795,11 @@ def test_shift_validation_is_independent_of_estimator_and_valuation_time(subtest
                 model_parameters=model, spot_price=110, valuation_time=at
             )
             with subtests.test(engine=type(engine).__name__, at=at):
-                assert engine.price_with_greeks(option, context, "delta").price >= 0
+                result = engine.price_with_greeks(option, context, "delta")
+                assert result.price == engine.price(option, context)
+                assert result.requested == ("delta",)
+                if at == end:
+                    assert result.price == 10
                 for field in (
                     "spot_shift",
                     "volatility_shift",
@@ -822,52 +823,6 @@ def test_shift_validation_is_independent_of_estimator_and_valuation_time(subtest
                                 "delta",
                                 **{field: bad},
                             )
-
-
-def test_settings_diagnostics_identify_invalid_fields(subtests):
-    cases = [
-        (pricing.CoxRossRubinsteinVanillaEngine, "step_count", 0),
-        (pricing.CoxRossRubinsteinVanillaEngine, "step_count", 1_000_001),
-        (pricing.MonteCarloVanillaEngine, "path_count", 0),
-        (pricing.MonteCarloVanillaEngine, "path_count", 10_000_001),
-        (pricing.MonteCarloVanillaEngine, "max_active_workers", -1),
-        (pricing.FiniteDifferenceVanillaEngine, "asset_step_count", 2),
-        (pricing.FiniteDifferenceVanillaEngine, "time_step_count", 0),
-        (pricing.FiniteDifferenceVanillaEngine, "asset_upper_boundary", 0.0),
-        (pricing.FiniteDifferenceVanillaEngine, "asset_upper_boundary", math.nan),
-        (pricing.FiniteDifferenceHestonVanillaEngine, "variance_step_count", 2),
-        (pricing.FiniteDifferenceHestonVanillaEngine, "asset_step_count", 2),
-        (pricing.FiniteDifferenceHestonVanillaEngine, "time_step_count", 0),
-        (
-            pricing.FiniteDifferenceHestonVanillaEngine,
-            "variance_upper_boundary",
-            -1.0,
-        ),
-        (
-            pricing.FiniteDifferenceHestonVanillaEngine,
-            "variance_upper_boundary",
-            math.inf,
-        ),
-        (pricing.FiniteDifferenceHestonVanillaEngine, "asset_upper_boundary", 0.0),
-        (pricing.QuadratureBarrierEngine, "asset_step_count", 3),
-        (pricing.QuadratureBarrierEngine, "integration_standard_deviations", 0.0),
-        (
-            pricing.QuadratureBarrierEngine,
-            "integration_standard_deviations",
-            math.nan,
-        ),
-        (pricing.QuadratureVanillaEngine, "time_step_count", 0),
-        (pricing.AnalyticHestonEuropeanEngine, "absolute_tolerance", -1.0),
-        (pricing.AnalyticHestonEuropeanEngine, "absolute_tolerance", math.nan),
-        (pricing.AnalyticHestonEuropeanEngine, "relative_tolerance", -1.0),
-        (pricing.AnalyticHestonEuropeanEngine, "relative_tolerance", math.inf),
-        (pricing.AnalyticHestonEuropeanEngine, "max_evaluations", 0),
-    ]
-    for factory, field, invalid in cases:
-        with subtests.test(engine=factory.__name__, field=field):
-            with pytest.raises(InvalidInputError) as caught:
-                factory(**{field: invalid})
-            assert field in str(caught.value)
 
 
 def test_surface_diagnostics_identify_the_invalid_node():

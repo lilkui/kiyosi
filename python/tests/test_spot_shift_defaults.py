@@ -1,58 +1,67 @@
-"""Spot shift defaults and replayability for Monte Carlo barrier Greeks."""
+"""Product-specific spot shifts and numerical Greek controls."""
 
 import inspect
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 from kiyosi import InvalidInputError
 from kiyosi import instruments as i
-from kiyosi import market as m
 from kiyosi import pricing as p
 from kiyosi.pricing import numerical_greeks
 from price_differences import price_differences
+from test_binomial import END, START, contract, market
+
+
+@pytest.mark.parametrize(
+    "factory,kind,direction,shift",
+    (
+        (p.MonteCarloVanillaEngine, i.EuropeanOption, "put", 0.01),
+        (p.MonteCarloVanillaEngine, i.AmericanOption, "put", 8.0),
+        (p.QuadratureVanillaEngine, i.EuropeanOption, "call", 0.01),
+    ),
+)
+def test_vanilla_spot_shift_selects_the_product_default(
+    factory, kind, direction, shift
+):
+    engine = (
+        factory(path_count=256, step_count=4, seed=42)
+        if factory is p.MonteCarloVanillaEngine
+        else factory()
+    )
+    option, context = contract(kind, direction), market()
+    default = inspect.signature(numerical_greeks).parameters["spot_shift"].default
+    assert default is Ellipsis
+    expected = engine.price_with_greeks(option, context, "delta").require("delta")
+    for value in (default, None, shift):
+        result = numerical_greeks(engine, option, context, "delta", spot_shift=value)
+        assert result.require("delta") == expected, value
 
 
 def test_barrier_greek_signature_defaults_can_be_forwarded(subtests):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
     vanilla = {
         "option_type": "call",
         "strike": 100,
-        "effective_time": start,
-        "expiry_time": end,
+        "effective_time": START,
+        "expiry_time": END,
     }
-    context = m.PricingContext(
-        model_parameters=m.BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-        ),
-        spot_price=100,
-        valuation_time=start,
-    )
-    for engine, option in (
-        (
-            p.MonteCarloBarrierEngine(path_count=64, seed=42),
-            i.BarrierOption(**vanilla, barrier_level=120, barrier_type="up_and_out"),
-        ),
-        (
-            p.MonteCarloBarrierEngine(path_count=64, seed=42),
-            i.DoubleBarrierOption(
-                **vanilla, lower_barrier=80, upper_barrier=120, barrier_type="knock_out"
-            ),
+    engine = p.MonteCarloBarrierEngine(path_count=64, seed=42)
+    context = market()
+    default = inspect.signature(numerical_greeks).parameters["spot_shift"].default
+    for option in (
+        i.BarrierOption(**vanilla, barrier_level=120, barrier_type="up_and_out"),
+        i.DoubleBarrierOption(
+            **vanilla, lower_barrier=80, upper_barrier=120, barrier_type="knock_out"
         ),
     ):
-        with subtests.test(engine=type(engine).__name__):
-            default = (
-                inspect.signature(numerical_greeks).parameters["spot_shift"].default
+        with subtests.test(contract=type(option).__name__):
+            expected = numerical_greeks(engine, option, context, "delta").require(
+                "delta"
             )
-            assert default is Ellipsis
-            expected = numerical_greeks(engine, option, context, "delta")
-            actual = numerical_greeks(
-                engine, option, context, "delta", spot_shift=default
-            )
-            assert actual.delta == expected.delta
-            explicit = numerical_greeks(
-                engine, option, context, "delta", spot_shift=0.01
-            )
-            assert actual.delta == explicit.delta
+            for value in (default, 0.01):
+                actual = numerical_greeks(
+                    engine, option, context, "delta", spot_shift=value
+                )
+                assert actual.require("delta") == expected
             near = context.replace(spot_price=119.995)
             default_native = engine.price_with_greeks(option, near, ["delta", "gamma"])
             assert default_native.status("delta") == "stencil_unavailable"
@@ -75,17 +84,8 @@ def test_barrier_greek_signature_defaults_can_be_forwarded(subtests):
 
 
 def test_numerical_greeks_use_shared_defaults_and_request_controls(subtests):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    option = i.EuropeanOption(
-        option_type="call", strike=100, effective_time=start, expiry_time=end
-    )
-    context = m.PricingContext(
-        model_parameters=m.BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-        ),
-        spot_price=100,
-        valuation_time=start + timedelta(days=100),
-    )
+    option = contract(i.EuropeanOption)
+    context = market(valuation=START + timedelta(days=100))
     controls = {
         "spot_shift": 0.5,
         "volatility_shift": 0.02,

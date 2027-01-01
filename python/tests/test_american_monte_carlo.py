@@ -2,7 +2,6 @@
 
 import math
 from functools import partial
-from itertools import repeat
 
 import pytest
 from kiyosi import (
@@ -19,7 +18,7 @@ from kiyosi.pricing import (
     MonteCarloVanillaEngine,
     numerical_greeks,
 )
-from support.assertions import assert_rejection
+from support.assertions import assert_rejection, assert_strike_batch_limit
 from test_binomial import END, START, market
 
 
@@ -30,14 +29,13 @@ def contract(direction="put", strike=100):
 
 
 def test_american_strike_batch_stops_reading_at_workspace_limit():
-    limit = 1 << 24
-
-    def strikes():
-        yield from repeat(100.0, limit + 1)
-        pytest.fail("read past the first strike exceeding the workspace limit")
-
-    with pytest.raises(InvalidInputError, match="strike batch workspace"):
-        MonteCarloVanillaEngine().price_strikes(contract(), market(), strikes=strikes())
+    assert_strike_batch_limit(
+        MonteCarloVanillaEngine(),
+        contract(),
+        market(),
+        1 << 24,
+        "strike batch workspace",
+    )
 
 
 def test_shift_validation_and_failure_state():

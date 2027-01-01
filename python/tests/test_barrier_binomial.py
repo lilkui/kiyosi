@@ -1,7 +1,6 @@
 """Single-barrier CRR contracts, event handling and independent references."""
 
 import math
-import numbers
 from datetime import datetime, timedelta
 
 import pytest
@@ -62,42 +61,16 @@ def option(kind="down_and_out", direction="call", **changes):
     return BarrierOption(**terms)
 
 
-def test_defaults_strict_settings_and_owned_values():
-    factory = pricing.CoxRossRubinsteinBarrierEngine
-    assert factory().step_count == 256
-    assert repr(factory()) == "CoxRossRubinsteinBarrierEngine(step_count=256)"
-
-    class Index:
-        def __index__(self):
-            return 17
-
-    numbers.Integral.register(Index)
-    assert factory(step_count=Index()).step_count == 17
-    for steps in (1, 1_000_000):
-        engine = factory(step_count=steps)
-        assert engine.step_count == steps
-        with pytest.raises(AttributeError):
-            engine.step_count = 2
-    for value in (0, -1, 1_000_001):
-        assert_rejection(InvalidInputError, factory, step_count=value)
-    for value in (True, False, 1.0, 1.5, "1", None):
-        with pytest.raises(TypeError):
-            factory(step_count=value)
-    for value in (2**31, -(2**31) - 1):
-        with pytest.raises(OverflowError):
-            factory(step_count=value)
-    with pytest.raises(TypeError):
-        factory(unknown=1)
-    with pytest.raises(TypeError):
-        factory(17)
-
-
 def test_only_requested_node_greeks_are_returned():
     for steps in (1, 2, 256):
         engine = pricing.CoxRossRubinsteinBarrierEngine(step_count=steps)
         contract, context = option(), market()
         result = engine.price_with_greeks(contract, context, greeks="all")
+        assert result.status("delta") == "available"
         assert result.delta is not None
+        assert result.status("gamma") == (
+            "available" if steps >= 2 else "stencil_unavailable"
+        )
         assert (result.gamma is not None) == (steps >= 2)
         for name in OTHER_GREEKS:
             assert getattr(result, name) is None

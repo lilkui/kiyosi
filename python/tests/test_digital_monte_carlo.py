@@ -12,7 +12,11 @@ from kiyosi import (
     pricing,
 )
 from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption
-from kiyosi.market import BlackScholesMertonParameters, PricingContext
+from kiyosi.market import (
+    BlackScholesMertonParameters,
+    PricingContext,
+    RateTermStructure,
+)
 from support.assertions import assert_rejection
 
 START, END = (datetime(2025, 1, 1), datetime(2026, 1, 1))
@@ -105,49 +109,8 @@ def test_prices_and_supported_greeks_match_analytic_contracts(
                     assert getattr(actual, name) is None
 
 
-def test_defaults_representations_and_validation_order():
+def test_unsupported_rate_curve_precedes_expiry_and_quote_validation():
     mc = pricing.MonteCarloDigitalEngine()
-    vanilla = pricing.MonteCarloVanillaEngine()
-    for name in (
-        "path_count",
-        "seed",
-        "max_active_workers",
-        "sampling",
-        "antithetic",
-    ):
-        assert getattr(mc, name) == getattr(vanilla, name)
-        with pytest.raises(AttributeError):
-            setattr(mc, name, getattr(mc, name))
-    assert "MonteCarloDigitalEngine" in pricing.__all__
-    for field in ("path_count", "max_active_workers", "seed"):
-        for value in (True, 1.5, 2.0, "3", None if field != "seed" else object()):
-            with pytest.raises(TypeError):
-                pricing.MonteCarloDigitalEngine(**{field: value})
-        with pytest.raises(OverflowError):
-            pricing.MonteCarloDigitalEngine(**{field: 1 << 100})
-    with pytest.raises(TypeError):
-        pricing.MonteCarloDigitalEngine(sampling=True)
-    assert_rejection(ValueError, pricing.MonteCarloDigitalEngine, sampling="unknown")
-    for fields in ({"antithetic": 1}, {"unknown": 1}):
-        with pytest.raises(TypeError):
-            pricing.MonteCarloDigitalEngine(**fields)
-    for fields in (
-        {"path_count": 0},
-        {"path_count": 10000001},
-        {"max_active_workers": -1},
-        {"path_count": 3, "sampling": "sobol"},
-    ):
-        assert_rejection(
-            InvalidInputError,
-            pricing.MonteCarloDigitalEngine,
-            **fields,
-        )
-    for seed in (-1, 2**64):
-        with pytest.raises(OverflowError):
-            pricing.MonteCarloDigitalEngine(seed=seed)
-    for seed in (0, 2**64 - 1):
-        assert pricing.MonteCarloDigitalEngine(seed=seed).seed == seed
-    from kiyosi.market import RateTermStructure
 
     curve = RateTermStructure(
         reference_time=START,

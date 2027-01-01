@@ -105,53 +105,9 @@ def test_terminal_price_matches_quadrature_with_sampling_error():
     assert upper > result.price
 
 
-def test_defaults_strict_representations_and_validation(subtests):
+def test_invalid_spot_shift_and_unsupported_rate_curves():
     engine = MC()
-    assert (
-        (
-            engine.path_count,
-            engine.seed,
-            engine.max_active_workers,
-            engine.sampling,
-            engine.antithetic,
-        )
-    ) == ((131072, None, 0, "pseudo_random", False))
-    for field in ("path_count", "max_active_workers", "seed"):
-        for value, error in (
-            (True, TypeError),
-            (2.5, TypeError),
-            (2**80, OverflowError),
-        ):
-            with subtests.test(field=field, value=value), pytest.raises(error):
-                MC(**{field: value})
-    for fields in ({"antithetic": 1}, {"sampling": 1}, {"unknown": 1}):
-        with pytest.raises(TypeError):
-            MC(**fields)
-    assert_rejection(ValueError, MC, sampling="invalid")
-    for fields in (
-        {"path_count": 0},
-        {"max_active_workers": -1},
-        {"path_count": 31, "sampling": "sobol"},
-    ):
-        assert_rejection(InvalidInputError, lambda fields=fields: MC(**fields))
-    with pytest.raises(AttributeError):
-        engine.seed = 42
     note, context = phoenix(), market()
-    for operation in (
-        lambda: engine.price(object(), context),
-        lambda: engine.price_with_statistics(object(), context),
-        lambda: implied_coupon(engine, note, context, True),
-        lambda: implied_coupon(engine, note, context, 1, max_iterations=True),
-        lambda: implied_coupon(
-            engine,
-            note,
-            context,
-            1,
-            quote_convention="shift_maturity_coupon",
-        ),
-    ):
-        with pytest.raises(TypeError):
-            operation()
     assert_rejection(
         InvalidInputError,
         lambda: numerical_greeks(engine, note, context, "delta", spot_shift=0),

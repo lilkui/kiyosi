@@ -6,12 +6,10 @@ from datetime import datetime, timedelta
 
 import pytest
 from kiyosi import (
-    InvalidInputError,
     pricing,
 )
 from kiyosi.pricing import MonteCarloAccumulatorEngine as MC
 from kiyosi.pricing import numerical_greeks
-from support.assertions import assert_rejection
 from support.terminal import assert_terminal_greeks
 from test_accumulator import START, contract, market, terminal_reference
 
@@ -43,58 +41,6 @@ def test_terminal_and_multidate_prices_match_independent_references():
         assert upper - lower == pytest.approx(
             2 * 1.959963984540054 * result.standard_error, rel=0, abs=1e-12
         )
-
-
-def test_strict_settings_protocols_defaults_and_ownership(subtests):
-    assert "MonteCarloAccumulatorEngine" in pricing.__all__
-    engine = MC()
-    assert (
-        (
-            engine.path_count,
-            engine.seed,
-            engine.max_active_workers,
-            engine.sampling,
-            engine.antithetic,
-        )
-    ) == ((131072, None, 0, "pseudo_random", False))
-    for field in ("path_count", "max_active_workers", "seed"):
-        for value, error in (
-            (True, TypeError),
-            (2.5, TypeError),
-            (2**80, OverflowError),
-        ):
-            with subtests.test(field=field, value=value), pytest.raises(error):
-                MC(**{field: value})
-    with pytest.raises(OverflowError):
-        MC(seed=-1)
-    for fields in ({"antithetic": 1}, {"sampling": 1}, {"unknown": 1}):
-        with pytest.raises(TypeError):
-            MC(**fields)
-    assert_rejection(ValueError, MC, sampling="invalid")
-    for fields in (
-        {"path_count": 0},
-        {"path_count": 10000001},
-        {"max_active_workers": -1},
-        {"path_count": 31, "sampling": "sobol"},
-    ):
-        assert_rejection(InvalidInputError, lambda fields=fields: MC(**fields))
-    with pytest.raises(AttributeError):
-        engine.seed = 42
-    context = market()
-    for operation in (
-        lambda: engine.price(object(), context),
-        lambda: engine.price_with_statistics(object(), context),
-        lambda: pricing.implied_volatility(
-            engine,
-            object(),
-            context,
-            1,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        ),
-    ):
-        with pytest.raises(TypeError):
-            operation()
 
 
 def test_shared_greeks_scalar_bumps_and_implied_volatility():

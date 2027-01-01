@@ -730,14 +730,21 @@ fn settings_validate_without_allocating_within_the_workspace_bound() {
             ..defaults
         },
     ] {
-        assert!(matches!(
+        let errors = [
             FiniteDifferenceVanillaEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-        assert!(matches!(
             FiniteDifferenceDigitalEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
+            FiniteDifferenceBarrierEngine::new(settings).unwrap_err(),
+            FiniteDifferenceDoubleBarrierEngine::new(settings).unwrap_err(),
+            FiniteDifferenceBinaryBarrierEngine::new(settings).unwrap_err(),
+            FiniteDifferenceAccumulatorEngine::new(settings).unwrap_err(),
+            FiniteDifferenceAutocallableEngine::new(settings).unwrap_err(),
+        ];
+        for error in errors {
+            assert!(
+                matches!(error, Error::InvalidInput(_)),
+                "{settings:?}: {error}"
+            );
+        }
     }
 }
 

@@ -111,46 +111,6 @@ fn continuous_survival_preserves_a_one_ulp_gap_to_either_barrier() -> Result<()>
 }
 
 #[test]
-fn tiny_volatility_payoffs_match_the_vanilla_limit() {
-    let sigma = 1e-17;
-    let engine = MonteCarloBarrierEngine::new(MonteCarloSettings {
-        path_count: 32768,
-        seed: Some(42),
-        sampling: MonteCarloSampling::Sobol,
-        ..Default::default()
-    })
-    .unwrap();
-    for spot in [1.0, 1e16] {
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(0.0, 0.0, sigma).unwrap(),
-            spot,
-            Date::new(2025, 1, 1).unwrap().start_of_day(),
-        )
-        .unwrap();
-        let expected = spot * sigma / std::f64::consts::TAU.sqrt();
-        for direction in [OptionType::Call, OptionType::Put] {
-            for scheduled in [false, true] {
-                let mut t = terms(direction, DoubleBarrierType::KnockOut);
-                t.strike = spot;
-                t.lower_barrier = 0.8 * spot;
-                t.upper_barrier = 1.2 * spot;
-
-                if scheduled {
-                    t.observation_schedule =
-                        Some(fixture_schedule(vec![t.expiry_time], t.calendar.as_ref()));
-                }
-                let option = DoubleBarrierOption::new(t).unwrap();
-                let actual = engine.price(&option, &context).unwrap();
-                assert!(
-                    (actual - expected).abs() < 1e-3 * expected,
-                    "{spot} {direction:?} scheduled={scheduled}: {actual} != {expected}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn continuous_prices_and_shared_sample_greeks_match_independent_references() {
     for (direction, price, delta, gamma) in [
         (

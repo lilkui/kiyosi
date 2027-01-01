@@ -137,16 +137,16 @@ def test_defaults_signatures_and_lossless_conversion(subtests):
         for value in (0, -1, math.nan, math.inf):
             with (
                 subtests.test(name=name, value=value),
-                pytest.raises(InvalidInputError),
+                pytest.raises(InvalidInputError, match=name),
             ):
                 FiniteDifferenceHestonVanillaEngine(**{name: value})
-    for kwargs in (
-        {"asset_step_count": 2},
-        {"variance_step_count": 2},
-        {"time_step_count": 0},
+    for name, value in (
+        ("asset_step_count", 2),
+        ("variance_step_count", 2),
+        ("time_step_count", 0),
     ):
-        with subtests.test(kwargs=kwargs), pytest.raises(InvalidInputError):
-            FiniteDifferenceHestonVanillaEngine(**kwargs)
+        with subtests.test(name=name), pytest.raises(InvalidInputError, match=name):
+            FiniteDifferenceHestonVanillaEngine(**{name: value})
     with pytest.raises(AttributeError):
         engine.time_step_count = 1
 

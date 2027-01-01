@@ -30,6 +30,7 @@ from kiyosi.market import (
 from kiyosi.pricing import (
     CouponQuoteConvention,
     FiniteDifferenceAutocallableEngine,
+    MonteCarloAutocallableEngine,
     QuadratureAutocallableEngine,
     implied_coupon,
 )
@@ -416,6 +417,23 @@ def test_independent_quantlib_terminal_quote():
         quote_convention="preserve_maturity_coupon",
     )
     assert solved["first_observation_coupon"] == pytest.approx(0.18, rel=0, abs=1e-8)
+
+
+@pytest.mark.parametrize(
+    "factory", (FiniteDifferenceAutocallableEngine, MonteCarloAutocallableEngine)
+)
+def test_phoenix_solver_rejects_invalid_quotes_and_controls(factory):
+    engine, note, context = factory(), phoenix(), market()
+    with pytest.raises(TypeError):
+        implied_coupon(engine, note, context, True)
+    with pytest.raises(TypeError):
+        implied_coupon(engine, note, context, 1, max_iterations=True)
+    with pytest.raises(TypeError):
+        implied_coupon(
+            engine, note, context, 1, quote_convention="shift_maturity_coupon"
+        )
+    with pytest.raises(OverflowError):
+        implied_coupon(engine, note, context, 1, max_iterations=2**40)
 
 
 def test_bounds_defaults_and_validation_order():

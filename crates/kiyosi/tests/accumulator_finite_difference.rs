@@ -490,25 +490,6 @@ fn validation_order_domains_and_failures_preserve_engine_and_inputs() {
     let option = option(day(1, 6));
     let engine = FiniteDifferenceAccumulatorEngine::default();
     assert_eq!(engine.settings(), FiniteDifferenceSettings::default());
-    for settings in [
-        FiniteDifferenceSettings {
-            asset_step_count: 2,
-            ..Default::default()
-        },
-        FiniteDifferenceSettings {
-            time_step_count: 0,
-            ..Default::default()
-        },
-        FiniteDifferenceSettings {
-            asset_upper_boundary: Some(f64::NAN),
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            FiniteDifferenceAccumulatorEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
     for at in [
         Date::new(2024, 12, 31).unwrap().start_of_day(),
         Timestamp::new(day(1, 6).date(), 0, 0, 0, 1).unwrap(),

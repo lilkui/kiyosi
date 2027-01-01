@@ -2,12 +2,9 @@
 
 import importlib
 import math
-import numbers
 from datetime import datetime, timedelta
 from functools import partial
-from itertools import repeat
 from struct import calcsize
-from typing import get_args
 
 import pytest
 import QuantLib as ql
@@ -25,26 +22,16 @@ from kiyosi.instruments import (
 from kiyosi.market import RateTermStructure
 from kiyosi.pricing import (
     AnalyticEuropeanEngine,
-    FiniteDifferenceBarrierEngine,
     FiniteDifferenceDigitalEngine,
-    FiniteDifferenceDoubleBarrierEngine,
     FiniteDifferenceHestonVanillaEngine,
-    FiniteDifferenceScheme,
     FiniteDifferenceVanillaEngine,
     implied_volatility,
     numerical_greeks,
 )
-from support.assertions import assert_rejection
+from support.assertions import assert_rejection, assert_strike_batch_limit
 from test_binomial import DIGITAL, END, START, VANILLA, contract, market
 
 KINDS = (*VANILLA, *DIGITAL)
-FACTORIES = (
-    FiniteDifferenceVanillaEngine,
-    FiniteDifferenceDigitalEngine,
-    FiniteDifferenceBarrierEngine,
-    FiniteDifferenceDoubleBarrierEngine,
-)
-SCHEMES = ("explicit_euler", "implicit_euler", "crank_nicolson", "rannacher")
 
 
 @pytest.mark.parametrize("heston", (False, True), ids=("bsm", "heston"))
@@ -59,12 +46,13 @@ def test_fd_strike_batch_stops_reading_at_workspace_limit(heston):
     context = heston_context() if heston else market()
     limit = (1 << 28) // (calcsize("P") + 3 * calcsize("d"))
 
-    def strikes():
-        yield from repeat(100.0, limit + 1)
-        pytest.fail("read past the first strike exceeding the workspace limit")
-
-    with pytest.raises(InvalidInputError, match="strike batch exceeds workspace"):
-        engine.price_strikes(contract(EuropeanOption), context, strikes=strikes())
+    assert_strike_batch_limit(
+        engine,
+        contract(EuropeanOption),
+        context,
+        limit,
+        "strike batch exceeds workspace",
+    )
 
 
 def test_surface_stops_reading_strikes_at_workspace_limit(subtests):
@@ -104,66 +92,6 @@ def engine_for(kind, **settings):
     )(**settings)
 
 
-def test_settings_defaults_representation_validation_and_immutability():
-    @numbers.Integral.register
-    class Index:
-        def __index__(self):
-            return 17
-
-    assert get_args(FiniteDifferenceScheme) == SCHEMES
-    for factory in FACTORIES:
-        engine = factory()
-        assert (
-            (
-                engine.asset_step_count,
-                engine.time_step_count,
-                engine.scheme,
-                engine.asset_upper_boundary,
-            )
-        ) == ((800, 400, "rannacher", None))
-        assert factory(asset_step_count=Index()).asset_step_count == 17
-        for count in (3, 10_001, 1_000_000):
-            assert factory(asset_step_count=count).asset_step_count == count
-        for count in (1, 100_001, 1_000_000):
-            assert factory(time_step_count=count).time_step_count == count
-        for name, minimum in (("asset_step_count", 3), ("time_step_count", 1)):
-            for bad in (-1, 0, minimum - 1):
-                assert_rejection(InvalidInputError, factory, **{name: bad})
-            for bad in (True, False, 1.0, 1.5, "3", None):
-                with pytest.raises(TypeError):
-                    factory(**{name: bad})
-            for bad in (2**31, -(2**31) - 1):
-                with pytest.raises(OverflowError):
-                    factory(**{name: bad})
-        for name in ("asset_step_count", "time_step_count"):
-            assert_rejection(InvalidInputError, factory, **{name: 2**31 - 1})
-        for bad in (0, -1, math.nan, math.inf):
-            assert_rejection(InvalidInputError, factory, asset_upper_boundary=bad)
-        for bad in (True, "400", object()):
-            with pytest.raises(TypeError):
-                factory(asset_upper_boundary=bad)
-        for bad in (None, 0, True):
-            with pytest.raises(TypeError):
-                factory(scheme=bad)
-        assert_rejection(ValueError, factory, scheme="CrankNicolson")
-        for choice in SCHEMES:
-            assert factory(scheme=choice).scheme == choice
-        with pytest.raises(TypeError):
-            factory(unknown=1)
-        with pytest.raises(TypeError):
-            factory(400)
-        with pytest.raises(TypeError):
-            factory(asset_step_count=0, asset_upper_boundary=True)
-        for name in (
-            "asset_step_count",
-            "time_step_count",
-            "scheme",
-            "asset_upper_boundary",
-        ):
-            with pytest.raises(AttributeError):
-                setattr(engine, name, 1)
-
-
 @pytest.mark.parametrize("kind", KINDS)
 def test_analysis_requests_shifts_failures_and_input_ownership(kind):
     engine, option, context = engine_for(kind), contract(kind), market()
@@ -188,10 +116,11 @@ def test_analysis_requests_shifts_failures_and_input_ownership(kind):
         engine.price_with_greeks(option, context, "delta", greeks="all")
     assert_rejection(ValueError, engine.price_with_greeks, option, context, "unknown")
     for shift in (1e-300, 100):
-        assert (
-            numerical_greeks(engine, option, context, "speed", spot_shift=shift).speed
-            is None
+        unavailable = numerical_greeks(
+            engine, option, context, "speed", spot_shift=shift
         )
+        assert unavailable.status("speed") == "stencil_unavailable"
+        assert unavailable.speed is None
     assert engine.price(option, context) == baseline
     assert (
         (
@@ -202,7 +131,8 @@ def test_analysis_requests_shifts_failures_and_input_ownership(kind):
     ) == ((100, 0.2, None))
     result = engine.price_with_greeks(option, context, "delta")
     del engine, option, context
-    assert math.isfinite(result.price) and math.isfinite(result.delta)
+    assert result.price == baseline
+    assert math.isfinite(result.require("delta"))
 
 
 def test_curve_greek_bumps_preserve_existing_parallel_spread(subtests):

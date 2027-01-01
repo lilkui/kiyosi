@@ -14,51 +14,6 @@ from support.assertions import assert_rejection
 from test_accumulator import START, contract, market
 
 
-def test_settings_protocols_defaults_exports_and_ownership(subtests):
-    assert "FiniteDifferenceAccumulatorEngine" in pricing.__all__
-    engine = pricing.FiniteDifferenceAccumulatorEngine()
-    assert engine.asset_step_count == 800
-    assert engine.time_step_count == 400
-    assert engine.scheme == "rannacher"
-    assert engine.asset_upper_boundary is None
-    for field in ("asset_step_count", "time_step_count"):
-        for value in (True, 3.5, "800", None):
-            with (
-                subtests.test(field=field, value=value),
-                pytest.raises(TypeError),
-            ):
-                pricing.FiniteDifferenceAccumulatorEngine(**{field: value})
-        for value in (2**40, -(2**40)):
-            with pytest.raises(OverflowError):
-                pricing.FiniteDifferenceAccumulatorEngine(**{field: value})
-    for value in (True, "440", object()):
-        with pytest.raises(TypeError):
-            pricing.FiniteDifferenceAccumulatorEngine(asset_upper_boundary=value)
-    with pytest.raises(OverflowError):
-        pricing.FiniteDifferenceAccumulatorEngine(asset_upper_boundary=10**400)
-    for fields in (
-        {"asset_step_count": 2},
-        {"time_step_count": 0},
-        {"asset_upper_boundary": 0},
-        {"asset_upper_boundary": math.nan},
-        {"asset_upper_boundary": math.inf},
-    ):
-        assert_rejection(
-            InvalidInputError,
-            pricing.FiniteDifferenceAccumulatorEngine,
-            **fields,
-        )
-    assert_rejection(
-        ValueError, pricing.FiniteDifferenceAccumulatorEngine, scheme="unknown"
-    )
-    with pytest.raises(TypeError):
-        pricing.FiniteDifferenceAccumulatorEngine(scheme=True)
-    with pytest.raises(TypeError):
-        pricing.FiniteDifferenceAccumulatorEngine(extra=1)
-    with pytest.raises(AttributeError):
-        engine.asset_step_count = 400
-
-
 def test_native_interpolation_mixed_greeks_and_event_availability():
     option = contract(datetime(2025, 4, 1))
     engine = pricing.FiniteDifferenceAccumulatorEngine(asset_upper_boundary=440)

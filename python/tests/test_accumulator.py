@@ -347,34 +347,6 @@ def test_applicability_order_and_unidentifiable_volatility():
     )
 
 
-def test_configuration_protocols_and_ownership(subtests):
-    engine = pricing.QuadratureAccumulatorEngine()
-    assert engine.asset_step_count == 512
-    assert engine.integration_standard_deviations == 8
-    assert "asset_step_count=512" in repr(engine)
-    with pytest.raises(AttributeError):
-        engine.asset_step_count = 1024
-    for value in (True, 4.5, "512"):
-        with subtests.test(value=value), pytest.raises(TypeError):
-            pricing.QuadratureAccumulatorEngine(asset_step_count=value)
-    with pytest.raises(OverflowError):
-        pricing.QuadratureAccumulatorEngine(asset_step_count=2**40)
-    with pytest.raises(TypeError):
-        pricing.QuadratureAccumulatorEngine(integration_standard_deviations=True)
-    for kwargs in (
-        {"asset_step_count": 3},
-        {"integration_standard_deviations": 0},
-        {"integration_standard_deviations": math.inf},
-        {"integration_standard_deviations": math.nan},
-    ):
-        with (
-            subtests.test(kwargs=kwargs),
-            pytest.raises(InvalidInputError) as error,
-        ):
-            pricing.QuadratureAccumulatorEngine(**kwargs)
-        assert type(error.value) is InvalidInputError
-
-
 def test_greek_availability_at_boundaries():
     option = contract()
     engine = pricing.QuadratureAccumulatorEngine()

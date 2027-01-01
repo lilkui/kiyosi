@@ -16,6 +16,13 @@ import kiyosi
 import pytest
 from kiyosi import _native, instruments, market, pricing
 from kiyosi.pricing import numerical_greeks
+from price_differences import price_differences
+
+
+@pytest.fixture(scope="module")
+def stub():
+    path = Path(kiyosi.__file__).parent / "_native.pyi"
+    return ast.parse(path.read_text(encoding="utf-8"))
 
 
 def stub_members(stub, node):
@@ -60,8 +67,6 @@ def test_engine_configuration_defaults_equality_and_replacement(subtests):
             assert original != object()
             with pytest.raises(TypeError):
                 hash(original)
-            if factory.__name__.startswith("FiniteDifference"):
-                assert original.time_step_count == 400
             for field, default in arguments.arguments.items():
                 with subtests.test(field=field):
                     value = getattr(original, field)
@@ -203,13 +208,12 @@ def test_contract_schedule_and_solver_signature_defaults_can_be_forwarded():
     )
     arguments.apply_defaults()
     result = engine.price_with_greeks(*arguments.args, **arguments.kwargs)
-    assert result.delta == engine.price_with_greeks(digital, context, "delta").delta
+    assert result.require("delta") == engine.price_with_greeks(
+        digital, context, "delta"
+    ).require("delta")
 
 
-def test_replacements_expose_declared_keyword_fields(subtests):
-    stub = ast.parse(
-        (Path(kiyosi.__file__).parent / "_native.pyi").read_text(encoding="utf-8")
-    )
+def test_replacements_expose_declared_keyword_fields(stub, subtests):
     for node in stub.body:
         if not isinstance(node, ast.ClassDef) or node.name.startswith("_"):
             continue
@@ -237,10 +241,8 @@ def test_replacements_expose_declared_keyword_fields(subtests):
                     assert parameter.default is Ellipsis
 
 
-def test_replacement_signature_defaults_can_be_forwarded(subtests):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    dates = {"effective_time": start, "expiry_time": end}
-    vanilla = dict(dates, option_type="call", strike=100)
+def test_market_replacement_signature_defaults_can_be_forwarded(subtests):
+    start = datetime(2025, 1, 1)
     model = market.BlackScholesMertonParameters(
         risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
     )
@@ -248,30 +250,6 @@ def test_replacement_signature_defaults_can_be_forwarded(subtests):
         model,
         market.PricingContext(
             model_parameters=model, spot_price=100, valuation_time=start
-        ),
-        instruments.AmericanOption(**vanilla),
-        instruments.CashOrNothingOption(**vanilla, payout=10),
-        instruments.AssetOrNothingOption(**vanilla),
-        instruments.GeometricAveragePriceOption(
-            **vanilla, averaging_start_time=start, realized_average=None
-        ),
-        instruments.ArithmeticAveragePriceOption(
-            **vanilla, averaging_start_time=start, realized_average=None
-        ),
-        instruments.BarrierOption(
-            **vanilla,
-            barrier_type="up_and_out",
-            barrier_level=120,
-            touch_state="untouched",
-        ),
-        instruments.RangeAccrualOption(
-            observation_clock_time=clock_time(),
-            **dates,
-            notional=1000,
-            annual_coupon_rate=0.12,
-            lower_bound=95,
-            upper_bound=110,
-            realized_hit_count=3,
         ),
     ]
     for value in values:
@@ -284,15 +262,10 @@ def test_replacement_signature_defaults_can_be_forwarded(subtests):
             replacement = replace(**defaults)
             assert replacement == value
             assert replacement is not value
-    assert values[-2].replace(touch_state=None).touch_state is None
-    assert values[-1].replace(realized_hit_count=None).realized_hit_count is None
 
 
-def test_native_greek_method_signatures_match_the_stubs(subtests):
+def test_native_greek_method_signatures_match_the_stubs(stub, subtests):
     assert not hasattr(pricing, "active_greek_controls")
-    stub = ast.parse(
-        (Path(kiyosi.__file__).parent / "_native.pyi").read_text(encoding="utf-8")
-    )
     for node in stub.body:
         if not isinstance(node, ast.ClassDef) or not node.name.endswith("Engine"):
             continue
@@ -348,89 +321,6 @@ def test_coupon_solver_exposes_keyword_controls():
         assert signature.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
 
 
-@pytest.mark.parametrize(
-    "kind,shift",
-    ((instruments.EuropeanOption, 0.01), (instruments.AmericanOption, 8.0)),
-)
-def test_monte_carlo_spot_shift_none_selects_each_product_default(kind, shift):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    context = market.PricingContext(
-        model_parameters=market.BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-        ),
-        spot_price=100,
-        valuation_time=start,
-    )
-    terms = {
-        "option_type": "put",
-        "strike": 100,
-        "effective_time": start,
-        "expiry_time": end,
-    }
-    engine = pricing.MonteCarloVanillaEngine(path_count=256, step_count=4, seed=42)
-    option = kind(**terms)
-    default = engine.price_with_greeks(option, context, "delta")
-    shift_default = inspect.signature(numerical_greeks).parameters["spot_shift"].default
-    assert shift_default is Ellipsis
-    assert numerical_greeks(
-        engine,
-        option,
-        context,
-        "delta",
-        spot_shift=shift_default,
-    ).require("delta") == default.require("delta")
-    assert numerical_greeks(
-        engine,
-        option,
-        context,
-        "delta",
-        spot_shift=shift,
-    ).require("delta") == default.require("delta")
-
-
-def test_numerical_spot_shift_none_uses_the_core_default(subtests):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    option = instruments.EuropeanOption(
-        option_type="call",
-        strike=100,
-        effective_time=start,
-        expiry_time=end,
-    )
-    context = market.PricingContext(
-        model_parameters=market.BlackScholesMertonParameters(
-            risk_free_rate=0.05, dividend_yield=0.02, volatility=0.2
-        ),
-        spot_price=100,
-        valuation_time=start,
-    )
-    engine = pricing.QuadratureVanillaEngine()
-    automatic = engine.price_with_greeks(option, context, "delta")
-    explicit = numerical_greeks(engine, option, context, "delta", spot_shift=0.01)
-    assert automatic.delta == explicit.delta
-    assert (
-        numerical_greeks(
-            engine,
-            option,
-            context,
-            "delta",
-            spot_shift=None,
-        ).delta
-        == explicit.delta
-    )
-    for invalid in (0, -1, float("nan"), float("inf")):
-        with (
-            subtests.test(invalid=invalid),
-            pytest.raises(kiyosi.InvalidInputError),
-        ):
-            numerical_greeks(
-                engine,
-                option,
-                context,
-                "delta",
-                spot_shift=invalid,
-            )
-
-
 def test_native_greek_methods_accept_uniform_controls(subtests):
     start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
     context = market.PricingContext(
@@ -476,39 +366,27 @@ def test_native_greek_methods_accept_uniform_controls(subtests):
         with subtests.test(
             engine=type(engine).__name__, instrument=type(option).__name__
         ):
-            result = numerical_greeks(
-                engine,
-                option,
-                context,
-                "delta",
-                spot_shift=0.2,
-                volatility_shift=0.001,
-                rate_shift=0.001,
-                time_shift=timedelta(days=2),
+            controls = {
+                "spot_shift": 0.2,
+                "volatility_shift": 0.001,
+                "rate_shift": 0.001,
+                "time_shift": timedelta(days=2),
+            }
+            result = numerical_greeks(engine, option, context, "delta", **controls)
+            reference = price_differences(
+                engine, option, context, ["delta"], **controls
             )
-            assert result.price == engine.price(option, context)
-            native = engine.price_with_greeks(
-                option,
-                context,
-                "delta",
-                spot_shift=0.2,
-                volatility_shift=0.001,
-                rate_shift=0.001,
-                time_shift=timedelta(days=2),
+            assert result.price == reference.price
+            assert result.require("delta") == pytest.approx(
+                reference.delta, rel=0, abs=1e-10
             )
+            native = engine.price_with_greeks(option, context, "delta", **controls)
             assert native.price == result.price
-            for control in (
-                "spot_shift",
-                "volatility_shift",
-                "rate_shift",
-                "time_shift",
-            ):
+            assert native.status("delta") == "available"
+            for control in controls:
                 with subtests.test(control=control), pytest.raises(TypeError):
                     engine.price_with_greeks(
-                        option,
-                        context,
-                        "delta",
-                        **{control: True},
+                        option, context, "delta", **{control: True}
                     )
             for control, value in (
                 ("spot_shift", 0),
@@ -533,10 +411,7 @@ def test_native_greek_methods_accept_uniform_controls(subtests):
                 engine.price_with_greeks(option, context, "delta", unknown=True)
 
 
-def test_constructors_and_factories_match_declared_keywords(subtests):
-    stub = ast.parse(
-        (Path(kiyosi.__file__).parent / "_native.pyi").read_text(encoding="utf-8")
-    )
+def test_constructors_and_factories_match_declared_keywords(stub, subtests):
     implied_volatility = next(
         node.args
         for node in stub.body
@@ -610,24 +485,7 @@ def test_constructors_and_factories_match_declared_keywords(subtests):
                     )
 
 
-@pytest.mark.parametrize(
-    "cls,required",
-    (
-        (instruments.BinaryBarrierOption, "payoff_type"),
-        (instruments.TouchOption, "payoff_type"),
-        (instruments.DoubleTouchOption, "payout"),
-    ),
-)
-def test_binary_and_touch_constructors_require_explicit_terms(cls, required):
-    signature = inspect.signature(cls)
-    assert signature.parameters[required].default is inspect.Parameter.empty
-    with pytest.raises(TypeError):
-        cls()
-
-
-def test_engine_constructors_expose_keyword_only_signatures(subtests):
-    package = Path(kiyosi.__file__).parent
-    stub = ast.parse((package / "_native.pyi").read_text(encoding="utf-8"))
+def test_engine_constructors_expose_keyword_only_signatures(stub, subtests):
     for node in stub.body:
         if not isinstance(node, ast.ClassDef) or not node.name.endswith("Engine"):
             continue
@@ -681,20 +539,6 @@ def test_domain_exception_hierarchy_and_diagnostics(subtests):
             assert restored.args == error.args
 
 
-@pytest.mark.parametrize("name", pricing.__all__)
-def test_monte_carlo_flags_require_builtin_bools(name):
-    bool_like = type(
-        "bool_", (), {"__module__": "numpy", "__bool__": lambda self: True}
-    )()
-    if name.startswith("MonteCarlo") and name.endswith("Engine"):
-        factory = getattr(pricing, name)
-        assert factory(antithetic=True).antithetic
-        assert not (factory(antithetic=False).antithetic)
-        for value in (1, None, bool_like):
-            with pytest.raises(TypeError):
-                factory(antithetic=value)
-
-
 def test_domain_rejections_preserve_native_conversion_exceptions(subtests):
     from datetime import datetime
 
@@ -722,9 +566,7 @@ def test_domain_rejections_preserve_native_conversion_exceptions(subtests):
         assert not isinstance(error.value, kiyosi.KiyosiError)
 
 
-def test_stub_docstrings_match_native_api(subtests):
-    package = Path(kiyosi.__file__).parent
-    stub = ast.parse((package / "_native.pyi").read_text(encoding="utf-8"))
+def test_stub_docstrings_match_native_api(stub, subtests):
     documented = set()
     for node in stub.body:
         if not isinstance(node, (ast.ClassDef, ast.FunctionDef)):
@@ -792,7 +634,7 @@ def test_docstring_sync_preserves_stub_when_replacement_fails(tmp_path, monkeypa
     assert list(stub.parent.iterdir()) == [stub]
 
 
-def test_installed_version_and_typed_exports():
+def test_installed_version_and_typed_exports(stub):
     workspace = Path(__file__).resolve().parents[2]
     version = tomllib.loads((workspace / "Cargo.toml").read_text())["workspace"][
         "package"
@@ -810,7 +652,6 @@ def test_installed_version_and_typed_exports():
     assert not hasattr(_native, "AutocallableObservation")
     assert not hasattr(_native, "autocallable_observations")
     assert not hasattr(instruments.SnowballObservation, "snowball")
-    stub = ast.parse((package / "_native.pyi").read_text(encoding="utf-8"))
     declarations = {
         node.name: node
         for node in stub.body

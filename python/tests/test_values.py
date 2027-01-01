@@ -297,6 +297,10 @@ def test_repr_exposes_terms_settings_and_results(subtests):
                 text = repr(engine)
                 assert name in text
                 assert "object at 0x" not in text
+    assert (
+        repr(p.CoxRossRubinsteinBarrierEngine())
+        == "CoxRossRubinsteinBarrierEngine(step_count=256)"
+    )
     assert "asset_step_count=123" in repr(
         p.FiniteDifferenceVanillaEngine(asset_step_count=123)
     )

@@ -4,8 +4,7 @@ import math
 import subprocess
 import sys
 import textwrap
-from datetime import datetime, timedelta
-from fractions import Fraction
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 
@@ -186,31 +185,7 @@ def test_terminal_price_and_confidence_interval_match_seeded_sampling(
     )
 
 
-def test_strict_representations_and_domain_boundaries(subtests):
-    for field in ("path_count", "step_count", "max_active_workers", "seed"):
-        for value in (True, False, 1.5, 2.0, Fraction(2, 1), "2", object()):
-            with (
-                subtests.test(field=field, value=value),
-                pytest.raises(TypeError),
-            ):
-                MonteCarloVanillaEngine(**{field: value})
-        for value in (-(2**64), 2**64):
-            with pytest.raises(OverflowError):
-                MonteCarloVanillaEngine(**{field: value})
-    for field, values in (
-        ("path_count", (0, -1, 10_000_001)),
-        ("step_count", (0, 10_001)),
-        ("max_active_workers", (-1,)),
-    ):
-        for value in values:
-            assert_rejection(
-                InvalidInputError,
-                MonteCarloVanillaEngine,
-                **{field: value},
-            )
-    for seed in (-1, 2**64):
-        with pytest.raises(OverflowError):
-            MonteCarloVanillaEngine(seed=seed)
+def test_vanilla_engine_preserves_extreme_valid_counts():
     for paths in (1, 10_000_000):
         for steps in (2, 10_000):
             engine = MonteCarloVanillaEngine(
@@ -227,10 +202,16 @@ def test_strict_representations_and_domain_boundaries(subtests):
                     engine.max_active_workers,
                 )
             ) == ((paths, steps, 2**64 - 1, 2**31 - 1))
-    with pytest.raises(TypeError):
-        MonteCarloVanillaEngine(unknown=1)
-    with pytest.raises(TypeError):
-        MonteCarloVanillaEngine(100)
+
+
+def test_at_the_money_call_retains_time_value_one_microsecond_before_expiry():
+    engine = MonteCarloVanillaEngine(path_count=257, seed=42, max_active_workers=4)
+    option = contract()
+    before = market(valuation=END - timedelta(microseconds=1))
+    estimate = engine.price_with_statistics(option, before)
+    assert estimate.price == engine.price(option, before)
+    assert estimate.price > 0
+    assert estimate.standard_error > 0
 
 
 def test_expiry_validation_failures_and_ownership():
@@ -261,8 +242,6 @@ def test_expiry_validation_failures_and_ownership():
         option,
         market(valuation=END + timedelta(microseconds=1)),
     )
-    before = datetime(2025, 12, 31, 23, 59, 59, 999999)
-    assert engine.price(option, market(valuation=before)) >= 0
     nodes = RateTermStructure(
         reference_time=START,
         times=[END, END + (END - START)],
@@ -435,44 +414,6 @@ def test_implied_volatility_seed_sharing_failures_and_thread_invariance():
     assert replay.price(option, repriced) == pytest.approx(quote, rel=0, abs=1e-8)
     assert unseeded.seed is None
     assert context.model_parameters.volatility == 0.2
-
-
-def test_sampling_choices_and_exact_representations(subtests):
-    from typing import get_args
-
-    from kiyosi.pricing import MonteCarloSampling
-
-    assert get_args(MonteCarloSampling) == (("pseudo_random", "sobol"))
-    default = MonteCarloVanillaEngine()
-    assert (default.step_count, default.seed, default.max_active_workers) == (
-        50,
-        None,
-        0,
-    )
-    assert default.sampling == "pseudo_random"
-    assert default.antithetic is False
-    for antithetic in (False, True):
-        engine = MonteCarloVanillaEngine(
-            path_count=1024, sampling="sobol", antithetic=antithetic
-        )
-        assert engine.sampling == "sobol"
-        assert engine.antithetic is antithetic
-        for field in ("sampling", "antithetic"):
-            with pytest.raises(AttributeError):
-                setattr(engine, field, getattr(engine, field))
-    for value in (True, 1, 1.0, b"sobol", None, []):
-        with subtests.test(value=value), pytest.raises(TypeError):
-            MonteCarloVanillaEngine(path_count=1024, sampling=value)
-    for value in ("Sobol", "", "pseudo-random"):
-        assert_rejection(
-            ValueError, MonteCarloVanillaEngine, path_count=1024, sampling=value
-        )
-    for value in (0, 1, 1.0, "true", None, [], object()):
-        with subtests.test(value=value), pytest.raises(TypeError):
-            MonteCarloVanillaEngine(antithetic=value)
-    # Representation conversion precedes core validation.
-    with pytest.raises(TypeError):
-        MonteCarloVanillaEngine(path_count=0, antithetic=1)
 
 
 def test_resolved_seed_preserves_configuration(subtests):

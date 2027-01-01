@@ -1,7 +1,6 @@
 """CRR public contracts shared by the Rust implementation."""
 
 import math
-import numbers
 from datetime import datetime, timedelta
 from functools import partial
 
@@ -134,35 +133,6 @@ def engine_for(kind, steps=256):
         else CoxRossRubinsteinDigitalEngine
     )
     return factory(step_count=steps)
-
-
-def test_configuration_representation_and_domain_boundaries():
-    @numbers.Integral.register
-    class Index:
-        def __index__(self):
-            return 17
-
-    for factory, default_steps in (
-        (CoxRossRubinsteinVanillaEngine, 256),
-        (CoxRossRubinsteinDigitalEngine, 257),
-    ):
-        assert factory().step_count == default_steps
-        assert factory(step_count=Index()).step_count == 17
-        for count in (1, 1_000_000):
-            engine = factory(step_count=count)
-            assert engine.step_count == count
-            with pytest.raises(AttributeError):
-                engine.step_count = 5
-        for count in (0, -1, 1_000_001):
-            assert_rejection(InvalidInputError, factory, step_count=count)
-        for count in (True, False, 1.0, 1.5, "1", None):
-            with pytest.raises(TypeError):
-                factory(step_count=count)
-        for count in (2**31, -(2**31) - 1):
-            with pytest.raises(OverflowError):
-                factory(step_count=count)
-        with pytest.raises(TypeError):
-            factory(unknown=1)
 
 
 @pytest.mark.parametrize(

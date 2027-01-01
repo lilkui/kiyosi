@@ -2,7 +2,6 @@
 
 import math
 from datetime import datetime, timedelta
-from itertools import repeat
 
 import pytest
 from kiyosi import (
@@ -22,7 +21,7 @@ from kiyosi.market import (
     PricingContext,
 )
 from kiyosi.pricing import numerical_greeks
-from support.assertions import assert_rejection
+from support.assertions import assert_rejection, assert_strike_batch_limit
 
 START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
 KINDS = (ArithmeticAveragePriceOption, GeometricAveragePriceOption)
@@ -55,17 +54,13 @@ def test_arithmetic_strike_batch_replays_scalar_prices():
 
 
 def test_arithmetic_strike_batch_stops_reading_at_workspace_limit():
-    limit = 1 << 24
-
-    def strikes():
-        yield from repeat(100.0, limit + 1)
-        pytest.fail("read past the first strike exceeding the workspace limit")
-
-    contract = option(ArithmeticAveragePriceOption)
-    with pytest.raises(InvalidInputError, match="strike batch workspace"):
-        pricing.MonteCarloAsianEngine().price_strikes(
-            contract, market(), strikes=strikes()
-        )
+    assert_strike_batch_limit(
+        pricing.MonteCarloAsianEngine(),
+        option(ArithmeticAveragePriceOption),
+        market(),
+        1 << 24,
+        "strike batch workspace",
+    )
 
 
 def market(spot=100, volatility=0.2, valuation=START, rate=0.04, dividend=0.01):
@@ -87,41 +82,6 @@ def option(kind, direction="call", strike=100, averaging=START, realized=None):
         expiry_time=END,
         realized_average=realized,
     )
-
-
-def test_constructor_exports_defaults_and_representation_errors(subtests):
-    cls = pricing.MonteCarloAsianEngine
-    assert "MonteCarloAsianEngine" in pricing.__all__
-    engine, vanilla = cls(), pricing.MonteCarloVanillaEngine()
-    for name in (
-        "path_count",
-        "step_count",
-        "seed",
-        "max_active_workers",
-        "sampling",
-        "antithetic",
-    ):
-        assert getattr(engine, name) == getattr(vanilla, name)
-    with pytest.raises(AttributeError):
-        engine.seed = 5
-    for name in ("path_count", "step_count", "max_active_workers", "seed"):
-        for value in (True, 2.5):
-            with subtests.test(name=name, value=value), pytest.raises(TypeError):
-                cls(**{name: value})
-        with subtests.test(name=name), pytest.raises(OverflowError):
-            cls(**{name: 1 << 100})
-    with pytest.raises(TypeError):
-        cls(100)
-    with pytest.raises(TypeError):
-        cls(antithetic=1)
-    for settings in (
-        {"path_count": 0},
-        {"step_count": 1},
-        {"step_count": 10001},
-        {"max_active_workers": -1},
-        {"sampling": "sobol", "path_count": 100},
-    ):
-        assert_rejection(InvalidInputError, cls, **settings)
 
 
 @pytest.mark.parametrize(

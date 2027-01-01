@@ -1,64 +1,25 @@
 """Vanilla quadrature contracts and independent numerical references."""
 
-import math
-
 import pytest
 import QuantLib as ql
 from kiyosi import (
-    InvalidInputError,
     pricing,
 )
 from kiyosi.instruments import AmericanOption, EuropeanOption
 from kiyosi.pricing import numerical_greeks
 from quantlib_reference import american
+from support.assertions import assert_strike_batch_limit
 from test_binomial import END, GREEKS, START, contract, market
 
 
 def test_american_quadrature_rejects_oversized_strike_iterable():
-    def strikes():
-        for _ in range(1_048_577):
-            yield 100.0
-        pytest.fail("read past the first strike exceeding the batch limit")
-
-    with pytest.raises(InvalidInputError, match="strike batch exceeds"):
-        pricing.QuadratureVanillaEngine().price_strikes(
-            contract(AmericanOption, "put"), market(), strikes=strikes()
-        )
-
-
-def test_settings_defaults_and_conversion_boundaries(subtests):
-    factory = pricing.QuadratureVanillaEngine
-    engine = factory()
-    assert engine.asset_step_count == 512
-    assert engine.time_step_count == 200
-    assert engine.integration_standard_deviations == 8
-    assert (
-        repr(engine)
-        == "QuadratureVanillaEngine(asset_step_count=512, time_step_count=200, "
-        "integration_standard_deviations=8.0)"
+    assert_strike_batch_limit(
+        pricing.QuadratureVanillaEngine(),
+        contract(AmericanOption, "put"),
+        market(),
+        1 << 20,
+        "strike batch exceeds",
     )
-    for field in ("asset_step_count", "time_step_count"):
-        for value, error in (
-            (True, TypeError),
-            (4.5, TypeError),
-            (2**31, OverflowError),
-        ):
-            with subtests.test(field=field, value=value), pytest.raises(error):
-                factory(**{field: value})
-    for fields in (
-        {"asset_step_count": 3},
-        {"time_step_count": 0},
-        {"integration_standard_deviations": 0},
-        {"integration_standard_deviations": math.nan},
-        {"integration_standard_deviations": math.inf},
-    ):
-        with subtests.test(fields=fields), pytest.raises(InvalidInputError):
-            factory(**fields)
-    for value in (True, "8", None):
-        with pytest.raises(TypeError):
-            factory(integration_standard_deviations=value)
-    with pytest.raises(AttributeError):
-        engine.time_step_count = 400
 
 
 @pytest.mark.parametrize("direction", ("call", "put"))

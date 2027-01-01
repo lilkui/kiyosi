@@ -409,30 +409,6 @@ fn validation_precedes_settlement_and_failures_preserve_reuse() {
         assert!(category(engine.price(&contract, &context).unwrap_err()));
     }
     let context = market(110.0, day(1, 2));
-    for settings in [
-        MonteCarloSettings {
-            path_count: 0,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            path_count: 10_000_001,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            max_active_workers: -1,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            path_count: 31,
-            sampling: MonteCarloSampling::Sobol,
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            MonteCarloAccumulatorEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
 
     assert!(matches!(
         kiyosi::numerical_greeks(

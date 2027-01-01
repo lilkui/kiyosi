@@ -25,7 +25,6 @@ from kiyosi.market import (
 )
 from kiyosi.pricing import (
     QuadratureAutocallableEngine,
-    implied_volatility,
     numerical_greeks,
 )
 from support.assertions import assert_decimal_equal, assert_rejection
@@ -171,21 +170,6 @@ def test_owned_defaults_replacement_and_strict_representations(subtests):
         note.replace(barrier_state=True)
     with pytest.raises(AttributeError):
         note.coupon_per_period = 1
-    engine = QuadratureAutocallableEngine()
-    assert ((engine.asset_step_count, engine.integration_standard_deviations)) == (
-        (512, 8)
-    )
-    with pytest.raises(TypeError):
-        engine.price(object(), market())
-    with pytest.raises(TypeError):
-        implied_volatility(
-            engine,
-            object(),
-            market(),
-            1,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
 
 
 def test_core_validation_order_errors_and_history():

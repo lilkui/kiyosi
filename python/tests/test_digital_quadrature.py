@@ -1,12 +1,10 @@
 """Digital Simpson integration, public contracts and independent references."""
 
-import math
 from datetime import datetime
 
 import pytest
 import QuantLib as ql
 from kiyosi import (
-    InvalidInputError,
     RootNotBracketedError,
     pricing,
 )
@@ -16,38 +14,6 @@ from quantlib_reference import digital, oracle
 from test_binomial import END, GREEKS, START, contract, market
 
 DIGITAL = (CashOrNothingOption, AssetOrNothingOption)
-
-
-def test_settings_defaults_and_conversion_boundaries(subtests):
-    factory = pricing.QuadratureDigitalEngine
-    engine = factory()
-    assert engine.asset_step_count == 512
-    assert engine.integration_standard_deviations == 8
-    assert (
-        repr(engine) == "QuadratureDigitalEngine(asset_step_count=512, "
-        "integration_standard_deviations=8.0)"
-    )
-    for value, error in (
-        (True, TypeError),
-        (4.5, TypeError),
-        (2**31, OverflowError),
-    ):
-        with subtests.test(value=value), pytest.raises(error):
-            factory(asset_step_count=value)
-    for fields in (
-        {"asset_step_count": 3},
-        {"integration_standard_deviations": 0},
-        {"integration_standard_deviations": -1},
-        {"integration_standard_deviations": math.nan},
-        {"integration_standard_deviations": math.inf},
-    ):
-        with subtests.test(fields=fields), pytest.raises(InvalidInputError):
-            factory(**fields)
-    for value in (True, "8", None):
-        with pytest.raises(TypeError):
-            factory(integration_standard_deviations=value)
-    with pytest.raises(AttributeError):
-        engine.asset_step_count = 1024
 
 
 def test_cash_and_asset_prices_and_greeks_match_quantlib(subtests):

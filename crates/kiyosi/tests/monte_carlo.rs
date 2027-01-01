@@ -536,73 +536,75 @@ fn analyses_share_one_seed_and_solvers_recover_seeded_quotes() {
 }
 
 #[test]
-fn settings_validate_boundaries_before_committing_an_engine() {
-    for paths in [i32::MIN, -1, 0, 10_000_001, i32::MAX] {
-        assert!(matches!(
-            MonteCarloVanillaEngine::new(
-                MonteCarloSettings {
-                    path_count: paths,
-                    ..Default::default()
-                }
-                .into()
-            )
-            .unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
-    for steps in [i32::MIN, 0, 10_001, i32::MAX] {
-        assert!(matches!(
-            MonteCarloVanillaEngine::new(MonteCarloGridSettings {
-                sampling: Default::default(),
-                step_count: steps
-            })
-            .unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-        assert!(matches!(
-            MonteCarloAsianEngine::new(MonteCarloGridSettings {
-                sampling: Default::default(),
-                step_count: steps
-            })
-            .unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
-    assert!(matches!(
-        MonteCarloVanillaEngine::new(
-            MonteCarloSettings {
-                max_active_workers: -1,
-                ..Default::default()
-            }
-            .into()
-        )
-        .unwrap_err(),
-        Error::InvalidInput(_)
-    ));
-    for paths in [1, 10_000_000] {
-        for steps in [2, 10_000] {
-            let settings = MonteCarloSettings {
-                path_count: paths,
-                seed: Some(u64::MAX),
-                max_active_workers: i32::MAX,
-                ..Default::default()
-            };
-            let vanilla = MonteCarloVanillaEngine::new(MonteCarloGridSettings {
-                sampling: settings,
-                step_count: steps,
-            })
-            .unwrap();
-            let asian = MonteCarloAsianEngine::new(MonteCarloGridSettings {
-                sampling: settings,
-                step_count: steps,
-            })
-            .unwrap();
-            assert_eq!(vanilla.settings().sampling, settings);
-            assert_eq!(asian.settings().sampling, settings);
-            assert_eq!(vanilla.settings().step_count, steps);
-            assert_eq!(asian.settings().step_count, steps);
+fn engines_share_sampling_defaults_and_validation() {
+    let defaults = MonteCarloSettings::default();
+    assert_eq!(
+        MonteCarloVanillaEngine::default().settings().sampling,
+        defaults
+    );
+    assert_eq!(
+        MonteCarloAsianEngine::default().settings().sampling,
+        defaults
+    );
+    assert_eq!(MonteCarloDigitalEngine::default().settings(), defaults);
+    assert_eq!(MonteCarloBarrierEngine::default().settings(), defaults);
+
+    let invalid_counts =
+        [i32::MIN, -1, 0, 10_000_001, i32::MAX].map(|path_count| MonteCarloSettings {
+            path_count,
+            ..defaults
+        });
+    for settings in invalid_counts.into_iter().chain([
+        MonteCarloSettings {
+            max_active_workers: -1,
+            ..defaults
+        },
+        MonteCarloSettings {
+            sampling: MonteCarloSampling::Sobol,
+            path_count: 3,
+            ..defaults
+        },
+        MonteCarloSettings {
+            sampling: MonteCarloSampling::Sobol,
+            path_count: 31,
+            ..defaults
+        },
+    ]) {
+        let errors = [
+            MonteCarloVanillaEngine::new(settings.into()).unwrap_err(),
+            MonteCarloAsianEngine::new(settings.into()).unwrap_err(),
+            MonteCarloDigitalEngine::new(settings).unwrap_err(),
+            MonteCarloBarrierEngine::new(settings).unwrap_err(),
+            MonteCarloAccumulatorEngine::new(settings).unwrap_err(),
+            MonteCarloAutocallableEngine::new(settings).unwrap_err(),
+        ];
+        for error in errors {
+            assert!(
+                matches!(error, Error::InvalidInput(_)),
+                "{settings:?}: {error}"
+            );
         }
     }
+}
+
+#[test]
+fn grid_settings_preserve_extreme_counts() -> Result<()> {
+    for path_count in [1, 10_000_000] {
+        for step_count in [2, 10_000] {
+            let settings = MonteCarloGridSettings {
+                sampling: MonteCarloSettings {
+                    path_count,
+                    seed: Some(u64::MAX),
+                    max_active_workers: i32::MAX,
+                    ..Default::default()
+                },
+                step_count,
+            };
+            assert_eq!(MonteCarloVanillaEngine::new(settings)?.settings(), settings);
+            assert_eq!(MonteCarloAsianEngine::new(settings)?.settings(), settings);
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -744,27 +746,20 @@ fn expiry_life_applicability_and_failed_requests_leave_inputs_unchanged() {
         .unwrap_err(),
         Error::UnsupportedOperation(_)
     ));
-    for time in [
-        Timestamp::new(Date::new(2024, 12, 31).unwrap(), 23, 59, 59, 999_999).unwrap(),
-        Timestamp::new(option.expiry_time().date(), 0, 0, 0, 1).unwrap(),
-    ] {
-        if time <= option.expiry_time() {
-            assert!(engine.price(&option, &at(time)).unwrap().is_finite());
-        } else {
-            assert!(matches!(
-                engine.price(&option, &at(time)),
-                Err(Error::InvalidInput(_))
-            ));
-        }
+    let before_start = at(option.effective_time().add_micros(-1).unwrap());
+    let before_expiry = at(expiry.add_micros(-1).unwrap());
+    for snapshot in [before_start, before_expiry] {
+        let estimate = engine.price_with_statistics(&option, &snapshot).unwrap();
+        let reference = AnalyticEuropeanEngine.price(&option, &snapshot).unwrap();
+        let price = engine.price(&option, &snapshot).unwrap();
+        assert_eq!(price, estimate.price());
+        assert!(price > 0.0);
+        assert!((price - reference).abs() < 4.0 * estimate.standard_error().unwrap());
     }
-    assert!(
-        engine
-            .price(
-                &option,
-                &at(Timestamp::new(Date::new(2025, 12, 31).unwrap(), 23, 59, 59, 999_999).unwrap())
-            )
-            .is_ok()
-    );
+    assert!(matches!(
+        engine.price(&option, &at(expiry.add_micros(1).unwrap())),
+        Err(Error::InvalidInput(_))
+    ));
     let curve = RateTermStructure::new(
         option.effective_time(),
         vec![expiry, (expiry).add_days(1).unwrap()],
@@ -1488,27 +1483,29 @@ fn grid_settings_roundtrip_and_validate_product_step_limits() -> Result<()> {
     assert_eq!(asian.settings(), settings);
     assert_eq!(MonteCarloVanillaEngine::new(vanilla.settings())?, vanilla);
     assert_eq!(MonteCarloAsianEngine::new(asian.settings())?, asian);
-    assert!(
-        MonteCarloVanillaEngine::new(MonteCarloGridSettings {
-            step_count: 1,
-            ..settings
-        })
-        .is_ok()
-    );
+    let single = MonteCarloGridSettings {
+        step_count: 1,
+        ..settings
+    };
+    assert_eq!(MonteCarloVanillaEngine::new(single)?.settings(), single);
     assert!(matches!(
-        MonteCarloAsianEngine::new(MonteCarloGridSettings {
-            step_count: 1,
-            ..settings
-        }),
+        MonteCarloAsianEngine::new(single),
         Err(Error::InvalidInput(_))
     ));
-    assert!(matches!(
-        MonteCarloVanillaEngine::new(MonteCarloGridSettings {
-            step_count: 0,
+    for step_count in [i32::MIN, 0, 10_001, i32::MAX] {
+        let invalid = MonteCarloGridSettings {
+            step_count,
             ..settings
-        }),
-        Err(Error::InvalidInput(_))
-    ));
+        };
+        assert!(matches!(
+            MonteCarloVanillaEngine::new(invalid),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            MonteCarloAsianEngine::new(invalid),
+            Err(Error::InvalidInput(_))
+        ));
+    }
     Ok(())
 }
 

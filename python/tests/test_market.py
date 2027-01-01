@@ -243,8 +243,12 @@ def test_negative_node_rates_are_valid_without_monotonic_factors():
         reference_time=REFERENCE, times=[MIDDLE, MATURITY], factors=[1.02, 0.99]
     )
     assert curve.factor(REFERENCE, MIDDLE) == 1.02
-    assert curve.forward_rate(REFERENCE) < 0
-    assert curve.forward_rate(MIDDLE) > 0
+    assert curve.forward_rate(REFERENCE) == pytest.approx(
+        -math.log(1.02) * 365 / 180, rel=0, abs=1e-14
+    )
+    assert curve.forward_rate(MIDDLE) == pytest.approx(
+        math.log(1.02 / 0.99) * 365 / 185, rel=0, abs=1e-14
+    )
     assert curve.factor(MIDDLE, MATURITY) == pytest.approx(
         0.99 / 1.02, rel=0, abs=1e-14
     )

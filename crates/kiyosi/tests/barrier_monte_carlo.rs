@@ -271,42 +271,60 @@ fn at_hit_rebate_greeks_require_a_usable_spot_stencil() {
 }
 
 #[test]
-fn tiny_volatility_payoffs_match_the_vanilla_limit() {
+fn single_and_double_knock_outs_match_the_vanilla_limit_at_tiny_volatility() -> Result<()> {
     let sigma = 1e-17;
     let engine = MonteCarloBarrierEngine::new(MonteCarloSettings {
         path_count: 32768,
         seed: Some(42),
         sampling: MonteCarloSampling::Sobol,
         ..Default::default()
-    })
-    .unwrap();
+    })?;
+    let start = day(1, 1);
+    let end = start.add_days(365)?;
     for spot in [1.0, 1e16] {
         let context = PricingContext::new(
-            BlackScholesMertonParameters::new(0.0, 0.0, sigma).unwrap(),
+            BlackScholesMertonParameters::new(0.0, 0.0, sigma)?,
             spot,
-            day(1, 1),
-        )
-        .unwrap();
+            start,
+        )?;
         let expected = spot * sigma / std::f64::consts::TAU.sqrt();
         for direction in [OptionType::Call, OptionType::Put] {
             for scheduled in [false, true] {
-                let mut t = terms(BarrierType::DownAndOut, direction);
-                t.strike = spot;
-                t.barrier_level = 0.8 * spot;
-
-                if scheduled {
-                    t.observation_schedule =
-                        Some(fixture_schedule(vec![t.expiry_time], t.calendar.as_ref()));
-                }
-                let option = BarrierOption::new(t).unwrap();
-                let actual = engine.price(&option, &context).unwrap();
-                assert!(
-                    (actual - expected).abs() < 1e-3 * expected,
-                    "{spot} {direction:?} scheduled={scheduled}: {actual} != {expected}"
+                let mut single = terms(BarrierType::DownAndOut, direction);
+                single.strike = spot;
+                single.barrier_level = 0.8 * spot;
+                let mut double = DoubleBarrierOptionTerms::new(
+                    direction,
+                    spot,
+                    start,
+                    end,
+                    0.8 * spot,
+                    1.2 * spot,
+                    DoubleBarrierType::KnockOut,
                 );
+                if scheduled {
+                    single.observation_schedule = Some(fixture_schedule(vec![end], None));
+                    double.observation_schedule = single.observation_schedule.clone();
+                }
+                for (kind, actual) in [
+                    (
+                        "single",
+                        engine.price(&BarrierOption::new(single)?, &context)?,
+                    ),
+                    (
+                        "double",
+                        engine.price(&DoubleBarrierOption::new(double)?, &context)?,
+                    ),
+                ] {
+                    assert!(
+                        (actual - expected).abs() < 1e-3 * expected,
+                        "{kind} {spot} {direction:?} scheduled={scheduled}: {actual} != {expected}"
+                    );
+                }
             }
         }
     }
+    Ok(())
 }
 
 #[test]
@@ -764,35 +782,7 @@ fn scheduled_hit_rebates_use_fixing_discount_and_expiry_is_not_an_extra_fixing()
 }
 
 #[test]
-fn settings_applicability_and_failure_categories_preserve_inputs() {
-    for settings in [
-        MonteCarloSettings {
-            path_count: 0,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            path_count: 10_000_001,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            max_active_workers: -1,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            path_count: 3,
-            sampling: MonteCarloSampling::Sobol,
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            MonteCarloBarrierEngine::new(settings).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
-    assert_eq!(
-        MonteCarloBarrierEngine::default().settings(),
-        MonteCarloSettings::default()
-    );
+fn applicability_and_failure_categories_preserve_inputs() {
     let engine = MonteCarloBarrierEngine::new(MonteCarloSettings {
         path_count: 32,
         seed: Some(42),

@@ -1,4 +1,4 @@
-"""Validated immutable edits of every exotic contract family."""
+"""Validated immutable edits of option contracts."""
 
 import inspect
 from datetime import datetime
@@ -9,11 +9,34 @@ from kiyosi import InvalidInputError
 from kiyosi import instruments as i
 from kiyosi.instruments import KnockInObservation
 from kiyosi.market import ObservationSchedule, TradingCalendar
+from support.assertions import assert_rejection
 
 START, END = datetime(2025, 1, 1), datetime(2026, 1, 1)
 
 
+VANILLA_AND_DIGITAL = (
+    i.AmericanOption,
+    i.EuropeanOption,
+    i.CashOrNothingOption,
+    i.AssetOrNothingOption,
+)
+
+
+def vanilla_and_digital_inputs():
+    for factory in VANILLA_AND_DIGITAL:
+        terms = {
+            "option_type": "call",
+            "strike": 100,
+            "effective_time": START,
+            "expiry_time": END,
+        }
+        if factory is i.CashOrNothingOption:
+            terms["payout"] = 10
+        yield factory, terms
+
+
 def contract_inputs():
+    yield from vanilla_and_digital_inputs()
     yield (
         i.BarrierOption,
         {
@@ -359,15 +382,18 @@ def test_every_field_replaces_without_mutating_omitted_terms_or_history(subtests
         factory = type(original)
         initial = {name: getattr(original, name) for name in original._STATE_FIELDS}
         with subtests.test(contract=type(original).__name__, operation="omission"):
-            assert original.replace() == original
-            assert original.replace() is not original
+            unchanged = original.replace()
+            assert unchanged == original
+            assert unchanged is not original
             forwarded = {
                 name: field.default
                 for name, field in inspect.signature(
                     original.replace
                 ).parameters.items()
             }
-            assert original.replace(**forwarded) == original
+            replay = original.replace(**forwarded)
+            assert replay == original
+            assert replay is not original
         for name in inspect.signature(original.replace).parameters:
             value = UPDATES.get(name)
             if name in {"observation_schedule", "knock_out_observation_schedule"}:
@@ -428,6 +454,32 @@ def test_every_field_replaces_without_mutating_omitted_terms_or_history(subtests
                         is None
                     )
                 assert original == factory(**initial)
+
+
+@pytest.mark.parametrize("factory,terms", list(vanilla_and_digital_inputs()))
+def test_vanilla_and_digital_replacements_own_their_terms(factory, terms):
+    original = factory(**terms)
+    changes = {
+        "option_type": "put",
+        "strike": 105,
+        "effective_time": END,
+        "expiry_time": datetime(2027, 1, 1),
+    }
+    updated = original.replace(**changes)
+    assert_rejection(InvalidInputError, original.replace, strike=0)
+    assert_rejection(
+        InvalidInputError, original.replace, expiry_time=datetime(2024, 1, 1)
+    )
+    assert_rejection(TypeError, original.replace, option_type=1)
+    assert_rejection(TypeError, original.replace, effective_time=START.date())
+    if factory is i.CashOrNothingOption:
+        assert_rejection(InvalidInputError, original.replace, payout=0)
+    elif factory is i.AssetOrNothingOption:
+        assert_rejection(TypeError, original.replace, payout=7)
+    assert original == factory(**terms)
+    del original
+    assert updated == factory(**(terms | changes))
+    assert updated.strike == 105
 
 
 def test_settlement_replacements_roundtrip_and_switch_cash_and_asset(subtests):
@@ -506,17 +558,6 @@ def test_validation_representation_errors_and_failure_state(subtests):
                 original.replace(unknown=1)
             with pytest.raises(TypeError):
                 original.replace(1)
-            if "observation_schedule" in fields:
-                assert (
-                    original.replace(observation_schedule=[END]).touch_state
-                    == original.touch_state
-                )
-                scheduled = original.replace(
-                    observation_schedule=[END],
-                    touch_state=original.touch_state,
-                )
-                assert scheduled.observation_times == ((END,))
-                assert scheduled.observation_mode == "scheduled"
 
 
 def test_monitoring_schedule_selects_mode_and_preserves_history_validation(subtests):
@@ -527,8 +568,10 @@ def test_monitoring_schedule_selects_mode_and_preserves_history_validation(subte
             scheduled = original.replace(
                 observation_schedule=[END], touch_state=original.touch_state
             )
+            assert original.replace(observation_schedule=[END]) == scheduled
+            assert scheduled.touch_state == original.touch_state
             assert scheduled.observation_mode == "scheduled"
-            assert scheduled.observation_times == ((END,))
+            assert scheduled.observation_times == (END,)
             assert scheduled.replace() == scheduled
             assert scheduled.replace(observation_schedule=...) == scheduled
             with pytest.raises(InvalidInputError):

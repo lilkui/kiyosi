@@ -156,35 +156,7 @@ def test_history_expiry_greeks_and_solvers_preserve_inputs():
         )
 
 
-def test_settings_protocols_defaults_and_errors():
-    engine = FiniteDifferenceBinaryBarrierEngine()
-    assert (
-        (
-            engine.asset_step_count,
-            engine.time_step_count,
-            engine.scheme,
-            engine.asset_upper_boundary,
-        )
-    ) == ((800, 400, "rannacher", None))
-    for name in ("asset_step_count", "time_step_count"):
-        for value in (True, 2.5, 4.0):
-            with pytest.raises(TypeError):
-                FiniteDifferenceBinaryBarrierEngine(**{name: value})
-        with pytest.raises(OverflowError):
-            FiniteDifferenceBinaryBarrierEngine(**{name: 2**40})
-    with pytest.raises(TypeError):
-        FiniteDifferenceBinaryBarrierEngine(asset_upper_boundary=True)
-    with pytest.raises(TypeError):
-        FiniteDifferenceBinaryBarrierEngine(unexpected=1)
-    assert_rejection(ValueError, FiniteDifferenceBinaryBarrierEngine, scheme="unknown")
-    for fields in (
-        {"asset_step_count": 2},
-        {"time_step_count": 0},
-        {"asset_upper_boundary": math.nan},
-    ):
-        assert_rejection(
-            InvalidInputError, FiniteDifferenceBinaryBarrierEngine, **fields
-        )
+def test_scheduled_touch_rejects_invalid_grids_and_nontrading_dates():
     for fields in (
         {"asset_upper_boundary": 120},
         {"scheme": "explicit_euler", "time_step_count": 1},
@@ -197,10 +169,6 @@ def test_settings_protocols_defaults_and_errors():
         )
     with pytest.raises(InvalidInputError):
         touch(observation_schedule=[datetime(2025, 1, 4)])
-    with pytest.raises(TypeError):
-        engine.price(object(), market())
-    with pytest.raises(AttributeError):
-        engine.time_step_count = 1
 
 
 def test_fd_binary_and_touch_match_quantlib(subtests, quantlib_settings):

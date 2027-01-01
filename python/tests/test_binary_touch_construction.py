@@ -240,12 +240,14 @@ def test_constructors_validate_representations_and_domain_inputs(subtests):
         ):
             with subtests.test(contract=cls.__name__, changes=changes):
                 assert_rejection(error, cls, **(fields | changes))
-        without_payout = fields.copy()
-        without_payout.pop("payout")
-        with pytest.raises(TypeError):
-            cls(**without_payout)
-        with pytest.raises(TypeError):
-            cls(10)
+        with subtests.test(contract=cls.__name__):
+            required = "payout" if cls is ins.DoubleTouchOption else "payoff_type"
+            signature = inspect.signature(cls)
+            assert signature.parameters[required].default is inspect.Parameter.empty
+            incomplete = fields.copy()
+            del incomplete[required]
+            assert_rejection(TypeError, cls, **incomplete)
+            assert_rejection(TypeError, cls, 10, **fields)
     with pytest.raises(TypeError):
         ins.DoubleTouchOption(
             **(life | {"payout": None}),
@@ -270,7 +272,7 @@ def test_at_hit_settlement_requires_one_touch(subtests):
             settlement_timing="at_hit",
         )
         assert contract.settlement_timing == "at_hit"
-        assert contract.barrier_type.endswith("_in")
+        assert contract.barrier_type == "up_and_in"
         with subtests.test(payout=payout), pytest.raises(InvalidInputError):
             ins.TouchOption(
                 payoff_type="cash" if payout is not None else "asset",
@@ -289,7 +291,7 @@ def test_at_hit_settlement_requires_one_touch(subtests):
         settlement_timing="at_hit",
     )
     assert contract.settlement_timing == "at_hit"
-    assert contract.barrier_type.endswith("_in")
+    assert contract.barrier_type == "knock_in"
     with pytest.raises(InvalidInputError):
         ins.DoubleTouchOption(
             **life,

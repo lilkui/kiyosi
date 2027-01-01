@@ -852,30 +852,6 @@ fn history_life_expiry_and_validation_precedence_preserve_state() {
         ));
     }
     assert_eq!(engine.settings().sampling.seed, Some(42));
-    for settings in [
-        MonteCarloSettings {
-            path_count: 0,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            max_active_workers: -1,
-            ..Default::default()
-        },
-        MonteCarloSettings {
-            sampling: MonteCarloSampling::Sobol,
-            path_count: 3,
-            ..Default::default()
-        },
-    ] {
-        assert!(matches!(
-            MonteCarloAsianEngine::new(settings.into()).unwrap_err(),
-            Error::InvalidInput(_)
-        ));
-    }
-    assert_eq!(
-        MonteCarloAsianEngine::default().settings().sampling,
-        MonteCarloSettings::default()
-    );
 }
 
 #[test]

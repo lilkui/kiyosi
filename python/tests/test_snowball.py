@@ -68,10 +68,6 @@ def market(spot=100, valuation=START, volatility=0.3, rate=0.04, dividend=0.01):
 
 
 def test_core_defaults_ownership_and_native_protocol_errors(subtests):
-    engine = QuadratureAutocallableEngine()
-    assert ((engine.asset_step_count, engine.integration_standard_deviations)) == (
-        (512, 8)
-    )
     assert contract().principal_redemption_ratio == 1
     assert contract().barrier_state is None
     observations = SnowballObservation.from_columns(
@@ -127,14 +123,6 @@ def test_core_defaults_ownership_and_native_protocol_errors(subtests):
     ):
         with pytest.raises(TypeError):
             factory(END, 110, **fields)
-    for fields, error in (
-        ({"asset_step_count": True}, TypeError),
-        ({"asset_step_count": 4.5}, TypeError),
-        ({"asset_step_count": 2**100}, OverflowError),
-        ({"integration_standard_deviations": None}, TypeError),
-    ):
-        with pytest.raises(error):
-            QuadratureAutocallableEngine(**fields)
     with pytest.raises(AttributeError):
         note.initial_spot = 5
 
@@ -274,13 +262,7 @@ def test_zero_lower_strike_affine_tail_and_negative_price():
     assert price == pytest.approx(0.25 * discount - put / 100, rel=0, abs=1e-10)
 
 
-def test_settings_errors_and_fixed_cashflows():
-    for fields in (
-        {"asset_step_count": 3},
-        {"integration_standard_deviations": 0},
-        {"integration_standard_deviations": math.nan},
-    ):
-        assert_rejection(InvalidInputError, QuadratureAutocallableEngine, **fields)
+def test_fixed_cashflow_price_and_rho_match_discounted_principal():
     note = contract(
         lower_strike=100,
         maturity_coupon_rate=0,
@@ -292,9 +274,11 @@ def test_settings_errors_and_fixed_cashflows():
     engine = QuadratureAutocallableEngine()
     context = market(80)
     result = engine.price_with_greeks(note, context, greeks="all")
-    assert result.price == pytest.approx(math.exp(-0.04 * 90 / 365), rel=0, abs=1e-15)
+    years = 90 / 365
+    discount = math.exp(-0.04 * years)
+    assert result.price == pytest.approx(discount, rel=0, abs=1e-15)
     assert result.delta == 0
-    assert result.rho * -1 > 0
+    assert result.rho == pytest.approx(-years * discount, rel=0, abs=1e-9)
     assert_rejection(
         UnsupportedOperationError,
         implied_volatility,

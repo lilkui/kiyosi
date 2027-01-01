@@ -18,6 +18,7 @@ from kiyosi.market import (
     PricingContext,
 )
 from kiyosi.pricing import AnalyticEuropeanEngine, AnalyticHestonEuropeanEngine
+from support.assertions import assert_strike_batch_limit
 
 START = datetime(2025, 1, 1)
 END = datetime(2026, 1, 1)
@@ -90,15 +91,13 @@ def test_analytic_strike_batch_preserves_independent_prices_and_errors():
 
 
 def test_analytic_heston_strike_batch_stops_at_input_limit():
-    engine = AnalyticHestonEuropeanEngine()
-
-    def strikes():
-        for _ in range(1_048_577):
-            yield 90.0
-        pytest.fail("read beyond the first strike exceeding the batch limit")
-
-    with pytest.raises(InvalidInputError, match="strike batch exceeds"):
-        engine.price_strikes(option(), context(valuation_time=END), strikes=strikes())
+    assert_strike_batch_limit(
+        AnalyticHestonEuropeanEngine(),
+        option(),
+        context(valuation_time=END),
+        1 << 20,
+        "strike batch exceeds",
+    )
 
 
 def reference(parameters, instrument, tolerance, *, exp_sinh=False):
@@ -262,17 +261,17 @@ def test_numerical_controls_native_conversions_and_failure_state(subtests):
         for value in (-1, math.inf, math.nan):
             with (
                 subtests.test(name=name, value=value),
-                pytest.raises(InvalidInputError),
+                pytest.raises(InvalidInputError, match=name),
             ):
                 AnalyticHestonEuropeanEngine(**{name: value})
         with pytest.raises(TypeError):
             AnalyticHestonEuropeanEngine(**{name: True})
-    for controls in (
-        {"absolute_tolerance": 0, "relative_tolerance": 0},
-        {"max_evaluations": 0},
+    with pytest.raises(
+        InvalidInputError, match="absolute_tolerance.*relative_tolerance"
     ):
-        with subtests.test(controls=controls), pytest.raises(InvalidInputError):
-            AnalyticHestonEuropeanEngine(**controls)
+        AnalyticHestonEuropeanEngine(absolute_tolerance=0, relative_tolerance=0)
+    with pytest.raises(InvalidInputError, match="max_evaluations"):
+        AnalyticHestonEuropeanEngine(max_evaluations=0)
     for value, error in (
         (True, TypeError),
         (1.5, TypeError),

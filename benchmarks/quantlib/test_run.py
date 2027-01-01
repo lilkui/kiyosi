@@ -13,7 +13,10 @@ import run
 
 class SuiteTests(unittest.TestCase):
     def test_reviewed_cases_and_references_match(self):
-        run.suite()
+        cases, references = run.suite()
+        required = (run.HERE / "required_cases.txt").read_text().splitlines()
+        self.assertCountEqual(cases, required)
+        self.assertCountEqual(references, required)
 
     def test_duplicate_and_missing_ids_and_mismatched_references_fail(self):
         with (
@@ -55,7 +58,12 @@ class NativeRustTests(unittest.TestCase):
                 continue
             with self.subTest(case=key):
                 batch = run.native(executable, case, "kiyosi", 1, warmup=True)
-                run.check_batch({"max_errors": {}}, batch, case, references[key])
+                data = {"max_errors": {}}
+                run.check_batch(data, batch, case, references[key])
+                self.assertEqual(
+                    data["max_errors"].keys(),
+                    {"price", *case.get("greek_error_budgets", {})},
+                )
 
 
 class RunnerTests(unittest.TestCase):
@@ -82,10 +90,17 @@ class RunnerTests(unittest.TestCase):
             report["build"] = {"executables": {}}
             return self.tools
 
+        def quote(*args, **kwargs):
+            batch = self.quote(*args, **kwargs)
+            # A single slow final sample must not move the median.
+            if len(self.calls) == 5 + 2 * run.PAIRS:
+                batch["elapsed_ns"] *= 10
+            return batch
+
         with (
             tempfile.TemporaryDirectory() as temp,
             patch.object(run, "REPORT", Path(temp) / "report.json"),
-            patch.object(run, "native", self.quote),
+            patch.object(run, "native", quote),
             patch.object(run, "adapters", setup),
             patch.object(run, "fingerprints", return_value={}),
             contextlib.redirect_stdout(io.StringIO()),
@@ -94,6 +109,8 @@ class RunnerTests(unittest.TestCase):
             report = json.loads(run.REPORT.read_bytes())
 
         (row,) = report["cases"]
+        self.assertEqual(row["id"], self.key)
+        self.assertEqual(row["status"], "passed")
         self.assertEqual(row["ratio"], 2.5)
         self.assertEqual(self.calls[:2], [(b, 1, False, None) for b in run.BACKENDS])
         self.assertEqual(
@@ -109,13 +126,22 @@ class RunnerTests(unittest.TestCase):
             pair = [("kiyosi", 3, True, None), ("quantlib", 1, True, None)]
             expected.extend(pair[::-1] if i % 2 else pair)
         self.assertEqual(self.calls[5:], expected)
-        for data in row["backends"].values():
+        for backend, median in (("kiyosi", 10_000_000), ("quantlib", 25_000_000)):
+            data = row["backends"][backend]
             self.assertEqual(len(data["samples"]), 15)
-            self.assertEqual(data["max_errors"]["theta"], 0)
+            self.assertEqual(data["median_ns"], median)
+            self.assertEqual(data["iqr_ns"], 0)
+            self.assertEqual(
+                data["max_errors"], {"price": 0, "delta": 0, "gamma": 0, "theta": 0}
+            )
 
     def test_no_ratio_on_price_or_greek_failure_at_any_stage(self):
         case, ref = self.cases[self.key], self.refs[self.key]
-        for call, stage in ((2, "validation"), (4, "adaptation"), (35, "samples")):
+        for call, stage in (
+            (2, "quantlib/validation"),
+            (4, "kiyosi/adaptation"),
+            (5 + 2 * run.PAIRS, "quantlib/samples"),
+        ):
             for metric in ("price", "theta"):
                 self.calls.clear()
 
@@ -132,8 +158,11 @@ class RunnerTests(unittest.TestCase):
                 ):
                     row = run.measure(case, ref, self.tools, False)
                     self.assertIsNone(row["ratio"])
-                    self.assertIn(stage, row["error"])
-                    self.assertIn(metric, row["error"])
+                    self.assertEqual(row["status"], "failed")
+                    self.assertTrue(
+                        row["error"].startswith(f"{stage}: {metric} error "),
+                        row["error"],
+                    )
 
     def test_american_heston_uncertainty_matches_grid_extrapolations(self):
         ref = self.refs["heston-fd-american-put"]
@@ -160,8 +189,10 @@ class RunnerTests(unittest.TestCase):
                 else case["greek_error_budgets"][name]
             )
             target[name] += budget * 0.95
+            expected["uncertainty"] = 0
+            run.check_batch({"max_errors": {}}, batch, case, ref)
             expected["uncertainty"] = budget * 0.09
-            with self.assertRaisesRegex(ValueError, name):
+            with self.assertRaisesRegex(ValueError, f"{name} error .* exceeds"):
                 run.check_batch({"max_errors": {}}, batch, case, ref)
 
     def test_mc_timeout_preserves_completed_prices_and_identifies_failed_seed(self):
@@ -196,7 +227,7 @@ class RunnerTests(unittest.TestCase):
 
         def biased(*args, **kwargs):
             batch = self.quote(*args, **kwargs)
-            if kwargs.get("seed"):
+            if kwargs.get("seed") is not None:
                 batch["price"] += (
                     case["mc_validation"]["max_abs_bias"] - ref["uncertainty"] / 2
                 )

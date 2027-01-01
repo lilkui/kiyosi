@@ -1,7 +1,6 @@
 """Single-barrier quadrature through the public Python API."""
 
 import math
-import numbers
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -13,44 +12,6 @@ from kiyosi import (
 )
 from support.assertions import assert_rejection
 from test_barrier_binomial import OTHER_GREEKS, START, market, option
-
-
-def test_settings_and_representation_errors_keep_native_exceptions():
-    constructor = pricing.QuadratureBarrierEngine
-    engine = constructor()
-    assert ((engine.asset_step_count, engine.integration_standard_deviations)) == (
-        (512, 8)
-    )
-    assert "asset_step_count=512" in repr(engine)
-
-    class Index:
-        def __index__(self):
-            return 513
-
-    assert constructor(asset_step_count=Index()).asset_step_count == 513
-    numbers.Integral.register(Index)
-    assert constructor(asset_step_count=Index()).asset_step_count == 513
-    with pytest.raises(AttributeError):
-        engine.asset_step_count = 4
-    for value in (True, 4.5, "4", None):
-        with pytest.raises(TypeError):
-            constructor(asset_step_count=value)
-    with pytest.raises(OverflowError):
-        constructor(asset_step_count=2**31)
-    for value in (True, "8", None, 1j):
-        with pytest.raises(TypeError):
-            constructor(integration_standard_deviations=value)
-    for changes in (
-        {"asset_step_count": 3},
-        {"integration_standard_deviations": 0},
-        {"integration_standard_deviations": math.inf},
-        {"integration_standard_deviations": math.nan},
-    ):
-        assert_rejection(InvalidInputError, constructor, **changes)
-    with pytest.raises(TypeError):
-        constructor(512)
-    with pytest.raises(TypeError):
-        constructor(unknown=8)
 
 
 def test_scheduled_greeks_solver_and_concurrency():
