@@ -63,6 +63,7 @@ def main():
                     "value": value,
                     "uncertainty": uncertainty,
                     "provenance": {
+                        "family": case["family"],
                         "inputs": case["inputs"],
                         "method": "Independent Rust/QuantLib FD space, time and domain refinement with first-order time extrapolation",
                         "source": f"{NUMERICAL_REFERENCE}; calibration/american_reference.cpp; {evidence['kiyosi_source']}",
@@ -79,6 +80,7 @@ def main():
                     "value": validated_price(case["id"], coarse, fine, uncertainty),
                     "uncertainty": uncertainty,
                     "provenance": {
+                        "family": case["family"],
                         "inputs": case["inputs"],
                         "method": "Independent Decimal BSM closed form or absorbing log-density / first-passage integral",
                         "source": "generate_fd_references.py; generate_european_references.py; generate_digitals_asian_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",

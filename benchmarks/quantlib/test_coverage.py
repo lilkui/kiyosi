@@ -338,6 +338,18 @@ class CoverageTests(unittest.TestCase):
             with self.subTest(case=identifier):
                 validate_reference_inputs(case, references[identifier])
 
+    def test_asian_reference_requires_the_same_averaging_family(self):
+        identifier = "geometric-asian-bsm-call"
+        cases = load_entries(HERE / "cases/digitals_asian.json")
+        reference = load_entries(HERE / "references/digitals_asian.json")[identifier]
+        case = cases["arithmetic-asian-bsm-call"] | {"id": identifier}
+        self.assertEqual(case["inputs"], reference["provenance"]["inputs"])
+        with self.assertRaisesRegex(ValueError, "reference family"):
+            validate_reference_inputs(case, reference)
+        reference["provenance"].pop("family")
+        with self.assertRaisesRegex(ValueError, "reference family"):
+            validate_reference_inputs(cases[identifier], reference)
+
     def test_fd_report_cannot_replace_manifests(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -963,6 +975,7 @@ class CoverageTests(unittest.TestCase):
                                     for name in GREEK_BUNDLES.get(case["family"], ())
                                 },
                                 "provenance": {
+                                    "family": case["family"],
                                     "inputs": case["inputs"],
                                     "method": "command fixture",
                                 },

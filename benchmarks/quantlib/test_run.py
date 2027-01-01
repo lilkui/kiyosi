@@ -237,7 +237,7 @@ class CommandTests(unittest.TestCase):
         reference = {
             "value": 8.0,
             "uncertainty": 0.0003,
-            "provenance": {"inputs": case["inputs"]},
+            "provenance": {"family": case["family"], "inputs": case["inputs"]},
         }
         executables = {backend: Path(backend) for backend in run.BACKENDS}
         info = {backend: {"families": ["fd_bsm"]} for backend in run.BACKENDS}
@@ -305,7 +305,7 @@ class CommandTests(unittest.TestCase):
         reference = {
             "value": 10.0,
             "uncertainty": 0.0,
-            "provenance": {"inputs": case["inputs"]},
+            "provenance": {"family": case["family"], "inputs": case["inputs"]},
         }
         for field, value, message in (
             ("uncertainty", -1.0, "reference uncertainty"),
@@ -600,8 +600,8 @@ class CommandTests(unittest.TestCase):
             ):
                 run.validate_reference_inputs(case, reference)
         run.validate_reference_inputs(
-            {"id": "fixture", "inputs": {"rebate": 0}},
-            {"provenance": {"inputs": {"rebate": 0.0}}},
+            {"id": "fixture", "family": "single_barrier_bsm", "inputs": {"rebate": 0}},
+            {"provenance": {"family": "single_barrier_bsm", "inputs": {"rebate": 0.0}}},
         )
 
     def test_measure_rejects_reference_without_recorded_inputs(self):
@@ -631,7 +631,7 @@ class CommandTests(unittest.TestCase):
         reference = {
             "value": 10,
             "uncertainty": 0,
-            "provenance": {"inputs": case["inputs"]},
+            "provenance": {"family": case["family"], "inputs": case["inputs"]},
         }
         executables = {"kiyosi": Path("rust"), "quantlib": Path("cpp")}
         info = {backend: {"families": ["european_bsm"]} for backend in executables}
@@ -1399,6 +1399,7 @@ class ReportWriteTests(unittest.TestCase):
                         "value": 7.0,
                         "uncertainty": 0.0001,
                         "provenance": {
+                            "family": "crr_vanilla",
                             "inputs": calibrate_numerical.AMERICAN_PROBE_INPUTS,
                             "evidence": {
                                 "quantlib_first_order_time_extrapolation": 7.0,
@@ -2215,7 +2216,7 @@ class ReportWriteTests(unittest.TestCase):
             "id": case["id"],
             "value": 7.0,
             "uncertainty": 0.0,
-            "provenance": {"inputs": case["inputs"]},
+            "provenance": {"family": case["family"], "inputs": case["inputs"]},
         }
         write_report(
             cases,
@@ -2268,7 +2269,7 @@ class ReportWriteTests(unittest.TestCase):
             "id": case["id"],
             "value": 7.0,
             "uncertainty": 0.0,
-            "provenance": {"inputs": case["inputs"]},
+            "provenance": {"family": case["family"], "inputs": case["inputs"]},
         }
         rust = root / "build/rust-bench"
         rust.parent.mkdir()
@@ -3081,6 +3082,7 @@ class ReportTests(unittest.TestCase):
                                 "value": reference,
                                 "uncertainty": 0.0001,
                                 "provenance": {
+                                    "family": case["family"],
                                     "inputs": case["inputs"],
                                     "method": "fixture",
                                 },

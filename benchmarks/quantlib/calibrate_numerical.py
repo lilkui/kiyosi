@@ -55,7 +55,7 @@ def load_american_reference(root, case, *, contents=None):
         del inputs["product"]
     if case["family"] == "mc_american_bsm":
         inputs.setdefault("exercise", "american")
-    validate_reference_inputs({**case, "inputs": inputs}, reference)
+    validate_reference_inputs({**case, "family": "crr_vanilla", "inputs": inputs}, reference)
     value, uncertainty = reference_values(reference)
     evidence = reference["provenance"]["evidence"]
     if value != evidence["quantlib_first_order_time_extrapolation"]:
@@ -181,7 +181,7 @@ def calibrate(executable):
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             validate_reference_inputs(
-                case, {"provenance": {"inputs": AMERICAN_PROBE_INPUTS}}
+                case, {"provenance": {"family": "crr_vanilla", "inputs": AMERICAN_PROBE_INPUTS}}
             )
     american_value, american_evidence = american_reference(executable)
     references = []
@@ -233,7 +233,7 @@ def calibrate(executable):
             "id": case["id"],
             "value": value,
             "uncertainty": uncertainty,
-            "provenance": {"inputs": case["inputs"], **provenance},
+            "provenance": {"family": case["family"], "inputs": case["inputs"], **provenance},
         }
         budget = validate_reference(case, reference)
         references.append(reference)

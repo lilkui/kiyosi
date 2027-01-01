@@ -68,7 +68,7 @@ class MonteCarloReportTests(unittest.TestCase):
                                 "id": case["id"],
                                 "value": 10,
                                 "uncertainty": 1e-12,
-                                "provenance": {"inputs": case["inputs"]},
+                                "provenance": {"family": case["family"], "inputs": case["inputs"]},
                             }
                         ],
                     }

@@ -32,6 +32,7 @@
         }
       },
       "provenance": {
+        "family": "european_bsm_greeks",
         "inputs": {
           "option": "call",
           "valuation": "2025-01-01",
@@ -102,6 +103,7 @@
         }
       },
       "provenance": {
+        "family": "european_bsm_greeks",
         "inputs": {
           "option": "call",
           "valuation": "2025-01-01",
@@ -172,6 +174,7 @@
         }
       },
       "provenance": {
+        "family": "european_bsm_greeks",
         "inputs": {
           "option": "put",
           "valuation": "2025-01-01",
@@ -230,6 +233,7 @@
         }
       },
       "provenance": {
+        "family": "fd_bsm_greeks",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -284,6 +288,7 @@
         }
       },
       "provenance": {
+        "family": "fd_bsm_greeks",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",

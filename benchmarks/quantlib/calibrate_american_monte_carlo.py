@@ -37,6 +37,7 @@ def main():
         HERE, case, contents=snapshots[numerical_reference]
     )
     reference.update(value=value, uncertainty=uncertainty)
+    reference["provenance"]["family"] = case["family"]
     reference["provenance"]["inputs"] = case["inputs"]
     reference["provenance"]["source"] = NUMERICAL_REFERENCE
     reference["provenance"]["evidence"] = american
@@ -139,6 +140,7 @@ def main():
                     "value": reference["value"],
                     "uncertainty": reference["uncertainty"],
                     "provenance": {
+                        "family": parallel_case["family"],
                         "inputs": parallel_case["inputs"],
                         "method": reference["provenance"]["method"],
                         "source": f"references/american_monte_carlo.json (mc-american-put); {NUMERICAL_REFERENCE}",

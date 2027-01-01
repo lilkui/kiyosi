@@ -135,6 +135,7 @@ def write_decimal_references(
                 "value": validated_price(case["id"], coarse, fine, uncertainty),
                 "uncertainty": uncertainty,
                 "provenance": {
+                    "family": case["family"],
                     "inputs": case["inputs"],
                     "method": method,
                     "source": source,

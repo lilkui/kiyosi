@@ -28,6 +28,7 @@ def main():
                 "value": validated_price(case["id"], *values, uncertainty),
                 "uncertainty": uncertainty,
                 "provenance": {
+                    "family": case["family"],
                     "inputs": case["inputs"],
                     "method": "Independent Decimal BSM closed form / absorbing Brownian image-density integral",
                     "source": "generate_mc_references.py; generate_european_references.py; generate_barrier_references.py; methodology.md#barriers-and-touches",

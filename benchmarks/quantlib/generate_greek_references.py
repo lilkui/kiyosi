@@ -164,7 +164,8 @@ def main():
     for identifier, case in cases.items():
         price_id = identifier.removesuffix("-greeks")
         price_reference, path = prices[price_id]
-        validate_reference_inputs(case, price_reference)
+        price_family = case["family"].removesuffix("_greeks")
+        validate_reference_inputs(case | {"family": price_family}, price_reference)
         inputs = case["inputs"]
         requested = case["greek_error_budgets"]
         if inputs.get("exercise") == "american":
@@ -178,6 +179,7 @@ def main():
                 "uncertainty": price_reference["uncertainty"],
                 "greeks": greeks,
                 "provenance": {
+                    "family": case["family"],
                     "inputs": inputs,
                     "price_reference": {
                         "source": str(path.relative_to(HERE)),

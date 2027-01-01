@@ -6,6 +6,7 @@
       "value": 9.011278407541738,
       "uncertainty": 1e-11,
       "provenance": {
+        "family": "heston_analytic",
         "quantlib_version": "1.44",
         "source": "native installed QuantLib; heston_reference.cpp",
         "inputs": {
@@ -158,6 +159,7 @@
       "value": 9.011278407541738,
       "uncertainty": 1e-11,
       "provenance": {
+        "family": "heston_fd_european",
         "quantlib_version": "1.44",
         "source": "native installed QuantLib; heston_reference.cpp",
         "inputs": {
@@ -310,6 +312,7 @@
       "value": 6.450555006874128,
       "uncertainty": 0.00012831737323626413,
       "provenance": {
+        "family": "heston_fd_american",
         "quantlib_version": "1.44",
         "source": "native installed QuantLib; heston_reference.cpp",
         "inputs": {

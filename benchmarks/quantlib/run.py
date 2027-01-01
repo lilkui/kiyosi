@@ -608,7 +608,7 @@ def native(executable, case, backend, iterations, *, warmup=True):
 
 
 def validate_reference_inputs(case, reference):
-    """Require recorded reference inputs to match the priced scenario."""
+    """Require the recorded family and inputs to match the priced scenario."""
     provenance = reference.get("provenance")
     inputs = provenance.get("inputs") if isinstance(provenance, dict) else None
     if not isinstance(inputs, dict):
@@ -621,6 +621,9 @@ def validate_reference_inputs(case, reference):
         or not valid_native_parameters(case["inputs"])
     ):
         raise ValueError(f"reference inputs differ from benchmark case {case['id']}")
+    family = provenance.get("family")
+    if not isinstance(family, str) or family != case.get("family"):
+        raise ValueError(f"reference family missing or different for benchmark case {case['id']}")
 
 
 def reference_values(reference):

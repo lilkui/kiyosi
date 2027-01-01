@@ -6,6 +6,7 @@
       "value": 9.714051476061748,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "single_barrier_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -47,6 +48,7 @@
       "value": 1.426958670589122,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "single_barrier_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -88,6 +90,7 @@
       "value": 4.870260731348062,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "binary_barrier_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -130,6 +133,7 @@
       "value": 2.9792024285796184,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "binary_barrier_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -171,6 +175,7 @@
       "value": 3.712146590481334,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -212,6 +217,7 @@
       "value": 3.6377560935653968,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -253,6 +259,7 @@
       "value": 5.970138297957836,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -294,6 +301,7 @@
       "value": 44.54575908577601,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -334,6 +342,7 @@
       "value": 44.32049450361823,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -374,6 +383,7 @@
       "value": 54.684488871298576,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -414,6 +424,7 @@
       "value": 1.0838814592582688,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "double_barrier_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -454,6 +465,7 @@
       "value": 4.817655480736535,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "double_barrier_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -494,6 +506,7 @@
       "value": 5.993182088599993,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "double_touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -533,6 +546,7 @@
       "value": 3.614712302923239,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "double_touch_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",

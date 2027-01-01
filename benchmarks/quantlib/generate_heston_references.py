@@ -171,6 +171,7 @@ def generate(executable):
                 "value": analytic[-1],
                 "uncertainty": 1e-11,
                 "provenance": {
+                    "family": cases[identifier]["family"],
                     **provenance,
                     "method": "Gatheral adaptive Lobatto and independent exp-sinh Fourier integration",
                     "evidence": {
@@ -186,6 +187,7 @@ def generate(executable):
             "value": extrapolates[-1],
             "uncertainty": uncertainty,
             "provenance": {
+                "family": cases[american_id]["family"],
                 **provenance,
                 "inputs": {**provenance["inputs"], "option": "put"},
                 "method": "Hundsdorfer American projection; first-order joint and independent-dimension extrapolation",

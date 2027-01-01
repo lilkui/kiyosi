@@ -6,6 +6,7 @@
       "value": 6.660684545893456,
       "uncertainty": 5e-05,
       "provenance": {
+        "family": "mc_american_bsm",
         "inputs": {
           "option": "put",
           "valuation": "2025-01-01",
@@ -137,6 +138,7 @@
       "value": 6.660684545893456,
       "uncertainty": 5e-05,
       "provenance": {
+        "family": "mc_american_bsm",
         "inputs": {
           "option": "put",
           "valuation": "2025-01-01",

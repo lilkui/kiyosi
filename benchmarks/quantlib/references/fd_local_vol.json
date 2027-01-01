@@ -6,6 +6,7 @@
       "value": 11.001742706191068,
       "uncertainty": 1.102296046616996e-05,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -121,6 +122,7 @@
       "value": 8.361066428225419,
       "uncertainty": 1.355893109610545e-05,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -236,6 +238,7 @@
       "value": 5.390939499852457,
       "uncertainty": 0.00015114617023569705,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -352,6 +355,7 @@
       "value": 40.53039714159531,
       "uncertainty": 0.00018617963578825564,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -467,6 +471,7 @@
       "value": 10.381742384961965,
       "uncertainty": 1.3554856561543398e-06,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -583,6 +588,7 @@
       "value": 4.8346268070227305,
       "uncertainty": 0.0002326406180586022,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -701,6 +707,7 @@
       "value": 3.480326831716443,
       "uncertainty": 0.00021137107832024666,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -818,6 +825,7 @@
       "value": 5.907712621868798,
       "uncertainty": 3.6126165312483885e-06,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -935,6 +943,7 @@
       "value": 44.39912253087002,
       "uncertainty": 1.840933376050796e-05,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -1051,6 +1060,7 @@
       "value": 4.512617754167588,
       "uncertainty": 2.3662121080209566e-06,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -1168,6 +1178,7 @@
       "value": 29.603138156021934,
       "uncertainty": 2.8057858896693486e-05,
       "provenance": {
+        "family": "fd_local_vol",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",

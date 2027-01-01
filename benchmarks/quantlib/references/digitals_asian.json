@@ -6,6 +6,7 @@
       "value": 4.995517136549785,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "digital_bsm",
         "inputs": {
           "option": "call",
           "valuation": "2025-01-01",
@@ -37,6 +38,7 @@
       "value": 34.271450989328564,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "digital_bsm",
         "inputs": {
           "option": "put",
           "valuation": "2025-01-01",
@@ -67,6 +69,7 @@
       "value": 5.035867546515377,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "geometric_asian_bsm",
         "inputs": {
           "option": "call",
           "valuation": "2025-01-01",
@@ -97,6 +100,7 @@
       "value": 2.3556936178500534,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "geometric_asian_bsm",
         "inputs": {
           "option": "put",
           "valuation": "2025-01-01",
@@ -127,6 +131,7 @@
       "value": 5.246501860362811,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "arithmetic_asian_bsm",
         "inputs": {
           "option": "call",
           "valuation": "2025-01-01",
@@ -157,6 +162,7 @@
       "value": 2.276320528271724,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "arithmetic_asian_bsm",
         "inputs": {
           "option": "put",
           "valuation": "2025-01-01",

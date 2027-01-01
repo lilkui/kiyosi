@@ -6,6 +6,7 @@
       "value": 9.227005508154047,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -38,6 +39,7 @@
       "value": 6.660684545893456,
       "uncertainty": 5e-05,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -168,6 +170,7 @@
       "value": 4.945810910532235,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -201,6 +204,7 @@
       "value": 48.77338637675745,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -233,6 +237,7 @@
       "value": 9.13330643649812,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -266,6 +271,7 @@
       "value": 4.821800827386251,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -301,6 +307,7 @@
       "value": 2.9495588691203687,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -335,6 +342,7 @@
       "value": 7.1340884309641535,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -369,6 +377,7 @@
       "value": 54.140369115687385,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -402,6 +411,7 @@
       "value": 3.6939118206098467,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
@@ -436,6 +446,7 @@
       "value": 19.44921676456117,
       "uncertainty": 1e-12,
       "provenance": {
+        "family": "fd_bsm",
         "inputs": {
           "valuation": "2025-01-01",
           "expiry": "2026-01-01",
