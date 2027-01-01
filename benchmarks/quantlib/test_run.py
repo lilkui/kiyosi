@@ -135,6 +135,19 @@ class RunnerTests(unittest.TestCase):
                     self.assertIn(stage, row["error"])
                     self.assertIn(metric, row["error"])
 
+    def test_american_heston_uncertainty_matches_grid_extrapolations(self):
+        ref = self.refs["heston-fd-american-put"]
+        evidence = ref["provenance"]["evidence"]
+        coarse, fine = evidence["extrapolated_prices"]
+        self.assertAlmostEqual(
+            ref["uncertainty"],
+            max(abs(fine - coarse), abs(fine - evidence["independent_extrapolate"])),
+            delta=1e-15,
+        )
+        # The default-grid pricing tolerance is tighter than the timing budget.
+        tolerance = 0.001 + 1e-4 * abs(ref["value"])
+        self.assertLess(ref["uncertainty"], tolerance / 10)
+
     def test_uncertainty_counts_towards_each_budget(self):
         case, ref = self.cases[self.key], self.refs[self.key]
         for name in ("price", "delta"):

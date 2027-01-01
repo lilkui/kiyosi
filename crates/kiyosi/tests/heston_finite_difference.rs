@@ -1583,10 +1583,51 @@ fn vanilla_defaults_match_independent_references_and_exercise_bounds() {
             let american_call = engine.price(&call, &ctx).unwrap();
             let american_put = engine.price(&put, &ctx).unwrap();
             assert!(american_call >= call_price - 1e-8);
-            assert!(american_put >= put_price - 1e-8);
+            assert!(american_put >= put_price);
             assert!((american_put - reference).abs() < 0.001 + 1e-4 * reference);
         }
     }
+}
+
+#[test]
+fn american_heston_put_converges_as_time_steps_double() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let put = AmericanOption::new(OptionType::Put, 100.0, start, end)?;
+    let market = context(0.3, -0.7);
+    let price = |time_step_count| {
+        FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
+            time_step_count,
+            ..Default::default()
+        })?
+        .price(&put, &market)
+    };
+    let (coarse, medium, fine) = (price(100)?, price(200)?, price(400)?);
+    assert!(
+        (fine - medium).abs() < (medium - coarse).abs(),
+        "{coarse}, {medium}, {fine}"
+    );
+    Ok(())
+}
+
+#[test]
+fn american_heston_call_without_dividends_matches_analytic_european_price() -> kiyosi::Result<()> {
+    let (start, end) = dates();
+    let model = context(0.3, -0.7).model_parameters().as_heston()?.replace(
+        kiyosi::HestonParameterChanges {
+            dividend_yield: Some(0.0.into()),
+            ..Default::default()
+        },
+    )?;
+    let market = PricingContext::new(model, 100.0, start)?;
+    let american = AmericanOption::new(OptionType::Call, 100.0, start, end)?;
+    let european = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
+    let actual = FiniteDifferenceHestonVanillaEngine::default().price(&american, &market)?;
+    let expected = AnalyticHestonEuropeanEngine::default().price(&european, &market)?;
+    assert!(
+        (actual - expected).abs() <= 0.001 + 1e-4 * expected,
+        "{actual} vs {expected}"
+    );
+    Ok(())
 }
 
 #[test]

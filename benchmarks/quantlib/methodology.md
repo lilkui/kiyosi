@@ -121,4 +121,4 @@ git diff -- benchmarks/quantlib/references/barriers.json
 | `monte_carlo.json` | `generate_mc_references.py` | `calibrate_monte_carlo.py` |
 | `american_monte_carlo.json` | `calibrate_american_monte_carlo.py`，复用共用的美式有限差分证据 | 同一文件的 `calibration` 字段 |
 
-变更用例时，先确定精度门限和验证种子，在离线工作树中同步场景，核验参考值和收敛结果。审阅定价类别、合约含义与后端设置后，将用例和参考值成对写入当前工作树，核对 `required_cases.txt` 并在本节记录复现方式。执行全量精度校验后再比较延迟。Python 美式 Heston 测试也读取 `references/heston.json`。
+变更用例时，先确定精度门限和验证种子，在离线工作树中同步场景，核验参考值和收敛结果。审阅定价类别、合约含义与后端设置后，将用例和参考值成对写入当前工作树，核对 `required_cases.txt` 并在本节记录复现方式。执行全量精度校验后再比较延迟。
