@@ -514,6 +514,14 @@ def test_calendar_repr_identifies_base_and_overrides():
         open_dates=[datetime(2025, 1, 4).date()],
     )
     assert "kind='weekdays'" in repr(base)
+    for kind in ("weekdays", "all_days", "sse"):
+        adjusted = m.TradingCalendar.custom(
+            base=getattr(m.TradingCalendar, kind)(), trading_days_per_year=252
+        )
+        assert (
+            repr(adjusted)
+            == f"TradingCalendar(kind='{kind}', trading_days_per_year=252)"
+        )
     assert "kind='custom'" in repr(calendar)
     assert "base=TradingCalendar" in repr(calendar)
     assert "closed_dates=[datetime.date(2025, 1, 2)]" in repr(calendar)

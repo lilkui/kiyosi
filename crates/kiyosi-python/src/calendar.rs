@@ -275,24 +275,3 @@ impl TradingCalendar {
         .map(TradingCalendar)
     }
 }
-
-pub(crate) fn builtin_name(calendar: &kiyosi::TradingCalendar) -> PyResult<&'static str> {
-    for (name, builtin) in [
-        ("weekdays", kiyosi::TradingCalendar::weekdays()),
-        ("all_days", kiyosi::TradingCalendar::all_days()),
-        ("sse", kiyosi::TradingCalendar::sse()),
-    ] {
-        let adjusted = domain(kiyosi::TradingCalendar::custom(
-            builtin,
-            vec![],
-            vec![],
-            Some(calendar.trading_days_per_year()),
-        ))?;
-        if *calendar == adjusted {
-            return Ok(name);
-        }
-    }
-    Err(pyo3::exceptions::PyTypeError::new_err(
-        "predicate calendars have no Python representation",
-    ))
-}

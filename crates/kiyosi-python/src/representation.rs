@@ -90,9 +90,11 @@ pub(crate) fn calendar(py: Python<'_>, value: &kiyosi::TradingCalendar) -> PyRes
             dates(open)?
         ));
     }
+    let kind = kiyosi::binding_support::calendar_kind_name(value).ok_or_else(|| {
+        pyo3::exceptions::PyTypeError::new_err("predicate calendars have no Python representation")
+    })?;
     Ok(format!(
-        "TradingCalendar(kind='{}', trading_days_per_year={})",
-        crate::calendar::builtin_name(value)?,
+        "TradingCalendar(kind='{kind}', trading_days_per_year={})",
         value.trading_days_per_year()
     ))
 }

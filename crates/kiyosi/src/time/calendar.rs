@@ -101,15 +101,20 @@ impl Default for TradingCalendar {
     }
 }
 
+/// Returns the calendar kind for display, or `None` for a user-defined predicate.
+pub fn calendar_kind_name(calendar: &TradingCalendar) -> Option<&'static str> {
+    match calendar.kind {
+        CalendarKind::AllDays => Some("all_days"),
+        CalendarKind::Weekdays => Some("weekdays"),
+        CalendarKind::Sse => Some("sse"),
+        CalendarKind::Overrides(_) => Some("overrides"),
+        CalendarKind::Predicate(_) => None,
+    }
+}
+
 impl fmt::Debug for TradingCalendar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kind = match self.kind {
-            CalendarKind::AllDays => "all_days",
-            CalendarKind::Weekdays => "weekdays",
-            CalendarKind::Sse => "sse",
-            CalendarKind::Predicate(_) => "custom",
-            CalendarKind::Overrides(_) => "overrides",
-        };
+        let kind = calendar_kind_name(self).unwrap_or("custom");
         f.debug_struct("TradingCalendar")
             .field("kind", &kind)
             .field("basis", &self.basis)
