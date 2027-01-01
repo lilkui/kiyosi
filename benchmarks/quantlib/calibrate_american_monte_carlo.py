@@ -57,8 +57,9 @@ def main():
         "protocol": "methodology.md#american-least-squares-monte-carlo; limits and seeds declared before outputs",
         "build_evidence": match_build_evidence(evidence, fingerprints),
         "libraries": native_libraries(executables),
-        "error_budget": case["error_budget"],
-        "mc_validation": case["mc_validation"],
+        "error_budget": {key: scenario["error_budget"] for key, scenario in cases.items()},
+        "mc_validation": {key: scenario["mc_validation"] for key, scenario in cases.items()},
+        "selected_profiles": {key: scenario["profiles"] for key, scenario in cases.items()},
         "experiments": [],
         "development_timing": "Potentially contended by concurrent calibration; final suite measures quiet timing",
     }
@@ -132,7 +133,6 @@ def main():
             print_seed_ensemble(experiment["id"], backend, dimension, ensemble)
 
     document["wall_seconds"] = time.monotonic() - started
-    document["selected_profiles"] = case["profiles"]
     document["selection_rule"] = "Configured profiles pass both accuracy gates."
     reference["provenance"]["lsm_refinement"] = {
         "source": "references/american_monte_carlo.json#calibration",

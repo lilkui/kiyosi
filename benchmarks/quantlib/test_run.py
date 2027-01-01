@@ -2671,7 +2671,7 @@ class ReportWriteTests(unittest.TestCase):
                 for backend in run.BACKENDS
             },
             "error_budget": 0.1,
-            "mc_validation": {},
+            "mc_validation": {"max_rmse": 0.08},
         }
         cases = root / "cases/american_monte_carlo.json"
         references = root / "references/american_monte_carlo.json"
@@ -2684,6 +2684,7 @@ class ReportWriteTests(unittest.TestCase):
             **case,
             "id": "mc-american-put-8-workers",
             "error_budget": 0.05,
+            "mc_validation": {"max_rmse": 0.04},
             "profiles": {
                 **case["profiles"],
                 "kiyosi": {**case["profiles"]["kiyosi"], "workers": 8},
@@ -2816,7 +2817,11 @@ class ReportWriteTests(unittest.TestCase):
                 if failed_gate is None:
                     bundle = json.loads(references.read_text())
                     document = bundle["calibration"]
-                    self.assertEqual(document["selected_profiles"], case["profiles"])
+                    for scenario in (case, parallel):
+                        key = scenario["id"]
+                        self.assertEqual(document["error_budget"][key], scenario["error_budget"])
+                        self.assertEqual(document["mc_validation"][key], scenario["mc_validation"])
+                        self.assertEqual(document["selected_profiles"][key], scenario["profiles"])
                     self.assertEqual(len(document["experiments"]), 11)
                     parallel_trials = {
                         row["backend"]: row
