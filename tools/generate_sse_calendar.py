@@ -109,22 +109,26 @@ def recorded_holidays():
     for year in range(recorded[0].year, recorded[-1].year):
         if year not in years:
             raise ValueError(f"XSHG holiday list is missing {year}")
-    # The last recorded year replaces the entire forecast, including National Day.
     last_year = recorded[-1].year
-    october = dates(dt.date(last_year, 10, 1), 7)
-    if any(day.weekday() < 5 and day not in recorded for day in october):
-        raise ValueError(f"XSHG holiday list is incomplete for {last_year}")
+    first_check = last_year
     if TARGET.exists():
         table = TARGET.read_text(encoding="utf-8")
         boundary = re.search(r"// Recorded through (\d{4})\.", table)
         if boundary is None:
             raise ValueError("SSE table is missing its recorded history boundary")
+        first_check = min(last_year, int(boundary[1]) + 1)
         history = {
             day for day in re.findall(r"\b\d{8}\b", table) if day[:4] <= boundary[1]
         }
         removed = history.difference(day.strftime("%Y%m%d") for day in recorded)
         if removed:
             raise ValueError(f"XSHG holiday list omits recorded closure {min(removed)}")
+    # Each newly recorded year replaces the entire forecast, including National Day.
+    closures = set(recorded)
+    for year in range(first_check, last_year + 1):
+        october = dates(dt.date(year, 10, 1), 7)
+        if any(day.weekday() < 5 and day not in closures for day in october):
+            raise ValueError(f"XSHG holiday list is incomplete for {year}")
     return recorded
 
 
