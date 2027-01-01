@@ -402,25 +402,16 @@ impl ExercisePaths<'_> {
         mut initial: impl FnMut(usize) -> f64,
         mut save: impl FnMut(usize, usize, f64),
     ) -> Result<()> {
-        if self.sobol.is_none() {
+        let Some(sequence) = self.sobol else {
             return self.fill_pseudorandom(block, steps, initial, save);
-        }
+        };
         let begin = block * BLOCK_SIZE;
         let end = (begin + BLOCK_SIZE).min(self.samples);
-        let cursor = self.sobol.map(|sequence| {
-            let mut cursor = sequence.cursor(begin);
-            if steps.len() != self.intervals {
-                cursor.enable_skips();
-                cursor.seek(steps.start);
-            }
-            cursor
-        });
-        let mut draws = NormalDraws {
-            generator: Pcg32::new(self.seed, block as u64),
-            spare: None,
-            cursor,
-        };
-        draws.skip_normals(steps.start);
+        let mut cursor = sequence.cursor(begin);
+        if steps.len() != self.intervals {
+            cursor.enable_skips();
+            cursor.seek(steps.start);
+        }
         let mut lane = 0;
         for sample in begin..end {
             crate::cancellation::check()?;
@@ -430,19 +421,15 @@ impl ExercisePaths<'_> {
             let mut negative = if paired { initial(lane + 1) } else { 0.0 };
             for step in steps.clone() {
                 check_path_step(step)?;
-                let normal = draws.normal();
+                let normal = cursor.normal();
                 save(step, lane, self.advance(&mut positive, normal)?);
                 if paired {
                     save(step, lane + 1, self.advance(&mut negative, -normal)?);
                 }
             }
             lane += 1 + usize::from(paired);
-            if let Some(cursor) = &mut draws.cursor {
-                cursor.next_path();
-                cursor.seek(steps.start);
-            } else {
-                draws.skip_normals(self.intervals - steps.len());
-            }
+            cursor.next_path();
+            cursor.seek(steps.start);
         }
         Ok(())
     }
