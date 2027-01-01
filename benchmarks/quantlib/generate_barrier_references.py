@@ -23,7 +23,11 @@ from generate_european_references import (
     validated_price,
 )
 from run import load_reference_cases, write_reference_report
-from suite_coverage import validate_barrier_terms, validate_double_barrier_levels
+from suite_coverage import (
+    validate_barrier_terms,
+    validate_double_barrier_levels,
+    validate_single_barrier_level,
+)
 
 HERE = Path(__file__).resolve().parent
 
@@ -73,8 +77,7 @@ def reference(case, images=8, *, elapsed_days=None):
             raise ValueError("spot must be between barriers")
     else:
         validate_positive("barrier", p["barrier"])
-        if (s >= p["barrier"] if p["direction"] == "up" else s <= p["barrier"]):
-            raise ValueError("barrier must be initially untouched")
+        validate_single_barrier_level(s, p["barrier"], p.get("direction"))
     if family == "single_barrier_bsm":
         validate_finite("rebate", p["rebate"])
         if p["rebate"] < 0:

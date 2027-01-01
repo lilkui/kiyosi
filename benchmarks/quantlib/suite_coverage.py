@@ -1,6 +1,7 @@
 """Independent product/model coverage required by the counterpart inventory."""
 
 import math
+from datetime import date
 
 # Keep this inventory independent of cases/: deleting a scenario must expose a gap.
 REQUIRED = []
@@ -185,6 +186,15 @@ def positive_number(value):
     return finite_number(value) and value > 0
 
 
+def validate_single_barrier_level(spot, barrier, direction):
+    """Require an untouched barrier for both native prices and Decimal references."""
+    if direction not in ("up", "down"):
+        raise ValueError("direction must be up or down")
+    touched = spot >= barrier if direction == "up" else spot <= barrier
+    if touched:
+        raise ValueError("barrier must be initially untouched")
+
+
 def validate_double_barrier_levels(family, inputs):
     """Both native adapters require an interior strike even for a zero payoff."""
     lower, upper = inputs.get("lower"), inputs.get("upper")
@@ -202,8 +212,6 @@ def validate_barrier_terms(family, inputs):
         raise ValueError("unsupported barrier reference family")
     if inputs.get("activation") not in ("in", "out"):
         raise ValueError("activation must be in or out")
-    if not family.startswith("double_") and inputs.get("direction") not in ("up", "down"):
-        raise ValueError("direction must be up or down")
     if family in ("binary_barrier_bsm", "touch_bsm"):
         if inputs.get("payoff") not in ("cash", "asset"):
             raise ValueError("payoff must be cash or asset")
@@ -293,22 +301,37 @@ def matches(case, cell):
         semantics["payout"] = "cash"
     if family in ("binary_barrier_bsm", "touch_bsm", "quadrature_digital"):
         semantics["payout"] = inputs.get("payoff")
+    product = semantics["product"]
+    direction = inputs.get("direction")
     if "barrier_type" in inputs:
+        if family not in ("crr_barrier", "fd_bsm", "fd_local_vol"):
+            return False
         if inputs["barrier_type"] not in ("up_in", "up_out", "down_in", "down_out"):
             return False
-        semantics["activation"] = inputs["barrier_type"].split("_")[-1]
+        direction, semantics["activation"] = inputs["barrier_type"].split("_")
     try:
-        if family in ("fd_bsm", "fd_local_vol") and semantics["product"] == "touch":
+        if product in BARRIER_PRODUCTS.values():
+            if product not in ("touch", "double_touch") and inputs.get("option") not in (
+                "call", "put"
+            ):
+                return False
+            if date.fromisoformat(inputs["expiry"]) <= date.fromisoformat(inputs["valuation"]):
+                return False
+            if family.startswith("double_"):
+                validate_double_barrier_levels(family, inputs)
+            else:
+                if not positive_number(inputs.get("barrier")):
+                    return False
+                validate_single_barrier_level(inputs["spot"], inputs["barrier"], direction)
+        if family in ("fd_bsm", "fd_local_vol") and product == "touch":
             semantics["settlement"] = fd_touch_settlement(
                 semantics.get("activation"), inputs.get("settlement")
             )
         elif family in BARRIER_PRODUCTS:
             validate_barrier_terms(family, inputs)
-            if family.startswith("double_"):
-                validate_double_barrier_levels(family, inputs)
         elif family == "mc_barrier_bsm":
             validate_barrier_terms("single_barrier_bsm", inputs)
-    except ValueError:
+    except (KeyError, TypeError, ValueError):
         return False
     if family == "fd_local_vol":
         points = [
