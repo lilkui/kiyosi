@@ -151,19 +151,9 @@ impl PricingEngine for AnalyticEuropeanEngine {
                 -sign * weighted_cdf(spot, dividend_log + dividend_time.ln(), sign * d1),
             )?;
         }
-        if ![
-            Greek::Gamma,
-            Greek::Speed,
-            Greek::Theta,
-            Greek::Charm,
-            Greek::Color,
-            Greek::Vega,
-            Greek::Volga,
-            Greek::Vanna,
-            Greek::Zomma,
-        ]
-        .iter()
-        .any(|g| want(*g))
+        if !Greek::ALL
+            .into_iter()
+            .any(|g| want(g) && result.get(g).is_none())
         {
             return Ok(result);
         }
