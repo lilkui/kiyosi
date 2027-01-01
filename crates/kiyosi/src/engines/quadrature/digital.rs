@@ -111,21 +111,17 @@ impl PricingEngine<DigitalOption> for QuadratureDigitalEngine {
         let root = time.sqrt();
         let width = sigma * root;
         let forward = context.log_forward_moneyness(expiry, option.strike(), dividend - risk);
+        if !width.is_finite() || !forward.is_finite() {
+            return Err(Error::ComputationFailure(
+                "digital quadrature transition or weight is not representable".into(),
+            ));
+        }
         let (d1, d2) = black_scholes_arguments(forward, sigma, root);
         let (argument, log_weight) = if let Some(payout) = option.payout() {
             (d2, payout.ln() + risk)
         } else {
             (d1, spot.ln() + dividend)
         };
-        if !width.is_finite()
-            || !forward.is_finite()
-            || !log_weight.is_finite()
-            || argument.is_nan()
-        {
-            return Err(Error::ComputationFailure(
-                "digital quadrature transition or weight is not representable".into(),
-            ));
-        }
         let extent = self.settings.integration_standard_deviations;
         let (lower, upper) = if call {
             ((-argument).max(-extent), extent)
