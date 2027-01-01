@@ -198,7 +198,6 @@ pub(super) struct Spline {
     values: Vec<f64>,
     curvature: Vec<f64>,
     bounds: [f64; 2],
-    scale: f64,
 }
 
 impl SpatialGrid {
@@ -504,7 +503,7 @@ impl SpatialGrid {
         let (i, _) = self.locate(spot);
         [i, i + 1]
             .into_iter()
-            .all(|j| spline.values[j].to_bits() == (payoff(self.asset(j)) / spline.scale).to_bits())
+            .all(|j| spline.values[j].to_bits() == payoff(self.asset(j)).to_bits())
     }
 
     fn width(&self, index: usize) -> f64 {
@@ -520,30 +519,17 @@ impl SpatialGrid {
         [edge(0, 1), edge(self.count, self.count - 1)]
     }
 
-    pub fn spline(&self, mut values: Vec<f64>) -> Spline {
-        let mut bounds = values
+    pub fn spline(&self, values: Vec<f64>) -> Spline {
+        let bounds = values
             .iter()
             .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], &value| {
                 [lo.min(value), hi.max(value)]
             });
-        let peak = bounds[0].abs().max(bounds[1].abs());
-        let scale = if peak.is_finite() && peak > 1e280 {
-            peak
-        } else {
-            1.0
-        };
-        if scale > 1.0 {
-            for value in &mut values {
-                *value /= scale;
-            }
-            bounds = bounds.map(|value| value / scale);
-        }
         let curvature = self.curvature(&values);
         Spline {
             values,
             curvature,
             bounds,
-            scale,
         }
     }
 
@@ -621,7 +607,6 @@ impl SpatialGrid {
             values,
             curvature,
             bounds: [global_min, global_max],
-            scale,
         } = spline;
         let (index, weight) = self.locate(spot);
         if index > 0 && index + 2 <= self.count {
@@ -632,8 +617,8 @@ impl SpatialGrid {
                 && (slope(index - 1) - slope_here).abs() <= tolerance
                 && (slope(index + 1) - slope_here).abs() <= tolerance
             {
-                let price = slope_here.mul_add(spot - self.spots[index], values[index]) * scale;
-                let derivative = slope_here * spot * scale;
+                let price = slope_here.mul_add(spot - self.spots[index], values[index]);
+                let derivative = slope_here * spot;
                 return [price, derivative, derivative];
             }
         }
@@ -685,12 +670,12 @@ impl SpatialGrid {
                 && last <= after;
             if !maximum_turn && !minimum_turn {
                 if self.is_uniform() {
-                    return [interpolated.clamp(minimum, maximum) * scale, 0.0, 0.0];
+                    return [interpolated.clamp(minimum, maximum), 0.0, 0.0];
                 }
                 if first_control.min(second_control) < *global_min
                     || first_control.max(second_control) > *global_max
                 {
-                    return [linear * scale, slope / self.spacing * scale, 0.0];
+                    return [linear, slope / self.spacing, 0.0];
                 }
             }
         }
@@ -707,9 +692,9 @@ impl SpatialGrid {
                 / 6.0;
         let second = lerp(curvature[index], curvature[index + 1]);
         [
-            price * scale,
-            derivative / self.spacing * scale,
-            second / self.spacing / self.spacing * scale,
+            price,
+            derivative / self.spacing,
+            second / self.spacing / self.spacing,
         ]
     }
 }
@@ -1325,7 +1310,6 @@ mod tests {
                 .map(|x| 6.0 * x * grid.spacing.powi(2))
                 .collect(),
             bounds: [0.0, 1.0],
-            scale: 1.0,
         };
         let gamma = |spot| {
             let x = log_ratio(spot, 10.0);
