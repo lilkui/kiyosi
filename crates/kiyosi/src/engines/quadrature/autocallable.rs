@@ -157,7 +157,7 @@ enum PreparedRollback {
         carry: f64,
         deviation: f64,
         discount: f64,
-        levels: Vec<(f64, f64)>,
+        levels: Vec<f64>,
         cash: Vec<Vec<TerminalPiece>>,
     },
     Grid {
@@ -192,15 +192,12 @@ impl PreparedRollback {
                     anchor,
                     *deviation,
                     *discount,
-                    |edge| {
+                    |i, edge| {
                         if edge.is_infinite() {
                             return edge;
                         }
-                        let &(_, level) = levels
-                            .iter()
-                            .find(|(cut, _)| cut.to_bits() == edge.to_bits())
-                            .expect("each terminal edge comes from a contract level");
-                        0.5 * deviation - forward(level) / deviation
+                        // Distinct prices can round to the same log coordinate.
+                        0.5 * deviation - forward(levels[i - 1]) / deviation
                     },
                 );
                 (value, 0.0)
@@ -292,40 +289,29 @@ impl PreparedLayer {
 fn terminal<T: AutocallableTerms>(
     note: &AutocallableNote<T>,
     record: Option<&ObservationEvent>,
-    breaks: &[f64],
+    levels: &[f64],
     knocked_in: bool,
 ) -> Vec<TerminalPiece> {
     let t = note.view();
     let anchor = t.reference_spot();
-    let mut edges = vec![f64::NEG_INFINITY];
-    edges.extend_from_slice(breaks);
-    edges.push(f64::INFINITY);
-    edges
-        .windows(2)
-        .map(|e| {
-            let point = if e[0].is_infinite() {
-                e[1] - 1.0
-            } else if e[1].is_infinite() {
-                e[0] + 1.0
-            } else {
-                e[0].midpoint(e[1])
-            };
+    // Classify the open interval by its endpoints, even when no float lies between them.
+    std::iter::once(0.0)
+        .chain(levels.iter().copied())
+        .zip(levels.iter().copied().chain(std::iter::once(f64::INFINITY)))
+        .map(|(lower, upper)| {
             let mut cash;
             let mut asset = 0.0;
-            if let Some(r) = record
-                .filter(|r| r.has_knock_out() && point > log_ratio(r.knock_out_level(), anchor))
-            {
+            if let Some(r) = record.filter(|r| r.has_knock_out() && lower >= r.knock_out_level()) {
                 cash = note.knock_out_payment(r);
             } else if knocked_in
                 || note.observes_knock_in(note.expiry_time())
-                    && t.knock_in
-                        .is_some_and(|ki| point < log_ratio(ki.level, anchor))
+                    && t.knock_in.is_some_and(|ki| upper <= ki.level)
             {
                 if let Some(d) = t.downside() {
-                    if d.lower_strike > 0.0 && point < log_ratio(d.lower_strike, anchor) {
+                    if upper <= d.lower_strike {
                         cash = t.principal_redemption_ratio - d.upper_strike / d.initial_spot;
                         cash += d.lower_strike / d.initial_spot;
-                    } else if point > log_ratio(d.upper_strike, anchor) {
+                    } else if lower >= d.upper_strike {
                         cash = t.principal_redemption_ratio;
                     } else {
                         cash = t.principal_redemption_ratio - d.upper_strike / d.initial_spot;
@@ -338,15 +324,13 @@ fn terminal<T: AutocallableTerms>(
             } else {
                 cash = note.terminal(anchor, false);
             }
-            if record.is_some_and(|r| {
-                r.coupon_barrier_level()
-                    .is_some_and(|level| level == 0.0 || point > log_ratio(level, anchor))
-            }) {
+            if record.is_some_and(|r| r.coupon_barrier_level().is_some_and(|level| lower >= level))
+            {
                 cash += note.period_coupon();
             }
             TerminalPiece {
-                lower: e[0],
-                upper: e[1],
+                lower: log_ratio(lower, anchor),
+                upper: log_ratio(upper, anchor),
                 cash,
                 asset,
             }
@@ -560,22 +544,18 @@ fn prepare_rollback<T: AutocallableTerms>(
     let layers = t.daily_knock_in() && !knocked_in && note.knock_in_affects_payoff();
     let anchor = t.reference_spot();
     let mut dates = future_event_times(note, context, layers)?;
-    let mut breaks = Vec::new();
-    let mut levels = Vec::new();
-    let mut add_level = |level| {
-        let cut = log_ratio(level, anchor);
-        breaks.push(cut);
-        if dates.len() == 1 {
-            levels.push((cut, level));
-        }
-    };
-    if let Some(ki) = t.knock_in {
-        add_level(ki.level);
-    }
+    let mut expiry_levels = Vec::new();
     if let Some(d) = t.downside() {
-        add_level(d.upper_strike);
+        expiry_levels.push(d.upper_strike);
         if d.lower_strike > 0.0 {
-            add_level(d.lower_strike);
+            expiry_levels.push(d.lower_strike);
+        }
+    }
+    let mut levels = expiry_levels.clone();
+    if let Some(ki) = t.knock_in {
+        levels.push(ki.level);
+        if note.observes_knock_in(note.expiry_time()) {
+            expiry_levels.push(ki.level);
         }
     }
     for r in note
@@ -583,52 +563,39 @@ fn prepare_rollback<T: AutocallableTerms>(
         .iter()
         .filter(|r| r.time() > context.valuation_time())
     {
+        let first = levels.len();
         if r.has_knock_out() {
-            add_level(r.knock_out_level());
+            levels.push(r.knock_out_level());
         }
         if let Some(level) = r.coupon_barrier_level().filter(|&level| level > 0.0) {
-            add_level(level);
+            levels.push(level);
+        }
+        if r.time() == note.expiry_time() {
+            expiry_levels.extend_from_slice(&levels[first..]);
         }
     }
-    breaks.sort_by(f64::total_cmp);
-    breaks.dedup();
+    for prices in [&mut levels, &mut expiry_levels] {
+        prices.sort_unstable_by(f64::total_cmp);
+        prices.dedup();
+    }
     let sigma = context.natural_bsm_parameters()?.volatility();
     let drift_rate = rate - dividend - 0.5 * sigma * sigma;
     let horizon = context.valuation_time().years_until(note.expiry_time());
     let transition = |time| super::transition(time, drift_rate, sigma, rate);
-    let expiry_event = note.event_at(note.expiry_time());
-    let mut expiry_breaks: Vec<_> = Event::new(
-        note,
-        expiry_event,
-        note.observes_knock_in(note.expiry_time()),
-    )
-    .breaks()
-    .into_iter()
-    .flatten()
-    .filter(|level| level.is_finite())
-    .chain(t.downside().into_iter().flat_map(|downside| {
-        [downside.lower_strike, downside.upper_strike]
-            .into_iter()
-            .filter(|&strike| strike > 0.0)
-            .map(|strike| log_ratio(strike, anchor))
-    }))
-    .collect();
-    expiry_breaks.sort_unstable_by(f64::total_cmp);
-    expiry_breaks.dedup();
-    let terminal_breaks = if breaks.len() <= 16 {
-        &breaks
+    let terminal_levels = if levels.len() <= 16 {
+        &levels
     } else {
-        &expiry_breaks
+        &expiry_levels
     };
     let mut cash = Vec::with_capacity(notes.len());
     let mut exposure = Vec::with_capacity(notes.len());
     for &note in notes {
         let event = note.event_at(note.expiry_time());
-        let value = terminal(note, event, terminal_breaks, knocked_in);
+        let value = terminal(note, event, terminal_levels, knocked_in);
         if layers && dates.len() > 1 {
             // Knock-in only changes redemption. Coupons and calls cancel in
             // the difference. Equal exposure is rolled back just once.
-            let knocked = terminal(note, event, terminal_breaks, true);
+            let knocked = terminal(note, event, terminal_levels, true);
             let difference = value
                 .into_iter()
                 .zip(&knocked)
@@ -657,6 +624,16 @@ fn prepare_rollback<T: AutocallableTerms>(
             cash,
         });
     }
+    let log_breaks = |mut prices: Vec<f64>| {
+        for price in &mut prices {
+            *price = log_ratio(*price, anchor);
+        }
+        prices.sort_unstable_by(f64::total_cmp);
+        prices.dedup();
+        prices
+    };
+    let breaks = log_breaks(levels);
+    let expiry_breaks = log_breaks(expiry_levels);
     let extent = settings.integration_standard_deviations * sigma * horizon.sqrt();
     let drift_extent = (drift_rate * horizon).abs();
     let lower = 0.0_f64.min(breaks.first().copied().unwrap_or(0.0)) - drift_extent - extent;

@@ -47,7 +47,7 @@ pub(super) fn integrate_terminal(
     discount: f64,
 ) -> f64 {
     let mean = log_spot + drift;
-    integrate_terminal_with_bounds(pieces, mean, anchor, deviation, discount, |edge| {
+    integrate_terminal_with_bounds(pieces, mean, anchor, deviation, discount, |_, edge| {
         (edge - mean) / deviation
     })
 }
@@ -64,11 +64,11 @@ pub(super) fn integrate_terminal_with_bounds(
     anchor: f64,
     deviation: f64,
     discount: f64,
-    standardize: impl Fn(f64) -> f64,
+    standardize: impl Fn(usize, f64) -> f64,
 ) -> f64 {
     let mut sum = Sum::default();
     let forward = (0.5 * deviation).mul_add(deviation, mean);
-    for piece in pieces {
+    for (i, piece) in pieces.iter().enumerate() {
         let anchored = piece.asset != 0.0 && piece.cash == -piece.asset * anchor;
         if anchored {
             if let Some(value) = narrow_strike_payoff(
@@ -82,8 +82,8 @@ pub(super) fn integrate_terminal_with_bounds(
                 continue;
             }
         }
-        let lower = standardize(piece.lower);
-        let upper = standardize(piece.upper);
+        let lower = standardize(i, piece.lower);
+        let upper = standardize(i + 1, piece.upper);
         let log_mass = || log_interval_mass(lower, upper);
         if deviation < 1e-5 && forward.abs() < 0.5 && anchored {
             // Factor the small forward payoff and integrate the two CDF shifts as narrow strips.

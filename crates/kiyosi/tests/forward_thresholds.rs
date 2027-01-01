@@ -113,6 +113,38 @@ fn monte_carlo_splits_acceleration_at_the_fixing_forward() -> Result<()> {
 }
 
 #[test]
+fn terminal_phoenix_keeps_the_coupon_between_adjacent_barriers() -> Result<()> {
+    let start = Date::new(2025, 1, 1)?.start_of_day();
+    let end = start.add_days(365)?;
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 1e-16)?,
+        100.0,
+        start,
+    )?;
+    let next = f64::from_bits(100.0_f64.to_bits() + 1);
+    // Adjacent prices can have adjacent or identical log coordinates.
+    for initial in [60.0, 10.0] {
+        let note = PhoenixOption::new(PhoenixTerms::new(
+            0.1,
+            initial,
+            70.0,
+            initial,
+            0.0,
+            start,
+            end,
+            vec![KnockOutObservation::new(end, next)?],
+            vec![CouponObservation::new(end, 100.0)?],
+            KnockInObservation::AtExpiry,
+            TradingCalendar::weekdays(),
+        ))?;
+        // Both redemptions pay par. The at-forward coupon pays on half the paths.
+        let price = QuadratureAutocallableEngine::default().price(&note, &context)?;
+        assert!((price - 1.05).abs() < 1e-12, "{initial}: {price}");
+    }
+    Ok(())
+}
+
+#[test]
 fn quadrature_splits_terminal_redemption_at_the_forward_barrier() -> Result<()> {
     let (note, context, expected) = terminal_binary()?;
     let price = QuadratureAutocallableEngine::default().price(&note, &context)?;

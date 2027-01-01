@@ -518,7 +518,7 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
             strike,
             deviation,
             discount + log_quantity,
-            |edge| {
+            |_, edge| {
                 if edge.is_infinite() {
                     edge
                 } else {
