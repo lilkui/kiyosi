@@ -311,7 +311,7 @@ fn strip_rows(
                 &mut next,
                 (grid.times[shared], grid.widths[shared], 0.5),
             )?;
-            edges.add(shared, edge).ok_or_else(unstable)?;
+            edges.add(shared, edge);
             std::mem::swap(&mut base, &mut next);
             shared += 1;
         }
@@ -332,7 +332,7 @@ fn strip_rows(
                 let asset = dividend.log_factor(start, maturity).exp();
                 for (bound, weight) in bounds.into_iter().zip(edge) {
                     let present = bound * asset;
-                    if !cash.is_normal() || !(present / cash).is_normal() {
+                    if !(present / cash).is_normal() {
                         return Err(unstable());
                     }
                     boundary.push([present / cash, weight * present, weight * cash]);

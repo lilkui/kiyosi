@@ -11,6 +11,7 @@ use super::{
     sobol, unstable,
 };
 use crate::engines::{Payoff, deterministic::AmericanExerciseMarket};
+use crate::numerics::scaled_cash;
 use crate::risk::numerical::symmetric_shift;
 use crate::{AmericanOption, Greek, instruments::OptionContract};
 
@@ -621,11 +622,11 @@ impl MonteCarloVanillaEngine {
                     let intrinsic = payoff.value(current);
                     if should_exercise(current, strike, intrinsic, coefficients)? {
                         let elapsed = dt * f64::from(step + 1);
-                        return Ok([scaled_value(intrinsic, -rate * elapsed)?]);
+                        return Ok([scaled_cash(intrinsic, -rate * elapsed)]);
                     }
                 }
                 evolve_spot(&mut current, diffusion.mul_add(draws.normal(), drift).exp())?;
-                Ok([scaled_value(payoff.value(current), -rate * time)?])
+                Ok([scaled_cash(payoff.value(current), -rate * time)])
             },
         )?;
         crate::numerics::finite_price(moments.mean)

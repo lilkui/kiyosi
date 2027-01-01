@@ -602,9 +602,6 @@ fn integrated_hit_value(
     time: f64,
     rate: f64,
 ) -> Result<f64> {
-    if amount == 0.0 || distance == 0.0 {
-        return Ok(amount);
-    }
     let log_payout_bound = amount.ln() + (-rate * time).max(0.0);
     let log_underflow = f64::from_bits(1).ln() - std::f64::consts::LN_2;
     if log_payout_bound + log_hit_bound(distance, -drift, sigma, time) < log_underflow {
@@ -659,12 +656,9 @@ fn integrated_hit_value(
         )?;
         left = right;
     }
-    if integral == 0.0 {
-        return Ok(0.0);
-    }
     checked(scaled_cash(
-        amount,
-        peak + (2.0 / std::f64::consts::PI).sqrt().ln() + integral.ln(),
+        amount * (2.0 / std::f64::consts::PI).sqrt() * integral,
+        peak,
     ))
 }
 

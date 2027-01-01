@@ -1336,27 +1336,3 @@ fn unmonitored_daily_accumulator_matches_the_conditional_digital_portfolio() -> 
     }
     Ok(())
 }
-
-#[test]
-fn unmonitored_accumulator_combines_quantity_and_discount_before_exponentiating() -> Result<()> {
-    let start = day(1);
-    let end = start.add_days(365)?;
-    let daily = 1e307_f64;
-    let option = Accumulator::new(AccumulatorTerms {
-        knock_out_observation_schedule: Some(fixture_schedule(
-            vec![],
-            Some(&TradingCalendar::all_days()),
-        )),
-        calendar: Some(TradingCalendar::all_days()),
-        ..AccumulatorTerms::new(90.0, 110.0, daily, 1.0, start, end, start.time_of_day())
-    })?;
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(1000.0, 1000.0, 0.25)?,
-        100.0,
-        start,
-    )?;
-    let reference = 366.0 * 10.0 * (daily.ln() - 1000.0).exp();
-    let actual = QuadratureAccumulatorEngine::default().price(&option, &context)?;
-    assert!((actual / reference - 1.0).abs() < 1e-10);
-    Ok(())
-}

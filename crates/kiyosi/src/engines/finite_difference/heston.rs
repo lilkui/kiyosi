@@ -377,16 +377,11 @@ impl FiniteDifferenceHestonVanillaEngine {
         let short = remaining.partition_point(|&expiry| {
             valuation.micros_until(expiry) < i64::from(EUROPEAN_STARTUP_STEPS)
         });
-        // The shared grid is measured in units of spot and extends to twice the largest strike.
-        let shared_upper = 2.0 * (strike_range[1] / context.spot_price());
-        let unrepresentable_grid =
-            self.settings.asset_upper_boundary.is_none() && !shared_upper.is_finite();
-        let mut independent =
-            if model.variance_stays_zero() || unrepresentable_grid || remaining.len() - short < 2 {
-                remaining.len()
-            } else {
-                short
-            };
+        let mut independent = if model.variance_stays_zero() || remaining.len() - short < 2 {
+            remaining.len()
+        } else {
+            short
+        };
         if self.settings.asset_upper_boundary.is_none()
             && self.settings.variance_upper_boundary.is_none()
             && model.risk_free_curve() != model.dividend_curve()
@@ -962,22 +957,13 @@ fn grid_strike_prices(
     if let Some(upper) = settings.asset_upper_boundary.filter(|_| strikes.len() > 1) {
         return fixed_boundary_prices(option, context, payoff, settings, upper, strikes, budget);
     }
-    let mut share = settings.asset_upper_boundary.is_none() && strikes.len() > 1;
-    let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
-    if share {
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            let ratio = spot / strike;
-            let normalized = spot * ratio;
-            if !normalized.is_normal() || !ratio.is_normal() || !ratio.recip().is_normal() {
-                share = false;
-                break;
-            }
-            low = low.min(normalized);
-            high = high.max(normalized);
+    let shared = if settings.asset_upper_boundary.is_none() && strikes.len() > 1 {
+        // Distinct strikes are sorted, so the endpoint queries bound the whole grid.
+        let high = spot * (spot / strikes[0]);
+        let low = spot * (spot / strikes[strikes.len() - 1]);
+        if !low.is_normal() || !high.is_normal() {
+            return Err(unstable());
         }
-    }
-    let shared = if share {
         let anchor = context.at_spot(high);
         match prepare(option, &anchor, payoff, settings, low, Some(budget)) {
             Ok(state) => Some(state),
@@ -1863,11 +1849,8 @@ fn european_strike_weights(
                 edges[i] += increment;
             }
             edge_weights.push(edges);
-            if edge_index
-                .as_mut()
-                .is_some_and(|index| index.add(step, edges).is_none())
-            {
-                edge_index = None;
+            if let Some(index) = &mut edge_index {
+                index.add(step, edges);
             }
             std::mem::swap(&mut previous, &mut weights);
             let next = times.times[step + 1];

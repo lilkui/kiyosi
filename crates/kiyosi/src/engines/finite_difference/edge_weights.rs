@@ -61,12 +61,9 @@ impl EdgeWeights {
         }))
     }
 
-    pub(super) fn add(&mut self, step: usize, weights: [f64; 2]) -> Option<()> {
+    pub(super) fn add(&mut self, step: usize, weights: [f64; 2]) {
         for ((index, asset, cash), weight) in self.boundaries[step].into_iter().zip(weights) {
             let [asset, cash] = [weight * asset, weight * cash];
-            if !asset.is_finite() || !cash.is_finite() {
-                return None;
-            }
             let mut node = index + 1;
             while node < self.tree.len() {
                 for (sum, term) in
@@ -79,12 +76,11 @@ impl EdgeWeights {
                 node += node & node.wrapping_neg();
             }
         }
-        Some(())
     }
 
     pub(super) fn at(&self, strike: f64, [risk, dividend]: [f64; 2]) -> Option<[f64; 2]> {
         let normalized = strike * (risk / dividend);
-        if !risk.is_normal() || !dividend.is_normal() || !normalized.is_normal() {
+        if !normalized.is_normal() {
             return None;
         }
         let mut node = self
@@ -127,7 +123,7 @@ mod tests {
         for sign in [-1.0, 1.0] {
             let mut index = EdgeWeights::new(&times, curves, bounds, sign)?.unwrap();
             for (step, weight) in weights.into_iter().enumerate() {
-                index.add(step, weight).unwrap();
+                index.add(step, weight);
                 let expiry = times[step] + 1.0;
                 let factors = curves.map(|curve| curve.log_factor(0.0, expiry).exp());
                 for strike in [60.0, 75.0, 100.0, 125.0, 150.0] {

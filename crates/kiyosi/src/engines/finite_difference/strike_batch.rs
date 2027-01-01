@@ -459,11 +459,7 @@ impl BoundaryTerm {
         let asset = super::scaled(self.spot, dividend);
         let forward = asset / cash;
         let weighted = [self.weight * asset, self.weight * cash];
-        if !asset.is_normal()
-            || !cash.is_normal()
-            || !forward.is_normal()
-            || !weighted.iter().all(|x| x.is_finite())
-        {
+        if !forward.is_normal() {
             return None;
         }
         // Time value is an OTM put below the forward and an OTM call above it.
@@ -623,10 +619,7 @@ impl MarketStrip {
                         let [cash, asset] = discount.map(f64::exp);
                         for (bound, weight) in [lower, upper].into_iter().zip(contribution) {
                             let present = bound * asset;
-                            if !present.is_normal()
-                                || !cash.is_normal()
-                                || !(present / cash).is_normal()
-                            {
+                            if !(present / cash).is_normal() {
                                 return Err(super::unstable());
                             }
                             local_terms.push([present / cash, weight * present, weight * cash]);

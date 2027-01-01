@@ -1432,13 +1432,14 @@ fn estimate(
     known: bool,
     seed: Option<u64>,
 ) -> Result<MonteCarloEstimate> {
-    let price = scaled_value(sample.mean, log_discount)?;
+    let price = scaled_cash(sample.mean, log_discount);
     let standard_error = if settings.sampling == MonteCarloSampling::Sobol {
         None
     } else if known {
         Some(0.0)
     } else {
-        sampling_standard_error(settings, sample, pairs, log_discount)?
+        sampling_standard_error(settings, sample, pairs)
+            .map(|error| scaled_cash(error, log_discount))
     };
     MonteCarloEstimate::from_sampling(price, standard_error, settings, seed)
 }
@@ -1451,18 +1452,15 @@ fn sampling_standard_error(
     settings: MonteCarloSettings,
     sample: Moments,
     pairs: Moments,
-    log_discount: f64,
-) -> Result<Option<f64>> {
+) -> Option<f64> {
     let uncertainty = if settings.antithetic { pairs } else { sample };
     if settings.sampling == MonteCarloSampling::Sobol
         || uncertainty.count < 2
         || settings.antithetic && settings.path_count % 2 != 0
     {
-        return Ok(None);
+        return None;
     }
-    let deviation =
-        (uncertainty.m2 / (uncertainty.count - 1) as f64 / uncertainty.count as f64).sqrt();
-    scaled_value(deviation, log_discount).map(Some)
+    Some((uncertainty.m2 / (uncertainty.count - 1) as f64 / uncertainty.count as f64).sqrt())
 }
 
 pub(crate) fn path_means<const N: usize>(
@@ -1471,11 +1469,11 @@ pub(crate) fn path_means<const N: usize>(
     statistics: bool,
     payoff: impl Fn(&[f64]) -> Result<[f64; N]> + Sync,
 ) -> Result<([f64; N], Option<f64>, u64)> {
-    path_sample_means(
+    Ok(path_sample_means(
         settings,
         statistics,
         path_samples(settings, dimensions, statistics, payoff)?,
-    )
+    ))
 }
 
 fn path_means_lazy<const N: usize>(
@@ -1485,28 +1483,24 @@ fn path_means_lazy<const N: usize>(
     skip_dimensions: bool,
     payoff: impl Fn(&mut LazyPath<'_, '_>) -> Result<[f64; N]> + Sync,
 ) -> Result<([f64; N], Option<f64>, u64)> {
-    path_sample_means(
+    Ok(path_sample_means(
         settings,
         statistics,
         path_samples_lazy(settings, dimensions, statistics, skip_dimensions, payoff)?,
-    )
+    ))
 }
 
 fn path_sample_means<const N: usize>(
     settings: MonteCarloSettings,
     statistics: bool,
     (moments, pairs, seed): ([Moments; N], [Moments; N], u64),
-) -> Result<([f64; N], Option<f64>, u64)> {
-    let mut means = [0.0; N];
-    for (mean, moment) in means.iter_mut().zip(&moments) {
-        *mean = crate::numerics::finite_price(moment.mean)?;
-    }
+) -> ([f64; N], Option<f64>, u64) {
     let standard_error = if statistics {
-        sampling_standard_error(settings, moments[0], pairs[0], 0.0)?
+        sampling_standard_error(settings, moments[0], pairs[0])
     } else {
         None
     };
-    Ok((means, standard_error, seed))
+    (moments.map(|moment| moment.mean), standard_error, seed)
 }
 
 fn path_samples<const N: usize>(

@@ -1139,10 +1139,11 @@ fn fd_expiry_coverage_stability_and_numerical_errors_are_explicit() {
         explicit.price(&option, &c),
         Err(Error::InvalidInput(_))
     ));
+    // The automatic lower boundary underflows to zero, outside the log grid.
     let huge = context(surface(vec![vec![f64::MAX; 2]; 2]));
     assert!(matches!(
         engine(100, 100, 400.0).price(&option, &huge),
-        Err(Error::ComputationFailure(_))
+        Err(Error::InvalidInput(_))
     ));
 }
 

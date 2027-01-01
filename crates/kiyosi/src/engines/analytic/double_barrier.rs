@@ -722,10 +722,7 @@ impl AbsorbingDistribution {
                 1e-13 * (integral_scale - width.ln() - scale).exp() / panel_count,
                 32,
             )?;
-            result.add(checked(scaled_cash(
-                integral,
-                amount.ln() + width.ln() + scale,
-            ))?);
+            result.add(scaled_cash(integral, amount.ln() + width.ln() + scale));
         }
         let value = checked(result.total())?;
         if rate > 0.0 && value > amount {
@@ -750,9 +747,6 @@ fn narrow_image_survival(x: f64, opposite: f64, y: f64, band: f64) -> f64 {
         } else {
             -offset * (x - y + 0.5 * offset)
         };
-        if exponent < -745.0 {
-            return 0.0;
-        }
         let change = -gap * (near - y + 0.5 * gap);
         let wall = -2.0 * near * y;
         exponent.exp()

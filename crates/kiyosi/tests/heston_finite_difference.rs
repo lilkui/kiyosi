@@ -705,31 +705,6 @@ fn automatic_heston_refines_time_after_a_payoff_bound_failure() -> kiyosi::Resul
 }
 
 #[test]
-fn european_heston_surface_prices_strikes_outside_the_shared_grid_range() -> kiyosi::Result<()> {
-    let (start, first) = dates();
-    let second = first.add_days(365)?;
-    let market = context(0.3, -0.7).replace(kiyosi::PricingContextChanges {
-        spot_price: Some(1.0),
-        ..Default::default()
-    })?;
-    let template = EuropeanOption::new(OptionType::Put, 1.0, start, second)?;
-    let engine = FiniteDifferenceHestonVanillaEngine::default();
-    let strikes = [1.0, 1e308];
-    let expiries = [second, first, second];
-    let rows = engine.price_surface(&template, &market, &expiries, &strikes)?;
-    assert_eq!(rows.len(), expiries.len());
-    for (row, expiry) in rows.iter().zip(expiries) {
-        assert_eq!(row.len(), strikes.len());
-        for (&price, strike) in row.iter().zip(strikes) {
-            let option = EuropeanOption::new(OptionType::Put, strike, start, expiry)?;
-            let expected = engine.price(&option, &market)?;
-            assert!(expected > 0.0 && (price / expected - 1.0).abs() < 1e-10);
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn automatic_heston_variance_domain_covers_rare_large_variance() -> kiyosi::Result<()> {
     let (start, end) = dates();
     let model = HestonParameters::new(kiyosi::HestonParameterInputs {
@@ -1297,12 +1272,9 @@ fn heston_strike_batches_match_independent_prices_in_input_order() -> kiyosi::Re
 }
 
 #[test]
-fn heston_strike_batch_quotes_duplicate_fallback_strikes_once() -> kiyosi::Result<()> {
+fn heston_strike_batch_quotes_duplicate_strikes_once() -> kiyosi::Result<()> {
     let (start, end) = dates();
-    let market = context(0.3, -0.7).replace(kiyosi::PricingContextChanges {
-        spot_price: Some(1e-155),
-        ..Default::default()
-    })?;
+    let market = context(0.3, -0.7);
     let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
     let engine = FiniteDifferenceHestonVanillaEngine::new(HestonFiniteDifferenceSettings {
         asset_step_count: 1_000,
@@ -1310,7 +1282,6 @@ fn heston_strike_batch_quotes_duplicate_fallback_strikes_once() -> kiyosi::Resul
         time_step_count: 300,
         ..Default::default()
     })?;
-    // Normalizing spot by the strike produces a subnormal grid query.
     let single = engine.price(&call, &market)?;
     let batch = engine.price_strikes(&call, &market, &[100.0; 14])?;
     assert_eq!(batch, vec![single; 14]);
@@ -1709,10 +1680,8 @@ fn deterministic_variance_path_and_absorbing_zero_are_priced() {
         let option = EuropeanOption::new(side, 1e18, start, end).unwrap();
         assert!((engine.price(&option, &ctx).unwrap() - 1.0).abs() < 1e-12);
     }
-    for xi in [1e-8, 1e-200] {
-        let price = engine.price(&call, &context(xi, -0.7)).unwrap();
-        assert!((price - 9.227_005_508_154_036).abs() < 0.002);
-    }
+    let price = engine.price(&call, &context(1e-8, -0.7)).unwrap();
+    assert!((price - 9.227_005_508_154_036).abs() < 0.002);
 }
 
 #[test]

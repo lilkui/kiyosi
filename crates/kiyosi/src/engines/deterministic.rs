@@ -9,9 +9,7 @@ use crate::instruments::{
     binary_barrier::{Contract, Settlement},
     monitoring::{Monitoring, validate_life},
 };
-use crate::numerics::{
-    Sum, checked, checked_with_scale, finite_price as finite, log_ratio, scaled_cash,
-};
+use crate::numerics::{Sum, checked, finite_price as finite, log_ratio, scaled_cash};
 use crate::{
     Accumulator, BarrierOption, DoubleBarrierOption, Error, ModelParameters, ObservationMode,
     PricingContext, PricingContextChanges, RebateTiming, Result, SettlementTiming, Timestamp,
@@ -425,9 +423,6 @@ pub(super) fn discounted_intrinsic(
             0.0
         }
     } else {
-        if moneyness.is_nan() {
-            return Err(invalid());
-        }
         if payoff.sign * moneyness <= 0.0 {
             0.0
         } else if payoff.sign > 0.0 {
@@ -436,7 +431,7 @@ pub(super) fn discounted_intrinsic(
             scaled_cash(payoff.strike, risk_log + (-moneyness.exp_m1()).ln())
         }
     };
-    checked_with_scale(price, 0.0)
+    checked(price)
 }
 
 // Discounted deterministic intrinsic values also supply the far-asset asymptote.

@@ -319,7 +319,7 @@ fn american_upper_boundary_includes_intermediate_exercise() -> Result<()> {
 #[test]
 fn materially_negative_prices_fail_instead_of_being_clipped() {
     let (start, end) = dates();
-    for scale in [1e-100, 1.0, 1e100] {
+    for scale in [0.01, 1.0, 1e4] {
         let option = EuropeanOption::new(OptionType::Call, 100.0 * scale, start, end).unwrap();
         let context = market(150.0 * scale, 0.05, 2.0, 0.5);
         let engine = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {

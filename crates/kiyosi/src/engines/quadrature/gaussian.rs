@@ -1046,13 +1046,6 @@ impl Transition {
         values: &mut [f64],
     ) -> crate::Result<()> {
         let factor = discount.exp();
-        let discounted = |value| {
-            if factor.is_normal() {
-                value * factor
-            } else {
-                scaled_cash(value, discount)
-            }
-        };
         if !self.convolutions.is_empty() {
             values.fill(0.0);
         }
@@ -1065,7 +1058,7 @@ impl Transition {
                 patch_values,
             )?;
             for value in patch_values {
-                *value = discounted(*value);
+                *value *= factor;
             }
         }
         let pruned = self.convolutions.len() > 1;
@@ -1113,7 +1106,7 @@ impl Transition {
                 } else {
                     self.moments[index].integrate(polynomial)
                 };
-                sum.add(discounted(value));
+                sum.add(value * factor);
             }
             if pruned && (!threshold.is_normal() || sum.total().abs() < threshold) {
                 let mean = node + self.drift;
@@ -1138,7 +1131,7 @@ impl Transition {
                         }
                         let term = cell_moments(nodes[cell], nodes[cell + 1], mean, self.deviation)
                             .integrate(&curve[cell]);
-                        sum.add(discounted(term));
+                        sum.add(term * factor);
                     }
                 }
             }

@@ -7,7 +7,9 @@ use super::gaussian::{
 use super::{QuadratureSettings, flat_rates, simpson};
 use crate::engines::{Payoff, no_early_exercise};
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::{checked, checked_with_scale, log_interval_mass, log_ratio, scaled_cash};
+use crate::numerics::{
+    LOG_DENSITY, checked, checked_with_scale, log_interval_mass, log_ratio, scaled_cash,
+};
 use crate::{AmericanOption, Error, EuropeanOption, PricingContext, PricingEngine, Result};
 
 /// Configures vanilla spatial quadrature and American exercise intervals.
@@ -460,13 +462,6 @@ fn european_price(
     if kink > -extent && kink < upper {
         breaks.insert(1, kink);
     }
-    // Factor out the largest density on the paying side to preserve scaled tails.
-    let edge = kink.clamp(-extent, upper);
-    let peak = if call {
-        (edge - density_center).max(0.0)
-    } else {
-        edge.min(0.0)
-    };
     let integrand = |z: f64| {
         let distance = width.mul_add(z, log_moneyness);
         if sign * distance <= 0.0 {
@@ -475,13 +470,10 @@ fn european_price(
         // Call payoffs are fractions of the terminal asset, put payoffs of the strike.
         let normalized = -(-distance.abs()).exp_m1();
         let offset = z - density_center;
-        normalized * (-0.5 * (offset - peak) * (offset + peak)).exp()
+        normalized * (LOG_DENSITY - 0.5 * offset * offset).exp()
     };
     let mass = simpson(&breaks, settings.asset_step_count, integrand)?;
-    checked(scaled_cash(
-        amount * mass,
-        log_discount - 0.5 * peak * peak - 0.918_938_533_204_672_7,
-    ))
+    checked(scaled_cash(amount * mass, log_discount))
 }
 
 struct AmericanCurve {

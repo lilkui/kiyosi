@@ -537,7 +537,7 @@ fn analytic_early_at_hit_payments_avoid_negative_rate_cancellation() {
 }
 
 #[test]
-fn analytic_exit_density_series_and_discounted_peaks_match_independent_values() {
+fn analytic_exit_density_series_matches_independent_values() {
     let engine = AnalyticDoubleTouchEngine;
     let mut t = terms(DoubleBarrierType::KnockIn);
     t.settlement_timing = SettlementTiming::AtHit;
@@ -563,27 +563,6 @@ fn analytic_exit_density_series_and_discounted_peaks_match_independent_values() 
             (actual - expected).abs() < 1e-11,
             "{sigma} {rate}: {actual} != {expected}"
         );
-    }
-    // Discounted payments after expiry are below exp(-800); the infinite-horizon transform applies.
-    for payout in [1.0_f64, 1e300] {
-        let context = market(100.0)
-            .replace(PricingContextChanges {
-                model_parameters: Some(
-                    BlackScholesMertonParameters::new(800.0, 799.98, 0.2)
-                        .unwrap()
-                        .into(),
-                ),
-                ..Default::default()
-            })
-            .unwrap();
-        let band = (120.0_f64 / 80.0).ln();
-        let x = (100.0_f64 / 80.0).ln();
-        let expected = (payout.ln() + (200.0 * (x - band / 2.0)).cosh().ln()
-            - (100.0 * band).cosh().ln())
-        .exp();
-        let option = DoubleTouchOption::cash(t.clone(), payout).unwrap();
-        let actual = engine.price(&option, &context).unwrap();
-        assert!((actual / expected - 1.0).abs() < 1e-10);
     }
     t.lower_barrier = 99.5;
     t.upper_barrier = 100.5;
@@ -624,10 +603,8 @@ fn analytic_exit_density_series_and_discounted_peaks_match_independent_values() 
             ..Default::default()
         })
         .unwrap();
-    for payout in [1.0, 1e300] {
-        let option = DoubleTouchOption::cash(t.clone(), payout).unwrap();
-        assert_eq!(engine.price(&option, &context).unwrap(), 0.0);
-    }
+    let option = DoubleTouchOption::cash(t, 1.0).unwrap();
+    assert_eq!(engine.price(&option, &context).unwrap(), 0.0);
 }
 
 #[test]

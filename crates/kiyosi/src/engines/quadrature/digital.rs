@@ -1,7 +1,7 @@
 use super::{QuadratureSettings, flat_rates, simpson};
 use crate::engines::analytic::european::black_scholes_arguments;
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::checked;
+use crate::numerics::{LOG_DENSITY, checked, scaled_cash};
 use crate::{DigitalOption, Error, OptionType, PricingContext, PricingEngine, Result};
 
 /// Prices European cash-or-nothing and asset-or-nothing options by BSM quadrature.
@@ -117,10 +117,10 @@ impl PricingEngine<DigitalOption> for QuadratureDigitalEngine {
             ));
         }
         let (d1, d2) = black_scholes_arguments(forward, sigma, root);
-        let (argument, log_weight) = if let Some(payout) = option.payout() {
-            (d2, payout.ln() + risk)
+        let (argument, amount, discount) = if let Some(payout) = option.payout() {
+            (d2, payout, risk)
         } else {
-            (d1, spot.ln() + dividend)
+            (d1, spot, dividend)
         };
         let extent = self.settings.integration_standard_deviations;
         let (lower, upper) = if call {
@@ -132,10 +132,9 @@ impl PricingEngine<DigitalOption> for QuadratureDigitalEngine {
             return Ok(0.0);
         }
         // The paying-side endpoint limit avoids giving the strike jump a Simpson weight.
-        // Integrate unit mass first so the panel sum cannot overflow a finite price.
         let mass = simpson(&[lower, upper], self.settings.asset_step_count, |z| {
-            (-0.5 * z * z - 0.918_938_533_204_672_7).exp()
+            (LOG_DENSITY - 0.5 * z * z).exp()
         })?;
-        checked((log_weight + mass.ln()).exp())
+        checked(scaled_cash(amount * mass, discount))
     }
 }

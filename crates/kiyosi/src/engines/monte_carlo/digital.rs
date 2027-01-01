@@ -1,4 +1,4 @@
-use super::{greeks, path_means, scaled_value, unstable};
+use super::{greeks, path_means, scaled_cash, unstable};
 use crate::{
     DigitalOption, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine, PricingResult,
     Result,
@@ -110,8 +110,7 @@ impl MonteCarloDigitalEngine {
                 },
             ])
         })?;
-        let mut result =
-            PricingResult::new(crate::numerics::scaled_cash(amount * means[0], log_scale))?;
+        let mut result = PricingResult::new(scaled_cash(amount * means[0], log_scale))?;
         let log_width = sigma.ln() + root.ln();
         // For asset Greeks one factor of spot cancels against the payoff scale.
         let log_spot = spot.ln();
@@ -124,22 +123,20 @@ impl MonteCarloDigitalEngine {
             result.set(
                 request,
                 Greek::Delta,
-                crate::numerics::scaled_cash(greek_amount * means[1], log_scale + delta_weight),
+                scaled_cash(greek_amount * means[1], log_scale + delta_weight),
             )?;
         }
         if request.has(Greek::Gamma) {
             result.set(
                 request,
                 Greek::Gamma,
-                crate::numerics::scaled_cash(
+                scaled_cash(
                     greek_amount * means[2],
                     log_scale + delta_weight - log_spot - log_width,
                 ),
             )?;
         }
-        let standard_error = standard_error
-            .map(|error| scaled_value(amount * error, log_scale))
-            .transpose()?;
+        let standard_error = standard_error.map(|error| scaled_cash(amount * error, log_scale));
         Ok((result.with_seed(Some(seed)), standard_error))
     }
 }

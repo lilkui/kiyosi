@@ -505,14 +505,14 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
         asset: sign,
     };
     let forward = context.log_forward_moneyness(expiry, strike, carry * horizon);
-    let integrate = |piece, fixing: f64, fixing_forward: f64, log_quantity| {
+    let integrate = |piece, fixing: f64, fixing_forward: f64| {
         let deviation = sigma * fixing.sqrt();
         integrate_terminal_with_bounds(
             &[piece],
             forward - 0.5 * deviation * deviation,
             strike,
             deviation,
-            discount + log_quantity,
+            discount,
             |_, edge| {
                 if edge.is_infinite() {
                     edge
@@ -524,12 +524,7 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
     };
     let mut sum = Sum::default();
     if quantity != 0.0 {
-        sum.add(integrate(
-            leg(f64::NEG_INFINITY, f64::INFINITY),
-            horizon,
-            forward,
-            quantity.ln(),
-        ));
+        sum.add(quantity * integrate(leg(f64::NEG_INFINITY, f64::INFINITY), horizon, forward));
     }
     if option.daily_quantity() != 0.0 {
         let start = valuation.max(option.effective_time());
@@ -540,28 +535,23 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
             valuation < start,
             option.observation_clock_time(),
         )?;
-        let log_lower_quantity = option.purchase(0.0).ln();
-        let log_upper_quantity = option.purchase(f64::INFINITY).ln();
+        let lower_quantity = option.purchase(0.0);
+        let upper_quantity = option.purchase(f64::INFINITY);
         for at in fixings {
             crate::cancellation::check()?;
             let fixing = valuation.years_until(at);
             let fixing_forward = context.log_forward_moneyness(at, strike, carry * fixing);
             let split = carry * at.years_until(expiry);
-            if log_lower_quantity > f64::NEG_INFINITY {
-                sum.add(integrate(
-                    leg(f64::NEG_INFINITY, split),
-                    fixing,
-                    fixing_forward,
-                    log_lower_quantity,
-                ));
+            if lower_quantity != 0.0 {
+                sum.add(
+                    lower_quantity
+                        * integrate(leg(f64::NEG_INFINITY, split), fixing, fixing_forward),
+                );
             }
-            if log_upper_quantity > f64::NEG_INFINITY {
-                sum.add(integrate(
-                    leg(split, f64::INFINITY),
-                    fixing,
-                    fixing_forward,
-                    log_upper_quantity,
-                ));
+            if upper_quantity != 0.0 {
+                sum.add(
+                    upper_quantity * integrate(leg(split, f64::INFINITY), fixing, fixing_forward),
+                );
             }
         }
     }

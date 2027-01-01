@@ -778,20 +778,10 @@ fn affine_tail_decay(model: &HestonParameters, time: f64, frequency: f64) -> f64
 }
 
 fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
-    // Allow for roundoff in the exponent and keep the bound positive on underflow.
-    let damping = |exponent: f64| {
-        (-exponent * (1.0 - 64.0 * f64::EPSILON))
-            .exp()
-            .max(f64::MIN_POSITIVE)
-    };
+    let damping = |exponent: f64| (-exponent * (1.0 - 64.0 * f64::EPSILON)).exp();
     let black = damping(0.5 * (f.variance.sqrt() * frequency).powi(2));
     if let Some(law) = f.terminal_variance {
-        let bound = law.tail_modulus(frequency);
-        return if bound.is_nan() {
-            1.0 + black
-        } else {
-            bound.max(f64::MIN_POSITIVE) + black
-        };
+        return law.tail_modulus(frequency) + black;
     }
     let affine = damping(affine_tail_decay(f.model, f.time, frequency));
     let rho = f.model.correlation().abs();
@@ -968,9 +958,6 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
             (Complex64::from_polar(1.0, phase) * sample.transform).re,
         )
     });
-    if values.iter().any(|value| !value.is_finite()) {
-        return Err(computation());
-    }
     let middle = values[0];
     let mut kronrod = W[7] * middle;
     let mut gauss = G[3] * middle;

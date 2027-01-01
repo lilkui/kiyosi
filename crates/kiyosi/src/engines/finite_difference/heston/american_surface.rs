@@ -57,7 +57,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         let homogeneous = live.len() >= 2
             && flat
             && (constant_variance || (model.vol_of_vol() > 0.0 && !model.variance_stays_zero()));
-        let mut share = homogeneous && self.settings.asset_upper_boundary.is_none();
+        let share = homogeneous && self.settings.asset_upper_boundary.is_none();
         let mut queries = Vec::new();
         let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
         if share {
@@ -66,7 +66,9 @@ impl FiniteDifferenceHestonVanillaEngine {
                 crate::cancellation::check()?;
                 let ratio = payoff.strike / strike;
                 let normalized = spot * ratio;
-                share &= normalized.is_normal() && ratio.is_normal() && ratio.recip().is_normal();
+                if !normalized.is_normal() {
+                    return Err(unstable());
+                }
                 low = low.min(normalized);
                 high = high.max(normalized);
                 queries.push((normalized, ratio));
@@ -170,8 +172,8 @@ impl FiniteDifferenceHestonVanillaEngine {
             crate::cancellation::check()?;
             let ratio = spot / strike;
             let normalized = spot * ratio;
-            if !normalized.is_normal() || !ratio.is_normal() || !ratio.recip().is_normal() {
-                return self.expiry_rows(template, context, live, strikes, budget);
+            if !normalized.is_normal() {
+                return Err(unstable());
             }
             low = low.min(normalized);
             high = high.max(normalized);
