@@ -3058,7 +3058,12 @@ class ReportTests(unittest.TestCase):
                 "family": "european_bsm",
                 "engine": "AnalyticEuropeanEngine",
                 "model": "bsm",
-                "inputs": {"spot": 100, "strike": 100, "volatility": 0.2, "rate": 0, "dividend": 0},
+                "inputs": {
+                    "option": "call",
+                    "valuation": "2025-01-01",
+                    "expiry": "2026-01-01",
+                    "spot": 100, "strike": 100, "volatility": 0.2, "rate": 0, "dividend": 0,
+                },
                 "profiles": {"kiyosi": {}, "quantlib": {}},
                 "error_budget": 0.01,
             }

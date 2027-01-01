@@ -259,10 +259,15 @@ def matches(case, cell):
         finite_number(inputs.get(key)) for key in ("rate", "dividend")
     ):
         return False
-    if cell["selector"]["product"] not in ("touch", "double_touch") and not positive_number(
-        inputs.get("strike")
+    if cell["selector"]["product"] not in ("touch", "double_touch") and (
+        inputs.get("option") not in ("call", "put")
+        or not positive_number(inputs.get("strike"))
     ):
         return False
+    if cell["selector"].get("payout") == "cash":
+        amount = "payout" if family in BARRIER_PRODUCTS else "cash"
+        if not positive_number(inputs.get(amount)):
+            return False
     if case["model"] == "bsm" and not positive_number(inputs.get("volatility")):
         return False
     if case["model"] == "heston":
@@ -310,13 +315,15 @@ def matches(case, cell):
             return False
         direction, semantics["activation"] = inputs["barrier_type"].split("_")
     try:
+        valuation = date.fromisoformat(inputs["valuation"])
+        expiry = date.fromisoformat(inputs["expiry"])
+        if (
+            valuation.isoformat() != inputs["valuation"]
+            or expiry.isoformat() != inputs["expiry"]
+            or expiry <= valuation
+        ):
+            return False
         if product in BARRIER_PRODUCTS.values():
-            if product not in ("touch", "double_touch") and inputs.get("option") not in (
-                "call", "put"
-            ):
-                return False
-            if date.fromisoformat(inputs["expiry"]) <= date.fromisoformat(inputs["valuation"]):
-                return False
             if family.startswith("double_"):
                 validate_double_barrier_levels(family, inputs)
             else:

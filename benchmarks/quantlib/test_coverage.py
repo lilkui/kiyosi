@@ -57,12 +57,19 @@ class CoverageTests(unittest.TestCase):
                     )
                     self.assertLess(abs(price - Decimal(expected)), Decimal("1e-40"))
 
-    def test_coverage_excludes_markets_and_strikes_rejected_by_native_adapters(self):
+    def test_coverage_excludes_inputs_rejected_by_native_adapters(self):
         cases = load_entries(HERE / "cases")
         barrier = cases["double-barrier-out-call"]
         heston = cases["heston-analytic-call"]
         local = cases["fd-local-vol-european-call"]
         for case, field, value in (
+            (cases["european-bsm-atm-call"], "option", "oops"),
+            (cases["european-bsm-atm-call"], "expiry", "2024-12-31"),
+            (cases["digital-bsm-cash-call"], "option", None),
+            (cases["digital-bsm-cash-call"], "expiry", "2025-01-01"),
+            (cases["digital-bsm-cash-call"], "valuation", "20250101"),
+            (cases["digital-bsm-cash-call"], "cash", -1),
+            (cases["binary-down-out-cash-call"], "payout", None),
             (cases["european-bsm-atm-call"], "strike", 0),
             (cases["digital-bsm-cash-call"], "strike", -1),
             (heston, "correlation", 1),

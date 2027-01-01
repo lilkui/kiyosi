@@ -38,7 +38,12 @@ class MonteCarloReportTests(unittest.TestCase):
                 "family": "mc_european_bsm",
                 "engine": "MonteCarloVanillaEngine",
                 "model": "bsm",
-                "inputs": {"spot": 100, "strike": 100, "volatility": 0.2, "rate": 0, "dividend": 0},
+                "inputs": {
+                    "option": "call",
+                    "valuation": "2025-01-01",
+                    "expiry": "2026-01-01",
+                    "spot": 100, "strike": 100, "volatility": 0.2, "rate": 0, "dividend": 0,
+                },
                 "profiles": {b: {"seed": 1729} for b in ("kiyosi", "quantlib")},
                 "error_budget": 0.1,
                 "mc_validation": {
