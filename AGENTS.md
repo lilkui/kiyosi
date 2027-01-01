@@ -33,13 +33,14 @@ Requires Rust 1.85+ and Python 3.12+. Run commands from the repository root usin
 - Follow [RFC 1574](https://rust-lang.github.io/rfcs/1574-more-api-documentation-conventions.html) and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/documentation.html) for Rust API docs.
 - Write Python docstrings in [NumPy style](https://numpydoc.readthedocs.io/en/latest/format.html).
 
-## Numerical stability and performance
+## Numerical scope and design principles
 
-- Prioritize accurate prices and Greeks for realistic market inputs, stress scenarios, and boundary cases (expiry, zero volatility, barrier touches).
-- Reject invalid and non-finite inputs at API boundaries. Reuse validated invariants internally and hoist loop-invariant checks when behavior is unchanged.
-- Prefer simple, numerically stable formulas. Keep expensive fallbacks off the common pricing path.
-- Return an explicit error when an engine cannot compute a reliable price, and use `GreekStatus` for unavailable sensitivities where applicable.
-- Add specialized algorithms for extreme inputs or floating-point overflow/underflow only when a practical use case justifies the complexity. Do not expand numerical coverage beyond these priorities without evidence of a practical failure.
+- Prioritize accurate prices and Greeks for realistic market inputs, relevant stress scenarios, and financial boundary cases (expiry, zero volatility, barrier touches). Supporting every finite `f64` input is not a goal.
+- Reject invalid and non-finite inputs at API boundaries. Trust established invariants internally and prefer validating final results. Add intermediate checks only for concrete failure modes that existing invariants and final validation cannot prevent or detect, or when required for safe execution. Hoist loop-invariant checks when safe.
+- Prefer the simplest numerically stable formula that covers the supported scenarios. Use tolerances and clamping only when justified by the model or a demonstrated numerical error. Preserve financial boundary conditions exactly where required.
+- Return an explicit error when a reliable price cannot be computed, and use `GreekStatus` for unavailable sensitivities where applicable. An explicit error is an acceptable outcome for unsupported extreme inputs.
+- Add fallback algorithms, scaling schemes, or specialized numerical branches only for a demonstrated failure in a supported scenario or an explicit requirement. A theoretical overflow, underflow, or synthetic floating-point counterexample alone is insufficient. Keep necessary fallbacks off the common pricing path.
+- Once the supported scenarios meet their accuracy requirements, stop. Do not expand numerical coverage speculatively.
 
 ## Testing
 
