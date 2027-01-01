@@ -95,9 +95,11 @@ Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶
 
 ## 维护
 
-生成脚本会覆盖所在工作树的产物。请在包含生成和校准脚本的独立工作树根目录运行以下命令，复现障碍期权参考值。环境要求见 [README](README.md#运行)。
+提交 `e77caee7` 包含与本套用例和参考值匹配的生成脚本、校准脚本和校准证据。生成脚本会覆盖所在工作树的产物。请从仓库根目录创建独立工作树，在其中复现障碍期权参考值。环境要求见 [README](README.md#运行)。
 
 ```sh
+git worktree add --detach ../kiyosi-offline e77caee7f71e8c2c8714311077864a16c93abc78
+cd ../kiyosi-offline
 python benchmarks/quantlib/run.py --validate-only --case european-bsm-atm-call
 python benchmarks/quantlib/generate_barrier_references.py
 python benchmarks/quantlib/calibrate_barriers.py
