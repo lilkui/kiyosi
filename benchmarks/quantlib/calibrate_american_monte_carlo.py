@@ -7,14 +7,10 @@ from calibrate_numerical import NUMERICAL_REFERENCE, load_american_reference
 from run import (
     HERE,
     accuracy,
-    executable_fingerprints,
+    calibration_adapters,
     load_calibration_inputs,
-    match_build_evidence,
     native,
-    native_libraries,
-    prebuilt_rust_executable,
     print_seed_ensemble,
-    read_build_evidence,
     seed_ensemble,
     validate_reference,
     write_calibration_report,
@@ -46,17 +42,11 @@ def main():
     reference["provenance"]["evidence"] = american
     validate_reference(case, reference)
     validate_reference(parallel_case, reference)
-    quantlib = HERE / "build/quantlib_bench"
-    evidence = read_build_evidence(quantlib)
-    executables = {
-        "kiyosi": prebuilt_rust_executable(evidence, quantlib_executable=quantlib),
-        "quantlib": quantlib,
-    }
-    fingerprints = executable_fingerprints(executables)
+    executables, fingerprints, libraries, build_evidence = calibration_adapters(HERE)
     document = {
         "protocol": "methodology.md#american-least-squares-monte-carlo; limits and seeds declared before outputs",
-        "build_evidence": match_build_evidence(evidence, fingerprints),
-        "libraries": native_libraries(executables),
+        "build_evidence": build_evidence,
+        "libraries": libraries,
         "error_budget": {key: scenario["error_budget"] for key, scenario in cases.items()},
         "mc_validation": {key: scenario["mc_validation"] for key, scenario in cases.items()},
         "selected_profiles": {key: scenario["profiles"] for key, scenario in cases.items()},
@@ -92,7 +82,7 @@ def main():
                 reference,
                 executable,
                 backend,
-                warmup=document["libraries"][backend].get("skip_warmup") is not True,
+                warmup=libraries[backend].get("skip_warmup") is not True,
             )
             timing = native(executable, experiment, backend, 1)
             row = {

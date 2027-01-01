@@ -192,7 +192,7 @@ def calibrate(executable):
         "utc": datetime.datetime.now(datetime.UTC).isoformat(),
         "cases": [],
     }
-    binaries, fingerprints, _ = calibration_adapters(HERE)
+    binaries, fingerprints, _, _ = calibration_adapters(HERE)
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             value, uncertainty = american_value, AMERICAN_REFERENCE_UNCERTAINTY

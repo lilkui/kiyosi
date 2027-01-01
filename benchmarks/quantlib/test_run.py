@@ -1870,7 +1870,7 @@ class ReportWriteTests(unittest.TestCase):
             "passed": True,
         }
         for script in (calibrate_fd, calibrate_local_vol, calibrate_monte_carlo):
-            adapter_module = (
+            pricing_module = (
                 calibrate_monte_carlo if script is calibrate_monte_carlo else run
             )
             for directory in ("cases", "references", "calibration"):
@@ -1910,15 +1910,9 @@ class ReportWriteTests(unittest.TestCase):
 
                     with (
                         patch.object(script, "HERE", root),
-                        patch.object(
-                            adapter_module,
-                            "prebuilt_rust_executable",
-                            return_value=rust,
-                        ),
-                        patch.object(adapter_module, "native", side_effect=price),
-                        patch.object(
-                            adapter_module, "native_libraries", return_value=MC_LIBRARIES
-                        ),
+                        patch("run.prebuilt_rust_executable", return_value=rust),
+                        patch.object(pricing_module, "native", side_effect=price),
+                        patch("run.native_libraries", return_value=MC_LIBRARIES),
                         patch.object(
                             calibrate_monte_carlo, "seed_ensemble", return_value=sample
                         ),
@@ -2333,6 +2327,10 @@ class ReportWriteTests(unittest.TestCase):
         rust.parent.mkdir()
         for binary in (rust, quantlib):
             binary.write_text(binary.name)
+        evidence = {
+            "executables": run.executable_fingerprints({"kiyosi": rust, "quantlib": quantlib})
+        }
+        write_report(build_evidence_path(quantlib), evidence)
         quotes = {}
         fail_one_step = False
 
@@ -2366,12 +2364,7 @@ class ReportWriteTests(unittest.TestCase):
 
         with (
             patch.object(calibrate_monte_carlo, "HERE", root),
-            patch.object(
-                calibrate_monte_carlo, "prebuilt_rust_executable", return_value=rust
-            ),
-            patch.object(
-                calibrate_monte_carlo, "native_libraries", return_value=MC_LIBRARIES
-            ),
+            patch("run.native_libraries", return_value=MC_LIBRARIES),
             patch.object(calibrate_monte_carlo, "native", side_effect=native),
             patch.object(calibrate_monte_carlo, "seed_ensemble", side_effect=simulate),
             patch("builtins.print"),
@@ -2379,6 +2372,8 @@ class ReportWriteTests(unittest.TestCase):
             calibrate_monte_carlo.main()
             previous = output.read_bytes()
             report = json.loads(previous)
+            self.assertEqual(report["build_evidence"], evidence)
+            self.assertEqual(report["libraries"], MC_LIBRARIES)
             self.assertEqual(report["mc_validation"], {case_id: policy})
             selected = report["selected_profiles"][case_id]
             self.assertEqual(selected["kiyosi"]["path_count"], 131072)
@@ -2422,6 +2417,7 @@ class ReportWriteTests(unittest.TestCase):
                         {"kiyosi": rust, "quantlib": quantlib}
                     )
                 }
+                write_report(build_evidence_path(quantlib), evidence)
 
                 def simulate(*_, warmup, binary=target):
                     binary.write_text("rebuilt adapter")
@@ -2429,21 +2425,7 @@ class ReportWriteTests(unittest.TestCase):
 
                 with (
                     patch.object(calibrate_monte_carlo, "HERE", root),
-                    patch.object(
-                        calibrate_monte_carlo,
-                        "read_build_evidence",
-                        return_value=evidence,
-                    ),
-                    patch.object(
-                        calibrate_monte_carlo,
-                        "prebuilt_rust_executable",
-                        return_value=rust,
-                    ),
-                    patch.object(
-                        calibrate_monte_carlo,
-                        "native_libraries",
-                        return_value=MC_LIBRARIES,
-                    ),
+                    patch("run.native_libraries", return_value=MC_LIBRARIES),
                     patch.object(
                         calibrate_monte_carlo, "native", return_value={"price": price}
                     ),
@@ -2639,10 +2621,10 @@ class ReportWriteTests(unittest.TestCase):
             patch.multiple(
                 calibrate_american_monte_carlo,
                 HERE=root,
-                native_libraries=lambda _: MC_LIBRARIES,
                 seed_ensemble=sample,
                 native=lambda *_: {"price": 7.0},
             ),
+            patch("run.native_libraries", return_value=MC_LIBRARIES),
             patch("builtins.print"),
             self.assertRaisesRegex(RuntimeError, "native executables changed"),
         ):
@@ -2783,14 +2765,11 @@ class ReportWriteTests(unittest.TestCase):
                     patch.multiple(
                         calibrate_american_monte_carlo,
                         HERE=root,
-                        read_build_evidence=lambda _: None,
-                        prebuilt_rust_executable=lambda *_args, **_kwargs: (
-                            root / "rust"
-                        ),
-                        native_libraries=lambda _: MC_LIBRARIES,
                         seed_ensemble=ensemble,
                         native=price,
                     ),
+                    patch("run.prebuilt_rust_executable", return_value=root / "rust"),
+                    patch("run.native_libraries", return_value=MC_LIBRARIES),
                     patch.object(Path, "replace", autospec=True, side_effect=publish),
                     patch("run.json.dump", side_effect=stage),
                     patch("builtins.print"),

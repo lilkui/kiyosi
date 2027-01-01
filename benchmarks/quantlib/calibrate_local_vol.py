@@ -35,7 +35,7 @@ def main():
         HERE, "fd_local_vol", destination
     )
     run.validate_references(cases, references)
-    executables, fingerprints, _ = run.calibration_adapters(HERE)
+    executables, fingerprints, _, _ = run.calibration_adapters(HERE)
     evidence = {
         "schema_version": 1,
         "declared_budget": 0.005,

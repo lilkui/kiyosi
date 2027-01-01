@@ -15,7 +15,7 @@ def main():
     output = HERE / "calibration/barriers.json"
     cases, references, snapshots = load_calibration_inputs(HERE, "barriers", output)
     validate_references(cases, references)
-    executables, fingerprints, versions = calibration_adapters(HERE)
+    executables, fingerprints, versions, _ = calibration_adapters(HERE)
     rows = []
     for case in cases.values():
         reference = references[case["id"]]

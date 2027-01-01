@@ -5,14 +5,10 @@ import time
 from run import (
     HERE,
     accuracy,
-    executable_fingerprints,
+    calibration_adapters,
     load_calibration_inputs,
-    match_build_evidence,
     native,
-    native_libraries,
-    prebuilt_rust_executable,
     print_seed_ensemble,
-    read_build_evidence,
     seed_ensemble,
     validate_references,
     write_calibration_report,
@@ -49,15 +45,7 @@ def main():
     cases, references, snapshots = load_calibration_inputs(
         HERE, "monte_carlo", destination
     )
-    quantlib = HERE / "build/quantlib_bench"
-    evidence = read_build_evidence(quantlib)
-    executables = {
-        "kiyosi": prebuilt_rust_executable(evidence, quantlib_executable=quantlib),
-        "quantlib": quantlib,
-    }
-    fingerprints = executable_fingerprints(executables)
-    build_evidence = match_build_evidence(evidence, fingerprints)
-    libraries = native_libraries(executables)
+    executables, fingerprints, libraries, build_evidence = calibration_adapters(HERE)
     checks = analytic_checks(cases, references, executables)
     rows = []
     selected_profiles = {}
