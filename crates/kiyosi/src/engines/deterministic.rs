@@ -1880,10 +1880,6 @@ impl AccumulatorPrefix {
         if count != 0 {
             quantity += count as f64 * (option.daily_quantity() * option.acceleration_factor());
         }
-        // The scalar addition order governs behavior near the overflow boundary.
-        if !quantity.is_finite() || quantity > f64::MAX / 2.0 {
-            return None;
-        }
         let settlement = knock_out
             .map(|i| self.fixings[i].forward)
             .or_else(|| (last.time == option.expiry_time()).then_some(last));
