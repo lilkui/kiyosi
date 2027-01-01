@@ -230,6 +230,10 @@ impl MonteCarloBarrierEngine {
         let dimensions = dates.len() + usize::from(extra.is_some());
         let mut previous = time;
         let mut steps = self.settings.scheduled_steps(dimensions)?;
+        let terminal_drift = drift * duration;
+        if !terminal_drift.is_finite() {
+            return Err(unstable());
+        }
         let mut width_sum = 0.0;
         for (date, observe) in dates.iter().map(|&date| (date, true)).chain(extra) {
             crate::cancellation::check()?;
@@ -237,7 +241,7 @@ impl MonteCarloBarrierEngine {
             let width = sigma * dt.sqrt();
             let elapsed = time.years_until(date);
             let mean = drift * elapsed;
-            if width <= 0.0 || !width.is_finite() || !mean.is_finite() {
+            if width <= 0.0 {
                 return Err(unstable());
             }
             let observation = observe.then(|| {
@@ -267,8 +271,7 @@ impl MonteCarloBarrierEngine {
         let log_discount = -rate * duration;
         // Both normal samplers are bounded by ten standard deviations. Keep
         // per-step representability checks when a path can leave this safe range.
-        let bounded_log_path =
-            spot.ln().abs() + 10.0 * width_sum + (drift * duration).abs() < 600.0;
+        let bounded_log_path = spot.ln().abs() + 10.0 * width_sum + terminal_drift.abs() < 600.0;
         let condition_on_hit = knock_in && !continuous && dimensions > 8 && bounded_log_path;
         let sign = if option.option_type() == OptionType::Call {
             1.0

@@ -1216,7 +1216,7 @@ impl EuropeanPayoff {
         let carry = (rate - dividend) * time;
         let half_variance = (0.5 * diffusion) * diffusion;
         let drift = carry - half_variance;
-        if !drift.is_finite() || !diffusion.is_finite() {
+        if !drift.is_finite() {
             return Err(unstable());
         }
         let moneyness =
@@ -2201,7 +2201,7 @@ fn transition(
     let drift = (rate - dividend - 0.5 * sigma * sigma) * time;
     let diffusion = sigma * time.sqrt();
     let log_discount = -rate * discount_time;
-    if !drift.is_finite() || !diffusion.is_finite() || !log_discount.is_finite() {
+    if !drift.is_finite() || !log_discount.is_finite() {
         return Err(unstable());
     }
     Ok((drift, diffusion, log_discount))
