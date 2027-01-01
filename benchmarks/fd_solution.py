@@ -33,10 +33,17 @@ def cases():
     vanilla = ins.EuropeanOption(
         option_type="call", strike=100, effective_time=start, expiry_time=end
     )
-    yield "vanilla", p.FiniteDifferenceVanillaEngine(), vanilla, snapshot
+    yield (
+        "vanilla",
+        p.FiniteDifferenceVanillaEngine(),
+        p.AnalyticEuropeanEngine(),
+        vanilla,
+        snapshot,
+    )
     yield (
         "barrier",
         p.FiniteDifferenceBarrierEngine(),
+        p.AnalyticBarrierEngine(),
         ins.BarrierOption(
             option_type="call",
             strike=100,
@@ -52,6 +59,7 @@ def cases():
         p.FiniteDifferenceAccumulatorEngine(
             asset_step_count=6400, time_step_count=1600, asset_upper_boundary=400
         ),
+        p.QuadratureAccumulatorEngine(asset_step_count=4096),
         ins.Accumulator(
             strike=100,
             knock_out_level=110,
@@ -68,6 +76,7 @@ def cases():
     yield (
         "heston",
         p.FiniteDifferenceHestonVanillaEngine(),
+        p.AnalyticHestonEuropeanEngine(),
         vanilla,
         snapshot.replace(
             model_parameters=m.HestonParameters(
@@ -106,17 +115,11 @@ def peak_rss_bytes():
     return rss if sys.platform == "darwin" else rss * 1024
 
 
-def measure(name, engine, instrument, snapshot, counts, repeats):
+def measure(name, engine, reference, instrument, snapshot, counts, repeats):
     def prepare():
         return engine.solve(instrument, snapshot, spot_range=(80, 120))
 
     solution = prepare()
-    reference = {
-        "vanilla": p.AnalyticEuropeanEngine(),
-        "barrier": p.AnalyticBarrierEngine(),
-        "accumulator": p.QuadratureAccumulatorEngine(asset_step_count=4096),
-        "heston": p.AnalyticHestonEuropeanEngine(),
-    }[name]
     rows = []
     prepare_ns = median_ns(prepare, repeats)
     for count in counts:
@@ -184,13 +187,8 @@ def main():
     args = parser.parse_args()
     if args.repeats < 1 or any(count < 1 for count in args.counts):
         parser.error("counts and repeats must be positive")
-    for name, engine, instrument, snapshot in cases():
-        print(
-            json.dumps(
-                measure(name, engine, instrument, snapshot, args.counts, args.repeats)
-            ),
-            flush=True,
-        )
+    for case in cases():
+        print(json.dumps(measure(*case, args.counts, args.repeats)), flush=True)
 
 
 if __name__ == "__main__":
