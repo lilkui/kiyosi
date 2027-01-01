@@ -58,8 +58,10 @@ fn count_between<T: Ord + Copy>(sorted: &[T], start: T, end: T) -> i32 {
 
 fn normalize_dates(dates: &mut Vec<Date>) -> Result<()> {
     crate::cancellation::check()?;
-    dates.sort_unstable();
-    dates.dedup();
+    if !dates.is_sorted_by(|a, b| a < b) {
+        dates.sort_unstable();
+        dates.dedup();
+    }
     crate::cancellation::check()
 }
 
