@@ -217,10 +217,10 @@ pub fn numerical_greeks<I: OptionContract, E: PricingEngine<I> + ?Sized>(
         prepared.validate_applicability(context)?;
     }
     let seed = std::cell::Cell::new(None);
-    let native = |context: &PricingContext, _| {
+    let native = |scenario: &PricingContext, _| {
         let (price, used_seed) = match &prepared {
-            Some(prepared) => prepared.price_with_seed(option, context)?,
-            None => engine.price_with_seed(option, context)?,
+            Some(prepared) => prepared.price_numerical_scenario(option, context, scenario)?,
+            None => engine.price_numerical_scenario(option, context, scenario)?,
         };
         if used_seed.is_some() {
             seed.set(used_seed);

@@ -987,6 +987,46 @@ fn scheduled_barrier_market_tangents_match_scalar_bumps() -> Result<()> {
 }
 
 #[test]
+fn expiry_fixing_volatility_greeks_match_the_truncated_call() -> Result<()> {
+    let mut t = terms(BarrierType::UpAndOut, OptionType::Call);
+    t.barrier_level = 120.0;
+    t.observation_schedule = Some(fixture_schedule(vec![t.expiry_time], t.calendar.as_ref()));
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?,
+        100.0,
+        t.effective_time,
+    )?;
+    let option = BarrierOption::new(t)?;
+    // Differentiate C(100) - C(120) - 20 * cash_digital(120) at 20% volatility.
+    let request = GreeksRequest::new([Greek::Vega, Greek::Volga]);
+    for asset_step_count in [800, 1600] {
+        let engine = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
+            asset_step_count,
+            ..Default::default()
+        })?;
+        let vega =
+            engine.price_with_greeks(&option, &context, GreeksRequest::new([Greek::Vega]))?;
+        for result in [
+            engine.price_with_greeks(&option, &context, request)?,
+            numerical_greeks(&engine, &option, &context, request, Default::default())?,
+        ] {
+            let combined = result.require(Greek::Vega)?;
+            let volga = result.require(Greek::Volga)?;
+            assert!(
+                (volga - 62.849_425).abs() < 0.02,
+                "{asset_step_count}: {volga}"
+            );
+            assert!(
+                (combined + 10.838_264).abs() < 0.002,
+                "{asset_step_count}: {combined}"
+            );
+            assert!((combined - vega.require(Greek::Vega)?).abs() < 1e-5);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn scheduled_barrier_spline_resolves_the_payoff_peak() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_days(360)?;

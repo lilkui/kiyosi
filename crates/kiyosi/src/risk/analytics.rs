@@ -726,6 +726,20 @@ pub trait PricingEngine<I = EuropeanOption> {
         Ok(None)
     }
 
+    /// Prices a numerical Greek scenario using the central market for grid selection.
+    ///
+    /// # Errors
+    /// Propagates errors from the scenario price.
+    #[doc(hidden)]
+    fn price_numerical_scenario(
+        &self,
+        option: &I,
+        _center: &PricingContext,
+        scenario: &PricingContext,
+    ) -> Result<(f64, Option<u64>)> {
+        self.price_with_seed(option, scenario)
+    }
+
     /// Returns paired prices when scalar scenarios would switch estimators.
     ///
     /// The default uses separate scalar prices.

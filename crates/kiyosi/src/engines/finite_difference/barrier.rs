@@ -90,15 +90,15 @@ impl PricingEngine<BarrierOption> for FiniteDifferenceBarrierEngine {
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &BarrierOption, context: &PricingContext) -> Result<f64> {
-        Ok(native_barrier(
-            option,
-            context,
-            self.settings,
-            GreeksRequest::new([]),
-            Default::default(),
-        )?
-        .0
-        .price())
+        scalar_price(option, context, context, self.settings)
+    }
+    fn price_numerical_scenario(
+        &self,
+        option: &BarrierOption,
+        center: &PricingContext,
+        scenario: &PricingContext,
+    ) -> Result<(f64, Option<u64>)> {
+        Ok((scalar_price(option, center, scenario, self.settings)?, None))
     }
     fn price_with_greeks_with_settings(
         &self,
@@ -167,6 +167,24 @@ impl Contract for DoubleBarrierOption {
     }
 }
 
+fn scalar_price(
+    option: &impl Contract,
+    center: &PricingContext,
+    context: &PricingContext,
+    settings: FiniteDifferenceSettings,
+) -> Result<f64> {
+    Ok(native_barrier(
+        option,
+        center,
+        context,
+        settings,
+        GreeksRequest::new([]),
+        Default::default(),
+    )?
+    .0
+    .price())
+}
+
 fn analysis(
     option: &(impl Contract + Sync),
     context: &PricingContext,
@@ -180,7 +198,9 @@ fn analysis(
         settings,
         request,
         shifts,
-        |context, settings, request| native_barrier(option, context, settings, request, shifts),
+        |scenario, settings, request| {
+            native_barrier(option, context, scenario, settings, request, shifts)
+        },
     )
 }
 
@@ -254,15 +274,15 @@ impl PricingEngine<DoubleBarrierOption> for FiniteDifferenceDoubleBarrierEngine 
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
-        Ok(native_barrier(
-            option,
-            context,
-            self.settings,
-            GreeksRequest::new([]),
-            Default::default(),
-        )?
-        .0
-        .price())
+        scalar_price(option, context, context, self.settings)
+    }
+    fn price_numerical_scenario(
+        &self,
+        option: &DoubleBarrierOption,
+        center: &PricingContext,
+        scenario: &PricingContext,
+    ) -> Result<(f64, Option<u64>)> {
+        Ok((scalar_price(option, center, scenario, self.settings)?, None))
     }
     fn price_with_greeks_with_settings(
         &self,
@@ -425,6 +445,7 @@ fn volatility_affects_price(option: &impl Contract, context: &PricingContext) ->
 
 fn native_barrier(
     option: &impl Contract,
+    center: &PricingContext,
     context: &PricingContext,
     settings: FiniteDifferenceSettings,
     request: GreeksRequest,
@@ -467,6 +488,14 @@ fn native_barrier(
     } else if let Some(value) = option.resolved_price(context)? {
         return Ok((PricingResult::new(value)?, None));
     }
+    // Size both edges from the central volatility, including after a
+    // deterministic prefix. Time bumps use their own valuation window.
+    let grid_context = if center.valuation_time() == context.valuation_time() {
+        center
+    } else {
+        context
+    };
+    let (grid_context, _, _) = continuation_context(grid_context, window.start)?;
     let mut asset_upper = None;
     let result = evaluate_after_prefix(
         context,
@@ -489,7 +518,7 @@ fn native_barrier(
                     context,
                     settings,
                     diffusion,
-                    context.spot_price(),
+                    (&grid_context, context.spot_price()),
                     bumps,
                     window.forced_by
                 ))
@@ -630,7 +659,7 @@ fn solve_grid<D: Diffusion>(
     context: &PricingContext,
     settings: FiniteDifferenceSettings,
     volatility: D,
-    minimum_spot: f64,
+    (grid_context, minimum_spot): (&PricingContext, f64),
     mut bumps: [Option<f64>; 3],
     forced: Option<Timestamp>,
 ) -> Result<(BarrierGrid, f64)> {
@@ -639,7 +668,7 @@ fn solve_grid<D: Diffusion>(
     let expiry = forced.unwrap_or(option.expiry_time());
     let time = context.valuation_time().years_until(expiry);
     let (risk, dividend) = diffusion::rate_curves(context, expiry, settings)?;
-    let width = super::diffusion_log_width(context, expiry, &risk, &dividend)?;
+    let width = super::diffusion_log_width(grid_context, expiry, &risk, &dividend)?;
     let scheduled = terms.observation_mode() == ObservationMode::Scheduled;
     let up = terms.barrier_type().is_up();
     let knock_in = terms.barrier_type().is_knock_in();
@@ -1250,7 +1279,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
                     rolled,
                     settings,
                     diffusion,
-                    scaled(*range.start(), carry),
+                    (rolled, scaled(*range.start(), carry)),
                     [None; 3],
                     window.forced_by
                 ))?
