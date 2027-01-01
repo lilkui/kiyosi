@@ -58,9 +58,21 @@ class CoverageTests(unittest.TestCase):
                     self.assertLess(abs(price - Decimal(expected)), Decimal("1e-40"))
 
     def test_coverage_excludes_markets_and_strikes_rejected_by_native_adapters(self):
-        cases = load_entries(HERE / "cases/digitals_asian.json")
-        barrier = load_entries(HERE / "cases/barriers.json")["double-barrier-out-call"]
+        cases = load_entries(HERE / "cases")
+        barrier = cases["double-barrier-out-call"]
+        heston = cases["heston-analytic-call"]
+        local = cases["fd-local-vol-european-call"]
         for case, field, value in (
+            (cases["european-bsm-atm-call"], "strike", 0),
+            (cases["digital-bsm-cash-call"], "strike", -1),
+            (heston, "correlation", 1),
+            (heston, "correlation", -1),
+            (heston, "initial_variance", False),
+            (cases["heston-fd-european-call"], "vol_of_vol", 0),
+            (local, "strike", None),
+            (local, "surface_low", local["inputs"]["surface_high"]),
+            (local, "surface_start_low", 0),
+            (local, "surface_end_high", float("inf")),
             (cases["digital-bsm-cash-call"], "volatility", 0),
             (cases["geometric-asian-bsm-call"], "volatility", 0),
             (cases["digital-bsm-cash-call"], "spot", False),
@@ -72,6 +84,9 @@ class CoverageTests(unittest.TestCase):
             with self.subTest(case=case["id"], field=field, value=value):
                 invalid = case | {"inputs": case["inputs"] | {field: value}}
                 self.assertFalse(any(matches(invalid, cell) for cell in REQUIRED))
+
+        local["profiles"]["quantlib"]["mesher_vol"] = 0
+        self.assertFalse(any(matches(local, cell) for cell in REQUIRED))
 
     def test_arithmetic_asian_coverage_excludes_singular_native_cases(self):
         case = load_entries(HERE / "cases/digitals_asian.json")[

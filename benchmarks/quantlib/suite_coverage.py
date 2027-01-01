@@ -181,6 +181,10 @@ def finite_number(value):
     return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
+def positive_number(value):
+    return finite_number(value) and value > 0
+
+
 def validate_double_barrier_levels(family, inputs):
     """Both native adapters require an interior strike even for a zero payoff."""
     lower, upper = inputs.get("lower"), inputs.get("upper")
@@ -243,14 +247,23 @@ def matches(case, cell):
     profiles = case.get("profiles")
     if not isinstance(inputs, dict) or not isinstance(profiles, dict):
         return False
-    if case["model"] == "bsm":
-        if not all(
-            finite_number(inputs.get(key))
-            for key in ("spot", "rate", "dividend", "volatility")
-        ):
+    if not positive_number(inputs.get("spot")) or not all(
+        finite_number(inputs.get(key)) for key in ("rate", "dividend")
+    ):
+        return False
+    if cell["selector"]["product"] not in ("touch", "double_touch") and not positive_number(
+        inputs.get("strike")
+    ):
+        return False
+    if case["model"] == "bsm" and not positive_number(inputs.get("volatility")):
+        return False
+    if case["model"] == "heston":
+        rho = inputs.get("correlation")
+        if not finite_number(rho) or abs(rho) >= 1:
             return False
-        if inputs["spot"] <= 0 or inputs["volatility"] <= 0:
-            return False
+        for key in ("initial_variance", "long_run_variance", "mean_reversion_speed", "vol_of_vol"):
+            if not positive_number(inputs.get(key)):
+                return False
     if not all(
         valid_profile(family, inputs, profiles.get(backend))
         for backend in ("kiyosi", "quantlib")
@@ -309,7 +322,11 @@ def matches(case, cell):
         ]
         if (
             inputs.get("operation") != "price"
-            or any(type(point) not in (int, float) for point in points)
+            or not positive_number(inputs.get("surface_low"))
+            or not positive_number(inputs.get("surface_high"))
+            or inputs["surface_low"] >= inputs["surface_high"]
+            or not positive_number(profiles["quantlib"].get("mesher_vol"))
+            or not all(map(positive_number, points))
             or len(set(points)) < 2
         ):
             return False
