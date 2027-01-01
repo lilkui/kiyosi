@@ -209,9 +209,15 @@ fn bjerksund_call(
         ));
     }
     let beta = 1.0 + excess;
-    let b_inf = strike + strike / excess;
     let b_zero = strike.max(rate / dividend * strike);
-    if !b_inf.is_finite() || !b_zero.is_finite() {
+    // dividend / excess = carry + variance * beta / 2. Avoid subtracting
+    // nearly equal exercise boundaries when volatility approaches zero.
+    let gap = if carry > 0.0 {
+        strike * (0.5 * variance * beta / dividend)
+    } else {
+        strike / excess
+    };
+    if !(b_zero + gap).is_finite() {
         // The no-dividend European call bounds the American value from above.
         // Its premium over the dividend-paying European call is at most S*q*T.
         let log_premium_bound = spot.ln() + dividend.ln() + time.ln();
@@ -222,11 +228,11 @@ fn bjerksund_call(
     let split_ratio = 0.5 * (5.0_f64.sqrt() - 1.0);
     let split_time = split_ratio * time;
     let inner_driver = boundary_driver(time - split_time);
-    let scale = (strike / (b_inf - b_zero)) * (strike / b_zero);
+    let scale = (strike / gap) * (strike / b_zero);
     let h1 = -inner_driver * scale;
     let h2 = -outer_driver * scale;
-    let inner = b_zero - (b_inf - b_zero) * h1.exp_m1();
-    let outer = b_zero - (b_inf - b_zero) * h2.exp_m1();
+    let inner = b_zero - gap * h1.exp_m1();
+    let outer = b_zero - gap * h2.exp_m1();
     if inner <= strike || outer <= strike {
         return Err(unsupported_boundary());
     }

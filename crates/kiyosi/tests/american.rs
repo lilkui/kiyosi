@@ -142,6 +142,20 @@ fn american_construction_and_replacement_validate_without_mutating() {
 }
 
 #[test]
+fn american_approximation_stays_continuous_at_zero_volatility() -> Result<()> {
+    let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
+    let call = AmericanOption::new(OptionType::Call, 100.0, start, end)?;
+    // The deterministic discounted payoff increases up to expiry.
+    let expected = 100.0 * ((-0.001_f64).exp() - (-0.02_f64).exp());
+    for volatility in [0.0, 1e-10, 1e-9, 1e-8] {
+        let context = market(100.0, 0.02, 0.001, volatility);
+        let price = BjerksundStenslandVanillaEngine.price(&call, &context)?;
+        assert!((price - expected).abs() < 1e-12, "{volatility}: {price}");
+    }
+    Ok(())
+}
+
+#[test]
 fn american_approximation_preserves_the_near_zero_exercise_premium_limit() -> Result<()> {
     let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
     for tiny_rate in [1e-17, 1e-20, 1e-308] {
