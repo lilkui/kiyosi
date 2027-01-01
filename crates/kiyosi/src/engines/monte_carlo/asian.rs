@@ -523,6 +523,7 @@ impl MonteCarloAsianEngine {
                     interval_drifts.push(carry_between(from, to) - 0.5 * sigma * sigma * dt);
                 }
             }
+            let width = sigma * dt.sqrt();
             let p = ArithmeticParameters {
                 spot: context.spot_price(),
                 strike,
@@ -535,8 +536,8 @@ impl MonteCarloAsianEngine {
                 } else {
                     interval_forward - 0.5 * sigma * sigma * dt
                 },
-                width: sigma * dt.sqrt(),
-                log_width: sigma.ln() + 0.5 * dt.ln(),
+                width,
+                log_width: width.ln(),
                 sign: o.sign(),
                 step_count,
                 lead_drift: if flat {

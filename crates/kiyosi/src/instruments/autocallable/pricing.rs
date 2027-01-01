@@ -215,10 +215,10 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
             .ok()
     };
     let factor = discount(expiry)?;
-    let value = redemption * factor;
-    if !factor.is_normal() || !value.is_finite() {
+    if !factor.is_normal() {
         return None;
     }
+    let value = redemption * factor;
     let mut coupons = 0.0;
     for record in note.events().iter().rev().take_while(|r| r.time > time) {
         if record.time == expiry {
@@ -244,12 +244,10 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
         }
         if record.coupon_barrier_level() == Some(0.0) {
             coupons += note.period_coupon() * discount;
-            if !coupons.is_finite() {
-                return None;
-            }
         }
     }
-    Some(value + coupons)
+    let total = value + coupons;
+    total.is_finite().then_some(total)
 }
 
 #[cfg(test)]

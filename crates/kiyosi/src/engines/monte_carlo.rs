@@ -2185,12 +2185,12 @@ fn validate_transition(drift_rate: f64, rate: f64, horizon: f64) -> Result<()> {
     Ok(())
 }
 
-fn safe_log_returns(spot: f64) -> std::ops::RangeInclusive<f64> {
-    let log_spot = spot.ln();
-    // Leave room for rounding in both the exponential and the scaled spot.
-    let low = f64::MIN_POSITIVE.ln() + 1.0;
-    let high = f64::MAX.ln() - 1.0;
-    low.max(low - log_spot)..=high.min(high - log_spot)
+fn sampled_spot(spot: f64, log_return: f64) -> Result<f64> {
+    let value = scaled_value(spot, log_return)?;
+    if value <= 0.0 {
+        return Err(unstable());
+    }
+    Ok(value)
 }
 
 fn scaled_value(amount: f64, log_discount: f64) -> Result<f64> {

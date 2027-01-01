@@ -667,9 +667,6 @@ fn binomial_upper_tail(
     if first == 0 {
         return Some(1.0);
     }
-    if first > steps {
-        return Some(0.0);
-    }
     let complement = 1.0 - probability;
     let mode = (((steps + 1) as f64 * probability) as usize).min(steps);
     let radius = 8.0 * (steps as f64 * probability * complement).sqrt();
@@ -744,8 +741,8 @@ fn terminal_tail_levels(
     level: usize,
     visits: &mut u64,
 ) -> Option<(f64, [f64; 3])> {
-    // Use the full log-space sum for rare tails or extreme asset ranges.
-    if !(0.1..=0.9).contains(&p) || steps as f64 * width + spot.ln().abs() > 600.0 {
+    // The tail sums use probabilities and log growth, even for wide lattices.
+    if !(0.1..=0.9).contains(&p) {
         return None;
     }
     let moneyness = log_ratio(spot, payoff.strike);

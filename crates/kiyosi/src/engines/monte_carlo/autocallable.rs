@@ -1,8 +1,8 @@
-use std::{ops::RangeInclusive, sync::Arc};
+use std::sync::Arc;
 
 use super::{LazyPath, Moments, MonteCarloEstimate, MonteCarloSettings, SkippingPath};
 use super::{
-    check_path_step, estimate, path_samples_lazy, path_samples_skipping, scaled_value, unstable,
+    check_path_step, estimate, path_samples_lazy, path_samples_skipping, sampled_spot,
     validate_transition,
 };
 use crate::instruments::autocallable::ObservationEvent;
@@ -301,7 +301,6 @@ impl MonteCarloAutocallableEngine {
         context.validate_curve_coverage(expiry)?;
         let daily = terms.daily_knock_in() && !state.knocked_in && note.knock_in_affects_payoff();
         let initial_spot = context.spot_price();
-        let safe_returns = super::safe_log_returns(initial_spot);
         let horizon = valuation.years_until(expiry);
         let drift_rate = rate - dividend - 0.5 * sigma * sigma;
         validate_transition(drift_rate, rate, horizon)?;
@@ -319,31 +318,19 @@ impl MonteCarloAutocallableEngine {
         let mut knock_in = terms.knock_in.map(|ki| log_ratio(ki.level, initial_spot));
         let expiry_knock_in = note.observes_knock_in(note.expiry_time());
         if let Some(shared) = shared.filter(|_| daily && !centered) {
-            if let Some(portfolio::SparsePath {
-                steps,
-                events,
-                excursion,
-            }) = shared.prepare(note, context, self.settings, transition, &charge)?
+            if let Some(portfolio::SparsePath { steps, events }) =
+                shared.prepare(note, context, self.settings, transition, &charge)?
             {
-                let bridge_eligible =
-                    safe_returns.contains(&excursion) && safe_returns.contains(&-excursion);
-                if bridge_eligible {
-                    self.settings
-                        .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
-                            steps.len(),
-                        )?;
-                } else {
-                    self.settings
-                        .validate_scheduled_workspace::<[PathStep; N]>(steps.len())?;
-                }
+                self.settings
+                    .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
+                        steps.len(),
+                    )?;
                 return Ok(Sample::Path(PathPlan {
                     note,
                     valuation,
                     state,
                     steps,
                     initial_spot,
-                    safe_returns,
-                    bridge_eligible,
                     knock_in,
                     expiry_knock_in,
                     sampling: Sampling::Direct,
@@ -355,9 +342,9 @@ impl MonteCarloAutocallableEngine {
         charge(2 * note.future_schedule_visits(valuation, daily))?;
         let dates = future_event_times(note, context, daily)?;
         let mut previous = valuation;
-        let mut centers = if centered {
+        let mut levels = if centered {
             self.settings
-                .validate_scheduled_workspace::<[(PathStep, [f64; 2]); N]>(dates.len())?;
+                .validate_scheduled_workspace::<[(PathStep, f64); N]>(dates.len())?;
             Some(Vec::with_capacity(dates.len()))
         } else {
             self.settings
@@ -366,23 +353,21 @@ impl MonteCarloAutocallableEngine {
         };
         let mut steps = Vec::with_capacity(dates.len());
         let mut next = note.events().partition_point(|r| r.time() <= valuation);
-        let mut excursion = 0.0;
         for &date in &dates {
             crate::cancellation::check()?;
             let [drift, diffusion, discount] = transition(previous, date);
-            excursion += drift.abs() + 20.0 * diffusion;
             let record = note.events().get(next).filter(|r| r.time() == date);
             if record.is_some() {
                 next += 1;
             }
-            let (drift, event) = if let Some(centers) = &mut centers {
+            let (drift, event) = if let Some(levels) = &mut levels {
                 let elapsed = valuation.years_until(date);
                 let carry = (rate - dividend) * elapsed;
                 let half_variance = 0.5 * sigma * sigma * elapsed;
                 let threshold =
                     |level| half_variance - context.log_forward_moneyness(date, level, carry);
                 knock_in = terms.knock_in.map(|ki| threshold(ki.level));
-                centers.push([carry - half_variance, knock_in.unwrap_or(f64::NEG_INFINITY)]);
+                levels.push(knock_in.unwrap_or(f64::NEG_INFINITY));
                 (0.0, record.map(|r| CashEvent::new(note, r, threshold)))
             } else {
                 (
@@ -397,13 +382,12 @@ impl MonteCarloAutocallableEngine {
             });
             previous = date;
         }
-        let bridge_eligible = daily
-            && !centered
-            && safe_returns.contains(&excursion)
-            && safe_returns.contains(&-excursion);
-        let sampling = if let Some(centers) = centers {
-            Sampling::Forward(centers)
-        } else if bridge_eligible {
+        let sampling = if let Some(levels) = levels {
+            Sampling::Forward {
+                levels,
+                drift: (rate - dividend) * horizon - 0.5 * sigma * sigma * horizon,
+            }
+        } else if daily {
             charge(2 * steps.len() as u64)?;
             self.settings
                 .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
@@ -420,8 +404,6 @@ impl MonteCarloAutocallableEngine {
             state,
             steps: Arc::new(steps),
             initial_spot,
-            safe_returns,
-            bridge_eligible,
             knock_in,
             expiry_knock_in,
             sampling,
@@ -441,8 +423,6 @@ struct PathPlan<'a, T: AutocallableTerms> {
     state: Initial,
     steps: Arc<Vec<PathStep>>,
     initial_spot: f64,
-    safe_returns: RangeInclusive<f64>,
-    bridge_eligible: bool,
     knock_in: Option<f64>,
     expiry_knock_in: bool,
     sampling: Sampling,
@@ -453,8 +433,8 @@ struct PathPlan<'a, T: AutocallableTerms> {
 enum Sampling {
     Direct,
     Bridge(BridgePlan),
-    // Total log drift and knock-in threshold in units of log noise at each date.
-    Forward(Vec<[f64; 2]>),
+    // Date-specific knock-in thresholds in log noise units and the terminal drift.
+    Forward { levels: Vec<f64>, drift: f64 },
 }
 
 #[derive(PartialEq)]
@@ -634,24 +614,11 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
         Ok(true)
     }
 
-    fn check_step(&self, index: usize, value: f64) -> Result<bool> {
-        if let Sampling::Forward(centers) = &self.sampling {
-            let [drift, level] = centers[index];
-            self.validate_return(drift + value)?;
-            Ok(value < level)
-        } else {
-            self.validate_return(value)?;
-            Ok(self.knock_in.is_some_and(|level| value < level))
+    fn below_knock_in(&self, index: usize, value: f64) -> bool {
+        match &self.sampling {
+            Sampling::Forward { levels, .. } => value < levels[index],
+            _ => self.knock_in.is_some_and(|level| value < level),
         }
-    }
-
-    fn validate_return(&self, log_return: f64) -> Result<()> {
-        if !self.safe_returns.contains(&log_return)
-            && scaled_value(self.initial_spot, log_return)? <= 0.0
-        {
-            return Err(unstable());
-        }
-        Ok(())
     }
 
     fn bridge_payoffs<const N: usize, const SHARED_GROWTH: bool>(
@@ -755,7 +722,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 let hit = knocked_in[lane]
                     || (plan.expiry_knock_in
                         && plan.knock_in.is_some_and(|level| log_return < level));
-                cash[lane] += plan.discounted_terminal(log_return, hit, discount);
+                cash[lane] += plan.discounted_terminal(log_return, hit, discount)?;
             }
         }
         Ok(cash)
@@ -789,8 +756,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                     log_returns[lane] += diffusion.mul_add(normal, drift);
                 }
                 let log_return = log_returns[if SHARED_GROWTH { 0 } else { lane }];
-                let below = plan.check_step(index, log_return)?;
-                knocked_in[lane] |= step.observe_knock_in && below;
+                knocked_in[lane] |= step.observe_knock_in && plan.below_knock_in(index, log_return);
                 if let Some(event) = step.event {
                     let hit = event.knock_out.is_some_and(|level| log_return >= level);
                     cash[lane] +=
@@ -809,20 +775,19 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 let discount = discounts[lane];
                 knocked_in[lane] |=
                     plan.expiry_knock_in && plan.knock_in.is_some_and(|level| log_return < level);
-                cash[lane] += plan.discounted_terminal(log_return, knocked_in[lane], discount);
+                cash[lane] += plan.discounted_terminal(log_return, knocked_in[lane], discount)?;
             }
         }
         Ok(cash)
     }
 
-    fn discounted_terminal(&self, log_return: f64, knocked_in: bool, discount: f64) -> f64 {
+    fn discounted_terminal(&self, log_return: f64, knocked_in: bool, discount: f64) -> Result<f64> {
         let drift = match &self.sampling {
-            Sampling::Forward(centers) => centers[centers.len() - 1][0],
+            Sampling::Forward { drift, .. } => *drift,
             _ => 0.0,
         };
-        // Direct paths validate the return at each step and bridges bound it at setup.
-        let spot = scaled_cash(self.initial_spot, drift + log_return);
-        scaled_cash(self.note.terminal(spot, knocked_in), discount)
+        let spot = sampled_spot(self.initial_spot, drift + log_return)?;
+        Ok(scaled_cash(self.note.terminal(spot, knocked_in), discount))
     }
 
     fn shares_thresholds(&self, other: &Self) -> Result<bool> {
@@ -863,8 +828,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             discount = log_discount;
             // Keep threshold decisions before rounding the simulated spot.
             log_return += diffusion.mul_add(normals.normal(), drift);
-            let below = self.check_step(index, log_return)?;
-            knocked_in |= step.observe_knock_in && below;
+            knocked_in |= step.observe_knock_in && self.below_knock_in(index, log_return);
             if let Some(event) = step.event {
                 let coupon_due = log_return >= event.coupon_barrier;
                 let knocked_out = event.knock_out.is_some_and(|level| log_return >= level);
@@ -881,7 +845,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
         }
         knocked_in |= self.expiry_knock_in && below_knock_in(log_return);
         for (cash, plan) in coupons.iter_mut().zip(plans) {
-            *cash += plan.discounted_terminal(log_return, knocked_in, discount);
+            *cash += plan.discounted_terminal(log_return, knocked_in, discount)?;
         }
         Ok(coupons)
     }

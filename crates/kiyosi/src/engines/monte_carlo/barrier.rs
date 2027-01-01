@@ -1,4 +1,4 @@
-use super::{check_path_step, greeks, path_means_lazy, scaled_value, unstable};
+use super::{check_path_step, greeks, path_means_lazy, sampled_spot, unstable};
 use crate::engines::analytic::barrier::{hit_value, resolved_price};
 use crate::engines::analytic::european::lognormal_price;
 use crate::instruments::monitoring::validate_life;
@@ -234,7 +234,6 @@ impl MonteCarloBarrierEngine {
         if !terminal_drift.is_finite() {
             return Err(unstable());
         }
-        let mut width_sum = 0.0;
         for (date, observe) in dates.iter().map(|&date| (date, true)).chain(extra) {
             crate::cancellation::check()?;
             let dt = previous.years_until(date);
@@ -251,7 +250,6 @@ impl MonteCarloBarrierEngine {
                 )
             });
             steps.push((mean, width, -rate * elapsed, observation));
-            width_sum += width;
             previous = date;
         }
         let spot = context.spot_price();
@@ -260,15 +258,11 @@ impl MonteCarloBarrierEngine {
         let terminal_barrier = mean_distance(expiry, option.barrier_level());
         let double_barrier = if let Some(level) = upper.filter(|_| continuous) {
             let band = log_ratio(level, option.barrier_level());
-            let ratio = steps[0].1 / band;
-            if !(ratio * ratio).is_finite() {
-                return Err(unstable());
-            }
             Some((
                 log_ratio(level, spot),
                 -mean_distance(expiry, level),
                 band,
-                ratio,
+                steps[0].1 / band,
             ))
         } else {
             None
@@ -283,10 +277,7 @@ impl MonteCarloBarrierEngine {
         };
         let log_discount = -rate * duration;
         let discount = log_discount.exp();
-        // Both normal samplers are bounded by ten standard deviations. Keep
-        // per-step representability checks when a path can leave this safe range.
-        let bounded_log_path = spot.ln().abs() + 10.0 * width_sum + terminal_drift.abs() < 600.0;
-        let condition_on_hit = knock_in && !continuous && dimensions > 8 && bounded_log_path;
+        let condition_on_hit = knock_in && !continuous && dimensions > 8;
         let sign = if option.option_type() == OptionType::Call {
             1.0
         } else {
@@ -295,12 +286,26 @@ impl MonteCarloBarrierEngine {
         let delta = request.has(Greek::Delta);
         let gamma = request.has(Greek::Gamma);
         let sample = |normals: &mut super::LazyPath<'_, '_>| {
-            let mut terminal = 0.0;
             let mut noise = 0.0;
             let mut touched = false;
-            let mut knocked_out = 0.0;
-            let mut conditioned = None;
             let first_normal = normals.normal();
+            let estimate = |value: f64, first: f64, second: f64| {
+                let width = steps[0].1;
+                let z = first_normal;
+                let score = z / width;
+                let d = if delta {
+                    (value * score + first) / spot
+                } else {
+                    0.0
+                };
+                let g = if gamma {
+                    let second_score = ((z * z - 1.0) / width - z) / width;
+                    ((value * second_score + first * (2.0 * score - 1.0) + second) / spot) / spot
+                } else {
+                    0.0
+                };
+                [value, d, g]
+            };
             for (index, &(mean, width, discount, observation)) in steps.iter().enumerate() {
                 let z = if index == 0 {
                     first_normal
@@ -309,10 +314,6 @@ impl MonteCarloBarrierEngine {
                 };
                 check_path_step(index)?;
                 noise = width.mul_add(z, noise);
-                terminal = mean + noise;
-                if !bounded_log_path && scaled_value(spot, terminal)? <= 0.0 {
-                    return Err(unstable());
-                }
                 if observation.is_some_and(|(lower, upper)| {
                     if let Some(upper) = upper {
                         noise <= -lower || noise >= -upper
@@ -322,11 +323,18 @@ impl MonteCarloBarrierEngine {
                         noise <= -lower
                     }
                 }) {
+                    if !knock_in {
+                        let value = scaled_cash(
+                            option.rebate(),
+                            if at_hit { discount } else { log_discount },
+                        );
+                        return Ok(estimate(value, 0.0, 0.0));
+                    }
                     touched = true;
                     if condition_on_hit && steps.len() - index > 8 {
-                        let asset = scaled_cash(spot, terminal);
+                        let asset = sampled_spot(spot, mean + noise)?;
                         let remaining = dates[index].years_until(expiry);
-                        conditioned = Some(lognormal_price(
+                        let value = lognormal_price(
                             asset,
                             option.strike(),
                             moneyness + noise + half_variance_rate * remaining,
@@ -334,24 +342,16 @@ impl MonteCarloBarrierEngine {
                             sigma,
                             remaining.sqrt(),
                             sign,
-                        )?);
-                        break;
+                        )?;
+                        return Ok(estimate(value, 0.0, 0.0));
                     }
                 }
-                if touched && !knock_in {
-                    knocked_out = scaled_cash(
-                        option.rebate(),
-                        if at_hit { discount } else { log_discount },
-                    );
-                    break;
-                }
             }
-            let asset = scaled_cash(spot, terminal);
             let distance = moneyness + noise;
             let payoff = if distance.abs() < 0.5 {
                 option.strike() * distance.exp_m1()
             } else {
-                asset - option.strike()
+                sampled_spot(spot, terminal_drift + noise)? - option.strike()
             };
             let intrinsic = (sign * payoff).max(0.0);
             let (live_payoff, hit_payoff) = if knock_in {
@@ -359,71 +359,52 @@ impl MonteCarloBarrierEngine {
             } else {
                 (intrinsic, rebate)
             };
-            let (value, first, second) = if let Some(value) = conditioned {
-                (value, 0.0, 0.0)
-            } else if let Some((upper_gap, terminal_upper, band, ratio)) = double_barrier {
-                let [survival, first, second] = super::double_barrier::survival(
-                    [-barrier, upper_gap],
-                    [terminal_barrier + noise, terminal_upper - noise],
-                    band,
-                    ratio,
-                    delta || gamma,
-                )?;
-                let value = discount * (live_payoff * survival + hit_payoff * (1.0 - survival));
-                let difference = discount * (live_payoff - hit_payoff);
-                (value, difference * first, difference * second)
-            } else if continuous {
-                let distance_to_barrier = terminal_barrier + noise;
-                let live = if up {
-                    distance_to_barrier < 0.0
-                } else {
-                    distance_to_barrier > 0.0
-                };
-                let slope = if live {
-                    2.0 * (distance_to_barrier.abs() / steps[0].1) / steps[0].1
-                } else {
-                    0.0
-                };
-                let exponent = -barrier.abs() * slope;
-                let hit = exponent.exp();
-                let survival = -exponent.exp_m1();
-                let value = discount * (live_payoff * survival + hit_payoff * hit);
-                let mut first = 0.0;
-                let mut second = 0.0;
-                if (delta || gamma) && hit > 0.0 {
-                    let derivative = discount * (live_payoff - hit_payoff) * hit * slope;
-                    first = if up { -derivative } else { derivative };
-                    if gamma {
-                        second = -derivative * slope;
-                    }
-                }
-                (value, first, second)
-            } else {
-                (
-                    if touched && !knock_in {
-                        knocked_out
+            let (value, first, second) =
+                if let Some((upper_gap, terminal_upper, band, ratio)) = double_barrier {
+                    let [survival, first, second] = super::double_barrier::survival(
+                        [-barrier, upper_gap],
+                        [terminal_barrier + noise, terminal_upper - noise],
+                        band,
+                        ratio,
+                        delta || gamma,
+                    )?;
+                    let value = discount * (live_payoff * survival + hit_payoff * (1.0 - survival));
+                    let difference = discount * (live_payoff - hit_payoff);
+                    (value, difference * first, difference * second)
+                } else if continuous {
+                    let distance_to_barrier = terminal_barrier + noise;
+                    let live = if up {
+                        distance_to_barrier < 0.0
                     } else {
-                        discount * if touched { hit_payoff } else { live_payoff }
-                    },
-                    0.0,
-                    0.0,
-                )
-            };
-            let width = steps[0].1;
-            let z = first_normal;
-            let score = z / width;
-            let d = if delta {
-                (value * score + first) / spot
-            } else {
-                0.0
-            };
-            let g = if gamma {
-                let second_score = ((z * z - 1.0) / width - z) / width;
-                ((value * second_score + first * (2.0 * score - 1.0) + second) / spot) / spot
-            } else {
-                0.0
-            };
-            Ok([value, d, g])
+                        distance_to_barrier > 0.0
+                    };
+                    let slope = if live {
+                        2.0 * (distance_to_barrier.abs() / steps[0].1) / steps[0].1
+                    } else {
+                        0.0
+                    };
+                    let exponent = -barrier.abs() * slope;
+                    let hit = exponent.exp();
+                    let survival = -exponent.exp_m1();
+                    let value = discount * (live_payoff * survival + hit_payoff * hit);
+                    let mut first = 0.0;
+                    let mut second = 0.0;
+                    if (delta || gamma) && hit > 0.0 {
+                        let derivative = discount * (live_payoff - hit_payoff) * hit * slope;
+                        first = if up { -derivative } else { derivative };
+                        if gamma {
+                            second = -derivative * slope;
+                        }
+                    }
+                    (value, first, second)
+                } else {
+                    (
+                        discount * if touched { hit_payoff } else { live_payoff },
+                        0.0,
+                        0.0,
+                    )
+                };
+            Ok(estimate(value, first, second))
         };
         let (means, error, seed) = path_means_lazy(
             self.settings,

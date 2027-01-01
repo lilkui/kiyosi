@@ -3,11 +3,11 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use super::super::{BLOCK_SIZE, BlockRunner, PathBlocks, skipped_sample_pair};
+use super::super::{BLOCK_SIZE, BlockRunner, PathBlocks, skipped_sample_pair, unstable};
 use super::{
     AutocallableNote, AutocallableTerms, CashEvent, Error, Moments, MonteCarloAutocallableEngine,
     MonteCarloSettings, PathPlan, PathStep, PricingContext, Result, Sample, SkippingPath,
-    check_path_step, unstable,
+    check_path_step,
 };
 use crate::engines::deterministic;
 use crate::instruments::autocallable::PortfolioVariation;
@@ -54,7 +54,6 @@ pub(super) struct SparseEvents {
 pub(super) struct SparsePath {
     pub steps: Arc<Vec<PathStep>>,
     pub events: SparseEvents,
-    pub excursion: f64,
 }
 
 struct DailyGrid<'a> {
@@ -65,7 +64,6 @@ struct DailyGrid<'a> {
     steps: Arc<Vec<PathStep>>,
     key: u64,
     prefix_key: Option<u64>,
-    excursion: f64,
 }
 
 fn calendar_key<T: AutocallableTerms>(
@@ -140,13 +138,10 @@ impl<'a> DailyGrids<'a> {
             }
             let mut steps = settings.scheduled_steps::<PathStep>(dates.len())?;
             let mut previous = valuation;
-            let mut excursion = 0.0;
             for &date in &dates {
                 crate::cancellation::check()?;
-                let [drift, diffusion, discount] = transition(previous, date);
-                excursion += drift.abs() + 20.0 * diffusion;
                 steps.push(PathStep {
-                    transition: [drift, diffusion, discount],
+                    transition: transition(previous, date),
                     event: None,
                     observe_knock_in: note.daily_time(date, calendar),
                 });
@@ -169,7 +164,6 @@ impl<'a> DailyGrids<'a> {
                 steps: Arc::new(steps),
                 key,
                 prefix_key,
-                excursion,
             }
         };
         self.0.push(grid);
@@ -195,7 +189,6 @@ impl<'a> DailyGrids<'a> {
                 prefix_key: grid.prefix_key,
                 events: sparse,
             },
-            excursion: grid.excursion,
         }))
     }
 }
@@ -315,7 +308,7 @@ fn price_batch<T: AutocallableTerms>(
         };
         engine = engine.with_resolved_seed()?;
         // Portfolio kernels assume a single knock-in threshold across all dates.
-        if matches!(plan.sampling, super::Sampling::Forward(_)) {
+        if matches!(plan.sampling, super::Sampling::Forward { .. }) {
             prices[index] = scalar(&plan, engine, context, &work)?;
             continue;
         }
@@ -1068,7 +1061,7 @@ impl SharedEvents {
             if end == previous && step + 1 < steps.len() {
                 continue;
             }
-            if base.bridge_eligible && step - first >= 8 {
+            if step - first >= 8 {
                 if daily.is_empty() {
                     daily.resize(steps.len(), [0.0; 2]);
                 }
@@ -1379,14 +1372,15 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                 }
             }
             log_return = target;
-            base.validate_return(log_return)?;
             if base.steps[step].observe_knock_in {
                 minimum = minimum.min(log_return);
             }
-            let mut apply = |(index, action): &(usize, SharedAction), live: &mut [usize]| {
+            let mut apply = |(index, action): &(usize, SharedAction),
+                             live: &mut [usize]|
+             -> Result<()> {
                 let lane = &mut states[*index];
                 if lane.terminated {
-                    return;
+                    return Ok(());
                 }
                 let strip = strips.get(*index).and_then(Option::as_ref);
                 let terminated = match action {
@@ -1419,7 +1413,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                         };
                         knock_in(lane, floor);
                         let cash = lane.cash
-                            + plan.discounted_terminal(log_return, lane.knocked_in, *discount);
+                            + plan.discounted_terminal(log_return, lane.knocked_in, *discount)?;
                         if let Some(strip) =
                             strip.filter(|strip| strip.variation == PortfolioVariation::KnockOut)
                         {
@@ -1430,7 +1424,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                                     strip.levels.partition_point(|&(level, _)| level <= floor);
                                 if start < strip.levels.len() {
                                     let hit = lane.cash
-                                        + plan.discounted_terminal(log_return, true, *discount);
+                                        + plan.discounted_terminal(log_return, true, *discount)?;
                                     let difference = hit - cash;
                                     sums.add(strip.offset + start, difference);
                                 }
@@ -1446,11 +1440,12 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                     live[word] &= !bit;
                     remaining -= 1;
                 }
+                Ok(())
             };
             if first_word == word_end {
                 for (i, event) in schedule.events[first..end].iter().enumerate() {
                     check_path_step(i)?;
-                    apply(event, live);
+                    apply(event, live)?;
                 }
             } else {
                 for (i, word) in schedule.words[first_word..word_end].iter().enumerate() {
@@ -1459,7 +1454,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                     if active == word.lanes {
                         let count = (word.lanes.count_ones() + word.second.count_ones()) as usize;
                         for event in &schedule.events[word.start..word.start + count] {
-                            apply(event, live);
+                            apply(event, live)?;
                         }
                     } else {
                         while active != 0 {
@@ -1471,9 +1466,9 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                                 + ((word.lanes & below).count_ones()
                                     + (word.second & below).count_ones())
                                     as usize;
-                            apply(&schedule.events[position], live);
+                            apply(&schedule.events[position], live)?;
                             if word.second & bit != 0 {
-                                apply(&schedule.events[position + 1], live);
+                                apply(&schedule.events[position + 1], live)?;
                             }
                         }
                     }
@@ -1553,7 +1548,6 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                 check_path_step(index)?;
                 let [drift, diffusion, _] = step.transition;
                 log_return += diffusion.mul_add(normals.normal(), drift);
-                base.validate_return(log_return)?;
                 if step.observe_knock_in {
                     minimum = minimum.min(log_return);
                 }
@@ -1576,7 +1570,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
             };
             knock_in(lane, floor);
             lane.cash +=
-                plan.discounted_terminal(log_return, lane.knocked_in, self.expiry_discount);
+                plan.discounted_terminal(log_return, lane.knocked_in, self.expiry_discount)?;
         }
         Ok(())
     }

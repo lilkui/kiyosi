@@ -332,11 +332,6 @@ impl AnalyticHestonEuropeanEngine {
         if !scale.is_finite() {
             return Err(computation());
         }
-        let variance = integrated_variance(model, time);
-        let deviation = variance.sqrt();
-        if !deviation.is_finite() || deviation <= 0.0 {
-            return Err(computation());
-        }
         if negligible_wing(
             model,
             time,
@@ -353,6 +348,8 @@ impl AnalyticHestonEuropeanEngine {
                 log_moneyness,
             );
         }
+        let variance = integrated_variance(model, time);
+        let deviation = variance.sqrt();
         let base = lognormal_price(
             spot,
             strike,

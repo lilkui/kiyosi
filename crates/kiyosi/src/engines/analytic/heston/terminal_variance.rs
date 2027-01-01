@@ -20,7 +20,7 @@ impl TerminalVariance {
     pub(super) fn new(model: &HestonParameters, time: f64) -> Option<Self> {
         let xi = model.vol_of_vol();
         let kappa = model.mean_reversion_speed();
-        if model.correlation() < 1.0 || xi == 0.0 || (2.0 * kappa).to_bits() != xi.to_bits() {
+        if model.correlation() < 1.0 || (2.0 * kappa).to_bits() != xi.to_bits() {
             return None;
         }
         let elapsed = kappa * time;
