@@ -129,7 +129,7 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
                 * log_ratio(o.realized.unwrap_or(0.0), context.spot_price());
         }
         let log_discount = model.risk_free_curve().log_factor(valuation, expiry)?;
-        checked(crate::engines::analytic::european::lognormal_price(
+        crate::engines::analytic::european::lognormal_price(
             context.spot_price(),
             o.terms.strike(),
             o.geometric_moneyness(context.spot_price(), valuation) + growth,
@@ -137,7 +137,7 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
             sigma,
             root_time,
             o.sign(),
-        )?)
+        )
     }
 }
 impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAveragePriceEngine {
@@ -334,7 +334,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
                 log_discount,
             ));
         }
-        checked(crate::engines::analytic::european::lognormal_price(
+        crate::engines::analytic::european::lognormal_price(
             spot,
             strike,
             moneyness,
@@ -342,6 +342,6 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             adjusted_vol,
             tau.sqrt(),
             o.sign(),
-        )?)
+        )
     }
 }
