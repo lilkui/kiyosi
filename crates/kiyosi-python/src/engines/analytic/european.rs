@@ -46,7 +46,7 @@ mod tests {
     use kiyosi::{BlackScholesMertonParameters, Date, RateTermStructure};
 
     #[test]
-    fn flat_european_solves_dispatch_inline_with_bounded_iterations() -> kiyosi::Result<()> {
+    fn flat_european_numerical_greeks_and_bounded_solves_dispatch_inline() -> kiyosi::Result<()> {
         let solver = |settings| ScalarRequest::ImpliedVolatility {
             observed_price: 10.0,
             settings,
@@ -57,6 +57,12 @@ mod tests {
                 100.0,
                 Date::new(2025, 1, 1)?.start_of_day(),
             )?;
+            let numerical = NumericalGreeksRequest(NativeGreeksRequest {
+                request: kiyosi::GreeksRequest::all(),
+                settings: Default::default(),
+            });
+            assert!(short(&context).allows_inline(numerical, &context));
+            assert!(!ShortPricing::Scalar.allows_inline(numerical, &context));
             let mut settings = kiyosi::ImpliedVolatilitySettings::new(0.1, 0.4);
             assert!(short(&context).allows_inline(solver(settings), &context));
             assert!(!ShortPricing::Scalar.allows_inline(solver(settings), &context));

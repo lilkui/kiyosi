@@ -204,7 +204,7 @@ impl ShortPricing {
             return true;
         }
         let short = match self {
-            Self::AnalyticEuropean if request.is_short_solver() => {
+            Self::AnalyticEuropean if request.is_bounded_repricing() => {
                 let model = context.model_parameters();
                 return matches!(
                     model.variance_time_convention(),
@@ -285,7 +285,7 @@ pub(crate) enum ScalarRequest {
 }
 
 pub(crate) trait PricingRequest<R>: Copy + Sync {
-    fn is_short_solver(self) -> bool {
+    fn is_bounded_repricing(self) -> bool {
         false
     }
     fn is_single_price(self) -> bool {
@@ -303,7 +303,7 @@ pub(crate) trait PricingRequest<R>: Copy + Sync {
 }
 
 impl PricingRequest<f64> for ScalarRequest {
-    fn is_short_solver(self) -> bool {
+    fn is_bounded_repricing(self) -> bool {
         matches!(self, Self::ImpliedVolatility { settings, .. }
             if settings.max_iterations <= kiyosi::ImpliedVolatilitySettings::DEFAULT_MAX_ITERATIONS)
     }
@@ -430,6 +430,10 @@ impl PricingRequest<kiyosi::engines::MonteCarloEstimate> for StatisticsRequest {
 }
 
 impl PricingRequest<kiyosi::PricingResult> for NumericalGreeksRequest {
+    fn is_bounded_repricing(self) -> bool {
+        true
+    }
+
     fn evaluate<I: kiyosi::instruments::OptionContract>(
         self,
         engine: &impl kiyosi::PricingEngine<I>,
