@@ -1051,17 +1051,6 @@ impl Transition {
         discount: f64,
         values: &mut [f64],
     ) -> crate::Result<()> {
-        if !self.convolutions.is_empty() {
-            values.fill(0.0);
-        }
-        for (patch, convolution) in &mut self.convolutions {
-            convolution.integrate(
-                &nodes[patch.clone()],
-                &curve[patch.start..patch.end - 1],
-                [self.drift, self.deviation, discount],
-                &mut values[patch.clone()],
-            )?;
-        }
         let factor = discount.exp();
         let discounted = |value| {
             if factor.is_normal() {
@@ -1070,6 +1059,21 @@ impl Transition {
                 scaled_cash(value, discount)
             }
         };
+        if !self.convolutions.is_empty() {
+            values.fill(0.0);
+        }
+        for (patch, convolution) in &mut self.convolutions {
+            let patch_values = &mut values[patch.clone()];
+            convolution.integrate(
+                &nodes[patch.clone()],
+                &curve[patch.start..patch.end - 1],
+                [self.drift, self.deviation, discount],
+                patch_values,
+            )?;
+            for value in patch_values {
+                *value = discounted(*value);
+            }
+        }
         let pruned = self.convolutions.len() > 1;
         let threshold = if pruned {
             // A unit-cell cubic is bounded by four times its largest coefficient.
@@ -1350,10 +1354,9 @@ impl GaussianConvolution {
         [drift, deviation, discount]: [f64; 3],
         values: &mut [f64],
     ) -> Result<()> {
-        if self.fft.is_none() {
-            return self.integrate_band(nodes, curve, [drift, deviation, discount], values);
-        }
-        let factor = discount.exp();
+        let Some(fft) = &self.fft else {
+            return self.integrate_band(nodes, curve, [drift, deviation], values);
+        };
         let scale = curve
             .iter()
             .flatten()
@@ -1365,30 +1368,12 @@ impl GaussianConvolution {
             values.fill(0.0);
             return Ok(());
         }
-        let charge = |work| {
-            self.tail_work.set(
-                self.tail_work
-                    .get()
-                    .checked_sub(work)
-                    .ok_or_else(excessive_rollback_work)?,
-            );
-            Ok::<_, Error>(())
-        };
-        if !(1e-100..=1e100).contains(&scale) || !(1e-100..=1e100).contains(&factor) {
-            for (value, &node) in values.iter_mut().zip(nodes) {
-                crate::cancellation::check()?;
-                charge(active_cells(nodes, node + drift, deviation).len())?;
-                *value = integrate_curve(curve, nodes, node + drift, deviation, discount);
-            }
-            return Ok(());
-        }
         let regular = &self.grid.regular;
         let cells = regular.len() - 1;
         let nonzero = |&cell: &usize| curve[cell].iter().any(|&coefficient| coefficient != 0.0);
         let support = &regular[..cells];
         let first = support.iter().position(nonzero).unwrap_or(cells);
         let last = support.iter().rposition(nonzero).map_or(cells, |i| i + 1);
-        let fft = self.fft.as_ref().expect("FFT selected above");
         let mut workspace = fft.workspace.borrow_mut();
         let FftWorkspace {
             forward,
@@ -1473,7 +1458,7 @@ impl GaussianConvolution {
                     if work > self.tail_work.get() {
                         continue;
                     }
-                    charge(work)?;
+                    charge_work(&self.tail_work, work)?;
                     if tail.as_ref().is_none_or(|fft| fft.input.len() != size) {
                         *tail = Some(TailFft::new(size));
                     }
@@ -1523,7 +1508,7 @@ impl GaussianConvolution {
                 sum.add(moments.integrate(&curve[cell]));
             }
             if regular[index] != node_index {
-                *value = sum.total() * factor;
+                *value = sum.total();
                 continue;
             }
             let sample = output[index].re;
@@ -1532,11 +1517,11 @@ impl GaussianConvolution {
             let combined = repaired + sum.total();
             *value = if estimate.is_finite() && estimate.abs() > roundoff && sample.abs() > roundoff
             {
-                factor * estimate
+                estimate
             } else if combined.is_finite()
                 && combined.abs() > repaired.abs().midpoint(sum.total().abs())
             {
-                factor * combined
+                combined
             } else {
                 // Direct summation recovers relative accuracy in small tails.
                 crate::cancellation::check()?;
@@ -1553,7 +1538,7 @@ impl GaussianConvolution {
                 let start = start.max(first).min(end);
                 let offset = cells - index;
                 let add = |sum: &mut Sum, range: std::ops::Range<usize>| {
-                    charge(range.len())?;
+                    charge_work(&self.tail_work, range.len())?;
                     for cell in range {
                         if regular[cell] + 1 == regular[cell + 1] {
                             sum.add(self.moments[offset + cell].integrate(&curve[regular[cell]]));
@@ -1597,7 +1582,7 @@ impl GaussianConvolution {
                         }
                     }
                 }
-                sum.total() * factor
+                sum.total()
             };
             index += 1;
         }
@@ -1608,25 +1593,11 @@ impl GaussianConvolution {
         &self,
         nodes: &[f64],
         curve: &[Polynomial],
-        [drift, deviation, discount]: [f64; 3],
+        [drift, deviation]: [f64; 2],
         values: &mut [f64],
     ) -> Result<()> {
         let regular = &self.grid.regular;
         let cells = regular.len() - 1;
-        let factor = discount.exp();
-        if !factor.is_normal() {
-            for (value, &node) in values.iter_mut().zip(nodes) {
-                crate::cancellation::check()?;
-                let remaining = self
-                    .tail_work
-                    .get()
-                    .checked_sub(active_cells(nodes, node + drift, deviation).len())
-                    .ok_or_else(excessive_rollback_work)?;
-                self.tail_work.set(remaining);
-                *value = integrate_curve(curve, nodes, node + drift, deviation, discount);
-            }
-            return Ok(());
-        }
         let mut row = 0;
         for (index, (value, &node)) in values.iter_mut().zip(nodes).enumerate() {
             if index % 256 == 0 {
@@ -1650,7 +1621,7 @@ impl GaussianConvolution {
                 }
                 row += 1;
             }
-            *value = sum.total() * factor;
+            *value = sum.total();
         }
         Ok(())
     }
