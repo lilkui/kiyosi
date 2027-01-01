@@ -6,8 +6,7 @@ from types import ModuleType
 from typing import Any
 
 
-def _signature(callable: Any, defaults: dict[str, Any]) -> Signature:
-    original = signature(callable)
+def _with_defaults(original: Signature, defaults: dict[str, Any]) -> Signature:
     return original.replace(
         parameters=[
             parameter.replace(default=defaults[name])
@@ -18,11 +17,7 @@ def _signature(callable: Any, defaults: dict[str, Any]) -> Signature:
     )
 
 
-def _wrap(callable: Any, defaults: dict[str, Any]) -> Any:
-    resolved = _signature(callable, defaults)
-    if resolved == signature(callable):
-        return callable
-
+def _wrap(callable: Any, resolved: Signature) -> Any:
     # Native functions/descriptors cannot carry __signature__; preserve their validation.
     @wraps(callable)
     def call(*args: Any, **kwargs: Any) -> Any:
@@ -44,9 +39,11 @@ def install(native: ModuleType) -> None:
         class_name, _, attribute = name.rpartition(".")
         owner = getattr(native, class_name) if class_name else native
         value = getattr(owner, attribute)
+        original = signature(value)
+        resolved = _with_defaults(original, defaults)
         if isclass(value):
-            value.__signature__ = _signature(value, defaults)
-        elif class_name:
-            setattr(owner, attribute, staticmethod(_wrap(value, defaults)))
+            value.__signature__ = resolved
         else:
-            setattr(owner, attribute, _wrap(value, defaults))
+            if resolved != original:
+                value = _wrap(value, resolved)
+            setattr(owner, attribute, staticmethod(value) if class_name else value)
