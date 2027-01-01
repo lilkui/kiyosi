@@ -953,22 +953,23 @@ fn full_american<const N: usize>(
     let steps = step_count.unsigned_abs() as usize;
     let up_squared = up * up;
     let mut asset = spot * down.powi(step_count);
-    if !up_squared.is_finite() || !asset.is_normal() {
+    if !asset.is_normal() {
         return Err(unstable());
     }
     let exercise =
         |asset: f64| payoffs.map(|payoff| (payoff.sign * (asset - payoff.strike)).max(0.0));
     let mut values = Vec::with_capacity(steps + 1);
-    for node in 0..=steps {
+    for node in 0..steps {
         if node % 256 == 0 {
             crate::cancellation::check()?;
-        }
-        if !asset.is_finite() {
-            return Err(unstable());
         }
         values.push(exercise(asset));
         asset *= up_squared;
     }
+    if !asset.is_finite() {
+        return Err(unstable());
+    }
+    values.push(exercise(asset));
     if let Some(budget) = budget {
         budget.charge(rollback_nodes(steps) * N as u64)?;
     }

@@ -7,7 +7,7 @@ pub(super) fn survival(
     initial: [f64; 2],
     terminal: [f64; 2],
     band: f64,
-    deviation: f64,
+    ratio: f64,
     derivatives: bool,
 ) -> Result<[f64; 3]> {
     if terminal[0] <= 0.0 || terminal[1] <= 0.0 {
@@ -18,14 +18,7 @@ pub(super) fn survival(
     let reflected = initial[1] + terminal[1] < initial[0] + terminal[0];
     let wall = usize::from(reflected);
     let (x, y) = (initial[wall] / band, terminal[wall] / band);
-    let ratio = deviation / band;
     let variance = ratio * ratio;
-    if variance == 0.0 {
-        return Ok([1.0, 0.0, 0.0]);
-    }
-    if !variance.is_finite() {
-        return Err(unstable());
-    }
     let mut sum = [0.0; 3];
     let mut converged = false;
     if variance < 0.25 {

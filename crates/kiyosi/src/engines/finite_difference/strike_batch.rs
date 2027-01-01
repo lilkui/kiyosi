@@ -423,9 +423,6 @@ fn normalized_strikes(
     let normalized_spot = |strike| spot * (spot / strike);
     let low = normalized_spot(group[group.len() - 1]);
     let high = normalized_spot(group[0]);
-    if !low.is_normal() || !high.is_normal() || low >= high {
-        return Err(super::unstable());
-    }
     let solved = solve(low..=high)?;
     for (&strike, price) in group.iter().zip(prices) {
         *price =

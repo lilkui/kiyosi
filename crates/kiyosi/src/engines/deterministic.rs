@@ -1612,7 +1612,7 @@ pub(super) fn autocallable_through_prepared<T: AutocallableTerms>(
     }
     if horizon == note.expiry_time() {
         if let Some(value) = fixed_at_expiry(state.knocked_in)? {
-            state.settlement = Some(finite(state.coupon + value)?);
+            state.settlement = Some(state.coupon + value);
             return Ok(state);
         }
     }
@@ -1660,10 +1660,10 @@ fn replay_autocallable<T: AutocallableTerms>(
             let at_or_above = |level| compare(level).is_some_and(std::cmp::Ordering::is_ge);
             let coupon = note.observation_coupon(record, at_or_above);
             if record.has_knock_out() && at_or_above(record.knock_out_level()) {
-                state.settlement = Some(finite(
+                state.settlement = Some(
                     state.coupon
                         + scaled_cash(note.knock_out_payment(record) + coupon, log_discount),
-                )?);
+                );
                 break;
             }
             state.coupon += scaled_cash(coupon, log_discount);
@@ -1671,7 +1671,7 @@ fn replay_autocallable<T: AutocallableTerms>(
         if time == note.expiry_time() {
             state.knocked_in |= note.observes_knock_in(time) && below_knock_in();
             let terminal = note.terminal(spot, state.knocked_in);
-            state.settlement = Some(finite(state.coupon + scaled_cash(terminal, log_discount))?);
+            state.settlement = Some(state.coupon + scaled_cash(terminal, log_discount));
         }
     }
     Ok(state)

@@ -177,13 +177,8 @@ impl MonteCarloAutocallableEngine {
         if !base.shares_transitions(&high)? || !base.shares_transitions(&low)? {
             return Ok(None);
         }
-        let ([base_price, high_price, low_price], _, seed) =
-            base.sample(self.settings, [&base, &high, &low], false, true)?;
-        let price = |moment: Moments| crate::numerics::finite_price(moment.mean);
-        Ok(Some((
-            [price(base_price)?, price(high_price)?, price(low_price)?],
-            seed,
-        )))
+        let (moments, _, seed) = base.sample(self.settings, [&base, &high, &low], false, true)?;
+        Ok(Some((moments.map(|sample| sample.mean), seed)))
     }
 
     fn market_prices<T: AutocallableTerms, const N: usize>(
@@ -222,11 +217,7 @@ impl MonteCarloAutocallableEngine {
                 base.spot_payoffs::<N, false>(plans, normals)
             })?
         };
-        let mut prices = [0.0; N];
-        for (price, moment) in prices.iter_mut().zip(moments) {
-            *price = crate::numerics::finite_price(moment.mean)?;
-        }
-        Ok(Some((prices, seed)))
+        Ok(Some((moments.map(|sample| sample.mean), seed)))
     }
 
     fn market_greek_prices<T: AutocallableTerms>(
@@ -305,11 +296,7 @@ impl MonteCarloAutocallableEngine {
         if let Some(value) = state.settlement.or_else(|| {
             fixed_value(note, context, state.knocked_in).map(|value| value + state.coupon)
         }) {
-            return if value.is_finite() {
-                Ok(Sample::Fixed(value))
-            } else {
-                Err(unstable())
-            };
+            return crate::numerics::finite_price(value).map(Sample::Fixed);
         }
         context.validate_curve_coverage(expiry)?;
         let daily = terms.daily_knock_in() && !state.knocked_in && note.knock_in_affects_payoff();
@@ -768,7 +755,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 let hit = knocked_in[lane]
                     || (plan.expiry_knock_in
                         && plan.knock_in.is_some_and(|level| log_return < level));
-                cash[lane] += plan.discounted_terminal(log_return, hit, discount)?;
+                cash[lane] += plan.discounted_terminal(log_return, hit, discount);
             }
         }
         Ok(cash)
@@ -822,19 +809,20 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 let discount = discounts[lane];
                 knocked_in[lane] |=
                     plan.expiry_knock_in && plan.knock_in.is_some_and(|level| log_return < level);
-                cash[lane] += plan.discounted_terminal(log_return, knocked_in[lane], discount)?;
+                cash[lane] += plan.discounted_terminal(log_return, knocked_in[lane], discount);
             }
         }
         Ok(cash)
     }
 
-    fn discounted_terminal(&self, log_return: f64, knocked_in: bool, discount: f64) -> Result<f64> {
+    fn discounted_terminal(&self, log_return: f64, knocked_in: bool, discount: f64) -> f64 {
         let drift = match &self.sampling {
             Sampling::Forward(centers) => centers[centers.len() - 1][0],
             _ => 0.0,
         };
-        let spot = scaled_value(self.initial_spot, drift + log_return)?;
-        Ok(scaled_cash(self.note.terminal(spot, knocked_in), discount))
+        // Direct paths validate the return at each step and bridges bound it at setup.
+        let spot = scaled_cash(self.initial_spot, drift + log_return);
+        scaled_cash(self.note.terminal(spot, knocked_in), discount)
     }
 
     fn shares_thresholds(&self, other: &Self) -> Result<bool> {
@@ -893,7 +881,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
         }
         knocked_in |= self.expiry_knock_in && below_knock_in(log_return);
         for (cash, plan) in coupons.iter_mut().zip(plans) {
-            *cash += plan.discounted_terminal(log_return, knocked_in, discount)?;
+            *cash += plan.discounted_terminal(log_return, knocked_in, discount);
         }
         Ok(coupons)
     }

@@ -68,22 +68,9 @@ impl FiniteDifferenceVanillaEngine {
             } else {
                 spot
             };
-            let mut low = f64::INFINITY;
-            let mut high = 0.0_f64;
-            let queries = strikes
-                .iter()
-                .map(|&strike| {
-                    crate::cancellation::check()?;
-                    let normalized = spot * (reference / strike);
-                    let scale = strike / reference;
-                    if !normalized.is_normal() || !scale.is_normal() {
-                        return Err(super::super::unstable());
-                    }
-                    low = low.min(normalized);
-                    high = high.max(normalized);
-                    Ok((normalized, scale))
-                })
-                .collect::<Result<Vec<_>>>()?;
+            let normalized = |strike| spot * (reference / strike);
+            let low = normalized(strikes[strikes.len() - 1]);
+            let high = normalized(strikes[0]);
             if low.min(spot) < 0.5 * high.max(spot) {
                 return Ok(None);
             }
@@ -98,7 +85,13 @@ impl FiniteDifferenceVanillaEngine {
             }
             let mut surface = AmericanSurface {
                 times: live.iter().map(|&expiry| expiry.years_until(end)).collect(),
-                queries,
+                queries: strikes
+                    .iter()
+                    .map(|&strike| {
+                        crate::cancellation::check()?;
+                        Ok((normalized(strike), strike / reference))
+                    })
+                    .collect::<Result<_>>()?,
                 rows: Vec::with_capacity(live.len()),
                 budget: &budget,
             };

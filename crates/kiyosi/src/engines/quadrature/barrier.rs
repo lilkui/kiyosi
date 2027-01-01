@@ -477,11 +477,6 @@ fn event_layer(
             .iter()
             .map(|&node| {
                 let spot = scaled_cash(option.strike(), node);
-                if !spot.is_finite() || spot <= 0.0 {
-                    return Err(Error::ComputationFailure(
-                        "quadrature asset grid is not representable".into(),
-                    ));
-                }
                 let shifted = model.scenario(spot, model.volatility(), date);
                 crate::AnalyticEuropeanEngine.price(vanilla, &shifted)
             })
@@ -624,6 +619,15 @@ fn scheduled_price(
     let mut transitions =
         TransitionCache::new(&nodes, nodes.capacity(), 1, settings.asset_step_count)?;
     transitions.validate_scheduled_work(&nodes, dates, 1, terminal_pieces, 0, transition)?;
+    // All vanilla continuations use the same increasing spot grid.
+    if (option.barrier_type().is_knock_in() || terminal_pieces == 0)
+        && (scaled_cash(option.strike(), nodes[0]) == 0.0
+            || !scaled_cash(option.strike(), nodes[nodes.len() - 1]).is_finite())
+    {
+        return Err(Error::ComputationFailure(
+            "quadrature asset grid is not representable".into(),
+        ));
+    }
     let interpolation = CubicInterpolation::new(&nodes);
     let mut values = vec![0.0; nodes.len()];
     for event in (0..dates.len()).rev() {

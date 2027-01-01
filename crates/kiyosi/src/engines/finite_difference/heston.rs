@@ -2446,9 +2446,6 @@ impl Operator {
                     0.0,
                 );
                 mixed[j] = model.correlation() * model.vol_of_vol() * value;
-                if variance_base[j].iter().any(|x| !x.is_finite()) || !mixed[j].is_finite() {
-                    return Err(unstable());
-                }
                 variances.push(value);
             }
         }

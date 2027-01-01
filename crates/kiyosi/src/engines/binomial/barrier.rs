@@ -216,15 +216,16 @@ impl CoxRossRubinsteinBarrierEngine {
             observed[steps]
         };
         let mut later = band.map_or(0..steps + 1, |band| band.nodes(steps));
+        let terminal_asset = |node: usize| scaled(spot, (2.0 * node as f64 - steps as f64) * width);
+        // Terminal spots increase with the node index, including within a truncated band.
+        if !terminal_asset(later.start).is_normal() || !terminal_asset(later.end - 1).is_normal() {
+            return Err(unstable());
+        }
         for node in later.clone() {
             if node % 256 == 0 {
                 crate::cancellation::check()?;
             }
-            let asset = scaled(spot, (2.0 * node as f64 - steps as f64) * width);
-            if !asset.is_normal() {
-                return Err(unstable());
-            }
-            let payoff = (sign * (asset - option.strike())).max(0.0);
+            let payoff = (sign * (terminal_asset(node) - option.strike())).max(0.0);
             values[node] = if reflection || (observes_expiry && breached(steps, node)) == knock_in {
                 payoff
             } else {
@@ -301,10 +302,7 @@ impl CoxRossRubinsteinBarrierEngine {
                     && gap >= 128
                     && count > 3
                     && (1e-6..=1.0 - 1e-6).contains(&p)
-                    && steps as f64 * width + spot.ln().abs() < 600.0
                 {
-                    let terminal_asset =
-                        |node: usize| scaled(spot, (2.0 * node as f64 - steps as f64) * width);
                     let strike = option.strike();
                     let strike_node = barrier_boundary(steps + 1, |node| {
                         if sign > 0.0 {

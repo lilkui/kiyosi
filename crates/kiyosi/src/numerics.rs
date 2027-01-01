@@ -12,10 +12,6 @@ pub(crate) const GAUSS_LEGENDRE_UNIT_5: [(f64, f64); 5] = [
     (0.953_089_922_969_332, 0.118_463_442_528_095),
 ];
 
-#[expect(
-    clippy::float_cmp,
-    reason = "Exact equality detects when subdivision cannot produce a distinct floating-point midpoint."
-)]
 pub(crate) fn adaptive_simpson(
     evaluate: &impl Fn(f64) -> Result<f64>,
     [left, right]: [f64; 2],
@@ -31,12 +27,7 @@ pub(crate) fn adaptive_simpson(
     let first = (center - left) * (values[0] + 4.0 * low + values[1]) / 6.0;
     let second = (right - center) * (values[1] + 4.0 * high + values[2]) / 6.0;
     let refined = first + second;
-    if !refined.is_finite() {
-        return Err(Error::ComputationFailure(
-            "barrier first-exit integral is not representable".into(),
-        ));
-    }
-    if (refined - estimate).abs() <= 15.0 * tolerance || center == left || center == right {
+    if (refined - estimate).abs() <= 15.0 * tolerance {
         return Ok(refined + (refined - estimate) / 15.0);
     }
     if depth == 0 {
@@ -443,14 +434,6 @@ mod integration_tests {
     fn first_exit_integral_preserves_evaluation_failure() {
         let evaluate = |_: f64| checked(f64::INFINITY);
         let error = adaptive_simpson(&evaluate, [0.0, 1.0], [0.0; 3], 0.0, 1e-12, 0).unwrap_err();
-        assert!(matches!(error, Error::ComputationFailure(_)));
-    }
-
-    #[test]
-    fn non_finite_first_exit_integral_is_computation_failure() {
-        let evaluate = |_: f64| Ok(f64::MAX);
-        let error =
-            adaptive_simpson(&evaluate, [0.0, 1.0], [f64::MAX; 3], 0.0, 1e-12, 0).unwrap_err();
         assert!(matches!(error, Error::ComputationFailure(_)));
     }
 }

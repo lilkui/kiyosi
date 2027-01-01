@@ -99,13 +99,7 @@ impl MonteCarloAccumulatorEngine {
         let valuation = context.valuation_time();
         let initial_spot = context.spot_price();
         let safe_returns = super::safe_log_returns(initial_spot);
-        let spot_at = |log_return| {
-            let spot = scaled_value(initial_spot, log_return)?;
-            if spot <= 0.0 {
-                return Err(unstable());
-            }
-            Ok(spot)
-        };
+        let spot_at = |log_return| crate::numerics::scaled_cash(initial_spot, log_return);
         let sign = if option.option_type() == OptionType::Call {
             1.0
         } else {
@@ -164,15 +158,17 @@ impl MonteCarloAccumulatorEngine {
                     noise = diffusion.mul_add(normals.normal(), noise);
                     log_return = drift + noise;
                     distance = strike + noise;
-                    if !safe_returns.contains(&log_return) {
-                        spot_at(log_return)?;
+                    if !safe_returns.contains(&log_return)
+                        && scaled_value(initial_spot, log_return)? <= 0.0
+                    {
+                        return Err(unstable());
                     }
                     if let Some(events) = &fixed {
                         quantity += events[index].before;
                     }
                     if knock_out.is_some_and(|gap| sign * (gap + noise) >= 0.0) {
                         return Ok([crate::numerics::scaled_cash(
-                            quantity * unit_payoff(spot_at(log_return)?, distance),
+                            quantity * unit_payoff(spot_at(log_return), distance),
                             *log_discount,
                         )]);
                     }
@@ -188,7 +184,7 @@ impl MonteCarloAccumulatorEngine {
                     }
                 }
                 Ok([crate::numerics::scaled_cash(
-                    quantity * unit_payoff(spot_at(log_return)?, distance),
+                    quantity * unit_payoff(spot_at(log_return), distance),
                     terminal_log_discount,
                 )])
             })?;

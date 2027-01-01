@@ -624,9 +624,6 @@ impl AbsorbingDistribution {
         }
         let log_payout_bound = amount.ln() + (-rate * self.time).max(0.0);
         let log_underflow = f64::from_bits(1).ln() - std::f64::consts::LN_2;
-        if log_payout_bound + self.log_exit_bound(self.drift) < log_underflow {
-            return Ok(0.0);
-        }
         let upper = self.drift > 0.0;
         let (distance, opposite) = if upper {
             (self.upper_distance, self.initial)

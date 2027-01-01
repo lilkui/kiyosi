@@ -10,6 +10,24 @@ use super::{
     unstable, validate_work,
 };
 
+type NormalizedQuery = (f64, f64);
+
+fn normalized_queries(spot: f64, strikes: &[f64]) -> Result<([f64; 2], Vec<NormalizedQuery>)> {
+    let mut queries = Vec::with_capacity(strikes.len());
+    for &strike in strikes {
+        crate::cancellation::check()?;
+        let ratio = spot / strike;
+        queries.push((spot * ratio, ratio));
+    }
+    // Sorted strikes give decreasing query spots.
+    let high = queries[0].0;
+    let low = queries[queries.len() - 1].0;
+    if !low.is_normal() || !high.is_normal() {
+        return Err(unstable());
+    }
+    Ok(([low, high], queries))
+}
+
 impl FiniteDifferenceHestonVanillaEngine {
     pub(in crate::engines::finite_difference) fn price_american_surface(
         &self,
@@ -57,23 +75,6 @@ impl FiniteDifferenceHestonVanillaEngine {
         let homogeneous = live.len() >= 2
             && flat
             && (constant_variance || (model.vol_of_vol() > 0.0 && !model.variance_stays_zero()));
-        let share = homogeneous && self.settings.asset_upper_boundary.is_none();
-        let mut queries = Vec::new();
-        let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
-        if share {
-            queries.reserve_exact(strikes.len());
-            for &strike in strikes {
-                crate::cancellation::check()?;
-                let ratio = payoff.strike / strike;
-                let normalized = spot * ratio;
-                if !normalized.is_normal() {
-                    return Err(unstable());
-                }
-                low = low.min(normalized);
-                high = high.max(normalized);
-                queries.push((normalized, ratio));
-            }
-        }
         let times = if homogeneous {
             live.iter()
                 .map(|&expiry| expiry.years_until(end))
@@ -89,7 +90,11 @@ impl FiniteDifferenceHestonVanillaEngine {
             integrated_variance(model, valuation.years_until(expiry)).sqrt() < 0.04
         });
         let budget = RollbackWork::default();
-        let rows = if share && shared_times && live.len() - first >= 2 {
+        let rows = if self.settings.asset_upper_boundary.is_none()
+            && shared_times
+            && live.len() - first >= 2
+        {
+            let ([low, high], queries) = normalized_queries(spot, strikes)?;
             let mut surface = AmericanSurface {
                 times: times[first..].to_vec(),
                 queries: SurfaceQueries::Normalized(queries),
@@ -165,21 +170,6 @@ impl FiniteDifferenceHestonVanillaEngine {
         let model = context.model_parameters().as_heston()?;
         let spot = context.spot_price();
         let valuation = context.valuation_time();
-        let mut low = f64::INFINITY;
-        let mut high = 0.0_f64;
-        let mut queries = Vec::with_capacity(strikes.len());
-        for &strike in strikes {
-            crate::cancellation::check()?;
-            let ratio = spot / strike;
-            let normalized = spot * ratio;
-            if !normalized.is_normal() {
-                return Err(unstable());
-            }
-            low = low.min(normalized);
-            high = high.max(normalized);
-            queries.push((normalized, ratio));
-        }
-        let anchor = context.at_spot(high);
         let first = live.partition_point(|&expiry| {
             integrated_variance(model, valuation.years_until(expiry)).sqrt() < 0.04
         });
@@ -206,7 +196,9 @@ impl FiniteDifferenceHestonVanillaEngine {
         }
         let parallel = pool.filter(|(_, workers)| bytes <= WORKSPACE_BUDGET / *workers as u64);
         let mut rows = self.expiry_rows(template, context, &live[..first], strikes, budget)?;
-        let queries: Arc<[(f64, f64)]> = queries.into();
+        let ([low, high], queries) = normalized_queries(spot, strikes)?;
+        let anchor = context.at_spot(high);
+        let queries: Arc<[NormalizedQuery]> = queries.into();
         let mut jobs = Vec::new();
         let mut remaining = &live[first..];
         while let Some(&first) = remaining.first() {
@@ -410,8 +402,8 @@ pub(super) struct AmericanSurface {
 }
 
 enum SurfaceQueries {
-    Normalized(Vec<(f64, f64)>),
-    Dated(Arc<[(f64, f64)]>),
+    Normalized(Vec<NormalizedQuery>),
+    Dated(Arc<[NormalizedQuery]>),
     Fixed { spot: f64, count: usize },
 }
 
@@ -458,7 +450,7 @@ impl AmericanSurface {
         payoffs: &[Payoff],
         scale: f64,
     ) -> Result<()> {
-        let normalized_row = |spline: &Spline, payoff: Payoff, queries: &[(f64, f64)]| {
+        let normalized_row = |spline: &Spline, payoff: Payoff, queries: &[NormalizedQuery]| {
             queries
                 .iter()
                 .map(|&(spot, ratio)| {
