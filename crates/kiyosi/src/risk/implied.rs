@@ -225,13 +225,11 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
     let (mut c, mut fc, mut d, mut bisected) = (a, fa, a, true);
     for _ in 0..s.max_iterations {
         crate::cancellation::check()?;
-        let scale = fa.abs().max(fb.abs()).max(fc.abs());
-        let (ya, yb, yc) = (fa / scale, fb / scale, fc / scale);
-        let mut trial = a + (b - a) * (ya / (ya - yb));
+        let mut trial = a + (b - a) * (fa / (fa - fb));
         if fa != fc && fb != fc {
-            trial = a * (yb / (ya - yb)) * (yc / (ya - yc))
-                + b * (ya / (yb - ya)) * (yc / (yb - yc))
-                + c * (ya / (yc - ya)) * (yb / (yc - yb));
+            trial = a * (fb / (fa - fb)) * (fc / (fa - fc))
+                + b * (fa / (fb - fa)) * (fc / (fb - fc))
+                + c * (fa / (fc - fa)) * (fb / (fc - fb));
         }
         let quarter = a + (b - a) * 0.25;
         if !trial.is_finite()
