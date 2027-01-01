@@ -700,18 +700,11 @@ pub(crate) fn analytic_log_shift(
         let spacing = valuation.years_until(expiry) / remaining.len() as f64;
         let shift =
             (if upper { 1.0 } else { -1.0 }) * 0.582_597_157_939_010_7 * sigma * spacing.sqrt();
-        let ratio = log_ratio(option.barrier_level(), spot) + shift;
         let barrier = option.barrier_level() * shift.exp();
-        let breached = if barrier.is_finite() && barrier > 0.0 {
-            if upper {
-                spot >= barrier
-            } else {
-                spot <= barrier
-            }
-        } else if upper {
-            ratio <= 0.0
+        let breached = if upper {
+            spot >= barrier
         } else {
-            ratio >= 0.0
+            spot <= barrier
         };
         if breached {
             return Err(Error::UnsupportedOperation(
