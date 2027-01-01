@@ -391,6 +391,8 @@ def test_range_accrual_repr_identifies_observation_clock():
         observation_clock_time=clock_time(9, 0, 0, 123456),
     )
     afternoon = morning.replace(observation_clock_time=clock_time(15, 0, 0, 654321))
+    assert "calendar=" not in repr(morning)
+    assert "calendar=" in repr(morning.replace(calendar=m.TradingCalendar.all_days()))
     assert morning.observation_clock_time == clock_time(9, 0, 0, 123456)
     assert afternoon.observation_clock_time == clock_time(15, 0, 0, 654321)
     assert "observation_clock_time=datetime.time(9, 0, 0, 123456)" in repr(morning)

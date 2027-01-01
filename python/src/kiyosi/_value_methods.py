@@ -129,13 +129,9 @@ _repr_formatter.maxother = 160
 def _repr(value: Any) -> str:
     fields = _fields(value)
     name = type(value).__name__
-    if fields.get("calendar") == _native.TradingCalendar.weekdays() and not isinstance(
-        value,
-        (
-            _native.BlackScholesMertonParameters,
-            _native.LocalVolatilityParameters,
-            _native.HestonParameters,
-        ),
+    if (
+        isinstance(value, _native.RangeAccrualOption)
+        and fields["calendar"] == _native.TradingCalendar.weekdays()
     ):
         fields.pop("calendar")
     terms = ", ".join(
