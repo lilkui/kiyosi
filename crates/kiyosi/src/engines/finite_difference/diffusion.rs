@@ -362,16 +362,11 @@ fn time_grid_with(
     let start = context.valuation_time();
     let time = start.years_until(horizon);
     let clock = context.model_parameters().variance_time_convention();
+    local_volatility::validate_coverage(context, horizon)?;
     let mut knots = events.to_vec();
     if let Some(model) = local_volatility::local_model(context) {
         let surface = model.surface();
         let times = surface.times();
-        let surface_end = times[times.len() - 1];
-        // The interpolator clamps to the last row, whose volatility is multiplied
-        // by zero on uncovered closed dates. Carry and discounting still run.
-        if surface_end < horizon && clock.variance_start(surface_end, horizon)? < horizon {
-            surface.validate_time(horizon)?;
-        }
         let after_start = &times[times.partition_point(|&time| time <= start)..];
         let interior = &after_start[..after_start.partition_point(|&time| time < horizon)];
         knots.extend(interior.iter().map(|&time| start.years_until(time)));

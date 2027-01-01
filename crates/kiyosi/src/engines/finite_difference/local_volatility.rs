@@ -1,5 +1,5 @@
 use super::{Error, Greek, GreeksRequest, OptionContract, PricingContext, Result};
-use crate::{GreekMethod, LocalVolatilityParameters, ModelParameters};
+use crate::{GreekMethod, LocalVolatilityParameters, ModelParameters, Timestamp};
 
 pub(super) fn greek_method(
     option: &impl OptionContract,
@@ -47,4 +47,19 @@ pub(super) fn local_model(context: &PricingContext) -> Option<&LocalVolatilityPa
         ModelParameters::LocalVolatility(m) => Some(m),
         ModelParameters::BlackScholesMerton(_) | ModelParameters::Heston(_) => None,
     }
+}
+
+pub(super) fn validate_coverage(context: &PricingContext, horizon: Timestamp) -> Result<()> {
+    if let Some(model) = local_model(context) {
+        let clock = model.variance_time_convention();
+        let surface = model.surface();
+        let times = surface.times();
+        let surface_end = times[times.len() - 1];
+        // The interpolator clamps to the last row, whose volatility is multiplied
+        // by zero on uncovered closed dates. Carry and discounting still run.
+        if surface_end < horizon && clock.variance_start(surface_end, horizon)? < horizon {
+            surface.validate_time(horizon)?;
+        }
+    }
+    Ok(())
 }

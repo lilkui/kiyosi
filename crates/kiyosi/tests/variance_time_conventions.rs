@@ -1188,6 +1188,15 @@ fn local_volatility_surface_may_end_before_a_closed_expiry() -> Result<()> {
     let rows = engine.price_surface(&option, &context, &[saturday, monday], &strikes)?;
     assert!((rows[1][2] - expected).abs() < 0.002);
 
+    assert_eq!(
+        engine.price_strikes(&option, &context, &[])?,
+        Vec::<f64>::new()
+    );
+    assert_eq!(
+        engine.price_surface(&option, &context, &[monday], &[])?,
+        [Vec::<f64>::new()]
+    );
+
     let open_expiry = option.replace(VanillaOptionChanges {
         expiry_time: Some(monday.add_micros(1)?),
         ..Default::default()
@@ -1196,6 +1205,25 @@ fn local_volatility_surface_may_end_before_a_closed_expiry() -> Result<()> {
         engine.price(&open_expiry, &context),
         Err(Error::InvalidInput(_))
     ));
+    let expiry = open_expiry.expiry_time();
+    let american = AmericanOption::new(OptionType::Call, 100.0, friday, expiry)?;
+    let expiries = [expiry, monday];
+    for result in [
+        engine
+            .price_strikes(&open_expiry, &context, &[])
+            .map(|_| ()),
+        engine.price_strikes(&american, &context, &[]).map(|_| ()),
+        engine
+            .price_surface(&option, &context, &expiries, &[])
+            .map(|_| ()),
+        engine
+            .price_surface(&american, &context, &expiries, &[])
+            .map(|_| ()),
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidInput(message)) if message.contains("outside local-volatility coverage"))
+        );
+    }
     Ok(())
 }
 

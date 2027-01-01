@@ -164,6 +164,7 @@ impl FiniteDifferenceVanillaEngine {
         crate::engines::validate_strikes(strikes)?;
         if strikes.is_empty() {
             context.validate_curve_coverage(option.expiry_time())?;
+            local_volatility::validate_coverage(context, option.expiry_time())?;
             return Ok(Vec::new());
         }
         let work = surface::strike_rollback_work(context, self.settings, option.expiry_time())?;
@@ -273,6 +274,7 @@ impl FiniteDifferenceVanillaEngine {
         crate::engines::validate_strikes(strikes)?;
         if strikes.is_empty() {
             context.validate_curve_coverage(option.expiry_time())?;
+            local_volatility::validate_coverage(context, option.expiry_time())?;
             return Ok(Vec::new());
         }
         let expiry = option.expiry_time();

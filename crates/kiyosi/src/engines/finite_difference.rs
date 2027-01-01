@@ -284,6 +284,7 @@ fn surface_axes(
     }
     context.validate_curve_coverage(end)?;
     if strikes.is_empty() {
+        local_volatility::validate_coverage(context, end)?;
         return Ok(None);
     }
     let mut ordered = expiries.to_vec();
