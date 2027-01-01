@@ -330,9 +330,8 @@ impl AverageTerms {
         reason = "Time conversion retains the rounded high part and the exact integer remainder."
     )]
     pub(crate) fn strike_residual(&self, valuation: Timestamp, strike: f64, spot: f64) -> f64 {
-        // Power-of-two scaling keeps each time product finite and lifts tiny prices.
+        // Scale the time weights together so large cash amounts can be multiplied before division.
         const TIME_SCALE: f64 = 1.0 / (1_u64 << 61) as f64;
-        const SMALL_CASH_SCALE: f64 = f64::from_bits((1023 + 512) << 52);
 
         let period = self.averaging_start.micros_until(self.terms.expiry_time());
         let elapsed = self.averaging_start.micros_until(valuation).min(period);
@@ -349,30 +348,24 @@ impl AverageTerms {
         let [total, total_low] = parts(period);
         let [past, past_low] = parts(elapsed);
         let [future, future_low] = parts(period - elapsed);
-        let scale = if strike.max(realized).max(spot) < 1.0 {
-            SMALL_CASH_SCALE
-        } else {
-            1.0
-        };
-        let (cash, history, terminal) = (strike * scale, realized * scale, spot * scale);
-        let full = cash * total;
-        let accrued = history * past;
-        let remaining = terminal * future;
+        let full = strike * total;
+        let accrued = realized * past;
+        let remaining = spot * future;
         let mut difference = Sum::default();
         for term in [
             full,
             -accrued,
             -remaining,
-            cash.mul_add(total, -full),
-            -history.mul_add(past, -accrued),
-            -terminal.mul_add(future, -remaining),
-            cash * total_low,
-            -history * past_low,
-            -terminal * future_low,
+            strike.mul_add(total, -full),
+            -realized.mul_add(past, -accrued),
+            -spot.mul_add(future, -remaining),
+            strike * total_low,
+            -realized * past_low,
+            -spot * future_low,
         ] {
             difference.add(term);
         }
-        (difference.total() / total / scale).clamp(-realized.max(spot), strike)
+        difference.total() / total
     }
 }
 
