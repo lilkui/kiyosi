@@ -93,9 +93,7 @@ impl CoxRossRubinsteinBarrierEngine {
         };
         if aligned.step_count > BinomialSettings::MAX_FULL_ROLLBACK_STEPS
             && !parameters(market, time / f64::from(aligned.step_count)).is_ok_and(
-                |(width, _, _, discount, p)| {
-                    can_reflect(option, spot, aligned.step_count, width, discount, p)
-                },
+                |(width, _, _, discount, p)| can_reflect(aligned.step_count, width, discount, p),
             )
         {
             return None;
@@ -192,8 +190,7 @@ impl CoxRossRubinsteinBarrierEngine {
             if upper { order.is_ge() } else { order.is_le() }
         };
         // Use the spot-Greek crossover so the center price is independent of the request.
-        let reflection =
-            continuous && can_reflect(option, spot, settings.step_count, width, discount, p);
+        let reflection = continuous && can_reflect(settings.step_count, width, discount, p);
         let scheduled_gaps =
             sparse && (discount.log_factor * f64::from(self.settings.step_count)).abs() < 100.0;
         let band = (!continuous && !terminal_only && !scheduled_gaps && steps >= 2048)
@@ -484,21 +481,11 @@ impl CoxRossRubinsteinBarrierEngine {
     }
 }
 
-fn can_reflect(
-    option: &BarrierOption,
-    spot: f64,
-    steps: i32,
-    width: f64,
-    discount: StepDiscount,
-    probability: f64,
-) -> bool {
+fn can_reflect(steps: i32, width: f64, discount: StepDiscount, probability: f64) -> bool {
     steps >= 768
         && (1e-6..=1.0 - 1e-6).contains(&probability)
         && (discount.log_factor * f64::from(steps)).abs() < 100.0
         && width * f64::from(steps) < 100.0
-        && (1e-100..=1e100).contains(&spot)
-        && (1e-100..=1e100).contains(&option.strike())
-        && option.rebate() <= 1e100
 }
 
 #[derive(Clone, Copy)]
