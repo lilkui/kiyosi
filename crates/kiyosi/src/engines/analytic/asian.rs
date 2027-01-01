@@ -124,9 +124,9 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         let growth = carry - weight * 0.5 * sigma * sigma * (lead + future / 2.0)
             + 0.5 * deviation * deviation;
         let mut log_forward = growth;
-        if valuation > start {
-            log_forward += (start.years_until(valuation) / period)
-                * log_ratio(o.realized.unwrap_or(0.0), context.spot_price());
+        if let Some(realized) = o.realized {
+            log_forward +=
+                (start.years_until(valuation) / period) * log_ratio(realized, context.spot_price());
         }
         let log_discount = model
             .risk_free_curve()

@@ -4,7 +4,7 @@ use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
 use crate::numerics::{
     LOG_DENSITY, Sum, checked, log_add, log_difference, log_mean_exponential, log_normal_cdf,
-    log_ratio, scaled_cash, standardize,
+    scaled_cash, standardize,
 };
 use crate::{
     ArithmeticAveragePriceOption, Error, GeometricAveragePriceOption, Greek, GreeksRequest,
@@ -453,11 +453,6 @@ impl MonteCarloAsianEngine {
             valuation.max(start).years_until(expiry)
         };
         let weight = if single { 1.0 } else { future / o.period() };
-        let prior_weight = if valuation > start {
-            start.years_until(valuation) / o.period()
-        } else {
-            0.0
-        };
         let sigma = model.volatility();
         let (rate, dividend) = rates.unwrap_or_default();
         let carry = rate - dividend;
@@ -486,19 +481,14 @@ impl MonteCarloAsianEngine {
                     - log_discount;
                 context.log_forward_moneyness(expiry, o.terms.strike(), carry)
             } else {
-                weight * log_ratio(context.spot_price(), o.terms.strike())
+                o.geometric_moneyness(context.spot_price(), valuation)
             };
             let drift = if single {
                 -0.5 * sigma * sigma * tau
             } else {
                 weight * drift_rate * (lead + future / 2.0)
             };
-            let history = if valuation > start {
-                prior_weight * log_ratio(o.realized.unwrap_or(0.0), o.terms.strike())
-            } else {
-                0.0
-            };
-            let mean = moneyness + history + drift;
+            let mean = moneyness + drift;
             let root = weight * variance_time.sqrt();
             let p = GeometricParameters {
                 spot: context.spot_price(),
