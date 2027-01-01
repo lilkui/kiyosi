@@ -85,11 +85,38 @@ class RunnerTests(unittest.TestCase):
             "warmup_iterations": 3 if warmup else 0,
         }
 
-    def test_timing_report_uses_paired_native_samples(self):
+    def run_report(self, args, quote, fingerprints):
         def setup(report, no_build):
             report["build"] = {"executables": {}}
             return self.tools
 
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(run, "REPORT", Path(temp) / "report.json"),
+            patch.object(run, "native", quote),
+            patch.object(run, "adapters", setup),
+            patch.object(run, "fingerprints", return_value=fingerprints),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            status = run.main(args)
+            return status, json.loads(run.REPORT.read_bytes())
+
+    def test_changed_executable_invalidates_all_timed_cases(self):
+        keys = [self.key, "fd-bsm-american-put"]
+        status, report = self.run_report(
+            ["--case", keys[0], "--case", keys[1]], self.quote, {"kiyosi": "changed"}
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("executables changed", report["error"])
+        self.assertEqual([row["id"] for row in report["cases"]], keys)
+        for row in report["cases"]:
+            self.assertIn("median_ns", row["backends"]["quantlib"])
+            self.assertEqual(row["status"], "failed")
+            self.assertIsNone(row["ratio"])
+
+    def test_timing_report_uses_paired_native_samples(self):
         def quote(*args, **kwargs):
             batch = self.quote(*args, **kwargs)
             # A single slow final sample must not move the median.
@@ -97,17 +124,8 @@ class RunnerTests(unittest.TestCase):
                 batch["elapsed_ns"] *= 10
             return batch
 
-        with (
-            tempfile.TemporaryDirectory() as temp,
-            patch.object(run, "REPORT", Path(temp) / "report.json"),
-            patch.object(run, "native", quote),
-            patch.object(run, "adapters", setup),
-            patch.object(run, "fingerprints", return_value={}),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(run.main(["--case", self.key]), 0)
-            report = json.loads(run.REPORT.read_bytes())
-
+        status, report = self.run_report(["--case", self.key], quote, {})
+        self.assertEqual(status, 0)
         (row,) = report["cases"]
         self.assertEqual(row["id"], self.key)
         self.assertEqual(row["status"], "passed")
