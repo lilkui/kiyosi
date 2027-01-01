@@ -211,6 +211,35 @@ fn portfolio_reduction_replays_across_waves() -> Result<()> {
 }
 
 #[test]
+fn shared_coupon_quotes_preserve_small_spreads_near_an_endpoint() -> Result<()> {
+    let (terms, _, _) =
+        autocallable_support::multi_event_terms(KnockInObservation::EveryTradingDay {
+            observation_clock_time: date(1, 1).time_of_day(),
+        });
+    let note = |maturity_coupon_rate| {
+        SnowballOption::new(SnowballTerms {
+            maturity_coupon_rate,
+            ..terms.clone()
+        })
+    };
+    let (low, middle, high) = (note(-1e18)?, note(-0.1)?, note(0.0)?);
+    let engine = MonteCarloAutocallableEngine::new(MonteCarloSettings {
+        path_count: 1024,
+        seed: Some(42),
+        ..Default::default()
+    })?;
+    let context = market(100.0, date(1, 1));
+    let direct = engine.price_many_on_shared_grid(&[&middle, &high], &context)?;
+    let batch = engine.price_many_on_shared_grid(&[&middle, &high, &low], &context)?;
+    assert!((direct[0] - direct[1]).abs() > 1e-4);
+    assert!(
+        (batch[0] - direct[0]).abs() < 2e-14,
+        "{batch:?} vs {direct:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn shared_portfolio_coupon_strips_match_two_lane_quotes() -> Result<()> {
     fn check<T: AutocallableTerms>(
         engine: &MonteCarloAutocallableEngine,

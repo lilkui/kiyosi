@@ -744,12 +744,16 @@ fn price_coupon_families<T: AutocallableTerms>(
             if simulated[index] {
                 continue;
             }
-            let fraction = if width > 0.0 {
-                (coupon(index) - coupon(low)) / width
+            // Subtracting a rounded weight from one can erase a small coupon spread.
+            let value = if width > 0.0 {
+                let current = coupon(index);
+                [
+                    lower_price * ((coupon(high) - current) / width),
+                    upper_price * ((current - coupon(low)) / width),
+                ]
             } else {
-                0.0
+                [lower_price, 0.0]
             };
-            let value = [lower_price * (1.0 - fraction), upper_price * fraction];
             let price = value[0] + value[1];
             let magnitude = value[0].abs() + value[1].abs();
             if !price.is_finite() || price.abs() < 1e-12 * magnitude {
