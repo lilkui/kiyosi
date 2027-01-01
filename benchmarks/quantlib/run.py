@@ -270,7 +270,7 @@ def check_batch(data, batch, case, reference):
             )
 
 
-def seed_ensemble(case, reference, executable, backend):
+def seed_ensemble(case, reference, executable, backend, ensemble):
     """Measure error and dispersion outside the timed batches."""
     policy = case["mc_validation"]
     seeds = policy["seeds"]
@@ -292,10 +292,13 @@ def seed_ensemble(case, reference, executable, backend):
             seed + offset in pricing for seed in pricing
         ):
             raise ValueError("MC calibration seeds must be separate from pricing seeds")
-    prices = [
-        native(executable, case, backend, 1, warmup=False, seed=seed)["price"]
-        for seed in seeds
-    ]
+    prices = ensemble["prices"] = []
+    for seed in seeds:
+        try:
+            sample = native(executable, case, backend, 1, warmup=False, seed=seed)
+            prices.append(sample["price"])
+        except ERRORS as error:
+            raise ValueError(f"seed {seed}: {error}") from error
     errors = [price - reference["value"] for price in prices]
     maximum = max(map(abs, errors))
     rmse = (
@@ -306,19 +309,18 @@ def seed_ensemble(case, reference, executable, backend):
     bias = statistics.mean(errors)
     dispersion = statistics.stdev(errors)
     uncertainty = reference["uncertainty"]
-    return {
-        "prices": prices,
-        "rmse": rmse,
-        "signed_bias": bias,
-        "sample_stddev": dispersion,
-        "max_absolute_error": maximum,
-        "passed": (
+    ensemble.update(
+        rmse=rmse,
+        signed_bias=bias,
+        sample_stddev=dispersion,
+        max_absolute_error=maximum,
+        passed=(
             maximum + uncertainty <= case["error_budget"]
             and rmse + uncertainty <= policy["max_rmse"]
             and abs(bias) + uncertainty <= policy["max_abs_bias"]
             and dispersion <= policy["max_sample_stddev"]
         ),
-    }
+    )
 
 
 def measure(case, reference, tools, validate_only):
@@ -353,8 +355,8 @@ def measure(case, reference, tools, validate_only):
         if case["family"].startswith("mc_"):
             stage = "seed_ensemble"
             for backend in BACKENDS:
-                ensemble = seed_ensemble(case, reference, tools[backend], backend)
-                result["backends"][backend][stage] = ensemble
+                ensemble = result["backends"][backend][stage] = {}
+                seed_ensemble(case, reference, tools[backend], backend, ensemble)
                 if not ensemble["passed"]:
                     raise ValueError(
                         "Monte Carlo accuracy or dispersion exceeds limits"

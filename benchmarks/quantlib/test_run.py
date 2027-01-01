@@ -164,6 +164,24 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, name):
                 run.check_batch({"max_errors": {}}, batch, case, ref)
 
+    def test_mc_timeout_preserves_completed_prices_and_identifies_failed_seed(self):
+        key = "mc-american-put"
+        case, ref = self.cases[key], self.refs[key]
+        failed_seed = case["mc_validation"]["seeds"][2]
+
+        def timeout(*args, **kwargs):
+            if kwargs.get("seed") == failed_seed:
+                raise RuntimeError("adapter timed out after 120 seconds")
+            return self.quote(*args, **kwargs)
+
+        with patch.object(run, "native", timeout):
+            row = run.measure(case, ref, self.tools, False)
+        self.assertIsNone(row["ratio"])
+        self.assertIn(f"kiyosi/seed_ensemble: seed {failed_seed}", row["error"])
+        self.assertIn("timed out", row["error"])
+        ensemble = row["backends"]["kiyosi"]["seed_ensemble"]
+        self.assertEqual(ensemble["prices"], [ref["value"]] * 2)
+
     def test_mc_runs_all_seeds_in_validation_and_rejects_bias_before_timing(self):
         key = "mc-american-put"
         case, ref = self.cases[key], self.refs[key]
