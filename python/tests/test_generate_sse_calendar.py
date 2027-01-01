@@ -26,6 +26,7 @@ def test_rust_data_rendering():
 
 def test_live_list_sets_forecast_boundary(tmp_path):
     recorded = [f"{year}-01-01" for year in range(1991, 2030)]
+    recorded.append("2029-05-01")
     recorded.extend(f"2029-10-0{day}" for day in range(1, 6))
     source = f"precomputed_shanghai_holidays = pd.to_datetime({recorded})".encode()
     target = tmp_path / "sse_holidays.rs"
@@ -65,13 +66,25 @@ def test_calendar_rejects_a_missing_closure_in_a_recorded_year(tmp_path):
         generator.recorded_holidays()
 
 
-@pytest.mark.parametrize("later_year", [False, True])
+@pytest.mark.parametrize(
+    "partial_year",
+    [
+        ["2026-01-01", "2026-05-01"],
+        [
+            "2026-01-01",
+            "2026-05-01",
+            "2027-01-01",
+            "2027-05-03",
+            *(f"2027-10-0{day}" for day in (1, 4, 5, 6, 7)),
+        ],
+        [f"2026-10-0{day}" for day in (1, 2, 5, 6, 7)],
+        ["2026-01-01", *(f"2026-10-0{day}" for day in (1, 2, 5, 6, 7))],
+    ],
+)
 def test_calendar_rejects_partial_history_before_skipping_a_forecast_year(
-    tmp_path, later_year
+    tmp_path, partial_year
 ):
-    recorded = [f"{year}-01-01" for year in range(1991, 2027)]
-    if later_year:
-        recorded.extend(f"2027-10-0{day}" for day in (1, 4, 5, 6, 7))
+    recorded = [f"{year}-01-01" for year in range(1991, 2026)] + partial_year
     target = tmp_path / "sse_holidays.rs"
     target.write_text(generator.render([19910101, 20261001], 2025))
     source = f"precomputed_shanghai_holidays = pd.to_datetime({recorded})".encode()

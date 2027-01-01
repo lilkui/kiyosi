@@ -123,11 +123,18 @@ def recorded_holidays():
         removed = history.difference(day.strftime("%Y%m%d") for day in recorded)
         if removed:
             raise ValueError(f"XSHG holiday list omits recorded closure {min(removed)}")
-    # Each newly recorded year replaces the entire forecast, including National Day.
+    # Require weekday closures in winter and spring before replacing a full forecast.
     closures = set(recorded)
     for year in range(first_check, last_year + 1):
         october = dates(dt.date(year, 10, 1), 7)
-        if any(day.weekday() < 5 and day not in closures for day in october):
+        months = {
+            day.month for day in recorded if day.year == year and day.weekday() < 5
+        }
+        if (
+            months.isdisjoint({1, 2})
+            or months.isdisjoint({4, 5, 6})
+            or any(day.weekday() < 5 and day not in closures for day in october)
+        ):
             raise ValueError(f"XSHG holiday list is incomplete for {year}")
     return recorded
 
