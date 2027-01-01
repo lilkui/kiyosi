@@ -211,13 +211,11 @@ impl AverageTerms {
         let valuation = context.valuation_time();
         let start = self.averaging_start.max(valuation);
         let expiry = self.terms.expiry_time();
-        let carry = |from, to| -> Result<f64> {
-            Ok(dividend.log_factor(from, to)? - risk.log_factor(from, to)?)
-        };
         let flat = context.model_parameters().has_flat_rate_curves();
-        if !flat {
-            context.validate_curve_horizon(expiry)?;
-        }
+        context.validate_curve_horizon(expiry)?;
+        let carry = |from, to| -> Result<f64> {
+            Ok(dividend.covered_log_factor(from, to)? - risk.covered_log_factor(from, to)?)
+        };
         let mut weighted = Sum::default();
         if valuation < start {
             weighted.add(carry(valuation, start)?);

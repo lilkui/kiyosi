@@ -197,12 +197,7 @@ impl MonteCarloAsianEngine {
         let tau = option.validate(context)?;
         let stochastic = tau > 0.0 && model.volatility() > 0.0;
         if tau > 0.0 {
-            let expiry = option.terms.expiry_time();
-            if context.model_parameters().has_flat_rate_curves() {
-                context.validate_curve_coverage(expiry)?;
-            } else {
-                context.validate_curve_horizon(expiry)?;
-            }
+            context.validate_curve_horizon(option.terms.expiry_time())?;
         }
         crate::cancellation::check()?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
@@ -434,11 +429,7 @@ impl MonteCarloAsianEngine {
         let start = o.averaging_start;
         let expiry = o.terms.expiry_time();
         let flat = rates.is_some();
-        if flat {
-            context.validate_curve_coverage(expiry)?;
-        } else {
-            context.validate_curve_horizon(expiry)?;
-        }
+        context.validate_curve_horizon(expiry)?;
         let single = o.period() == 0.0;
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
         if !geometric && !single && strike <= 0.0 {
@@ -945,7 +936,7 @@ impl ArithmeticAffine {
         let model = context.bsm_parameters()?;
         let risk_free = model.risk_free_curve();
         let dividend = model.dividend_curve();
-        let log_discount = risk_free.log_factor(valuation, expiry)?;
+        let log_discount = risk_free.covered_log_factor(valuation, expiry)?;
         let log_mean = if context.model_parameters().has_flat_rate_curves() {
             let carry = (model.flat_risk_free_rate()? - model.flat_dividend_yield()?) * future;
             log_mean_exponential(carry)
@@ -955,8 +946,8 @@ impl ArithmeticAffine {
             let mut mean = f64::NEG_INFINITY;
             for to in context.curve_checkpoints(valuation, expiry) {
                 crate::cancellation::check()?;
-                let interval =
-                    dividend.log_factor(previous, to)? - risk_free.log_factor(previous, to)?;
+                let interval = dividend.covered_log_factor(previous, to)?
+                    - risk_free.covered_log_factor(previous, to)?;
                 mean = log_add(
                     mean,
                     carry.total()

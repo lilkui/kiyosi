@@ -128,7 +128,9 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
             log_forward += (start.years_until(valuation) / period)
                 * log_ratio(o.realized.unwrap_or(0.0), context.spot_price());
         }
-        let log_discount = model.risk_free_curve().log_factor(valuation, expiry)?;
+        let log_discount = model
+            .risk_free_curve()
+            .covered_log_factor(valuation, expiry)?;
         crate::engines::analytic::european::lognormal_price(
             context.spot_price(),
             o.terms.strike(),
