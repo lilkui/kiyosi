@@ -163,7 +163,7 @@ impl SpatialGrid {
         reason = "Validated positive i32 grid counts fit usize."
     )]
     pub fn new(count: i32, [lower, upper]: [f64; 2], reference: f64) -> Result<Self> {
-        if !lower.is_finite() || lower <= 0.0 || !upper.is_finite() || upper <= lower {
+        if !(0.0 < lower && lower < upper && upper.is_finite()) {
             return Err(invalid_grid("finite-difference boundaries are invalid"));
         }
         let reference = reference.clamp(lower, upper);

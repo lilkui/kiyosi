@@ -437,7 +437,7 @@ pub(crate) fn hit_value(
     let rate_term = 2.0 * rate * variance;
     let discriminant = squared_drift + rate_term;
     let scale = squared_drift.max(rate_term.abs());
-    if discriminant < 0.0 || rate < 0.0 && discriminant <= 16.0 * f64::EPSILON * scale {
+    if rate < 0.0 && discriminant <= 16.0 * f64::EPSILON * scale {
         return integrated_hit_value(amount, distance, drift, sigma, t, rate);
     }
     let root = discriminant.sqrt();

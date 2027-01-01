@@ -574,7 +574,7 @@ fn variance_at(model: &HestonParameters, time: f64) -> f64 {
 }
 
 fn variance_nodes(count: i32, upper: f64, initial: f64, scale: f64) -> Result<Vec<f64>> {
-    if !upper.is_finite() || upper <= initial {
+    if upper <= initial {
         return Err(unstable());
     }
     let end = (upper / scale).asinh();
