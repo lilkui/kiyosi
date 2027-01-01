@@ -16,17 +16,18 @@ pub(super) fn march<D: Diffusion>(
     [risk, dividend]: [&Curve; 2],
     observations: &[f64],
     implicit_fallback: bool,
-    edges: impl Fn(f64) -> [f64; 2],
+    edges: impl Fn(f64, f64) -> [f64; 2],
     observe: impl Fn(&mut [f64], f64),
 ) -> Result<Vec<f64>> {
     let mut next = vec![0.0; values.len()];
     let mut stepper = diffusion.stepper(space.count);
+    let mut boundary_clock = diffusion.boundary_clock(*grid.times.last().ok_or_else(unstable)?);
     let mut damping: u32 = 2;
     for step in (0..grid.widths.len()).rev() {
         crate::cancellation::check()?;
         for (current, dt, weight) in grid.substeps(step, scheme, &mut damping) {
             let middle = current + 0.5 * dt;
-            let boundaries = edges(current);
+            let boundaries = edges(current, boundary_clock(current));
             let mut key = [dt, weight, risk.rate(middle), dividend.rate(middle)];
             loop {
                 diffusion.advance(
@@ -133,7 +134,7 @@ pub(super) fn march_with_continuation<D: Diffusion>(
     [risk, dividend]: [&Curve; 2],
     observations: &[f64],
     implicit_fallback: bool,
-    full_edges: impl Fn(f64) -> [f64; 2],
+    full_edges: impl Fn(f64, f64) -> [f64; 2],
     edges: impl Fn(f64, &[f64]) -> [f64; 2],
     observe: impl Fn(&mut [f64], &[f64], f64),
 ) -> Result<Vec<f64>> {
@@ -151,12 +152,13 @@ pub(super) fn march_with_continuation<D: Diffusion>(
     let mut next_continuation = vec![0.0; continuation.len()];
     let mut stepper = diffusion.stepper(space.count);
     let mut full_stepper = diffusion.stepper(full_space.count);
+    let mut boundary_clock = diffusion.boundary_clock(*grid.times.last().ok_or_else(unstable)?);
     let mut damping = 2;
     for step in (0..grid.widths.len()).rev() {
         crate::cancellation::check()?;
         for (current, dt, weight) in grid.substeps(step, scheme, &mut damping) {
             let middle = current + 0.5 * dt;
-            let boundaries = full_edges(current);
+            let boundaries = full_edges(current, boundary_clock(current));
             let mut key = [dt, weight, risk.rate(middle), dividend.rate(middle)];
             loop {
                 diffusion.advance(

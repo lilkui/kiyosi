@@ -1652,6 +1652,17 @@ fn european_surface_preserves_bsm_continuation_at_explicit_boundary() -> Result<
     );
     let reference = AnalyticEuropeanEngine.price(&template, &context)?;
     assert!((rows[0][3] - reference).abs() < 1e-4);
+
+    // 2025 has 261 weekdays, so the first row has the same total variance.
+    let model = BlackScholesMertonParameters::new_with_variance_time_convention(
+        0.02,
+        0.01,
+        0.2,
+        VarianceTimeConvention::Business(TradingCalendar::weekdays()),
+    )?;
+    let business = PricingContext::new(model, 100.0, start)?;
+    let rows = engine.price_surface(&template, &business, &[end, end.add_days(365)?], &strikes)?;
+    assert!((rows[0][3] - reference).abs() < 1e-4);
     Ok(())
 }
 

@@ -760,25 +760,26 @@ fn solve_grid<D: Diffusion>(
             },
         )
     };
-    let vanilla_edges = |current: f64, [rate_shift, dividend_shift, _]: [f64; 3], sigma| {
-        let tau = time - current;
-        let r = risk.log_factor(current, time) - rate_shift * tau;
-        let q = dividend.log_factor(current, time) - dividend_shift * tau;
-        let value = |asset| {
-            if tau == 0.0 {
-                return payoff(asset);
-            }
-            let contract = Payoff::vanilla(terms.option_type(), terms.strike(), false);
-            if let Some(sigma) = sigma {
-                boundary_value(contract, asset, [r, q], sigma, tau)
-            } else {
-                boundary_value(contract, asset, [r, q], volatility, tau)
-            }
+    let vanilla_edges =
+        |current: f64, remaining, [rate_shift, dividend_shift, _]: [f64; 3], sigma| {
+            let tau = time - current;
+            let r = risk.log_factor(current, time) - rate_shift * tau;
+            let q = dividend.log_factor(current, time) - dividend_shift * tau;
+            let value = |asset| {
+                if tau == 0.0 {
+                    return payoff(asset);
+                }
+                let contract = Payoff::vanilla(terms.option_type(), terms.strike(), false);
+                if let Some(sigma) = sigma {
+                    boundary_value(contract, asset, [r, q], sigma, tau)
+                } else {
+                    boundary_value(contract, asset, [r, q], volatility, remaining)
+                }
+            };
+            [value(space.asset(0)), value(space.upper)]
         };
-        [value(space.asset(0)), value(space.upper)]
-    };
-    let edges = |current: f64, events: bool, shifts: [f64; 3], sigma| {
-        let mut edges = vanilla_edges(current, shifts, sigma);
+    let edges = |current: f64, remaining, events: bool, shifts: [f64; 3], sigma| {
+        let mut edges = vanilla_edges(current, remaining, shifts, sigma);
         if !events {
             return edges;
         }
@@ -859,7 +860,8 @@ fn solve_grid<D: Diffusion>(
         let values = initial(events);
         // Parity needs the same time discretization for the vanilla and knock-out legs.
         let dates = if scheduled { &observations[..] } else { &[] };
-        let unshifted_edges = |current| edges(current, events, [0.0; 3], None);
+        let unshifted_edges =
+            |current, remaining| edges(current, remaining, events, [0.0; 3], None);
         if bumps.iter().all(Option::is_none) {
             return step::march(
                 values,
@@ -887,13 +889,19 @@ fn solve_grid<D: Diffusion>(
             settings.scheme,
             dates,
             &derivatives,
-            unshifted_edges,
+            |current| unshifted_edges(current, time - current),
             |current, lane| {
                 let bump = bumps[lane].expect("active derivative has a bump");
                 let shifted = |sign| {
                     let mut shifts = [0.0; 3];
                     shifts[lane] = sign * bump;
-                    edges(current, events, shifts, Some(parameters[2] + shifts[2]))
+                    edges(
+                        current,
+                        time - current,
+                        events,
+                        shifts,
+                        Some(parameters[2] + shifts[2]),
+                    )
                 };
                 let [low, high] = [shifted(-1.0), shifted(1.0)];
                 std::array::from_fn(|i| (high[i] - low[i]) / (2.0 * bump))
@@ -969,7 +977,7 @@ fn solve_grid<D: Diffusion>(
             [&risk, &dividend],
             if scheduled { &observations } else { &[] },
             implicit_fallback,
-            |current| {
+            |current, remaining| {
                 [full_lower, upper].map(|asset| {
                     boundary_value(
                         Payoff::vanilla(terms.option_type(), terms.strike(), false),
@@ -979,7 +987,7 @@ fn solve_grid<D: Diffusion>(
                             dividend.log_factor(current, time),
                         ],
                         volatility,
-                        time - current,
+                        remaining,
                     )
                 })
             },

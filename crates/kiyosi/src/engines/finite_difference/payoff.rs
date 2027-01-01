@@ -7,9 +7,9 @@ pub(super) fn boundary_value<D: Diffusion>(
     upper: f64,
     [risk_log, dividend_log]: [f64; 2],
     diffusion: D,
-    tau: f64,
+    variance_time: f64,
 ) -> f64 {
-    let continuation = if D::LOCAL {
+    let continuation = if diffusion.surface().is_some() || variance_time == 0.0 {
         let asset_value = scaled(upper, dividend_log);
         let strike_value = scaled(payoff.strike, risk_log);
         if payoff.is_digital() {
@@ -27,7 +27,7 @@ pub(super) fn boundary_value<D: Diffusion>(
         let (d1, d2) = black_scholes_arguments(
             crate::numerics::log_ratio(upper, payoff.strike) + (dividend_log - risk_log),
             diffusion.sigma(0.0, 0.0),
-            tau.sqrt(),
+            variance_time.sqrt(),
         );
         if payoff.is_digital() {
             if let Some(amount) = payoff.payout() {

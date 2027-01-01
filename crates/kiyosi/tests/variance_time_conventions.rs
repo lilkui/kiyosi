@@ -419,6 +419,13 @@ fn european_pde_uses_business_variance_and_natural_day_rates() {
     })
     .unwrap();
     assert!((engine.price(&option, &context).unwrap() - expected).abs() < 0.002);
+    let tight = FiniteDifferenceVanillaEngine::new(FiniteDifferenceSettings {
+        asset_upper_boundary: Some(101.0),
+        ..engine.settings()
+    })
+    .unwrap();
+    let price = tight.price(&option, &context).unwrap();
+    assert!((price - expected).abs() < 0.002, "{price} vs {expected}");
     let surface =
         LocalVolatilitySurface::new(vec![start, end], vec![50.0, 150.0], vec![vec![0.3; 2]; 2])
             .unwrap();

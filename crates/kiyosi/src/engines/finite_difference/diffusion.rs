@@ -120,6 +120,21 @@ pub(super) trait Diffusion: Copy {
         1.0
     }
 
+    // Roll back in grid order. Calendar transitions are grid knots, so each
+    // interval has a single variance rate, including split damping steps.
+    fn boundary_clock(self, expiry: f64) -> impl FnMut(f64) -> f64 {
+        let mut later = expiry;
+        let mut remaining = 0.0;
+        move |current| {
+            if !Self::LOCAL || self.surface().is_some() {
+                return expiry - current;
+            }
+            remaining += (later - current) * self.variance_rate(current.midpoint(later));
+            later = current;
+            remaining
+        }
+    }
+
     // Return the earliest and latest of the last two active intervals.
     // A single active interval occupies both slots. An empty window starts at end.
     fn damping_steps(self, grid: &TimeGrid, end: usize) -> Result<[usize; 2]> {

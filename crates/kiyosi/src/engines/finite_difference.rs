@@ -715,6 +715,7 @@ fn solve_model<D: Diffusion>(
             )
         })
         .transpose()?;
+    let mut boundary_clock = diffusion.boundary_clock(time);
     let mut advance =
         |old: &[f64], next: &mut [f64], current: f64, dt: f64, weight: f64| -> Result<()> {
             let tau = time - current;
@@ -743,13 +744,14 @@ fn solve_model<D: Diffusion>(
                     [rate, q, risk_log, dividend_log]
                 }
             };
+            let remaining = boundary_clock(current);
             let mut edges = [lower, upper].map(|asset| {
                 payoff::boundary_value(
                     rollback_payoff,
                     asset,
                     [risk_log, dividend_log],
                     diffusion,
-                    tau,
+                    remaining,
                 )
             });
             let (boundaries, date) = if current < 0.0 {

@@ -408,7 +408,7 @@ fn solve_grid<D: Diffusion>(
             dividend.log_factor(current, end)
         }
     };
-    let base = |asset, current| {
+    let base = |asset, current, remaining| {
         let tau = time - current;
         if tau == 0.0 {
             return terminal(asset);
@@ -423,7 +423,7 @@ fn solve_grid<D: Diffusion>(
                     dividend.log_factor(current, time),
                 ],
                 diffusion,
-                tau,
+                remaining,
             )
         } else {
             scaled(contract.payout.unwrap_or(asset), log)
@@ -454,18 +454,18 @@ fn solve_grid<D: Diffusion>(
         .copied()
         .chain(contract.digital.map(DigitalOption::strike))
         .collect();
-    let edges = |current, events: bool| {
+    let edges = |current, remaining, events: bool| {
         let next = observations.get(observations.partition_point(|&event| event < current));
         let value = |asset| {
             if !events {
-                return base(asset, current);
+                return base(asset, current, remaining);
             }
             if knocked(asset) && (!scheduled || next.is_some()) {
                 hit(asset, current, next.copied().unwrap_or(current))
             } else if contract.digital.is_none() && knock_in {
                 0.0
             } else {
-                base(asset, current)
+                base(asset, current, remaining)
             }
         };
         [value(space.asset(0)), value(space.upper)]
@@ -505,7 +505,7 @@ fn solve_grid<D: Diffusion>(
             // Both legs of knock-in parity must restart damping on the same dates.
             &observations,
             implicit_fallback,
-            |current| edges(current, events),
+            |current, remaining| edges(current, remaining, events),
             |values, current| {
                 if events {
                     observe(values, current);
@@ -627,7 +627,7 @@ fn local_digital_knock_in<D: Diffusion>(
             })
         })
         .collect();
-    let full_edges = |current| {
+    let full_edges = |current, remaining| {
         bounds.map(|asset| {
             boundary_value(
                 payoff,
@@ -637,7 +637,7 @@ fn local_digital_knock_in<D: Diffusion>(
                     dividend.log_factor(current, time),
                 ],
                 diffusion,
-                time - current,
+                remaining,
             )
         })
     };
