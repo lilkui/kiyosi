@@ -332,7 +332,9 @@ impl MonteCarloAutocallableEngine {
                 [rate, dividend, sigma],
                 &charge,
             )? {
-                if safe_returns.contains(&excursion) && safe_returns.contains(&-excursion) {
+                let bridge_eligible =
+                    safe_returns.contains(&excursion) && safe_returns.contains(&-excursion);
+                if bridge_eligible {
                     self.settings
                         .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
                             steps.len(),
@@ -348,6 +350,7 @@ impl MonteCarloAutocallableEngine {
                     steps,
                     initial_spot,
                     safe_returns,
+                    bridge_eligible,
                     knock_in,
                     expiry_knock_in,
                     sampling: Sampling::Direct,
@@ -407,9 +410,13 @@ impl MonteCarloAutocallableEngine {
             });
             previous = date;
         }
+        let bridge_eligible = daily
+            && !centered
+            && safe_returns.contains(&excursion)
+            && safe_returns.contains(&-excursion);
         let sampling = if let Some(centers) = centers {
             Sampling::Forward(centers)
-        } else if daily && safe_returns.contains(&excursion) && safe_returns.contains(&-excursion) {
+        } else if bridge_eligible {
             charge(2 * steps.len() as u64)?;
             self.settings
                 .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
@@ -427,6 +434,7 @@ impl MonteCarloAutocallableEngine {
             steps: Arc::new(steps),
             initial_spot,
             safe_returns,
+            bridge_eligible,
             knock_in,
             expiry_knock_in,
             sampling,
@@ -447,6 +455,7 @@ struct PathPlan<'a, T: AutocallableTerms> {
     steps: Arc<Vec<PathStep>>,
     initial_spot: f64,
     safe_returns: RangeInclusive<f64>,
+    bridge_eligible: bool,
     knock_in: Option<f64>,
     expiry_knock_in: bool,
     sampling: Sampling,

@@ -1088,13 +1088,6 @@ impl SharedEvents {
             events.append(&mut bucket);
             ends.push((events.len(), words.len()));
         }
-        let mut excursion = 0.0;
-        for (index, step) in steps.iter().enumerate() {
-            check_path_step(index)?;
-            excursion += step.transition[0].abs() + 20.0 * step.transition[1];
-        }
-        let bridge =
-            base.safe_returns.contains(&excursion) && base.safe_returns.contains(&-excursion);
         let mut intervals = Vec::new();
         let mut daily = Vec::new();
         let mut first = 0;
@@ -1104,7 +1097,7 @@ impl SharedEvents {
             if end == previous && step + 1 < steps.len() {
                 continue;
             }
-            if bridge && step - first >= 8 {
+            if base.bridge_eligible && step - first >= 8 {
                 if daily.is_empty() {
                     daily.resize(steps.len(), [0.0; 2]);
                 }
@@ -1118,40 +1111,29 @@ impl SharedEvents {
                     drift += mean;
                     variance = next;
                 }
-                let diffusion = variance.sqrt();
-                if diffusion.is_normal()
-                    && drift.is_finite()
-                    && daily[first..step]
-                        .iter()
-                        .all(|&[weight, width]| weight > 0.0 && width > 0.0)
-                {
+                intervals.push(SharedInterval {
+                    step,
+                    end,
+                    word_end,
+                    drift,
+                    diffusion: variance.sqrt(),
+                });
+            } else {
+                for (index, transition) in steps.iter().enumerate().take(step + 1).skip(first) {
+                    check_path_step(index)?;
+                    let [drift, diffusion, _] = transition.transition;
                     intervals.push(SharedInterval {
-                        step,
-                        end,
-                        word_end,
+                        step: index,
+                        end: if index == step { end } else { previous },
+                        word_end: if index == step {
+                            word_end
+                        } else {
+                            previous_word
+                        },
                         drift,
                         diffusion,
                     });
-                    first = step + 1;
-                    previous = end;
-                    previous_word = word_end;
-                    continue;
                 }
-            }
-            for (index, transition) in steps.iter().enumerate().take(step + 1).skip(first) {
-                check_path_step(index)?;
-                let [drift, diffusion, _] = transition.transition;
-                intervals.push(SharedInterval {
-                    step: index,
-                    end: if index == step { end } else { previous },
-                    word_end: if index == step {
-                        word_end
-                    } else {
-                        previous_word
-                    },
-                    drift,
-                    diffusion,
-                });
             }
             first = step + 1;
             previous = end;
