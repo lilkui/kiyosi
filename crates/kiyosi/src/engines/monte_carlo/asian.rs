@@ -432,8 +432,8 @@ impl MonteCarloAsianEngine {
         let single = o.period() == 0.0;
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
         let affine = !geometric && !single && strike <= 0.0;
+        context.validate_curve_coverage(expiry)?;
         let curves = if flat || single || affine {
-            context.validate_curve_coverage(expiry)?;
             None
         } else {
             Some([

@@ -207,14 +207,8 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
         expiry
     };
     let redemption = fixed_expiry_payment(note, first_observation, knocked_in)?;
-    let discount = |date: Timestamp| {
-        context
-            .model_parameters()
-            .risk_free_curve()
-            .factor(time, date)
-            .ok()
-    };
-    let factor = discount(expiry)?;
+    let curve = context.model_parameters().risk_free_curve();
+    let factor = curve.factor(time, expiry).ok()?;
     if !factor.is_normal() {
         return None;
     }
@@ -225,7 +219,7 @@ pub(crate) fn fixed_value_at<T: AutocallableTerms>(
             continue;
         }
         crate::cancellation::check().ok()?;
-        let discount = discount(record.time)?;
+        let discount = curve.covered_log_factor(time, record.time).ok()?.exp();
         if !discount.is_normal() {
             return None;
         }

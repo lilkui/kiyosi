@@ -236,11 +236,7 @@ pub(crate) fn standardize(value: f64, volatility: f64, root: f64) -> f64 {
     value / volatility / root
 }
 pub(crate) fn scaled_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
-    if amount == 0.0 {
-        0.0
-    } else {
-        (amount.ln() + exponent + log_normal_cdf(argument)).exp()
-    }
+    (amount.ln() + exponent + log_normal_cdf(argument)).exp()
 }
 pub(crate) fn scaled_cash(amount: f64, exponent: f64) -> f64 {
     amount * exponent.exp()

@@ -231,7 +231,6 @@ fn prepare_rate_curves(
     horizon: Timestamp,
     validate_grid: impl FnOnce(u64, u64) -> Result<()>,
 ) -> Result<(Curve, Curve)> {
-    context.validate_curve_coverage(horizon)?;
     crate::cancellation::check()?;
     let model = context.model_parameters();
     let (risk, dividend) = (model.risk_free_curve(), model.dividend_curve());

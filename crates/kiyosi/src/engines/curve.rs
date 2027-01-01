@@ -73,12 +73,12 @@ impl Curve {
             .take_while(move |&knot| knot < end)
     }
 
+    // The caller checks coverage for both curves before building either one.
     pub fn new(
         curve: &crate::RateTermStructure,
         valuation: crate::Timestamp,
         expiry: crate::Timestamp,
     ) -> Result<Self> {
-        curve.validate_time(expiry)?;
         let nodes = Self::interior_nodes(curve, valuation, expiry);
         let count = nodes.len() + 1;
         let mut segments = Vec::with_capacity(count);

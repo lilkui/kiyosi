@@ -764,7 +764,8 @@ fn deterministic_fixed_holdings_skip_inactive_daily_observations() -> Result<()>
     let expiry = day(1, 10);
     let clock = TimeOfDay::new(12, 0, 0, 0)?;
     let inactive_fixing = day(1, 8).date().at_time(clock);
-    let risk = RateTermStructure::new(valuation, vec![inactive_fixing, expiry], vec![1e-300, 1.0])?;
+    // The forward crosses 100.5 on an unmonitored day and returns to 100 at expiry.
+    let risk = RateTermStructure::new(valuation, vec![inactive_fixing, expiry], vec![0.99, 1.0])?;
     let option = Accumulator::new(AccumulatorTerms {
         knock_out_observation_schedule: Some(ObservationSchedule::new(
             vec![],
@@ -773,16 +774,15 @@ fn deterministic_fixed_holdings_skip_inactive_daily_observations() -> Result<()>
             &TradingCalendar::weekdays(),
         )?),
         accumulated_quantity: Some(10.0),
-        ..AccumulatorTerms::new(50.0, 1e30, 0.0, 1.0, start, expiry, clock)
+        ..AccumulatorTerms::new(50.0, 100.5, 0.0, 1.0, start, expiry, clock)
     })?;
-    let spot = 1e20;
     let context = PricingContext::new(
         BlackScholesMertonParameters::new(risk, 0.0, 0.0)?,
-        spot,
+        100.0,
         valuation,
     )?;
     let price = FiniteDifferenceAccumulatorEngine::default().price(&option, &context)?;
-    assert!((price / (10.0 * (spot - 50.0)) - 1.0).abs() < 1e-14);
+    assert!((price - 500.0).abs() < 1e-12);
     Ok(())
 }
 

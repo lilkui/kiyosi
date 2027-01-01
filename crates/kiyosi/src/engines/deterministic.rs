@@ -210,6 +210,7 @@ impl AmericanExerciseMarket {
     }
 
     pub(super) fn new(context: &PricingContext, expiry: Timestamp) -> Result<Self> {
+        context.validate_curve_coverage(expiry)?;
         let model = context.model_parameters();
         let start = context.valuation_time();
         let risk = Curve::new(model.risk_free_curve(), start, expiry)?;
@@ -1628,8 +1629,6 @@ fn replay_autocallable<T: AutocallableTerms>(
             carry,
             discount: log_discount,
         } = forward;
-        let initial = context.spot_price();
-        let spot = spot_after_carry(initial, carry)?;
         let compare = |level| forward.compare(context, level);
         let below_knock_in = || {
             note.view()
@@ -1653,6 +1652,7 @@ fn replay_autocallable<T: AutocallableTerms>(
         }
         if time == note.expiry_time() {
             state.knocked_in |= note.observes_knock_in(time) && below_knock_in();
+            let spot = spot_after_carry(context.spot_price(), carry)?;
             let terminal = note.terminal(spot, state.knocked_in);
             state.settlement = Some(state.coupon + scaled_cash(terminal, log_discount));
         }
@@ -1819,12 +1819,7 @@ impl AccumulatorPrefix {
         quantity: f64,
     ) -> Option<Result<(f64, Option<f64>)>> {
         let index = self.index.as_ref()?;
-        let first = self.fixings.first()?.forward;
         let last = self.fixings.last()?.forward;
-        let spot = context.spot_price();
-        // Every intermediate spot is representable when both monotone endpoints are.
-        spot_after_carry(spot, first.carry).ok()?;
-        spot_after_carry(spot, last.carry).ok()?;
         let call = option.option_type() == crate::OptionType::Call;
         let forward_increasing = call == index.increasing;
         let hit = |i: usize| accumulator_knocks_out(option, context, self.fixings[i].forward);
@@ -1854,15 +1849,9 @@ impl AccumulatorPrefix {
         let settlement = knock_out
             .map(|i| self.fixings[i].forward)
             .or_else(|| (last.time == option.expiry_time()).then_some(last));
-        Some(settlement.map_or(Ok((quantity, None)), |fixing| {
-            let spot = spot_after_carry(spot, fixing.carry)?;
-            Ok((
-                quantity,
-                Some(accumulator_settlement(
-                    option, context, fixing, spot, quantity,
-                )?),
-            ))
-        }))
+        let value =
+            settlement.map(|fixing| accumulator_settlement(option, context, fixing, quantity));
+        Some(value.transpose().map(|value| (quantity, value)))
     }
 }
 
@@ -1941,7 +1930,6 @@ fn replay_accumulator(
     mut quantity: f64,
     fixings: impl Iterator<Item = Result<AccumulatorFixing>>,
 ) -> Result<(f64, Option<f64>)> {
-    let initial = context.spot_price();
     for fixing in fixings {
         crate::cancellation::check()?;
         let AccumulatorFixing {
@@ -1949,7 +1937,6 @@ fn replay_accumulator(
             knock_out,
             purchase,
         } = fixing?;
-        let spot = spot_after_carry(initial, forward.carry)?;
         let knocked_out = knock_out && accumulator_knocks_out(option, context, forward);
         if !knocked_out && purchase {
             quantity += accumulator_purchase(option, context, forward);
@@ -1957,9 +1944,7 @@ fn replay_accumulator(
         if knocked_out || forward.time == option.expiry_time() {
             return Ok((
                 quantity,
-                Some(accumulator_settlement(
-                    option, context, forward, spot, quantity,
-                )?),
+                Some(accumulator_settlement(option, context, forward, quantity)?),
             ));
         }
     }
@@ -1970,7 +1955,6 @@ fn accumulator_settlement(
     option: &Accumulator,
     context: &PricingContext,
     fixing: ForwardFixing,
-    spot: f64,
     quantity: f64,
 ) -> Result<f64> {
     let ForwardFixing {
@@ -1991,7 +1975,7 @@ fn accumulator_settlement(
             crate::OptionType::Put => -difference,
         }
     } else {
-        option.unit_payoff(spot)
+        option.unit_payoff(spot_after_carry(context.spot_price(), carry)?)
     };
     finite(scaled_cash(quantity * unit_payoff, discount))
 }

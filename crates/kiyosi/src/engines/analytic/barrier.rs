@@ -189,24 +189,6 @@ fn analytic_price(
     let forward = context
         .exact_factor_log_forward_moneyness(option.expiry_time(), option.barrier_level())
         .unwrap_or(carry * t - terminal_ratio);
-    let hit_value = if option.rebate() != 0.0 && option.rebate_timing() == RebateTiming::AtHit {
-        hit_value(
-            option.rebate(),
-            ratio,
-            forward - shift - 0.5 * sigma * sigma * t,
-            carry - 0.5 * sigma * sigma,
-            sigma,
-            t,
-            rate,
-        )? + expiry_touch_adjustment(
-            [ratio, shift, forward],
-            [sigma, t],
-            (option.rebate(), -rate * t),
-            false,
-        )?
-    } else {
-        0.0
-    };
     let x = option.strike();
     let moneyness = log_ratio(spot, x);
     let ([width, x2, y1, y2], reflected) =
@@ -231,37 +213,34 @@ fn analytic_price(
     };
     let c = || reflected_payoff(y1, barrier_strike + shift);
     let d = || reflected_payoff(y2, shift);
-    let e = || {
-        if option.rebate() == 0.0 {
-            return 0.0;
-        }
-        if shift == 0.0 {
-            let survival = super::binary_barrier::continuous_log_survival(
-                ratio, forward, carry, sigma, t, false,
-            );
-            return scaled_cash(option.rebate(), survival - rate * t);
-        }
-        scaled_cdf(option.rebate(), -rate * t, eta * x2 - eta * width)
-            - reflected(
-                option.rebate(),
-                -rate * t,
-                eta * y2 - eta * width,
-                shift,
-                false,
-            )
-    };
-    let rebate = || {
-        if option.rebate_timing() == RebateTiming::AtHit {
-            hit_value
+    let amount = option.rebate();
+    let rebate = if amount == 0.0 {
+        0.0
+    } else if option.rebate_timing() == RebateTiming::AtHit {
+        hit_value(
+            amount,
+            ratio,
+            forward - shift - 0.5 * sigma * sigma * t,
+            carry - 0.5 * sigma * sigma,
+            sigma,
+            t,
+            rate,
+        )? + expiry_touch_adjustment(
+            [ratio, shift, forward],
+            [sigma, t],
+            (amount, -rate * t),
+            false,
+        )?
+    } else if knock_in && shift == 0.0 {
+        let survival =
+            super::binary_barrier::continuous_log_survival(ratio, forward, carry, sigma, t, false);
+        scaled_cash(amount, survival - rate * t)
+    } else {
+        let reflection = reflected(amount, -rate * t, eta * y2 - eta * width, shift, false);
+        if knock_in {
+            scaled_cdf(amount, -rate * t, eta * x2 - eta * width) - reflection
         } else {
-            scaled_cdf(option.rebate(), -rate * t, -eta * x2 + eta * width)
-                + reflected(
-                    option.rebate(),
-                    -rate * t,
-                    eta * y2 - eta * width,
-                    shift,
-                    false,
-                )
+            scaled_cdf(amount, -rate * t, -eta * x2 + eta * width) + reflection
         }
     };
     let knock_out_value = |legs: [f64; 4]| -> Result<f64> {
@@ -277,27 +256,26 @@ fn analytic_price(
             if upper == call && !narrow_band {
                 settings.asset_step_count = 8192;
             }
-            let payoff = crate::engines::quadrature::continuous_barrier_price(
+            return crate::engines::quadrature::continuous_barrier_price(
                 option,
                 context,
                 settings,
                 (rate, dividend, sigma),
                 0.0,
                 shift,
-            )?;
-            return Ok(payoff + rebate());
+            );
         }
-        Ok(payoff + rebate())
+        Ok(payoff)
     };
     let value = if requires_touch {
-        if knock_in { a + e() } else { rebate() }
+        a
     } else {
         match (call, knock_in, upper, strike_above) {
-            (true, true, true, true) | (false, true, false, false) => a + e(),
-            (true, true, true, false) | (false, true, false, true) => b() - c() + d() + e(),
-            (true, true, false, true) | (false, true, true, false) => c() + e(),
-            (true, true, false, false) | (false, true, true, true) => a - b() + d() + e(),
-            (true, false, true, true) | (false, false, false, false) => rebate(),
+            (true, true, true, true) | (false, true, false, false) => a,
+            (true, true, true, false) | (false, true, false, true) => b() - c() + d(),
+            (true, true, false, true) | (false, true, true, false) => c(),
+            (true, true, false, false) | (false, true, true, true) => a - b() + d(),
+            (true, false, true, true) | (false, false, false, false) => 0.0,
             (true, false, true, false) | (false, false, false, true) => {
                 knock_out_value([a, b(), c(), d()])?
             }
@@ -311,8 +289,8 @@ fn analytic_price(
     };
     let scale = scaled_cash(spot, -dividend * t)
         .max(scaled_cash(x, -rate * t))
-        .max(scaled_cash(option.rebate(), -rate * t));
-    checked_with_scale(value, scale)
+        .max(scaled_cash(amount, -rate * t));
+    checked_with_scale(value + rebate, scale)
 }
 
 pub(super) fn barrier_terms(

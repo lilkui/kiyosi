@@ -311,6 +311,7 @@ pub(super) fn rate_curves(
     horizon: Timestamp,
     settings: FiniteDifferenceSettings,
 ) -> Result<(Curve, Curve)> {
+    context.validate_curve_coverage(horizon)?;
     prepare_rate_curves(context, horizon, |steps, curve_bytes| {
         let steps = steps.max(u64::from(settings.time_step_count.unsigned_abs()));
         validate_grid(settings, steps, curve_bytes)
