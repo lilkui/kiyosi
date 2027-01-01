@@ -69,6 +69,27 @@ fn implied_volatility_rejects_matching_exercise_endpoints() -> Result<()> {
 }
 
 #[test]
+fn matching_immediate_exercise_rejects_a_non_finite_upper_price() -> Result<()> {
+    struct NonFiniteUpper;
+    impl PricingEngine<AmericanOption> for NonFiniteUpper {
+        fn price(&self, _: &AmericanOption, context: &PricingContext) -> Result<f64> {
+            let volatility = context.model_parameters().as_bsm()?.volatility();
+            Ok(if volatility == 0.0 { 20.0 } else { f64::NAN })
+        }
+    }
+    let option = AmericanOption::new(OptionType::Put, 100.0, day(2025, 1, 1), day(2026, 1, 1))?;
+    let result = implied_volatility(
+        &NonFiniteUpper,
+        &option,
+        &market(80.0, 0.05, 0.0, 0.2),
+        20.0,
+        ImpliedVolatilitySettings::new(0.0, 0.3),
+    );
+    assert!(matches!(result, Err(Error::ComputationFailure(_))));
+    Ok(())
+}
+
+#[test]
 fn american_construction_and_replacement_validate_without_mutating() {
     let (start, end) = (day(2025, 1, 1), day(2026, 1, 1));
     let option = AmericanOption::new(OptionType::Put, 100.0, start, end).unwrap();

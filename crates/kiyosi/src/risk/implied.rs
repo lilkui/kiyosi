@@ -53,7 +53,8 @@ impl ImpliedVolatilitySettings {
 /// A zero lower bound checks the exact deterministic price. CRR engines then
 /// intersect positive-volatility trials with the tree's admissible range.
 /// For American options, a matching immediate-exercise value at both bracket
-/// endpoints leaves volatility unidentified.
+/// endpoints leaves volatility unidentified. A match at zero stands if the
+/// engine rejects the upper bound, but non-finite prices and I/O errors propagate.
 /// Monte Carlo engines require an explicit seed. Retain the engine returned by
 /// `with_resolved_seed` to replay the solved price curve; solver tolerances do not
 /// measure sampling error.
@@ -128,7 +129,7 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
     observed_price: f64,
     s: ImpliedVolatilitySettings,
 ) -> Result<f64> {
-    let evaluate = |volatility| -> Result<f64> {
+    let price_at = |volatility| -> Result<f64> {
         crate::cancellation::check()?;
         let model = context
             .bsm_parameters()?
@@ -140,7 +141,10 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
             model_parameters: Some(model.into()),
             ..Default::default()
         })?;
-        let residual = engine.price(option, &shifted)? - observed_price;
+        engine.price(option, &shifted)
+    };
+    let residual = |price: f64| {
+        let residual = price - observed_price;
         if !residual.is_finite() {
             return Err(Error::ComputationFailure(
                 "non-finite solver evaluation".into(),
@@ -148,6 +152,7 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
         }
         Ok(residual)
     };
+    let evaluate = |volatility| residual(price_at(volatility)?);
     let require_identifiable = || {
         if context
             .model_parameters()
@@ -178,8 +183,8 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
     if let Some(value) = zero_residual.filter(|value| value.abs() <= s.price_tolerance) {
         require_identifiable()?;
         if exercise_residual == Some(value) {
-            match evaluate(s.upper_bound) {
-                Ok(upper) if upper == value => return Err(flat_exercise()),
+            match price_at(s.upper_bound) {
+                Ok(upper) if residual(upper)? == value => return Err(flat_exercise()),
                 Err(error @ Error::Io(_)) => return Err(error),
                 // A valid deterministic endpoint can lie outside the positive-volatility
                 // engine's domain. Keep that match unless there is another exercise quote.
