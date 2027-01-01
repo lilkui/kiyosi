@@ -15,6 +15,7 @@ from run import (
     HERE,
     ROOT,
     build_rust,
+    calibration_adapters,
     check_executable_fingerprints,
     command,
     executable_fingerprints,
@@ -22,8 +23,6 @@ from run import (
     load_reference_cases,
     lock_reference_probe,
     native,
-    native_libraries,
-    prebuilt_rust_executable,
     reference_values,
     validate_reference,
     validate_reference_inputs,
@@ -193,12 +192,7 @@ def calibrate(executable):
         "utc": datetime.datetime.now(datetime.UTC).isoformat(),
         "cases": [],
     }
-    binaries = {
-        "kiyosi": prebuilt_rust_executable(),
-        "quantlib": HERE / "build/quantlib_bench",
-    }
-    fingerprints = executable_fingerprints(binaries)
-    native_libraries(binaries)
+    binaries, fingerprints, _ = calibration_adapters(HERE)
     for case in cases.values():
         if case["inputs"].get("exercise") == "american":
             value, uncertainty = american_value, AMERICAN_REFERENCE_UNCERTAINTY

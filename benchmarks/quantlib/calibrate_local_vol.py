@@ -35,12 +35,7 @@ def main():
         HERE, "fd_local_vol", destination
     )
     run.validate_references(cases, references)
-    executables = {
-        "kiyosi": run.prebuilt_rust_executable(),
-        "quantlib": HERE / "build/quantlib_bench",
-    }
-    fingerprints = run.executable_fingerprints(executables)
-    run.native_libraries(executables)
+    executables, fingerprints, _ = run.calibration_adapters(HERE)
     evidence = {
         "schema_version": 1,
         "declared_budget": 0.005,

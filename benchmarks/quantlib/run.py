@@ -292,6 +292,17 @@ def load_calibration_inputs(root, family, destination):
     return cases, references, snapshots
 
 
+def calibration_adapters(root):
+    """Fingerprint both adapters before checking their identities and versions."""
+    quantlib = root / "build/quantlib_bench"
+    executables = {
+        "kiyosi": prebuilt_rust_executable(quantlib_executable=quantlib),
+        "quantlib": quantlib,
+    }
+    fingerprints = executable_fingerprints(executables)
+    return executables, fingerprints, native_libraries(executables)
+
+
 def write_calibration_report(
     destination, report, snapshots, executables, fingerprints, *, operation
 ):

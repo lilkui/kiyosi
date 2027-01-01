@@ -367,13 +367,9 @@ class CommandTests(unittest.TestCase):
                 patch.object(
                     calibrate_numerical, "american_reference", side_effect=reference
                 ),
-                patch.object(calibrate_numerical, "native_libraries"),
+                patch("run.native_libraries"),
                 patch.object(calibrate_numerical, "command", return_value=""),
-                patch.object(
-                    calibrate_numerical,
-                    "prebuilt_rust_executable",
-                    return_value=rust,
-                ),
+                patch("run.prebuilt_rust_executable", return_value=rust),
                 patch.object(run, "write_report", side_effect=publish) as writer,
             ):
                 calibrate_numerical.main()
@@ -2473,7 +2469,8 @@ class ReportWriteTests(unittest.TestCase):
             write_report(path, {"schema_version": 1, "cases": [entry]})
         price = run.load_entries(reference_path)[case_id]["value"]
         rust = root / "rust-bench"
-        quantlib = root / "quantlib-bench"
+        quantlib = root / "build/quantlib_bench"
+        quantlib.parent.mkdir()
         kiyosi = {
             "library": "kiyosi",
             "version": "fixture",
@@ -2486,12 +2483,10 @@ class ReportWriteTests(unittest.TestCase):
         output.write_bytes(self.previous)
         dump = json.dump
 
-        with patch.multiple(
-            calibrate_barriers,
-            HERE=root,
-            DEFAULT_QUANTLIB_EXECUTABLE=quantlib,
-            prebuilt_rust_executable=lambda: rust,
-            native=lambda *_: {"price": price},
+        with (
+            patch.object(calibrate_barriers, "HERE", root),
+            patch("run.prebuilt_rust_executable", return_value=rust),
+            patch.object(calibrate_barriers, "native", return_value={"price": price}),
         ):
             for metadata, message in (
                 (kiyosi, "wrong native library for quantlib"),
@@ -2893,13 +2888,9 @@ class ReportWriteTests(unittest.TestCase):
             patch.object(
                 calibrate_numerical, "american_reference", return_value=(10.0, evidence)
             ),
-            patch.object(calibrate_numerical, "native_libraries"),
+            patch("run.native_libraries"),
             patch.object(calibrate_numerical, "command", return_value=""),
-            patch.object(
-                calibrate_numerical,
-                "prebuilt_rust_executable",
-                return_value=rust,
-            ),
+            patch("run.prebuilt_rust_executable", return_value=rust),
             patch.object(calibrate_numerical, "native", return_value={"price": 10.0}),
             patch("builtins.print"),
         ):
@@ -2932,13 +2923,9 @@ class ReportWriteTests(unittest.TestCase):
             patch.object(
                 calibrate_numerical, "american_reference", return_value=(10, {})
             ),
-            patch.object(calibrate_numerical, "native_libraries"),
+            patch("run.native_libraries"),
             patch.object(calibrate_numerical, "command", return_value=""),
-            patch.object(
-                calibrate_numerical,
-                "prebuilt_rust_executable",
-                return_value=rust,
-            ),
+            patch("run.prebuilt_rust_executable", return_value=rust),
             patch.object(calibrate_numerical, "native", return_value={"price": 11}),
             self.assertRaisesRegex(RuntimeError, "fixture/kiyosi.*budget"),
         ):
@@ -2960,13 +2947,13 @@ class ReportWriteTests(unittest.TestCase):
         write_report(manifest, {"schema_version": 1, "cases": [case]})
 
         with (
+            patch("run.native_libraries"),
+            patch("run.prebuilt_rust_executable", return_value=rust),
             patch.multiple(
                 calibrate_numerical,
                 HERE=root,
                 american_reference=lambda _: (10.0, {}),
-                native_libraries=lambda _: {},
                 command=lambda *_: "",
-                prebuilt_rust_executable=lambda: rust,
             ),
             patch.object(
                 calibrate_numerical, "native", return_value={"price": 9227.005508154047}
@@ -3008,13 +2995,13 @@ class ReportWriteTests(unittest.TestCase):
                     else "native executables changed"
                 )
                 with (
+                    patch("run.native_libraries"),
+                    patch("run.prebuilt_rust_executable", return_value=rust),
                     patch.multiple(
                         calibrate_numerical,
                         HERE=root,
                         american_reference=lambda _: (10.0, {}),
-                        native_libraries=lambda _: {},
                         command=lambda *_: "",
-                        prebuilt_rust_executable=lambda rust=rust: rust,
                         native=lambda *_: {"price": 10.0},
                     ),
                     patch("run.json.dump", side_effect=stage),

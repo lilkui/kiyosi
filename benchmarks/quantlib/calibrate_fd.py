@@ -75,12 +75,7 @@ def main():
     destination = HERE / "calibration/fd_bsm.json"
     cases, references, snapshots = run.load_calibration_inputs(HERE, "fd_bsm", destination)
     run.validate_references(cases, references)
-    executables = {
-        "kiyosi": run.prebuilt_rust_executable(),
-        "quantlib": HERE / "build/quantlib_bench",
-    }
-    fingerprints = run.executable_fingerprints(executables)
-    run.native_libraries(executables)
+    executables, fingerprints, _ = run.calibration_adapters(HERE)
     evidence = {
         "schema_version": 1,
         "budgets_declared_before_profile_selection": 0.003,

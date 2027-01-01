@@ -1,14 +1,11 @@
 """Record installed-native accuracy and exposed series refinement (no timing)."""
 
 from run import (
-    DEFAULT_QUANTLIB_EXECUTABLE,
     HERE,
     accuracy,
-    executable_fingerprints,
+    calibration_adapters,
     load_calibration_inputs,
     native,
-    native_libraries,
-    prebuilt_rust_executable,
     validate_references,
     write_calibration_report,
 )
@@ -18,12 +15,7 @@ def main():
     output = HERE / "calibration/barriers.json"
     cases, references, snapshots = load_calibration_inputs(HERE, "barriers", output)
     validate_references(cases, references)
-    executables = {
-        "kiyosi": prebuilt_rust_executable(),
-        "quantlib": DEFAULT_QUANTLIB_EXECUTABLE,
-    }
-    fingerprints = executable_fingerprints(executables)
-    versions = native_libraries(executables)
+    executables, fingerprints, versions = calibration_adapters(HERE)
     rows = []
     for case in cases.values():
         reference = references[case["id"]]
