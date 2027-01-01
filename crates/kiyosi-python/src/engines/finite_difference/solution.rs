@@ -58,7 +58,7 @@ impl FiniteDifferenceSolution {
         queries: usize,
         operation: impl FnOnce() -> kiyosi::Result<T> + Send,
     ) -> PyResult<T> {
-        if queries > 32
+        if queries > 512
             || queries.saturating_mul(
                 kiyosi::binding_support::finite_difference_solution_query_work(&self.0),
             ) > 1024
