@@ -202,15 +202,26 @@ impl SnowballPresetTerms {
         };
         finite(self.knock_out_level, true, "knock_out_level")?;
         finite(self.coupon_rate, false, "coupon_rate")?;
+        let (level_step, coupon_step) = match preset {
+            SnowballPreset::StepDown {
+                knock_out_level_decrement,
+            } => (knock_out_level_decrement, 0.0),
+            SnowballPreset::BothDown {
+                knock_out_level_decrement,
+                coupon_rate_decrement,
+            } => (knock_out_level_decrement, coupon_rate_decrement),
+            _ => (0.0, 0.0),
+        };
         let observations = self
             .autocall_times
             .into_iter()
-            .map(|date| {
+            .enumerate()
+            .map(|(i, time)| {
                 crate::cancellation::check()?;
                 Ok(SnowballObservation {
-                    time: date,
-                    knock_out_level: self.knock_out_level,
-                    coupon_rate: self.coupon_rate,
+                    time,
+                    knock_out_level: self.knock_out_level - i as f64 * level_step,
+                    coupon_rate: self.coupon_rate - i as f64 * coupon_step,
                 })
             })
             .collect::<Result<_>>()?;
@@ -232,30 +243,12 @@ impl SnowballPresetTerms {
         terms.annual_rebate_rate = self.annual_rebate_rate;
         match preset {
             SnowballPreset::Standard | SnowballPreset::European => {}
-            SnowballPreset::StepDown {
-                knock_out_level_decrement,
-            } => {
-                for (i, r) in terms.autocall_observations.iter_mut().enumerate() {
-                    crate::cancellation::check()?;
-                    r.knock_out_level -= i as f64 * knock_out_level_decrement;
-                    finite(r.knock_out_level, true, "knock_out_level")?;
+            SnowballPreset::StepDown { .. } | SnowballPreset::BothDown { .. } => {
+                // Both ladders are monotone. The note validates the final coupon at maturity.
+                if let Some(last) = terms.autocall_observations.last() {
+                    finite(last.knock_out_level, true, "knock_out_level")?;
+                    terms.maturity_coupon_rate = last.coupon_rate;
                 }
-            }
-            SnowballPreset::BothDown {
-                coupon_rate_decrement,
-                knock_out_level_decrement,
-            } => {
-                for (i, r) in terms.autocall_observations.iter_mut().enumerate() {
-                    crate::cancellation::check()?;
-                    r.knock_out_level -= i as f64 * knock_out_level_decrement;
-                    finite(r.knock_out_level, true, "knock_out_level")?;
-                    r.coupon_rate -= i as f64 * coupon_rate_decrement;
-                    finite(r.coupon_rate, false, "coupon_rate")?;
-                }
-                terms.maturity_coupon_rate = terms
-                    .autocall_observations
-                    .last()
-                    .map_or(0.0, SnowballObservation::coupon_rate);
             }
             SnowballPreset::DualCoupon {
                 maturity_coupon_rate,
@@ -301,9 +294,10 @@ fn staged_coupons(
     stages: &[(Timestamp, f64)],
     final_rate: f64,
 ) -> Result<()> {
-    finite(final_rate, false, "final_coupon_rate")?;
     for (i, &(date, rate)) in stages.iter().enumerate() {
-        finite(rate, false, "coupon_rate")?;
+        if i > 0 {
+            finite(rate, false, "coupon_rate")?;
+        }
         if date < terms.effective_time
             || date >= terms.expiry_time
             || i > 0 && date <= stages[i - 1].0
@@ -542,22 +536,28 @@ impl PhoenixPresetTerms {
                 "lockout_periods must leave at least one knock-out observation".into(),
             ));
         }
+        let coupon = super::CouponObservation::new(self.autocall_times[0], coupon_barrier)?;
         let coupon_observations = self
             .autocall_times
             .iter()
             .map(|&time| {
                 crate::cancellation::check()?;
-                super::CouponObservation::new(time, coupon_barrier)
+                Ok(super::CouponObservation { time, ..coupon })
             })
             .collect::<Result<_>>()?;
-        let mut knock_out_observations: Vec<_> = self
-            .autocall_times
+        let eligible = &self.autocall_times[self.lockout_periods..];
+        let level = |i: usize| self.knock_out_level - i as f64 * decrement;
+        // A nonnegative decrement makes the last scheduled level the minimum.
+        finite(level(eligible.len() - 1), true, "knock_out_level")?;
+        let mut knock_out_observations: Vec<_> = eligible
             .iter()
-            .skip(self.lockout_periods)
             .enumerate()
             .map(|(i, &time)| {
                 crate::cancellation::check()?;
-                super::KnockOutObservation::new(time, self.knock_out_level - i as f64 * decrement)
+                Ok(super::KnockOutObservation {
+                    time,
+                    knock_out_level: level(i),
+                })
             })
             .collect::<Result<_>>()?;
         if let PhoenixPreset::DynamicCouponNote {
