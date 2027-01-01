@@ -29,20 +29,7 @@ from kiyosi.pricing import (
     numerical_greeks,
 )
 from support.assertions import assert_decimal_equal, assert_rejection
-from test_snowball import assert_digital_payoff, market
-
-GREEKS = (
-    "delta",
-    "gamma",
-    "speed",
-    "vega",
-    "vanna",
-    "zomma",
-    "rho",
-    "theta",
-    "charm",
-    "color",
-)
+from test_snowball import assert_digital_payoff, assert_multi_event_greeks, market
 
 START, MIDDLE, END = datetime(2025, 1, 1), datetime(2025, 2, 3), datetime(2025, 4, 1)
 
@@ -412,7 +399,7 @@ def test_two_event_prices_match_independent_conditional_payoff_integral():
             ) == pytest.approx(fine, rel=0, abs=1e-6)
 
 
-def test_grid_domain_and_bump_convergence():
+def test_grid_domain_and_bump_convergence(subtests):
     values = []
     for mode in ("at_expiry", "every_trading_day"):
         note = contract(
@@ -457,39 +444,7 @@ def test_grid_domain_and_bump_convergence():
             for at, level in zip([datetime(2025, 6, 2), end], [95, 95], strict=True)
         ],
     )
-    context = market(101.5, datetime(2025, 1, 15), volatility=0.25)
-    coarse = {"spot_shift": 0.5, "volatility_shift": 0.002, "rate_shift": 0.001}
-    fine = {"spot_shift": 0.25, "volatility_shift": 0.001, "rate_shift": 0.0005}
-    standard = numerical_greeks(
-        QuadratureAutocallableEngine(),
-        note,
-        context,
-        greeks="all",
-        **coarse,
-    )
-    engine = QuadratureAutocallableEngine(asset_step_count=1024)
-    refined = numerical_greeks(engine, note, context, greeks="all", **coarse)
-    smaller = numerical_greeks(engine, note, context, greeks="all", **fine)
-    tolerances = {
-        "delta": (3e-6, 0.005),
-        "gamma": (3e-7, 0.01),
-        "speed": (1e-7, 0.05),
-        "vega": (3e-6, 0.005),
-        "vanna": (1e-7, 0.05),
-        "zomma": (1e-7, 0.05),
-        "rho": (3e-6, 0.005),
-        "theta": (1e-7, 0.02),
-        "charm": (1e-7, 0.05),
-        "color": (1e-7, 0.05),
-    }
-    assert standard.price == pytest.approx(refined.price, rel=0, abs=1e-4)
-    for greek, (absolute, relative) in tolerances.items():
-        target = getattr(refined, greek)
-        assert target is not None
-        for actual in (getattr(standard, greek), getattr(smaller, greek)):
-            assert actual == pytest.approx(
-                target, rel=0, abs=absolute + relative * abs(target)
-            )
+    assert_multi_event_greeks(note, subtests)
 
 
 def test_all_greeks_and_volatility_recovery_against_digital_formula(subtests):

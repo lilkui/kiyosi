@@ -565,6 +565,10 @@ def test_multi_event_greeks_stay_stable_across_grid_and_bump_refinement(subtests
             knock_out_coupon_rates=[0.08, 0.08],
         ),
     )
+    assert_multi_event_greeks(note, subtests)
+
+
+def assert_multi_event_greeks(note, subtests):
     context = market(101.5, datetime(2025, 1, 15), volatility=0.25)
     coarse = {"spot_shift": 0.5, "volatility_shift": 0.002, "rate_shift": 0.001}
     fine = {"spot_shift": 0.25, "volatility_shift": 0.001, "rate_shift": 0.0005}

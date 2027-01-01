@@ -1,3 +1,5 @@
+#[path = "support/barrier_risk.rs"]
+mod barrier_risk;
 #[path = "support/observation_schedule.rs"]
 mod schedule_fixture;
 use schedule_fixture::schedule as fixture_schedule;
@@ -631,65 +633,15 @@ fn current_history_expiry_and_resolved_values_precede_grid_validation() {
 }
 
 #[test]
-fn native_and_mixed_greeks_match_scalar_stencils_and_solver_preserves_inputs() {
+fn native_and_mixed_greeks_match_scalar_stencils_and_solver_preserves_inputs() -> Result<()> {
     let engine = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
         asset_upper_boundary: Some(400.0),
         ..Default::default()
-    })
-    .unwrap();
+    })?;
     let mut t = terms(BarrierType::DownAndOut, OptionType::Call);
     t.touch_state = Some(BarrierTouchState::Untouched);
-    let option = BarrierOption::new(t).unwrap();
-    let context = market(100.0);
-    let result = engine
-        .price_with_greeks(&option, &context, GreeksRequest::all())
-        .unwrap();
-    let scalar = numerical_greeks(
-        &engine,
-        &option,
-        &context,
-        GreeksRequest::all(),
-        NumericalShiftSettings {
-            spot_shift: Some(0.1),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    for greek in Greek::ALL {
-        let actual = result.require(greek).unwrap();
-        let expected = scalar.require(greek).unwrap();
-        assert!(
-            (actual - expected).abs() < 0.002 * expected.abs() + 1e-6,
-            "{greek:?}: {actual} != {expected}"
-        );
-    }
-    let collapsed = kiyosi::numerical_greeks(
-        &engine,
-        &option,
-        &context,
-        GreeksRequest::new([Greek::Delta, Greek::Gamma, Greek::Speed]),
-        NumericalShiftSettings {
-            spot_shift: Some(1e-300),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert!(collapsed.get(Greek::Delta).is_none() && collapsed.get(Greek::Gamma).is_none());
-    assert!(collapsed.get(Greek::Speed).is_none());
-    let sigma = implied_volatility(
-        &engine,
-        &option,
-        &context,
-        result.price(),
-        ImpliedVolatilitySettings::new(0.15, 0.25),
-    )
-    .unwrap();
-    assert!((sigma - 0.2).abs() < 1e-7);
-    assert_eq!(engine.price(&option, &context).unwrap(), result.price());
-    assert_eq!(
-        context.model_parameters().as_bsm().unwrap().volatility(),
-        0.2
-    );
+    let option = BarrierOption::new(t)?;
+    barrier_risk::assert_greeks_and_solver(&engine, &option, &market(100.0))
 }
 
 #[test]
