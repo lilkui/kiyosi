@@ -261,20 +261,7 @@ pub(crate) fn scaled_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
     }
 }
 pub(crate) fn scaled_cash(amount: f64, exponent: f64) -> f64 {
-    if amount == 0.0 {
-        return 0.0;
-    }
-    let discount = exponent.exp();
-    let value = amount * discount;
-    if discount.is_normal() && value.is_normal() {
-        value
-    } else {
-        (amount.ln() + exponent).exp()
-    }
-}
-
-pub(crate) fn scaled_signed_cash(amount: f64, exponent: f64) -> f64 {
-    scaled_cash(amount.abs(), exponent).copysign(amount)
+    discounted_product(1.0, amount, exponent)
 }
 
 fn normal_cdf(value: f64) -> f64 {
@@ -305,18 +292,19 @@ pub(crate) fn weighted_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
     let discount = exponent.exp();
     let discounted = amount * discount;
     if argument < -10.0 || !discount.is_normal() || !discounted.is_normal() {
-        (amount.ln() + exponent + log_normal_cdf(argument)).exp()
+        scaled_cdf(amount, exponent, argument)
     } else {
         discounted * normal_cdf(argument)
     }
 }
 
 pub(crate) fn discounted_product(scale: f64, weight: f64, log_discount: f64) -> f64 {
+    if scale == 0.0 || weight == 0.0 {
+        return 0.0_f64.copysign(weight);
+    }
     let value = scale * weight;
     let discount = log_discount.exp();
-    if scale == 0.0 || weight == 0.0 {
-        0.0
-    } else if discount.is_normal() && value.is_normal() {
+    if discount.is_normal() && value.is_normal() {
         value * discount
     } else {
         (scale.ln() + weight.abs().ln() + log_discount)
@@ -554,15 +542,15 @@ mod price_validation_tests {
                 (f64::from_bits(1), 1000.0, 9.733_444_573_000_164e110),
                 (f64::MAX, -1454.0, f64::from_bits(1)),
             ] {
-                let actual = scaled_signed_cash(sign * amount, exponent);
+                let actual = scaled_cash(sign * amount, exponent);
                 assert!((actual / (sign * expected) - 1.0).abs() < 1e-13);
             }
             for exponent in [-1000.0, 0.0, 1000.0] {
                 let zero = sign * 0.0_f64;
-                assert_eq!(scaled_signed_cash(zero, exponent).to_bits(), zero.to_bits());
+                assert_eq!(scaled_cash(zero, exponent).to_bits(), zero.to_bits());
             }
             assert_eq!(
-                scaled_signed_cash(sign * f64::from_bits(1), -1.0).to_bits(),
+                scaled_cash(sign * f64::from_bits(1), -1.0).to_bits(),
                 (sign * 0.0_f64).to_bits()
             );
         }

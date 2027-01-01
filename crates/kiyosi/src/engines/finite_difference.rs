@@ -2,7 +2,7 @@ use super::{
     Payoff, RollbackWork, StrikeGroups, curve::Curve, validate_rollback_work as validate_work,
 };
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::{scaled_cash as scaled, weighted_cdf};
+use crate::numerics::{discounted_product, scaled_cash as scaled, weighted_cdf};
 use crate::{
     AmericanOption, AnalyticDigitalEngine, DigitalOption, Error, EuropeanOption, Greek,
     GreeksRequest, NumericalShiftSettings, OptionType, PricingContext, PricingEngine,
@@ -353,6 +353,15 @@ fn invalid_grid(message: &'static str) -> Error {
 
 fn unstable() -> Error {
     Error::ComputationFailure("finite-difference system is numerically unstable".into())
+}
+
+fn inverse_pivot(diagonal: f64) -> Result<f64> {
+    let inverse = diagonal.recip();
+    if inverse.is_normal() {
+        Ok(inverse)
+    } else {
+        Err(unstable())
+    }
 }
 
 fn diffusion_upper(relevant: f64, width: f64) -> f64 {
@@ -1115,7 +1124,7 @@ impl VanillaGrid {
         let [_, delta, gamma] = self
             .grid
             .sample(spot)
-            .map(|value| crate::numerics::scaled_signed_cash(value, self.value_log_discount));
+            .map(|value| scaled(value, self.value_log_discount));
         // In the BSM equation, rate sensitivities differ only by forward-spot
         // and discount scaling. Volatility sensitivities follow from the same
         // solution's curvature and the derivative of the lognormal density.
@@ -1173,25 +1182,17 @@ impl VanillaGrid {
             let [raw_price, delta, gamma] = if payoff.is_digital() && payoff.payout().is_none() {
                 let [fraction, first, second] = self.grid.space.sample_log(&self.grid.spline, spot);
                 let discount = self.discount[1];
-                let scale = scaled(spot, discount);
-                let price = if scale.is_normal() {
-                    fraction * scale
-                } else {
-                    crate::numerics::scaled_signed_cash(fraction, spot.ln() + discount)
-                };
                 [
-                    price,
-                    crate::numerics::scaled_signed_cash(fraction + first, discount),
-                    crate::numerics::scaled_signed_cash((first + second) / spot, discount),
+                    discounted_product(spot, fraction, discount),
+                    scaled(fraction + first, discount),
+                    scaled((first + second) / spot, discount),
                 ]
             } else {
                 let values = self.grid.sample(spot);
                 if self.value_log_discount == 0.0 {
                     values
                 } else {
-                    values.map(|value| {
-                        crate::numerics::scaled_signed_cash(value, self.value_log_discount)
-                    })
+                    values.map(|value| scaled(value, self.value_log_discount))
                 }
             };
             let price = payoff::checked_price(
@@ -1476,11 +1477,8 @@ fn vanilla_time_analysis(
         };
         Ok([
             result.price(),
-            crate::numerics::scaled_signed_cash(result.require(Greek::Delta)?, log_spot_scale),
-            crate::numerics::scaled_signed_cash(
-                result.require(Greek::Gamma)?,
-                2.0 * log_spot_scale,
-            ),
+            scaled(result.require(Greek::Delta)?, log_spot_scale),
+            scaled(result.require(Greek::Gamma)?, 2.0 * log_spot_scale),
         ])
     };
     let (low, high) = match (

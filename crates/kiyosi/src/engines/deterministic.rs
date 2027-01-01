@@ -11,7 +11,7 @@ use crate::instruments::{
 };
 use crate::numerics::{
     Sum, checked, checked_with_scale, discounted_product, finite_price as finite, log_ratio,
-    scaled_cash, scaled_signed_cash,
+    scaled_cash,
 };
 use crate::{
     Accumulator, BarrierOption, DoubleBarrierOption, Error, ModelParameters, ObservationMode,
@@ -1674,18 +1674,16 @@ fn replay_autocallable<T: AutocallableTerms>(
             if record.has_knock_out() && at_or_above(record.knock_out_level()) {
                 state.settlement = Some(finite(
                     state.coupon
-                        + scaled_signed_cash(note.knock_out_payment(record) + coupon, log_discount),
+                        + scaled_cash(note.knock_out_payment(record) + coupon, log_discount),
                 )?);
                 break;
             }
-            state.coupon += scaled_signed_cash(coupon, log_discount);
+            state.coupon += scaled_cash(coupon, log_discount);
         }
         if time == note.expiry_time() {
             state.knocked_in |= note.observes_knock_in(time) && below_knock_in();
             let terminal = note.terminal(spot, state.knocked_in);
-            state.settlement = Some(finite(
-                state.coupon + scaled_signed_cash(terminal, log_discount),
-            )?);
+            state.settlement = Some(finite(state.coupon + scaled_cash(terminal, log_discount))?);
         }
     }
     Ok(state)
@@ -2019,21 +2017,16 @@ fn accumulator_settlement(
         && context
             .exact_spot_cmp(time, 1.0, 1.0)
             .is_none_or(std::cmp::Ordering::is_eq);
-    let value = if !unchanged_spot && distance.abs() < 0.5 {
-        let difference = match option.option_type() {
-            crate::OptionType::Call => distance.exp_m1(),
-            crate::OptionType::Put => -distance.exp_m1(),
-        };
-        let unit_payoff = strike * difference;
-        if unit_payoff.is_normal() {
-            discounted_product(quantity, unit_payoff, discount)
-        } else {
-            discounted_product(quantity, difference, strike.ln() + discount)
+    let unit_payoff = if !unchanged_spot && distance.abs() < 0.5 {
+        let difference = strike * distance.exp_m1();
+        match option.option_type() {
+            crate::OptionType::Call => difference,
+            crate::OptionType::Put => -difference,
         }
     } else {
-        discounted_product(quantity, option.unit_payoff(spot), discount)
+        option.unit_payoff(spot)
     };
-    finite(value)
+    finite(discounted_product(quantity, unit_payoff, discount))
 }
 
 pub(super) fn average(

@@ -21,7 +21,6 @@ const BLOCK_SIZE: usize = 256;
 const PATH_CHECK_INTERVAL: usize = 1024;
 const DEFAULT_STEP_COUNT: i32 = 50;
 const SCHEDULED_WORKSPACE_BUDGET: usize = 1 << 30;
-const TERMINAL_PEAK_SCALING_WIDTH: f64 = 25.0;
 
 macro_rules! impl_resolved_seed {
     () => {
@@ -797,8 +796,8 @@ mod tests {
 /// Near-strike payoffs retain small movements even when terminal spot rounds to strike.
 /// Cancellation follows [`crate::CancellationToken`].
 /// American Greek scenarios with a common grid share Brownian coordinates.
-/// Large normalized exercise grids sample Brownian coordinates backward and
-/// retain one date at a time. Extreme spot ranges use checkpointed windows.
+/// Large exercise grids sample Brownian coordinates backward and
+/// retain one date at a time.
 /// Exercise workspace is capped at 1 GiB per request. Each rollback allows one
 /// billion simulated path steps and
 /// exercise updates combined, counting replayed steps and the exercise
@@ -1149,35 +1148,6 @@ impl MonteCarloVanillaEngine {
             }
             EuropeanPayoff::Sampled(payoff) => payoff,
         };
-        if payoff.needs_peak_scaling() {
-            // A wide distribution can underflow in units of spot. Scale these
-            // samples to their observed peak, replaying the same draws for statistics.
-            let settings = self.settings.sampling.with_resolved_seed()?;
-            let log_payoff = |normal| {
-                let distance = payoff.diffusion.mul_add(normal, payoff.moneyness);
-                if distance > 0.0 {
-                    payoff
-                        .diffusion
-                        .mul_add(normal, payoff.log_scale - payoff.half_variance)
-                        + (-(-distance).exp_m1()).ln()
-                } else {
-                    f64::NEG_INFINITY
-                }
-            };
-            // Prices below exp(-746) round to zero, even if every sample pays.
-            let ([peak], _, _) = path_samples(settings, 1, false, |normals| {
-                let log_value = log_payoff(normals[0]);
-                if log_value > f64::MAX || log_value.is_nan() {
-                    return Err(unstable());
-                }
-                Ok([(log_value + 746.0).max(0.0)])
-            })?;
-            let log_scale = peak.scale - 746.0;
-            let ([total], [pairs], seed) = path_samples(settings, 1, statistics, |normals| {
-                Ok([(log_payoff(normals[0]) - log_scale).exp()])
-            })?;
-            return Ok((total, pairs, log_scale, Some(seed)));
-        }
         let ([total], [pairs], seed) =
             path_samples(self.settings.sampling, 1, statistics, |normals| {
                 Ok([payoff.at_normal(normals[0])?])
@@ -1251,10 +1221,9 @@ impl EuropeanPayoff {
         }
         let moneyness =
             context.log_forward_moneyness(expiry, option.strike(), carry) - half_variance;
-        // Accumulate in units of the discounted paying leg so even an overflowing
-        // individual payoff can contribute to a representable mean and standard error.
+        // The discounted paying leg and the lognormal drift are common to all draws.
         let log_scale = if sign > 0.0 {
-            context.spot_price().ln() - dividend * time
+            context.spot_price().ln() - dividend * time - half_variance
         } else {
             option.strike().ln() - rate * time
         };
@@ -1274,7 +1243,6 @@ impl EuropeanPayoff {
         Ok(Self::Sampled(TerminalPayoff {
             sign,
             diffusion,
-            half_variance,
             moneyness,
             log_scale,
         }))
@@ -1284,16 +1252,11 @@ impl EuropeanPayoff {
 struct TerminalPayoff {
     sign: f64,
     diffusion: f64,
-    half_variance: f64,
     moneyness: f64,
     log_scale: f64,
 }
 
 impl TerminalPayoff {
-    fn needs_peak_scaling(&self) -> bool {
-        self.sign > 0.0 && self.diffusion > TERMINAL_PEAK_SCALING_WIDTH
-    }
-
     fn at_normal(&self, normal: f64) -> Result<f64> {
         let distance = self.diffusion.mul_add(normal, self.moneyness);
         let payoff = if self.sign * distance <= 0.0 {
@@ -1301,7 +1264,7 @@ impl TerminalPayoff {
         } else if self.sign < 0.0 {
             -distance.exp_m1()
         } else {
-            -(-distance).exp_m1() * self.diffusion.mul_add(normal, -self.half_variance).exp()
+            -(-distance).exp_m1() * (self.diffusion * normal).exp()
         };
         if !payoff.is_finite() {
             return Err(unstable());
@@ -1411,9 +1374,6 @@ impl PricingEngine for MonteCarloVanillaEngine {
         let EuropeanPayoff::Sampled(base) = EuropeanPayoff::new(option, context)? else {
             return scalar();
         };
-        if base.needs_peak_scaling() {
-            return scalar();
-        }
         let scenarios =
             match greek_scenarios(option, context, request, settings, rate_applicability) {
                 Ok(scenarios) if scenarios.len() > 1 => scenarios,
@@ -1425,9 +1385,7 @@ impl PricingEngine for MonteCarloVanillaEngine {
                 .iter()
                 .skip(1)
                 .map(|scenario| match EuropeanPayoff::new(option, scenario) {
-                    Ok(EuropeanPayoff::Sampled(payoff)) if !payoff.needs_peak_scaling() => {
-                        Some(payoff)
-                    }
+                    Ok(EuropeanPayoff::Sampled(payoff)) => Some(payoff),
                     _ => None,
                 });
         let Some(payoffs) = std::iter::once(Some(base))

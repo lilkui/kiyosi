@@ -1,8 +1,7 @@
 use crate::numerics::{
-    LOG_DENSITY, checked, discounted_product, log_difference, log_normal_cdf, scaled_signed_cash,
-    standardize, weighted_cdf,
+    LOG_DENSITY, checked, log_difference, log_normal_cdf, standardize, weighted_cdf,
 };
-use std::f64::consts::PI;
+use std::f64::consts::LN_2;
 
 use crate::{
     Error, EuropeanOption, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine,
@@ -160,7 +159,7 @@ impl PricingEngine for AnalyticEuropeanEngine {
         }
         let rate = model.risk_free_curve().covered_forward_rate(valuation);
         let dividend = model.dividend_curve().covered_forward_rate(valuation);
-        let log_density = -0.5 * d1 * d1 - 0.5 * (2.0 * PI).ln();
+        let log_density = -0.5 * d1 * d1 + LOG_DENSITY;
         let regular = log_density.is_finite() && d2.is_finite() && (d1 * d2).is_finite();
         // Scale before exponentiation so representable derivatives survive tail underflow.
         let density = |weight: f64, factor: f64| {
@@ -172,7 +171,9 @@ impl PricingEngine for AnalyticEuropeanEngine {
                     .copysign(factor)
             }
         };
-        let log_gamma = dividend_log - spot.ln() - sigma.ln() - root.ln();
+        let log_width = sigma.ln() + root.ln();
+        let log_gamma = dividend_log - spot.ln() - log_width;
+        let log_vega = spot.ln() + dividend_log + root.ln();
         for greek in Greek::ALL {
             if !want(greek) {
                 continue;
@@ -180,113 +181,37 @@ impl PricingEngine for AnalyticEuropeanEngine {
             let value = match greek {
                 Greek::Delta | Greek::Rho | Greek::DividendRho => continue,
                 Greek::Gamma => density(log_gamma, 1.0),
-                Greek::Speed => {
-                    // Keep the half-width contribution exact when the width is subnormal or zero.
-                    let center = d1.midpoint(d2);
-                    let weight = log_gamma - spot.ln();
-                    let factor = 1.5 + standardize(center, sigma, root);
-                    if factor.is_infinite() {
-                        // The constant is negligible here. Apply the division in log space.
-                        -density(weight - sigma.ln() - root.ln(), center)
-                    } else {
-                        -density(weight, factor)
-                    }
-                }
+                Greek::Speed if moneyness == 0.0 => -density(log_gamma - spot.ln(), 1.5),
+                Greek::Speed => -density(log_gamma - spot.ln() - log_width, d1 + width),
                 Greek::Theta => {
-                    let diffusion = if regular {
-                        log_density + spot.ln() + dividend_log + sigma.ln()
-                            - 2.0_f64.ln()
-                            - root.ln()
-                    } else {
-                        f64::NEG_INFINITY
-                    };
                     let drift = rate - dividend;
-                    let [first, second] = if drift.abs() <= 0.5 * rate.abs() {
-                        // Express the nearly cancelling carry legs in terms of the option value.
-                        let price = result.price();
-                        [
-                            (
-                                rate.abs().ln() + price.abs().ln(),
-                                rate.signum() * price.signum(),
-                            ),
-                            (
-                                drift.abs().ln()
-                                    + spot.ln()
-                                    + dividend_log
-                                    + log_normal_cdf(sign * d1),
-                                -sign * drift.signum(),
-                            ),
-                        ]
+                    let carry = if drift.abs() <= 0.5 * rate.abs() {
+                        // Use the option price when the two carry legs nearly cancel.
+                        rate * price - sign * spot * probability(drift)
                     } else {
-                        [
-                            (
-                                dividend.abs().ln()
-                                    + spot.ln()
-                                    + dividend_log
-                                    + log_normal_cdf(sign * d1),
-                                sign * dividend.signum(),
-                            ),
-                            (
-                                rate.abs().ln()
-                                    + strike.ln()
-                                    + risk_log
-                                    + log_normal_cdf(sign * d2),
-                                -sign * rate.signum(),
-                            ),
-                        ]
+                        let cash = weighted_cdf(rate.abs(), risk_log, sign * d2).copysign(rate);
+                        sign * (spot * probability(dividend) - strike * cash)
                     };
-                    // Cancel signed terms before restoring their monetary scale.
-                    let scale = diffusion.max(first.0).max(second.0);
-                    if scale == f64::NEG_INFINITY {
-                        0.0
-                    } else {
-                        let total = first.1 * (first.0 - scale).exp()
-                            + second.1 * (second.0 - scale).exp()
-                            - (diffusion - scale).exp();
-                        scaled_signed_cash(total, scale)
-                    }
+                    carry - density(log_vega + sigma.ln() - time.ln() - LN_2, 1.0)
                 }
                 Greek::Charm => {
-                    let change = if width.is_normal() {
-                        density(dividend_log, (rate - dividend) / width - 0.5 * d2 / time)
-                    } else {
-                        // Expand d2 before the diffusion width rounds to a subnormal or zero.
-                        let drift = (-0.5 / time).mul_add(moneyness, rate - dividend);
-                        density(dividend_log, standardize(drift, sigma, root))
-                            + density(dividend_log + sigma.ln() - root.ln() - 4.0_f64.ln(), 1.0)
-                    };
-                    sign * probability(dividend) - change
+                    let drift = (-0.5 / time).mul_add(moneyness, rate - dividend);
+                    sign * probability(dividend)
+                        - density(dividend_log - log_width, drift)
+                        - density(dividend_log + sigma.ln() - root.ln() - 2.0 * LN_2, 1.0)
                 }
                 Greek::Color => {
                     density(log_gamma, dividend)
                         + d1.signum()
-                            * density(
-                                log_gamma - sigma.ln() - root.ln() + d1.abs().ln(),
-                                rate - dividend,
-                            )
-                        + density(log_gamma - 2.0_f64.ln() - time.ln(), 1.0 - d1 * d2)
+                            * density(log_gamma - log_width + d1.abs().ln(), rate - dividend)
+                        + density(log_gamma - LN_2 - time.ln(), 1.0 - d1 * d2)
                 }
-                Greek::Vega => density(spot.ln() + dividend_log + root.ln(), 1.0),
-                Greek::Volga => {
-                    // Keep volatility curvature when the product d1*d2 underflows.
-                    if d1.midpoint(d2) == 0.0 {
-                        -density(
-                            spot.ln() + dividend_log + sigma.ln() + 3.0 * root.ln() - 4.0_f64.ln(),
-                            1.0,
-                        )
-                    } else {
-                        density(
-                            spot.ln() + dividend_log + root.ln() - sigma.ln()
-                                + d1.abs().ln()
-                                + d2.abs().ln(),
-                            d1.signum() * d2.signum(),
-                        )
-                    }
+                Greek::Vega => density(log_vega, 1.0),
+                Greek::Volga if moneyness == 0.0 => {
+                    -density(log_vega + sigma.ln() + time.ln() - 2.0 * LN_2, 1.0)
                 }
-                Greek::Vanna if moneyness == 0.0 => {
-                    // At the money, -d2/sigma is sqrt(time)/2 even if d2 rounds to zero.
-                    density(dividend_log + root.ln() - std::f64::consts::LN_2, 1.0)
-                }
+                Greek::Volga => density(log_vega - sigma.ln(), d1 * d2),
+                Greek::Vanna if moneyness == 0.0 => density(dividend_log + root.ln() - LN_2, 1.0),
                 Greek::Vanna => -density(dividend_log - sigma.ln(), d2),
                 Greek::Zomma => density(log_gamma - sigma.ln(), d1 * d2 - 1.0),
             };
@@ -360,48 +285,16 @@ fn lognormal_value(
     }
     let standardized = standardize(log_moneyness, volatility, root_time);
     let (d1, d2) = arguments(standardized, width);
-    let distance = standardized.abs();
-    let lower = distance - 0.5 * width;
-    let value = if lower >= 10.0 || (width < 1e-5 && distance >= 10.0) {
-        // Put-call parity preserves intrinsic value when both in-the-money legs round alike.
-        let intrinsic = if sign * log_moneyness > 0.0 {
-            let (amount, discount) = if sign > 0.0 {
-                (spot, asset_log)
-            } else {
-                (strike, risk_log)
-            };
-            discounted_product(amount, -(-sign * log_moneyness).exp_m1(), discount)
-        } else {
-            0.0
-        };
-        // The two tails have the same weighted normal density. Subtract their
-        // Mills ratios before restoring that scale.
-        let time_value = if distance.is_infinite() {
-            0.0
-        } else {
-            let upper = distance + 0.5 * width;
-            let density = (-0.5 * standardized).mul_add(standardized, asset_log)
-                - 0.5 * log_moneyness
-                - (0.125 * width) * width;
-            (density + spot.ln() + LOG_DENSITY + volatility.ln() + root_time.ln()
-                - lower.ln()
-                - upper.ln()
-                + mills_difference_factor(lower, upper).ln())
-            .exp()
-        };
-        intrinsic + time_value
-    } else if width < 1e-5 && standardized.abs() < 10.0 {
-        let squared = standardized * standardized;
-        let time_value = volatility.ln() + root_time.ln() - 0.5 * squared - 0.5 * (2.0 * PI).ln()
-            + ((squared - 1.0) * width * width / 24.0).ln_1p();
-        // Express both terms relative to the discounted asset before applying its scale.
-        let intrinsic = (-log_moneyness).exp_m1().abs().ln() + log_normal_cdf(sign * d2);
-        let scale = spot.ln() + asset_log;
-        if sign * log_moneyness >= 0.0 {
-            (scale + time_value).exp() + (scale + intrinsic).exp()
-        } else {
-            (scale + log_difference(time_value, intrinsic)).exp()
-        }
+    let value = if width < 1e-5 || standardized.abs() - 0.5 * width >= 10.0 {
+        narrow_or_tail_price(
+            spot.ln() + asset_log,
+            strike.ln() + risk_log,
+            log_moneyness,
+            standardized,
+            width,
+            volatility.ln() + root_time.ln(),
+            sign,
+        )
     } else {
         let asset = weighted_cdf(spot, asset_log, sign * d1);
         let cash = weighted_cdf(strike, risk_log, sign * d2);
@@ -429,6 +322,57 @@ fn lognormal_value(
         d1,
         d2,
     })
+}
+
+// Conditional Asian payoffs use the same Black formula with discounted forward and strike.
+pub(in crate::engines) fn narrow_or_tail_price(
+    log_asset: f64,
+    log_cash: f64,
+    moneyness: f64,
+    center: f64,
+    width: f64,
+    log_width: f64,
+    sign: f64,
+) -> f64 {
+    let distance = center.abs();
+    // The standardized gap remains available when the simulated forward rounds to strike.
+    let log_fraction = |gap: f64| {
+        if gap == 0.0 {
+            log_width + distance.ln()
+        } else {
+            (-gap).exp_m1().abs().ln()
+        }
+    };
+    if distance < 10.0 {
+        let squared = center * center;
+        let time_value = log_width - 0.5 * squared
+            + LOG_DENSITY
+            + ((squared - 1.0) * width * width / 24.0).ln_1p();
+        let intrinsic = log_fraction(moneyness) + log_normal_cdf(sign * (center - 0.5 * width));
+        return if sign * center >= 0.0 {
+            (log_asset + time_value).exp() + (log_asset + intrinsic).exp()
+        } else {
+            (log_asset + log_difference(time_value, intrinsic)).exp()
+        };
+    }
+    // Put-call parity preserves intrinsic value when the two paying legs round alike.
+    let intrinsic = if sign * center > 0.0 {
+        let leg = if sign > 0.0 { log_asset } else { log_cash };
+        (leg + log_fraction(sign * moneyness)).exp()
+    } else {
+        0.0
+    };
+    if distance.is_infinite() {
+        return intrinsic;
+    }
+    // Subtract the Mills ratios before restoring the common weighted density.
+    let (upper, lower) = arguments(distance, width);
+    let density =
+        (-0.5 * center).mul_add(center, log_asset) - 0.5 * moneyness - (0.125 * width) * width;
+    intrinsic
+        + (density + LOG_DENSITY + log_width - lower.ln() - upper.ln()
+            + mills_difference_factor(lower, upper).ln())
+        .exp()
 }
 
 fn mills_difference_factor(lower: f64, upper: f64) -> f64 {

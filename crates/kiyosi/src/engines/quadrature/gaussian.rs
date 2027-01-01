@@ -1,6 +1,5 @@
 use crate::numerics::{
-    Sum, discounted_product, log_interval_mass, log_narrow_interval_mass, scaled_cash,
-    scaled_signed_cash,
+    LOG_DENSITY, Sum, discounted_product, log_interval_mass, log_narrow_interval_mass, scaled_cash,
 };
 use crate::{Error, Result, Timestamp};
 use rustfft::{Fft, FftPlanner, num_complex::Complex64};
@@ -15,7 +14,6 @@ use std::{
     sync::Arc,
 };
 
-const LOG_DENSITY: f64 = -0.918_938_533_204_672_7;
 const LOG_HALF_SUBNORMAL: f64 = -745.133_219_101_941_2;
 const WORKSPACE_BUDGET: usize = 256 << 20;
 pub(super) const WORK_BUDGET: usize = 1_000_000_000;
@@ -97,18 +95,15 @@ pub(super) fn integrate_terminal_with_bounds(
                 asset.signum() * forward.exp_m1(),
                 discount + log_mass(),
             ));
-            sum.add(scaled_signed_cash(asset, discount + forward + strip(lower)));
-            sum.add(scaled_signed_cash(
-                -asset,
-                discount + forward + strip(upper),
-            ));
+            sum.add(scaled_cash(asset, discount + forward + strip(lower)));
+            sum.add(scaled_cash(-asset, discount + forward + strip(upper)));
             continue;
         }
         if piece.cash != 0.0 {
-            sum.add(scaled_signed_cash(piece.cash, discount + log_mass()));
+            sum.add(scaled_cash(piece.cash, discount + log_mass()));
         }
         if piece.asset != 0.0 {
-            sum.add(scaled_signed_cash(
+            sum.add(scaled_cash(
                 piece.asset,
                 anchor.ln()
                     + mean
@@ -153,7 +148,10 @@ fn narrow_strike_payoff(
             weight * (span * fraction).exp_m1().abs() * (-(z + 0.5 * offset) * offset).exp();
     }
     let log_weight = ((discount - 0.5 * z * z) + LOG_DENSITY) + (span.abs().ln() - deviation.ln());
-    Some(scaled_cash(asset.abs(), log_weight + integral.ln()).copysign(asset * span.signum()))
+    Some(scaled_cash(
+        asset * span.signum(),
+        log_weight + integral.ln(),
+    ))
 }
 
 pub(super) type Polynomial = [f64; 4];
@@ -195,12 +193,10 @@ pub(super) fn integrate_cubics(
     for piece in pieces {
         let [left, right] = piece.bounds;
         if left < mean + radius && right > mean - radius {
-            let weighted =
-                cell_moments(left, right, mean, deviation).integrate(&piece.coefficients);
-            total.add(scaled_signed_cash(weighted, discount));
+            total.add(cell_moments(left, right, mean, deviation).integrate(&piece.coefficients));
         }
     }
-    total.total()
+    scaled_cash(total.total(), discount)
 }
 
 #[derive(Default)]
@@ -247,21 +243,14 @@ pub(super) struct IntervalMoments {
 }
 impl IntervalMoments {
     fn integrate(&self, polynomial: &Polynomial) -> f64 {
-        if self.log_mass < -1500.0 {
+        if self.mass == 0.0 {
             return 0.0;
         }
         let mean = polynomial[0]
             + polynomial[1] * self.conditional[0]
             + polynomial[2] * self.conditional[1]
             + polynomial[3] * self.conditional[2];
-        if self.mass == 0.0 && mean.abs() < 1e20 && self.log_mass < -800.0 {
-            return 0.0;
-        }
-        if self.mass > 0.0 {
-            mean * self.mass
-        } else {
-            scaled_signed_cash(mean, self.log_mass)
-        }
+        mean * self.mass
     }
 }
 
@@ -640,17 +629,12 @@ pub(super) fn integrate_curve(
     discount: f64,
 ) -> f64 {
     let mut sum = Sum::default();
-    let factor = discount.exp();
     for cell in active_cells(nodes, mean, deviation) {
-        let value =
-            cell_moments(nodes[cell], nodes[cell + 1], mean, deviation).integrate(&curve[cell]);
-        sum.add(if factor.is_normal() {
-            value * factor
-        } else {
-            scaled_signed_cash(value, discount)
-        });
+        sum.add(
+            cell_moments(nodes[cell], nodes[cell + 1], mean, deviation).integrate(&curve[cell]),
+        );
     }
-    sum.total()
+    scaled_cash(sum.total(), discount)
 }
 
 pub(super) struct TransitionCache {
@@ -1079,6 +1063,13 @@ impl Transition {
             )?;
         }
         let factor = discount.exp();
+        let discounted = |value| {
+            if factor.is_normal() {
+                value * factor
+            } else {
+                scaled_cash(value, discount)
+            }
+        };
         let pruned = self.convolutions.len() > 1;
         let threshold = if pruned {
             // A unit-cell cubic is bounded by four times its largest coefficient.
@@ -1124,11 +1115,7 @@ impl Transition {
                 } else {
                     self.moments[index].integrate(polynomial)
                 };
-                sum.add(if factor.is_normal() {
-                    value * factor
-                } else {
-                    scaled_signed_cash(value, discount)
-                });
+                sum.add(discounted(value));
             }
             if pruned && (!threshold.is_normal() || sum.total().abs() < threshold) {
                 let mean = node + self.drift;
@@ -1153,11 +1140,7 @@ impl Transition {
                         }
                         let term = cell_moments(nodes[cell], nodes[cell + 1], mean, self.deviation)
                             .integrate(&curve[cell]);
-                        sum.add(if factor.is_normal() {
-                            term * factor
-                        } else {
-                            scaled_signed_cash(term, discount)
-                        });
+                        sum.add(discounted(term));
                     }
                 }
             }
@@ -1524,7 +1507,7 @@ impl GaussianConvolution {
                         }) {
                             continue;
                         }
-                        *value = scaled_signed_cash(sample, undo);
+                        *value = scaled_cash(sample, undo);
                     }
                 }
             }
@@ -2001,7 +1984,7 @@ mod tests {
                 let row_coordinate = f64::from(u32::try_from(row).expect("256 cells"));
                 let undo = (0.5 * tilt + (row_coordinate - anchor + drift_cells) / width) * tilt
                     + tilt.abs() / width;
-                let actual = scaled_signed_cash(fft.output[i].re, undo);
+                let actual = scaled_cash(fft.output[i].re, undo);
                 let expected: f64 = columns
                     .clone()
                     .map(|j| moments[cells + j - row].integrate(&coefficients(j)))

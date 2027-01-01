@@ -598,81 +598,60 @@ fn terminal_levels(
     level: usize,
     log_payoff: impl Fn(usize) -> f64,
 ) -> Result<(f64, [f64; 3])> {
-    if p == 0.0 || p == 1.0 {
-        let first = if p == 1.0 { steps - level } else { 0 };
-        let discounted = |index, remaining| {
-            let payoff = log_payoff(index);
-            if payoff == f64::NEG_INFINITY {
-                0.0
-            } else {
-                (payoff + remaining as f64 * log_discount).exp()
-            }
-        };
-        return Ok((
-            discounted(if p == 1.0 { steps } else { 0 }, steps),
-            std::array::from_fn(|node| {
-                if node <= level {
-                    discounted(first + node, steps - level)
-                } else {
-                    0.0
+    // Every node at a given level has the same remaining binomial distribution.
+    let price_level = |remaining: usize, values: &mut [f64]| -> Result<()> {
+        let discount = remaining as f64 * log_discount;
+        if p == 0.0 || p == 1.0 {
+            let first = if p == 1.0 { remaining } else { 0 };
+            for (offset, value) in values.iter_mut().enumerate() {
+                let payoff = log_payoff(first + offset);
+                if payoff != f64::NEG_INFINITY {
+                    *value = (payoff + discount).exp();
                 }
-            }),
-        ));
-    }
-    let (weights, normalization) = binomial_log_weights(steps, p)?;
-    // Sum positive terms in log space so neither large totals nor tiny weights lose a finite price.
-    let weighted = |offset: usize, removed: usize| -> Result<f64> {
-        let term = |index: usize| {
-            let from_lower = p <= 0.5;
-            let first = if from_lower {
-                Some(index)
-            } else {
-                index.checked_sub(removed)
-            };
-            let Some(first) = first.filter(|&i| i <= steps - removed) else {
-                return f64::NEG_INFINITY;
-            };
-            let mut log_ratio = 0.0;
-            for r in 0..removed {
-                let count = if from_lower {
-                    steps - index - r
-                } else {
-                    index - r
-                };
-                log_ratio += (count as f64 / (steps - r) as f64
-                    * (0.5 / if from_lower { 1.0 - p } else { p }))
-                .ln();
             }
-            log_payoff(first + offset) + weights[index] + log_ratio
-        };
-        let maximum = (0..=steps).try_fold(f64::NEG_INFINITY, |maximum, i| -> Result<f64> {
-            if i % 256 == 0 {
-                crate::cancellation::check()?;
-            }
-            Ok(maximum.max(term(i)))
-        })?;
-        if maximum == f64::NEG_INFINITY {
-            return Ok(0.0);
+            return Ok(());
         }
-        let sum = (0..=steps).try_fold(0.0, |sum, i| -> Result<f64> {
-            if i % 256 == 0 {
-                crate::cancellation::check()?;
-            }
-            Ok(sum + (term(i) - maximum).exp())
-        })?;
-        Ok((maximum
-            + (sum / normalization).ln()
-            + removed as f64 * std::f64::consts::LN_2
-            + (steps - removed) as f64 * log_discount)
-            .exp())
+        let (weights, normalization) = binomial_log_weights(remaining, p)?;
+        let scale = discount - normalization.ln();
+        for (offset, value) in values.iter_mut().enumerate() {
+            *value = weighted_sum(0..weights.len(), scale, |i| {
+                weights[i] + log_payoff(i + offset)
+            })?;
+        }
+        Ok(())
     };
+    let mut price = 0.0;
+    price_level(steps, std::slice::from_mut(&mut price))?;
     let mut nodes = [0.0; 3];
-    for (node, value) in nodes.iter_mut().enumerate() {
-        if level > 0 && node <= level {
-            *value = weighted(node, level)?;
-        }
+    if level > 0 {
+        price_level(steps - level, &mut nodes[..=level])?;
     }
-    Ok((weighted(0, 0)?, nodes))
+    Ok((price, nodes))
+}
+
+fn weighted_sum(
+    range: std::ops::Range<usize>,
+    weight_scale: f64,
+    term: impl Fn(usize) -> f64,
+) -> Result<f64> {
+    let mut maximum = f64::NEG_INFINITY;
+    for i in range.clone() {
+        if i % 256 == 0 {
+            crate::cancellation::check()?;
+        }
+        maximum = maximum.max(term(i));
+    }
+    if maximum == f64::NEG_INFINITY {
+        return Ok(0.0);
+    }
+    let mut sum = 0.0;
+    for i in range {
+        if i % 256 == 0 {
+            crate::cancellation::check()?;
+        }
+        sum += (term(i) - maximum).exp();
+    }
+    Ok((maximum + sum.ln() + weight_scale).exp())
 }
 
 // Normalize relative to the mode, so a million-step tree only visits its

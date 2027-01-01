@@ -1,6 +1,4 @@
-use super::{
-    PathBlocks, TERMINAL_PEAK_SCALING_WIDTH, greeks, path_means, run_blocks, scaled_value, unstable,
-};
+use super::{greeks, path_means, scaled_value, unstable};
 use crate::{
     DigitalOption, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine, PricingResult,
     Result,
@@ -83,35 +81,21 @@ impl MonteCarloDigitalEngine {
         );
         let asset = option.payout().is_none();
         let amount = option.payout().unwrap_or(spot);
-        let discount = -if asset { dividend } else { rate } * time;
-        let half_variance = if asset { (0.5 * width) * width } else { 0.0 };
-        if !width.is_finite() || !carry.is_finite() || !(discount - half_variance).is_finite() {
+        let log_scale = if asset {
+            -dividend * time - 0.5 * width * width
+        } else {
+            -rate * time
+        };
+        if !width.is_finite() || !carry.is_finite() || !log_scale.is_finite() {
             return Err(unstable());
         }
-        let pays = |normal| {
-            // Standardization retains exercise when the terminal spot rounds to strike.
-            let distance = d2 + normal;
-            if call { distance > 0.0 } else { distance < 0.0 }
-        };
-        let mut settings = self.settings;
-        let (anchor, drift, log_scale) = if asset && width > TERMINAL_PEAK_SCALING_WIDTH {
-            // Center wide samples on their largest paying draw to retain small payoffs.
-            settings = settings.with_resolved_seed()?;
-            let peak = peak_paying_normal(settings, pays)?;
-            (peak, 0.0, width.mul_add(peak, discount - half_variance))
-        } else {
-            (0.0, -half_variance, discount)
-        };
-        let (means, standard_error, seed) = path_means(settings, 1, statistics, |normals| {
+        let (means, standard_error, seed) = path_means(self.settings, 1, statistics, |normals| {
             let normal = normals[0];
-            if !pays(normal) {
+            let distance = d2 + normal;
+            if (call && distance <= 0.0) || (!call && distance >= 0.0) {
                 return Ok([0.0; 3]);
             }
-            let payoff = if asset {
-                width.mul_add(normal - anchor, drift).exp()
-            } else {
-                1.0
-            };
+            let payoff = if asset { (width * normal).exp() } else { 1.0 };
             Ok([
                 payoff,
                 if request.has(Greek::Delta) {
@@ -158,32 +142,6 @@ impl MonteCarloDigitalEngine {
             .transpose()?;
         Ok((result.with_seed(Some(seed)), standard_error))
     }
-}
-
-fn peak_paying_normal(
-    settings: MonteCarloSettings,
-    pays: impl Fn(f64) -> bool + Sync,
-) -> Result<f64> {
-    let blocks = PathBlocks::new(settings, 1)?;
-    let mut peaks = vec![f64::NEG_INFINITY; blocks.count()];
-    run_blocks(&mut peaks, settings.max_active_workers, |block| {
-        let mut peak = f64::NEG_INFINITY;
-        blocks.sample(block, false, |draws, paired| {
-            let normal = draws.normal();
-            for draw in [Some(normal), paired.then_some(-normal)]
-                .into_iter()
-                .flatten()
-            {
-                if pays(draw) {
-                    peak = peak.max(draw);
-                }
-            }
-            Ok(())
-        })?;
-        Ok(peak)
-    })?;
-    let peak = peaks.into_iter().fold(f64::NEG_INFINITY, f64::max);
-    Ok(if peak.is_finite() { peak } else { 0.0 })
 }
 
 impl PricingEngine<DigitalOption> for MonteCarloDigitalEngine {

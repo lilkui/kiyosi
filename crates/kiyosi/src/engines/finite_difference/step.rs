@@ -85,36 +85,22 @@ struct Factors {
     coefficients: Vec<[f64; 3]>,
     upper: Vec<f64>,
     multipliers: Vec<f64>,
-    diagonal: Vec<f64>,
     inverse: Vec<f64>,
 }
 
 impl Factors {
     // Keep the cached constant-volatility preparation path small.
     #[inline(never)]
-    fn factor_row<const REUSE_INVERSE: bool>(
-        &mut self,
-        i: usize,
-        dt: f64,
-        theta: f64,
-    ) -> Result<()> {
+    fn factor_row(&mut self, i: usize, dt: f64, theta: f64) -> Result<()> {
         let [a, b, c] = self.coefficients[i];
         self.upper[i] = -theta * dt * c;
-        self.diagonal[i] = 1.0 - theta * dt * b;
+        let mut diagonal = 1.0 - theta * dt * b;
         if i > 0 {
             let lower = -theta * dt * a;
-            let inverse = self.inverse[i - 1];
-            self.multipliers[i] = if REUSE_INVERSE && inverse.is_normal() {
-                lower * inverse
-            } else {
-                lower / self.diagonal[i - 1]
-            };
-            self.diagonal[i] -= self.multipliers[i] * self.upper[i - 1];
+            self.multipliers[i] = lower * self.inverse[i - 1];
+            diagonal -= self.multipliers[i] * self.upper[i - 1];
         }
-        if !self.diagonal[i].is_finite() || self.diagonal[i] == 0.0 {
-            return Err(unstable());
-        }
-        self.inverse[i] = 1.0 / self.diagonal[i];
+        self.inverse[i] = super::inverse_pivot(diagonal)?;
         Ok(())
     }
 }
@@ -260,16 +246,9 @@ impl PackedStep<'_> {
             }
             let upper = factors.upper[i];
             let inverse = factors.inverse[i];
-            let diagonal = factors.diagonal[i];
-            let solve = |rhs| {
-                if inverse.is_finite() {
-                    rhs * inverse
-                } else {
-                    rhs / diagonal
-                }
-            };
             let rhs = next[i + 1];
-            let values = std::array::from_fn(|lane| solve(rhs[lane] - upper * following[lane]));
+            let values =
+                std::array::from_fn(|lane| (rhs[lane] - upper * following[lane]) * inverse);
             next[i + 1] = values;
             following = values;
         }
@@ -282,10 +261,8 @@ impl PackedStep<'_> {
 
 impl Stepper {
     const FACTOR_CACHE_LEN: usize = 3;
-    // Each factor has three coefficients and four solve values per row. A miss
-    // builds the new factor before eviction.
-    // One local factor, the projection and prepared stencils fit within this peak.
-    // Keep the grid admission budget conservative with one spare value per node.
+    // Budget seven doubles per cached or incoming factor, including one spare per row.
+    // This also covers local factors, projection and prepared stencils.
     pub(super) const PEAK_BYTES_PER_NODE: u64 =
         ((Self::FACTOR_CACHE_LEN + 1) * size_of::<[f64; 7]>() + size_of::<f64>()) as u64;
 
@@ -307,7 +284,6 @@ impl Stepper {
                 coefficients: vec![[0.0; 3]; size],
                 upper: vec![0.0; size],
                 multipliers: vec![0.0; size],
-                diagonal: vec![0.0; size],
                 inverse: vec![0.0; size],
             }],
             active: 0,
@@ -424,7 +400,7 @@ impl Stepper {
                     return Err(invalid_grid("explicit finite-difference grid is unstable"));
                 }
                 if theta != 0.0 {
-                    factors.factor_row::<true>(i, dt, theta)?;
+                    factors.factor_row(i, dt, theta)?;
                 }
             }
             self.local_operator = operator;
@@ -479,11 +455,7 @@ impl Stepper {
                 } else {
                     factors.upper[i - 1] * rhs[i - 1]
                 };
-            rhs[i] = if factors.inverse[i].is_finite() {
-                value * factors.inverse[i]
-            } else {
-                value / factors.diagonal[i]
-            };
+            rhs[i] = value * factors.inverse[i];
         }
         for i in (1..rhs.len()).rev() {
             rhs[i - 1] -= factors.multipliers[i] * rhs[i];
@@ -549,12 +521,11 @@ impl Stepper {
                     coefficients,
                     upper: vec![0.0; size],
                     multipliers: vec![0.0; size],
-                    diagonal: vec![0.0; size],
                     inverse: vec![0.0; size],
                 };
                 if theta != 0.0 {
                     for i in 0..size {
-                        factors.factor_row::<false>(i, dt, theta)?;
+                        factors.factor_row(i, dt, theta)?;
                     }
                 }
                 if self.factors.len() < Self::FACTOR_CACHE_LEN {
@@ -666,11 +637,7 @@ impl Stepper {
                     0.0
                 };
                 let value = next[i + 1] - tail;
-                let solved = if factors.inverse[i].is_finite() {
-                    value * factors.inverse[i]
-                } else {
-                    value / factors.diagonal[i]
-                };
+                let solved = value * factors.inverse[i];
                 next[i + 1] = solved;
                 following = solved;
             }

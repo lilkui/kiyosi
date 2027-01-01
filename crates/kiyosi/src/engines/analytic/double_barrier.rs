@@ -5,7 +5,7 @@ use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
     GAUSS_LEGENDRE_UNIT_5, LOG_DENSITY, Sum, adaptive_simpson, checked, log_difference,
     log_interval_mass, log_mean_exponential, log_narrow_interval_mass, log_normal_tail, log_ratio,
-    scaled_cash, scaled_signed_cash,
+    scaled_cash,
 };
 use crate::{
     AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOptionChanges, BarrierType, Error,
@@ -301,7 +301,7 @@ impl AbsorbingDistribution {
                     (weight + mass).exp()
                 };
                 [
-                    scaled_signed_cash(-change.exp_m1(), direct),
+                    scaled_cash(-change.exp_m1(), direct),
                     strip(lower) - strip(upper),
                 ]
             };
@@ -359,7 +359,7 @@ impl AbsorbingDistribution {
                     let coefficient = ((slope / denominator) * sine
                         - (frequency / denominator) * cosine)
                         / denominator;
-                    scaled_signed_cash(coefficient, log_weight - decay)
+                    scaled_cash(coefficient, log_weight - decay)
                 };
                 let term = 2.0
                     * (frequency * (initial / band)).sin()
@@ -551,11 +551,11 @@ impl AbsorbingDistribution {
                 for index in 1..=64 {
                     let shift = f64::from(index) * self.band;
                     let reflected = f64::from(index - 1) * self.band + opposite;
-                    let plus = scaled_signed_cash(
+                    let plus = scaled_cash(
                         1.0 + 2.0 * shift / distance,
                         -2.0 * (shift / deviation) * ((shift + distance) / deviation),
                     );
-                    let minus = scaled_signed_cash(
+                    let minus = scaled_cash(
                         -1.0 - 2.0 * reflected / distance,
                         -2.0 * (shift / deviation) * (reflected / deviation),
                     );

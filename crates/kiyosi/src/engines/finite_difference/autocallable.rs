@@ -15,7 +15,7 @@ use crate::instruments::autocallable::pricing::{
     Initial, expiry_payment, fixed_value_at, validate,
 };
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::{scaled_cash, scaled_signed_cash};
+use crate::numerics::scaled_cash;
 use crate::risk::analytics::CouponPricer;
 use crate::{
     AutocallableBarrierState, Timestamp,
@@ -196,7 +196,7 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>>
             let spline = space.spline(values);
             let price = space.sample(&spline, spot)[0];
             Ok(Some(crate::numerics::finite_price(
-                state.coupon + scaled_signed_cash(price, discount),
+                state.coupon + scaled_cash(price, discount),
             )?))
         })))
     }
@@ -1154,8 +1154,7 @@ impl AutocallableState {
         crate::cancellation::check()?;
         if let Some(value) = self.fixed[usize::from(state.knocked_in)] {
             let discount = deterministic::discount(context, self.start)?;
-            let mut result =
-                PricingResult::new(scaled_signed_cash(value, discount) + state.coupon)?;
+            let mut result = PricingResult::new(scaled_cash(value, discount) + state.coupon)?;
             for greek in [Greek::Delta, Greek::Gamma] {
                 if spot_greeks {
                     result.set(request, greek, 0.0)?;
@@ -1176,7 +1175,7 @@ impl AutocallableState {
                     GreeksRequest::new([])
                 },
             )?;
-            let cash = scaled_signed_cash(binary.base, deterministic::discount(context, expiry)?);
+            let cash = scaled_cash(binary.base, deterministic::discount(context, expiry)?);
             let mut result = PricingResult::new(state.coupon + cash + digital.price())?;
             for greek in [Greek::Delta, Greek::Gamma] {
                 if let Some(value) = digital.get(greek) {
@@ -1195,7 +1194,7 @@ impl AutocallableState {
         let space = &grid.space;
         let spot = rolled.spot_price();
         let [price, delta, gamma] = space.sample(layer, spot);
-        let mut result = PricingResult::new(state.coupon + scaled_signed_cash(price, discount))?;
+        let mut result = PricingResult::new(state.coupon + scaled_cash(price, discount))?;
         for (greek, values) in MARKET_GREEKS.into_iter().zip(&grid.market) {
             if let Some(values) = values {
                 let derivative = space.sample(values, spot)[0];
@@ -1209,7 +1208,7 @@ impl AutocallableState {
                 result.set(
                     request,
                     greek,
-                    scaled_signed_cash(value, discount + powers * carry),
+                    scaled_cash(value, discount + powers * carry),
                 )?;
             }
         }
@@ -1219,7 +1218,7 @@ impl AutocallableState {
                 result.set(
                     request,
                     Greek::Speed,
-                    scaled_signed_cash(speed, discount + 3.0 * carry),
+                    scaled_cash(speed, discount + 3.0 * carry),
                 )?;
             }
         }

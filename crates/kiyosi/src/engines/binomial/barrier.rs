@@ -789,25 +789,7 @@ fn direct_gap_sum(
     work: &mut usize,
 ) -> Result<f64> {
     charge_gap_work(work, 2 * range.len())?;
-    let term = |i: usize| values[i].ln() + log_weights[i];
-    let mut maximum = f64::NEG_INFINITY;
-    for i in range.clone() {
-        if i % 1024 == 0 {
-            crate::cancellation::check()?;
-        }
-        maximum = maximum.max(term(i));
-    }
-    if maximum == f64::NEG_INFINITY {
-        return Ok(0.0);
-    }
-    let mut sum = 0.0;
-    for i in range {
-        if i % 1024 == 0 {
-            crate::cancellation::check()?;
-        }
-        sum += (term(i) - maximum).exp();
-    }
-    Ok((maximum + sum.ln() + weight_scale).exp())
+    super::weighted_sum(range, weight_scale, |i| values[i].ln() + log_weights[i])
 }
 
 #[expect(

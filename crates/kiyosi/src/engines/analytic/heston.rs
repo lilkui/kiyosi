@@ -296,6 +296,21 @@ impl AnalyticHestonEuropeanEngine {
         let risk = model.risk_free_curve().covered_log_factor(start, end)?;
         let dividend = model.dividend_curve().covered_log_factor(start, end)?;
         let log_moneyness = context.log_forward_moneyness(end, strike, dividend - risk);
+        if model.vol_of_vol() == 0.0 {
+            let sigma = average_variance(model, time).sqrt();
+            if !sigma.is_finite() || sigma <= 0.0 {
+                return Err(computation());
+            }
+            return lognormal_price(
+                spot,
+                strike,
+                log_moneyness,
+                (dividend, risk),
+                sigma,
+                time.sqrt(),
+                sign,
+            );
+        }
         let terminal_variance = TerminalVariance::new(model, time);
         if let Some(price) = terminal_variance
             .filter(|_| {
@@ -322,29 +337,22 @@ impl AnalyticHestonEuropeanEngine {
             // The discounted spot and strike bound the call and put prices, respectively.
             return Ok(0.0);
         }
-        let deterministic = model.vol_of_vol() == 0.0;
-        if !deterministic && !scale.is_finite() {
+        if !scale.is_finite() {
             return Err(computation());
         }
         let variance = integrated_variance(model, time);
-        let deviation = if deterministic && !variance.is_normal() {
-            deterministic_deviation(model, time)
-        } else {
-            variance.sqrt()
-        };
+        let deviation = variance.sqrt();
         if !deviation.is_finite() || deviation <= 0.0 {
             return Err(computation());
         }
-        if !deterministic
-            && negligible_wing(
-                model,
-                time,
-                -1.0_f64.copysign(log_moneyness),
-                log_moneyness,
-                scale,
-                self.settings.absolute_tolerance,
-            )
-        {
+        if negligible_wing(
+            model,
+            time,
+            -1.0_f64.copysign(log_moneyness),
+            log_moneyness,
+            scale,
+            self.settings.absolute_tolerance,
+        ) {
             // Put-call parity leaves only discounted intrinsic when the out-of-the-money leg is negligible.
             return crate::engines::deterministic::discounted_intrinsic(
                 crate::engines::Payoff::vanilla(option.option_type(), strike, false),
@@ -363,9 +371,6 @@ impl AnalyticHestonEuropeanEngine {
             1.0,
             sign,
         )?;
-        if deterministic {
-            return checked_with_scale(base, scale);
-        }
         let base = base
             - terminal_variance.map_or(0.0, |law| {
                 law.atom_overlap(spot, strike, log_moneyness, [dividend, risk])
@@ -383,7 +388,7 @@ impl AnalyticHestonEuropeanEngine {
             variance,
             terminal_variance,
             // Keep the payoff transform's unit frequency scale visible when rare paths inflate variance.
-            frequency_scale: (1.0 / variance.sqrt()).max(1.0),
+            frequency_scale: deviation.recip().max(1.0),
             log_moneyness,
             weight,
             remaining: self.settings.max_evaluations,
@@ -564,24 +569,21 @@ fn nonconvergence() -> Error {
 }
 
 pub(crate) fn integrated_variance(model: &HestonParameters, time: f64) -> f64 {
-    let rate = model.mean_reversion_speed();
-    let x = rate * time;
+    average_variance(model, time) * time
+}
+
+fn average_variance(model: &HestonParameters, time: f64) -> f64 {
+    let x = model.mean_reversion_speed() * time;
+    let initial = model.initial_variance();
+    let long_run = model.long_run_variance();
     if x < 0.01 {
-        let sum = small_reversion_coefficient(x);
-        let transient = time * (1.0 - x * sum);
-        let growth_time = time * (time * sum);
-        // Preserve kappa*theta before kappa*T/2 can underflow.
-        let drift = rate * model.long_run_variance();
-        let growth = if drift.is_normal() {
-            drift * growth_time
-        } else {
-            scaled_cash(model.long_run_variance(), rate.ln() + growth_time.ln())
-        };
-        return model.initial_variance() * transient + growth;
+        // Evaluate the small long-run weight directly to avoid subtracting nearly equal terms.
+        let coefficient = small_reversion_coefficient(x);
+        initial * (1.0 - x * coefficient) + long_run * x * coefficient
+    } else {
+        let weight = -(-x).exp_m1() / x;
+        initial * weight + long_run * (1.0 - weight)
     }
-    let complement = 1.0 + (-x).exp_m1() / x;
-    let transient = -(-x).exp_m1() / rate;
-    model.initial_variance() * transient + model.long_run_variance() * (complement * time)
 }
 
 fn small_reversion_coefficient(x: f64) -> f64 {
@@ -592,24 +594,6 @@ fn small_reversion_coefficient(x: f64) -> f64 {
         sum += term;
     }
     sum
-}
-
-fn deterministic_deviation(model: &HestonParameters, time: f64) -> f64 {
-    let rate = model.mean_reversion_speed();
-    let x = rate * time;
-    // Take square roots before restoring the scale of the two variance terms.
-    let (initial_weight, long_run_weight) = if x < 0.01 {
-        let sum = small_reversion_coefficient(x);
-        (
-            time * (1.0 - x * sum),
-            rate.ln().midpoint(sum.ln()).exp() * time,
-        )
-    } else {
-        let change = -(-x).exp_m1();
-        (change / rate, ((1.0 - change / x) * time).sqrt())
-    };
-    (model.initial_variance().sqrt() * initial_weight.sqrt())
-        .hypot(model.long_run_variance().sqrt() * long_run_weight)
 }
 
 // Compute the small remainders directly: subtracting one loses short-time variance.

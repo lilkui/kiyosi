@@ -9,7 +9,7 @@ use super::{
 use crate::engines::analytic::barrier::resolved_price;
 use crate::engines::deterministic::{self, BarrierPrefix, BarrierWindow, continuation_context};
 use crate::instruments::monitoring::{Monitoring, validate_life};
-use crate::numerics::scaled_signed_cash;
+use crate::numerics::scaled_cash;
 use crate::{
     BarrierOption, BarrierType, DoubleBarrierOption, ObservationMode, RebateTiming, Timestamp,
 };
@@ -573,11 +573,7 @@ pub(super) fn evaluate_after_prefix(
         (Greek::Speed, 3.0),
     ] {
         if let Some(value) = rolled.get(greek) {
-            result.set(
-                request,
-                greek,
-                scaled_signed_cash(value, discount + order * carry),
-            )?;
+            result.set(request, greek, scaled_cash(value, discount + order * carry))?;
         }
     }
     Ok(result)

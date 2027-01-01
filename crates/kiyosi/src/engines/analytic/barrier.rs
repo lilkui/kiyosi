@@ -410,16 +410,9 @@ pub(super) fn barrier_terms(
             } else {
                 2.0 * (ratio / width) * (barrier_strike / width)
             };
-            let distance = ratio + barrier_strike + carry_time + drift_shift * width * width;
             return scaled_cash(
                 amount,
-                reflection_tail(
-                    argument,
-                    distance,
-                    sigma,
-                    root,
-                    discount - 0.5 * direct * direct - cross,
-                ),
+                log_normal_tail(argument, discount - 0.5 * direct * direct - cross),
             );
         }
         scaled_cdf(amount, discount + exponent, argument)
@@ -522,17 +515,6 @@ pub(super) fn surviving_band_value(
     ))
 }
 
-fn reflection_tail(argument: f64, distance: f64, sigma: f64, root: f64, exponent: f64) -> f64 {
-    if argument.is_finite() {
-        log_normal_tail(argument, exponent)
-    } else {
-        // The argument can overflow while its reciprocal still contributes to the price.
-        exponent + sigma.ln() + root.ln()
-            - distance.abs().ln()
-            - 0.5 * (2.0 * std::f64::consts::PI).ln()
-    }
-}
-
 pub(super) fn log_hit_bound(distance: f64, toward: f64, volatility: f64, time: f64) -> f64 {
     let advance = toward.max(0.0) * time;
     let rounding = 8.0 * f64::EPSILON * distance.max(advance);
@@ -606,11 +588,8 @@ pub(crate) fn hit_value(
     let second = if second_argument < -10.0 && second_exponent > 0.0 {
         scaled_cash(
             amount,
-            reflection_tail(
+            log_normal_tail(
                 second_argument,
-                reflected_distance,
-                sigma,
-                root_time,
                 first_weight - 0.5 * first_argument * first_argument,
             ),
         )

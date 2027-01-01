@@ -7,7 +7,7 @@ use crate::instruments::autocallable::ObservationEvent;
 use crate::instruments::autocallable::pricing::{
     Initial, fixed_value, future_event_times, initial, validate,
 };
-use crate::numerics::{finite_price, log_ratio, scaled_signed_cash};
+use crate::numerics::{finite_price, log_ratio, scaled_cash};
 use crate::risk::analytics::CouponPricer;
 use crate::{
     BlackScholesMertonParameters, Error, PricingContext, PricingEngine, Result, Timestamp,
@@ -238,9 +238,8 @@ fn remaining_payout_ceiling<T: AutocallableTerms>(
     valuation: Timestamp,
     rate: f64,
 ) -> Result<f64> {
-    let discount = |time, amount: f64| {
-        scaled_signed_cash(amount.max(0.0), -rate * valuation.years_until(time))
-    };
+    let discount =
+        |time, amount: f64| scaled_cash(amount.max(0.0), -rate * valuation.years_until(time));
     let maturity = note
         .terminal(f64::MAX, false)
         .max(note.terminal(f64::MAX, true));
@@ -853,8 +852,8 @@ fn rollback<T: AutocallableTerms>(
             drift.abs() > deviation && nodes[cell + 1] - nodes[cell] > 4.0 * deviation
         });
         for piece in &mut curve.exact {
-            piece.cash = scaled_signed_cash(piece.cash, discount);
-            piece.asset = scaled_signed_cash(piece.asset, -dividend * time);
+            piece.cash = scaled_cash(piece.cash, discount);
+            piece.asset = scaled_cash(piece.asset, -dividend * time);
         }
     }
     Err(Error::ComputationFailure(

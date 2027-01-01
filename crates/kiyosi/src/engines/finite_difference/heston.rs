@@ -2431,7 +2431,6 @@ struct DirectionalMatrices {
     asset: Vec<[f64; 3]>,
     variance: Vec<[f64; 3]>,
     asset_factors: Vec<AssetFactor>,
-    asset_pivots_inverted: bool,
     variance_factors: Vec<[f64; 3]>,
     coefficients_key: Option<[u64; 3]>,
     weight: f64,
@@ -2443,7 +2442,6 @@ impl DirectionalMatrices {
             asset: vec![[0.0; 3]; nx * rows],
             variance: vec![[0.0; 3]; rows],
             asset_factors: vec![[[0.0; ASSET_LANES]; 3]; nx * dynamic_rows.div_ceil(ASSET_LANES)],
-            asset_pivots_inverted: false,
             variance_factors: vec![[0.0; 3]; rows],
             coefficients_key: None,
             weight: f64::NAN,
@@ -2600,7 +2598,7 @@ impl Operator {
             }
             Ok(())
         };
-        let factor_assets = |assets: &[[f64; 3]], factors: &mut [AssetFactor]| {
+        let factor_assets = |assets: &[[f64; 3]], factors: &mut [AssetFactor]| -> Result<()> {
             for (assets, factors) in assets.chunks(tile_width).zip(factors.chunks_exact_mut(nx)) {
                 crate::cancellation::check()?;
                 let coefficients = assets.chunks_exact(nx);
@@ -2610,14 +2608,11 @@ impl Operator {
                     for (lane, row) in coefficients.clone().enumerate() {
                         let [mut multiplier, mut diagonal, upper] = implicit_row(row[i], weight);
                         if i > 0 {
-                            multiplier /= previous[1][lane];
+                            multiplier *= previous[1][lane];
                             diagonal -= multiplier * previous[2][lane];
                         }
-                        if !diagonal.is_finite() || diagonal == 0.0 {
-                            return Err(unstable());
-                        }
                         current[0][lane] = multiplier;
-                        current[1][lane] = diagonal;
+                        current[1][lane] = super::inverse_pivot(diagonal)?;
                         current[2][lane] = upper;
                     }
                     *slot = current;
@@ -2656,8 +2651,6 @@ impl Operator {
             }
             factor_assets(assets, &mut self.matrices.asset_factors)?;
         }
-        self.matrices.asset_pivots_inverted =
-            invert_asset_pivots(&mut self.matrices.asset_factors)?;
         for (factor, &row) in self
             .matrices
             .variance_factors
@@ -2936,11 +2929,7 @@ impl Operator {
                 .zip(edges)
             {
                 crate::cancellation::check()?;
-                *edges = if self.matrices.asset_pivots_inverted {
-                    transpose_asset_tile::<true>(tile, factors)
-                } else {
-                    transpose_asset_tile::<false>(tile, factors)
-                };
+                *edges = transpose_asset_tile(tile, factors);
             }
             Ok(())
         };
@@ -3090,21 +3079,14 @@ impl Operator {
         let tile_width = ASSET_LANES * nx;
         let factor_count = rows.div_ceil(ASSET_LANES) * nx;
         let factor_rows = &self.matrices.asset_factors[..factor_count];
-        let reciprocals = self.matrices.asset_pivots_inverted;
         let solve_rows = |values: &mut [[f64; N]], factors: &[AssetFactor]| {
             for (tile, factors) in values.chunks_mut(tile_width).zip(factors.chunks_exact(nx)) {
                 crate::cancellation::check()?;
                 if N == 1 {
                     let edges = [edges[0][0], edges[1][0]];
-                    if reciprocals {
-                        solve_asset_tile::<true>(tile.as_flattened_mut(), factors, edges)?;
-                    } else {
-                        solve_asset_tile::<false>(tile.as_flattened_mut(), factors, edges)?;
-                    }
-                } else if reciprocals {
-                    solve_packed_asset_tile::<N, true>(tile, factors, edges)?;
+                    solve_asset_tile(tile.as_flattened_mut(), factors, edges)?;
                 } else {
-                    solve_packed_asset_tile::<N, false>(tile, factors, edges)?;
+                    solve_packed_asset_tile(tile, factors, edges)?;
                 }
             }
             Ok(())
@@ -3170,32 +3152,7 @@ impl Operator {
     }
 }
 
-fn invert_asset_pivots(factors: &mut [AssetFactor]) -> Result<bool> {
-    // Keep the original pivots when any reciprocal could overflow or be subnormal.
-    let normal_pivots = f64::MIN_POSITIVE..=1.0 / f64::MIN_POSITIVE;
-    for chunk in factors.chunks(1024) {
-        crate::cancellation::check()?;
-        if !chunk
-            .iter()
-            .flat_map(|factor| factor[1])
-            .all(|pivot| normal_pivots.contains(&pivot.abs()))
-        {
-            return Ok(false);
-        }
-    }
-    for chunk in factors.chunks_mut(1024) {
-        crate::cancellation::check()?;
-        for [_, pivots, _] in chunk {
-            *pivots = pivots.map(f64::recip);
-        }
-    }
-    Ok(true)
-}
-
-fn transpose_asset_tile<const INVERTED: bool>(
-    tile: &mut [f64],
-    factors: &[AssetFactor],
-) -> [f64; 2] {
+fn transpose_asset_tile(tile: &mut [f64], factors: &[AssetFactor]) -> [f64; 2] {
     let nx = factors.len();
     let mut rows = tile.chunks_exact_mut(nx);
     let mut rows: [&mut [f64]; ASSET_LANES] =
@@ -3209,11 +3166,7 @@ fn transpose_asset_tile<const INVERTED: bool>(
         }
         previous = std::array::from_fn(|lane| {
             let value = rhs[lane] - factors[i - 1][2][lane] * previous[lane];
-            if INVERTED {
-                value * factors[i][1][lane]
-            } else {
-                value / factors[i][1][lane]
-            }
+            value * factors[i][1][lane]
         });
         for (row, value) in rows[..lanes].iter_mut().zip(previous) {
             row[i] = value;
@@ -3244,8 +3197,8 @@ fn transpose_variance_strip(strip: &mut [&mut [f64]], factors: &[[f64; 3]]) -> R
         crate::cancellation::check()?;
         let (before, after) = strip.split_at_mut(j);
         let upper = factors[j - 1][2];
-        let diagonal = factors[j][1];
-        solve_variance_row(after[0], Some(before[j - 1]), diagonal, upper);
+        let inverse = factors[j][1];
+        solve_variance_row(after[0], Some(before[j - 1]), inverse, upper);
     }
     for j in (1..strip.len()).rev() {
         let (before, after) = strip.split_at_mut(j);
@@ -3257,19 +3210,15 @@ fn transpose_variance_strip(strip: &mut [&mut [f64]], factors: &[[f64; 3]]) -> R
     Ok(())
 }
 
-fn solve_asset_tile<const INVERTED: bool>(
-    tile: &mut [f64],
-    factors: &[AssetFactor],
-    edges: [f64; 2],
-) -> Result<()> {
+fn solve_asset_tile(tile: &mut [f64], factors: &[AssetFactor], edges: [f64; 2]) -> Result<()> {
     if tile.len() == ASSET_LANES * factors.len() {
-        solve_asset_rows::<INVERTED, true>(tile, factors, edges)
+        solve_asset_rows::<true>(tile, factors, edges)
     } else {
-        solve_asset_rows::<INVERTED, false>(tile, factors, edges)
+        solve_asset_rows::<false>(tile, factors, edges)
     }
 }
 
-fn solve_asset_rows<const INVERTED: bool, const FULL: bool>(
+fn solve_asset_rows<const FULL: bool>(
     tile: &mut [f64],
     factors: &[AssetFactor],
     edges: [f64; 2],
@@ -3297,18 +3246,14 @@ fn solve_asset_rows<const INVERTED: bool, const FULL: bool>(
         previous = next;
     }
     let mut next = [edges[1]; ASSET_LANES];
-    for (i, [_, diagonals, uppers]) in factors.iter().enumerate().take(nx - 1).skip(1).rev() {
+    for (i, [_, inverses, uppers]) in factors.iter().enumerate().take(nx - 1).skip(1).rev() {
         let mut rhs = [0.0; ASSET_LANES];
         for (value, row) in rhs.iter_mut().zip(&rows[..lanes]) {
             *value = row[i];
         }
         let values: [f64; ASSET_LANES] = std::array::from_fn(|lane| {
             let value = rhs[lane] - uppers[lane] * next[lane];
-            if INVERTED {
-                value * diagonals[lane]
-            } else {
-                value / diagonals[lane]
-            }
+            value * inverses[lane]
         });
         for (row, value) in rows[..lanes].iter_mut().zip(values) {
             row[i] = value;
@@ -3325,7 +3270,7 @@ fn solve_asset_rows<const INVERTED: bool, const FULL: bool>(
     Ok(())
 }
 
-fn solve_packed_asset_tile<const N: usize, const INVERTED: bool>(
+fn solve_packed_asset_tile<const N: usize>(
     tile: &mut [[f64; N]],
     factors: &[AssetFactor],
     [left, right]: [[f64; N]; 2],
@@ -3344,15 +3289,9 @@ fn solve_packed_asset_tile<const N: usize, const INVERTED: bool>(
             previous = *cell;
         }
         let mut next = right;
-        for (cell, [_, diagonal, upper]) in interior.iter_mut().zip(factors).rev() {
-            if INVERTED {
-                for (value, next) in cell.iter_mut().zip(next) {
-                    *value = (*value - upper[variance] * next) * diagonal[variance];
-                }
-            } else {
-                for (value, next) in cell.iter_mut().zip(next) {
-                    *value = (*value - upper[variance] * next) / diagonal[variance];
-                }
+        for (cell, [_, inverse, upper]) in interior.iter_mut().zip(factors).rev() {
+            for (value, next) in cell.iter_mut().zip(next) {
+                *value = (*value - upper[variance] * next) * inverse[variance];
             }
             next = *cell;
         }
@@ -3395,7 +3334,7 @@ fn solve_variance_strip<const N: usize, const BLOCKED: bool>(
             }
         }
     }
-    for (j, &[_, diagonal, upper]) in factors.iter().enumerate().rev() {
+    for (j, &[_, inverse, upper]) in factors.iter().enumerate().rev() {
         let (current, next) = strip.split_at_mut(j + 1);
         let row = &mut *current[j];
         let row = if BLOCKED {
@@ -3408,7 +3347,7 @@ fn solve_variance_strip<const N: usize, const BLOCKED: bool>(
             if BLOCKED { &row[columns.clone()] } else { row }
         });
         let row = row.as_flattened_mut();
-        solve_variance_row(row, other.map(<[_]>::as_flattened), diagonal, upper);
+        solve_variance_row(row, other.map(<[_]>::as_flattened), inverse, upper);
         if row.iter().any(|value| !value.is_finite()) {
             return Err(unstable());
         }
@@ -3416,24 +3355,15 @@ fn solve_variance_strip<const N: usize, const BLOCKED: bool>(
     Ok(())
 }
 
-fn solve_variance_row(row: &mut [f64], other: Option<&[f64]>, diagonal: f64, neighbor: f64) {
-    fn apply(row: &mut [f64], other: Option<&[f64]>, neighbor: f64, divide: impl Fn(f64) -> f64) {
-        if let Some(other) = other {
-            for (value, other) in row.iter_mut().zip(other) {
-                *value = divide(*value - neighbor * other);
-            }
-        } else {
-            for value in row {
-                *value = divide(*value);
-            }
+fn solve_variance_row(row: &mut [f64], other: Option<&[f64]>, inverse: f64, neighbor: f64) {
+    if let Some(other) = other {
+        for (value, other) in row.iter_mut().zip(other) {
+            *value = (*value - neighbor * other) * inverse;
         }
-    }
-    // Every asset column and payoff in this variance row shares the same pivot.
-    let inverse = diagonal.recip();
-    if inverse.is_normal() {
-        apply(row, other, neighbor, |value| value * inverse);
     } else {
-        apply(row, other, neighbor, |value| value / diagonal);
+        for value in row {
+            *value *= inverse;
+        }
     }
 }
 
@@ -3448,10 +3378,8 @@ fn factor(rows: &mut [[f64; 3]]) -> Result<()> {
             *multiplier /= pivot;
             *diagonal -= *multiplier * previous_upper;
         }
-        if !diagonal.is_finite() || *diagonal == 0.0 {
-            return Err(unstable());
-        }
         previous = Some((*diagonal, *upper));
+        *diagonal = super::inverse_pivot(*diagonal)?;
     }
     Ok(())
 }
@@ -3461,23 +3389,13 @@ mod adjoint_tests {
     use super::*;
 
     #[test]
-    fn heston_asset_solve_keeps_pivots_when_a_reciprocal_overflows() -> Result<()> {
-        let mut factors = [[[0.0; ASSET_LANES], [2.0; ASSET_LANES], [0.0; ASSET_LANES]]; 4];
-        let tiny = f64::from_bits(1);
-        factors[2][1][0] = tiny;
-        assert!(!invert_asset_pivots(&mut factors)?);
-        let mut tile = [0.0, 4.0, -2.0 * tiny, 0.0];
-        solve_asset_tile::<false>(&mut tile, &factors, [0.0; 2])?;
-        assert_eq!(tile, [0.0, 2.0, -2.0, 0.0]);
-        Ok(())
-    }
-
-    #[test]
-    fn variance_solve_uses_division_when_the_reciprocal_overflows() {
-        let diagonal = f64::from_bits(1);
-        let mut row = [diagonal, -2.0 * diagonal];
-        solve_variance_row(&mut row, None, diagonal, 0.0);
-        assert_eq!(row, [1.0, -2.0]);
+    fn factorization_rejects_unusable_pivots() {
+        for diagonal in [0.0, f64::from_bits(1), f64::INFINITY, f64::NAN] {
+            assert!(matches!(
+                factor(&mut [[0.0, diagonal, 0.0]]),
+                Err(Error::ComputationFailure(_))
+            ));
+        }
     }
 
     #[test]

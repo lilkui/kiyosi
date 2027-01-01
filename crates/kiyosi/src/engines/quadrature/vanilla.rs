@@ -8,7 +8,7 @@ use super::{QuadratureSettings, flat_rates, simpson};
 use crate::engines::{Payoff, no_early_exercise};
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    Sum, checked, checked_with_scale, discounted_product, log_interval_mass, log_ratio, scaled_cash,
+    checked, checked_with_scale, discounted_product, log_interval_mass, log_ratio, scaled_cash,
 };
 use crate::{AmericanOption, Error, EuropeanOption, PricingContext, PricingEngine, Result};
 
@@ -663,7 +663,7 @@ fn log_intrinsic(payoff: Payoff, x: f64) -> f64 {
     }
 }
 
-struct TailWeights([[f64; 2]; 2]);
+struct TailWeights([f64; 2]);
 
 impl TailWeights {
     fn new(
@@ -681,22 +681,12 @@ impl TailWeights {
             + 0.5 * deviation * deviation
             + discount
             + log_interval_mass(lower - deviation, upper - deviation);
-        Self([cash, asset].map(|log_weight| [log_weight, log_weight.exp()]))
+        Self([cash.exp(), asset.exp()])
     }
 
     fn value(&self, piece: &TerminalPiece) -> f64 {
-        let mut sum = Sum::default();
-        for ([log_weight, weight], amount) in self.0.into_iter().zip([piece.cash, piece.asset]) {
-            if amount != 0.0 {
-                let value = amount * weight;
-                sum.add(if weight.is_normal() && value.is_normal() {
-                    value
-                } else {
-                    (amount.abs().ln() + log_weight).exp().copysign(amount)
-                });
-            }
-        }
-        sum.total()
+        let [cash, asset] = self.0;
+        piece.cash.mul_add(cash, piece.asset * asset)
     }
 }
 

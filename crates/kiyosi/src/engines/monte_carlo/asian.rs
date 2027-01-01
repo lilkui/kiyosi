@@ -1,7 +1,11 @@
 use super::{BLOCK_SIZE, BlockRunner, Moments, PathBlocks, sample_normal_pair, scaled_value};
+use crate::engines::analytic::european::narrow_or_tail_price;
 use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
-use crate::numerics::{Sum, checked, log_add, log_mean_exponential, log_ratio, scaled_cash};
+use crate::numerics::{
+    LOG_DENSITY, Sum, checked, log_add, log_difference, log_mean_exponential, log_normal_cdf,
+    log_ratio, scaled_cash, standardize,
+};
 use crate::{
     ArithmeticAveragePriceOption, Error, GeometricAveragePriceOption, Greek, GreeksRequest,
     PricingContext, PricingEngine, PricingResult, Result,
@@ -353,7 +357,7 @@ impl MonteCarloAsianEngine {
                 let sums = totals
                     .get_mut(offset..offset + chunk.len())
                     .unwrap_or(&mut local[..chunk.len()]);
-                let values = grid.sample_strikes(
+                let values = ArithmeticGrid::sample_strikes(
                     (&runner, &paths[..count], &mut partials[..count]),
                     &payoffs[..chunk.len()],
                     distribution,
@@ -493,28 +497,31 @@ impl MonteCarloAsianEngine {
             } else {
                 weight * log_ratio(context.spot_price(), o.terms.strike())
             };
+            let drift = if single {
+                -0.5 * sigma * sigma * tau
+            } else {
+                weight * drift_rate * (lead + future / 2.0)
+            };
+            let history = if valuation > start {
+                prior_weight * log_ratio(o.realized.unwrap_or(0.0), o.terms.strike())
+            } else {
+                0.0
+            };
+            let mean = moneyness + history + drift;
+            let root = weight * variance_time.sqrt();
             let p = GeometricParameters {
                 spot: context.spot_price(),
                 strike: o.terms.strike(),
                 weight,
                 log_discount,
-                drift: if single {
-                    -0.5 * sigma * sigma * tau
-                } else {
-                    weight * drift_rate * (lead + future / 2.0)
-                },
-                width: sigma * (weight * variance_time.sqrt()),
+                mean,
+                center: standardize(mean, sigma, root),
+                width: sigma * root,
                 log_width: sigma.ln() + weight.ln() + 0.5 * variance_time.ln(),
                 log_base_width: sigma.ln() + 0.5 * variance_time.ln(),
-                initial_moneyness: moneyness
-                    + if valuation > start {
-                        prior_weight * log_ratio(o.realized.unwrap_or(0.0), o.terms.strike())
-                    } else {
-                        0.0
-                    },
                 sign: o.sign(),
             };
-            if !p.drift.is_finite() || !p.width.is_finite() {
+            if !p.mean.is_finite() || !p.width.is_finite() {
                 return Err(crate::engines::monte_carlo::unstable());
             }
             Ok(Prepared::Geometric(p))
@@ -601,7 +608,6 @@ struct ArithmeticGrid {
 
 impl ArithmeticGrid {
     fn sample_strikes(
-        &self,
         (runner, paths, partials): (
             &BlockRunner,
             &[Vec<ArithmeticPath>],
@@ -623,7 +629,6 @@ impl ArithmeticGrid {
                 *control = payoff.geometric_control(distribution, request);
             }
         }
-        let flat = self.interval_drifts.is_empty();
         runner.run(partials, |block, moments| {
             moments.fill(Moments::default());
             for (index, &path) in paths[block].iter().enumerate() {
@@ -632,7 +637,7 @@ impl ArithmeticGrid {
                 }
                 for ((moment, payoff), control) in moments.iter_mut().zip(payoffs).zip(&controls) {
                     if let Some(payoff) = payoff {
-                        let value = payoff.arithmetic(path, flat, request, control.as_ref())?[0];
+                        let value = payoff.arithmetic(path, request, control.as_ref())?[0];
                         moment.add(value, false);
                     }
                 }
@@ -669,12 +674,7 @@ impl ArithmeticGrid {
         let (mut means, error, seed) =
             super::path_means(settings, self.dimensions, statistics, |normals| {
                 let path = self.path(normals, control.is_some())?;
-                self.payoff.arithmetic(
-                    path,
-                    self.interval_drifts.is_empty(),
-                    request,
-                    control.as_ref(),
-                )
+                self.payoff.arithmetic(path, request, control.as_ref())
             })?;
         if let Some(control) = control {
             for (mean, expected) in means.iter_mut().zip(control.expected) {
@@ -772,24 +772,18 @@ struct GeometricParameters {
     strike: f64,
     weight: f64,
     log_discount: f64,
-    drift: f64,
+    mean: f64,
     width: f64,
     log_width: f64,
     log_base_width: f64,
-    initial_moneyness: f64,
+    center: f64,
     sign: f64,
 }
 
 impl GeometricParameters {
     fn geometric(&self, normal: f64, request: GreeksRequest) -> Result<[f64; 3]> {
-        let distance = self.initial_moneyness + self.drift + self.width * normal;
-        let center = if self.width == 0.0 {
-            ((self.initial_moneyness + self.drift) / (self.log_width / 2.0).exp())
-                / (self.log_width / 2.0).exp()
-        } else {
-            (self.initial_moneyness + self.drift) / self.width
-        };
-        let standardized = center + normal;
+        let distance = self.mean + self.width * normal;
+        let standardized = self.center + normal;
         if self.sign * standardized <= 0.0 {
             return Ok([0.0; 3]);
         }
@@ -990,15 +984,8 @@ impl ArithmeticAffine {
 }
 
 fn positive_difference(a: f64, b: f64) -> f64 {
-    if a == f64::INFINITY {
-        return a;
-    }
-    if b == f64::NEG_INFINITY {
-        return a.exp();
-    }
-    let difference = -(b - a).exp_m1();
-    if difference > 0.0 {
-        (a + difference.ln()).exp()
+    if a > b {
+        log_difference(a, b).exp()
     } else {
         0.0
     }
@@ -1115,8 +1102,8 @@ impl ArithmeticParameters {
     ) -> [f64; 3] {
         let d1 = (log_forward - log_strike) / width + 0.5 * width;
         let d2 = d1 - width;
-        let log_asset = log_forward + self.log_discount + crate::numerics::log_normal_cdf(d1);
-        let log_cash = log_strike + self.log_discount + crate::numerics::log_normal_cdf(d2);
+        let log_asset = log_forward + self.log_discount + log_normal_cdf(d1);
+        let log_cash = log_strike + self.log_discount + log_normal_cdf(d2);
         let price = positive_difference(log_asset, log_cash);
         let log_spot = self.spot.ln();
         let delta = if request.has(Greek::Delta) {
@@ -1125,12 +1112,9 @@ impl ArithmeticParameters {
             0.0
         };
         let gamma = if request.has(Greek::Gamma) {
-            (log_forward + self.log_discount
-                - 2.0 * log_spot
-                - width.ln()
-                - 0.5 * d1 * d1
-                - 0.5 * (2.0 * std::f64::consts::PI).ln())
-            .exp()
+            (log_forward + self.log_discount - 2.0 * log_spot - width.ln() - 0.5 * d1 * d1
+                + LOG_DENSITY)
+                .exp()
         } else {
             0.0
         };
@@ -1140,7 +1124,6 @@ impl ArithmeticParameters {
     fn arithmetic(
         &self,
         path: ArithmeticPath,
-        flat: bool,
         request: GreeksRequest,
         control: Option<&GeometricControl>,
     ) -> Result<[f64; 3]> {
@@ -1196,82 +1179,36 @@ impl ArithmeticParameters {
                 forward = (excess / b).ln_1p();
             }
         }
-        let mut center = if self.width > 0.0 {
-            forward / self.width
-        } else if forward == 0.0 {
+        let center = if self.width < f64::MIN_POSITIVE && forward.abs() < f64::MIN_POSITIVE {
             vanishing_center
         } else {
-            (forward / (self.log_width / 2.0).exp()) / (self.log_width / 2.0).exp()
+            forward / self.width
         };
-        if flat
-            && self.width < f64::MIN_POSITIVE
-            && self.drift == 0.0
-            && self.lead_drift == 0.0
-            && self.interval_forward == 0.0
-            && self.baseline == 0.0
-        {
-            center = vanishing_center;
-        }
         let d1 = center + 0.5 * self.width;
         let d2 = center - 0.5 * self.width;
-        let log_asset = log_q + self.log_discount + crate::numerics::log_normal_cdf(self.sign * d1);
-        let log_cash = log_b + self.log_discount + crate::numerics::log_normal_cdf(self.sign * d2);
-        let mut price = if self.sign > 0.0 {
-            positive_difference(log_asset, log_cash)
+        let price = if self.width < 1e-5 {
+            narrow_or_tail_price(
+                log_q + self.log_discount,
+                log_b + self.log_discount,
+                forward,
+                center,
+                self.width,
+                self.log_width,
+                self.sign,
+            )
         } else {
-            positive_difference(log_cash, log_asset)
+            let asset = log_q + self.log_discount + log_normal_cdf(self.sign * d1);
+            let cash = log_b + self.log_discount + log_normal_cdf(self.sign * d2);
+            if self.sign > 0.0 {
+                positive_difference(asset, cash)
+            } else {
+                positive_difference(cash, asset)
+            }
         };
-        if self.width < 1e-5 && center.abs() < 10.0 {
-            let time_value = (log_q + self.log_discount + self.log_width
-                - 0.5 * center * center
-                - 0.5 * (2.0 * std::f64::consts::PI).ln())
-            .exp()
-                * (1.0 + (center * center - 1.0) * self.width * self.width / 24.0);
-            let correction = if forward == 0.0 {
-                0.0
-            } else {
-                (forward.exp_m1() / forward).ln()
-            };
-            let intrinsic = if center == 0.0 {
-                0.0
-            } else {
-                (log_cash + self.log_width + center.abs().ln() + correction)
-                    .exp()
-                    .copysign(center)
-            };
-            price = self.sign * intrinsic + time_value;
-        } else if self.width < 1e-5 {
-            price = if self.sign * center > 0.0 {
-                if self.width == 0.0 && forward == 0.0 {
-                    (log_b + self.log_discount + self.log_width + center.abs().ln()).exp()
-                } else if self.sign > 0.0 {
-                    (log_q + self.log_discount + (-(-forward).exp_m1()).ln()).exp()
-                } else {
-                    (log_b + self.log_discount + (-forward.exp_m1()).ln()).exp()
-                }
-            } else {
-                let inverse_square = (1.0 / center) / center;
-                let (mut term, mut sum) = (1.0, 1.0);
-                for order in 1..=20 {
-                    term *= -f64::from(2 * order + 1) * inverse_square;
-                    sum += term;
-                }
-                (log_q + self.log_discount - 0.5 * forward + self.log_width
-                    - 0.5 * center * center
-                    - 0.5 * (2.0 * std::f64::consts::PI).ln()
-                    - 2.0 * center.abs().ln()
-                    + sum.ln())
-                .exp()
-            };
-        }
         let delta = if request.has(Greek::Delta) {
             self.sign
-                * ((log_c + self.log_discount - log_spot
-                    + crate::numerics::log_normal_cdf(self.sign * d2))
-                .exp()
-                    + (log_q + self.log_discount - log_spot
-                        + crate::numerics::log_normal_cdf(self.sign * d1))
-                    .exp())
+                * ((log_c + self.log_discount - log_spot + log_normal_cdf(self.sign * d2)).exp()
+                    + (log_q + self.log_discount - log_spot + log_normal_cdf(self.sign * d1)).exp())
         } else {
             0.0
         };
@@ -1281,8 +1218,8 @@ impl ArithmeticParameters {
                 - log_b
                 - self.log_width
                 - 0.5 * d2 * d2
-                - 0.5 * (2.0 * std::f64::consts::PI).ln())
-            .exp()
+                + LOG_DENSITY)
+                .exp()
         } else {
             0.0
         };

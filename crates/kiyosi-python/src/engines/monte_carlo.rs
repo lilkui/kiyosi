@@ -362,8 +362,8 @@ sampling_settings!(
         /// sampling with an immediate-exercise floor. The same applies to puts with
         /// nonpositive rates and nonnegative dividend yields.
         /// Greek scenarios with a common grid share Brownian coordinates.
-        /// Large normalized exercise grids sample Brownian coordinates backward and
-        /// retain one date at a time. Extreme spot ranges use checkpointed windows.
+        /// Large exercise grids sample Brownian coordinates backward and
+        /// retain one date at a time.
         /// Exercise workspace is capped at 1 GiB per request. Each rollback allows one
         /// billion simulated path steps and exercise updates combined, counting
         /// replayed steps and the exercise updates of each sensitivity scenario.

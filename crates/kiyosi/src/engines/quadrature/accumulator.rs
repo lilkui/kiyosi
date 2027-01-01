@@ -3,7 +3,7 @@ use super::gaussian::{
     integrate_terminal_with_bounds, integration_nodes, refine_event_nodes,
 };
 use super::{QuadratureSettings, flat_rates};
-use crate::numerics::{Sum, finite_price, log_ratio, scaled_signed_cash};
+use crate::numerics::{Sum, finite_price, log_ratio, scaled_cash};
 use crate::{
     Accumulator, BlackScholesMertonParameters, Error, OptionType, PricingContext, PricingEngine,
     Result, Timestamp,
@@ -377,7 +377,7 @@ fn price(
                     result.exact.push(TerminalPiece {
                         lower,
                         upper,
-                        cash: quantity * scaled_signed_cash(-sign * strike, -rate * remaining),
+                        cash: quantity * scaled_cash(-sign * strike, -rate * remaining),
                         asset: sign * quantity * (-dividend * remaining).exp(),
                     });
                 }

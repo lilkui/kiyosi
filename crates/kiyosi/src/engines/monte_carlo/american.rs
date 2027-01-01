@@ -7,8 +7,8 @@ use std::{
 use super::{
     BLOCK_SIZE, BlockRunner, Error, EuropeanOption, GreeksRequest, Moments, MonteCarloSampling,
     MonteCarloSettings, MonteCarloVanillaEngine, NormalDraws, NumericalShiftSettings, OptionType,
-    Pcg32, PricingContext, PricingEngine, PricingResult, Result, TERMINAL_PEAK_SCALING_WIDTH,
-    check_path_step, scaled_value, sobol, unstable,
+    Pcg32, PricingContext, PricingEngine, PricingResult, Result, check_path_step, scaled_value,
+    sobol, unstable,
 };
 use crate::engines::{Payoff, deterministic::AmericanExerciseMarket};
 use crate::risk::numerical::symmetric_shift;
@@ -279,8 +279,6 @@ struct ExercisePaths<'a> {
     intervals: usize,
     window: usize,
     seed: u64,
-    anchor: Option<f64>,
-    growth: [f64; 2],
     sobol: Option<&'a sobol::SobolSequence>,
 }
 
@@ -341,16 +339,6 @@ impl ExercisePaths<'_> {
         }
     }
 
-    fn block_coordinate_count(&self, begin: usize, end: usize) -> usize {
-        // With no spot anchor, antithetic draws accumulate opposite Brownian
-        // coordinates. Only anchored spot evolution needs both histories.
-        if self.anchor.is_none() {
-            end - begin
-        } else {
-            self.block_path_count(begin, end)
-        }
-    }
-
     fn visit_row(
         &self,
         block: usize,
@@ -358,11 +346,7 @@ impl ExercisePaths<'_> {
         mut visit: impl FnMut(f64) -> Result<()>,
     ) -> Result<()> {
         let begin = block * BLOCK_SIZE;
-        let paired = if self.anchor.is_none() {
-            self.paired_paths(begin, (begin + BLOCK_SIZE).min(self.samples))
-        } else {
-            0
-        };
+        let paired = self.paired_paths(begin, (begin + BLOCK_SIZE).min(self.samples));
         let (paired, unpaired) = values.split_at(paired);
         for &coordinate in paired {
             visit(coordinate)?;
@@ -372,15 +356,6 @@ impl ExercisePaths<'_> {
             visit(coordinate)?;
         }
         Ok(())
-    }
-
-    fn advance(&self, value: &mut f64, normal: f64) -> Result<f64> {
-        if self.anchor.is_some() {
-            let [drift, diffusion] = self.growth;
-            return evolve_spot(value, diffusion.mul_add(normal, drift).exp());
-        }
-        *value += normal;
-        Ok(*value)
     }
 
     fn fill(
@@ -400,22 +375,14 @@ impl ExercisePaths<'_> {
             cursor.enable_skips();
             cursor.seek(steps.start);
         }
-        let mut lane = 0;
-        for sample in begin..end {
+        for lane in 0..end - begin {
             crate::cancellation::check()?;
-            let paired =
-                self.anchor.is_some() && self.settings.antithetic && sample < self.paths / 2;
-            let mut positive = initial(lane);
-            let mut negative = if paired { initial(lane + 1) } else { 0.0 };
+            let mut coordinate = initial(lane);
             for step in steps.clone() {
                 check_path_step(step)?;
-                let normal = cursor.normal();
-                save(step, lane, self.advance(&mut positive, normal)?);
-                if paired {
-                    save(step, lane + 1, self.advance(&mut negative, -normal)?);
-                }
+                coordinate += cursor.normal();
+                save(step, lane, coordinate);
             }
-            lane += 1 + usize::from(paired);
             cursor.next_path();
             cursor.seek(steps.start);
         }
@@ -432,7 +399,6 @@ impl ExercisePaths<'_> {
         const TILE: usize = 16;
         let begin = block * BLOCK_SIZE;
         let end = (begin + BLOCK_SIZE).min(self.samples);
-        let mut lane = 0;
         let generator = Pcg32::new(self.seed, block as u64);
         for first in (begin..end).step_by(TILE) {
             crate::cancellation::check()?;
@@ -447,27 +413,15 @@ impl ExercisePaths<'_> {
                 draws.skip_normals((first + i - begin) * self.intervals + steps.start);
                 draws
             });
-            let mut paths = [(0, false); TILE];
-            let mut positive = [0.0; TILE];
-            let mut negative = [0.0; TILE];
-            for i in 0..count {
-                let paired =
-                    self.anchor.is_some() && self.settings.antithetic && first + i < self.paths / 2;
-                paths[i] = (lane, paired);
-                positive[i] = initial(lane);
-                if paired {
-                    negative[i] = initial(lane + 1);
-                }
-                lane += 1 + usize::from(paired);
+            let mut coordinates = [0.0; TILE];
+            for (i, coordinate) in coordinates[..count].iter_mut().enumerate() {
+                *coordinate = initial(first - begin + i);
             }
             for step in steps.clone() {
                 check_path_step(step)?;
-                for (i, &(lane, paired)) in paths[..count].iter().enumerate() {
-                    let normal = draws[i].normal();
-                    save(step, lane, self.advance(&mut positive[i], normal)?);
-                    if paired {
-                        save(step, lane + 1, self.advance(&mut negative[i], -normal)?);
-                    }
+                for i in 0..count {
+                    coordinates[i] += draws[i].normal();
+                    save(step, first - begin + i, coordinates[i]);
                 }
             }
         }
@@ -483,7 +437,7 @@ impl ExercisePaths<'_> {
         self.fill(
             block,
             0..self.intervals,
-            |_| self.anchor.unwrap_or(0.0),
+            |_| 0.0,
             |step, lane, value| {
                 if step >= last {
                     coordinates[(step - last) * count + lane] = value;
@@ -502,13 +456,13 @@ impl ExercisePaths<'_> {
         start: usize,
     ) -> Result<()> {
         let begin = index * BLOCK_SIZE;
-        let width = self.block_coordinate_count(begin, (begin + BLOCK_SIZE).min(self.samples));
+        let width = BLOCK_SIZE.min(self.samples - begin);
         let coordinates =
             Arc::get_mut(&mut block.coordinates).expect("checkpointed paths are request-owned");
         coordinates.resize(width * self.window, 0.0);
         let initial = |lane| {
             if start == 0 {
-                self.anchor.unwrap_or(0.0)
+                0.0
             } else {
                 block.checkpoints[(start / self.window - 1) * width + lane]
             }
@@ -771,7 +725,7 @@ impl MonteCarloVanillaEngine {
                 .collect();
         }
         let work_per_path = if uses_terminal_sampling(option, rate, dividend) {
-            1 + usize::from(sigma * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH)
+            1
         } else {
             self.settings.step_count.unsigned_abs() as usize - 1
         };
@@ -1064,15 +1018,10 @@ impl MonteCarloVanillaEngine {
         }
         validate_exercise_intervals(step_count)?;
         if terminal_only && uses_terminal_sampling(option, rate, dividend) {
-            let passes =
-                1 + usize::from(parameters[0][2] * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH);
-            if N > 1 && passes > 1 {
-                return scalar();
-            }
             let paths = settings.path_count.unsigned_abs() as usize;
             let mut prices = immediate;
             if N == 1 {
-                charge_work(batch_work, paths * passes)?;
+                charge_work(batch_work, paths)?;
                 let (value, seed) = <Self as PricingEngine<EuropeanOption>>::price_with_seed(
                     self,
                     &option.vanilla().at_strike(strikes[0]),
@@ -1128,18 +1077,14 @@ impl MonteCarloVanillaEngine {
         {
             return Err(unstable());
         }
-        // Both normal generators are bounded by ten standard deviations.
-        let normalized = initial
+        // Both samplers stay within ten standard deviations per draw. Check individual
+        // spots only when that bound leaves too little headroom for exponentiation.
+        let check_spots = initial
             .iter()
             .zip(growth)
-            .all(|(spot, [drift, diffusion])| {
-                spot.ln().abs() + (drift.abs() + 10.0 * diffusion.abs()) * (intervals as f64)
-                    < 600.0
+            .any(|(spot, [drift, diffusion])| {
+                spot.ln().abs() + (drift.abs() + 10.0 * diffusion) * intervals as f64 >= 700.0
             });
-        if N > 1 && !normalized {
-            return scalar();
-        }
-        let anchor = (!normalized).then_some(initial[0]);
         debug_assert!(
             S == N
                 || (S == 1
@@ -1172,20 +1117,14 @@ impl MonteCarloVanillaEngine {
                 group_cutoff[i] > 0.5 * growth[i][1] * root
             });
             // Use the same reconstruction in scalar and batched scenarios.
-            let scales: [f64; N] = std::array::from_fn(|i| {
-                if normalized {
-                    initial[i] * drifts[i].exp()
-                } else {
-                    initial[i]
-                }
-            });
-            move |coordinate: f64| {
-                if !normalized {
-                    [coordinate; S]
-                } else if same_growth {
+            let scales: [f64; N] = std::array::from_fn(|i| initial[i] * drifts[i].exp());
+            move |coordinate: f64| -> Result<[f64; S]> {
+                let row = if same_growth {
                     let log = growth[0][1] * coordinate;
                     if screen[0] && sign * log < group_cutoff[0] {
-                        return std::array::from_fn(|i| if S == 1 { outside } else { strikes[i] });
+                        return Ok(std::array::from_fn(|i| {
+                            if S == 1 { outside } else { strikes[i] }
+                        }));
                     }
                     let factor = log.exp();
                     std::array::from_fn(|i| scales[i] * factor)
@@ -1201,7 +1140,11 @@ impl MonteCarloVanillaEngine {
                         }
                         factors[source].map_or(strikes[i], |factor| scales[i] * factor)
                     })
+                };
+                if check_spots && row.iter().any(|spot| !spot.is_finite() || *spot <= 0.0) {
+                    return Err(unstable());
                 }
+                Ok(row)
             }
         };
         let policy_bytes = if policy.is_some() {
@@ -1209,19 +1152,12 @@ impl MonteCarloVanillaEngine {
         } else {
             0
         };
-        let stored_paths = if normalized { samples } else { reserved_paths };
-        let path_values = stored_paths.saturating_mul(intervals);
-        let reverse = normalized && path_values > PREFERRED_PATH_WORKSPACE / size_of::<f64>();
+        let path_values = samples.saturating_mul(intervals);
+        let reverse = path_values > PREFERRED_PATH_WORKSPACE / size_of::<f64>();
         let workspace = if reverse {
             reverse_workspace::<N, S>(settings, reserved_paths, samples, intervals, policy_bytes)
         } else {
-            exercise_window::<N, S>(
-                settings,
-                reserved_paths,
-                stored_paths,
-                intervals,
-                policy_bytes,
-            )
+            exercise_window::<N, S>(settings, reserved_paths, samples, intervals, policy_bytes)
         };
         let (window, workspace_bytes, work) = match workspace {
             Err(Error::InvalidInput(_)) if !same_growth => return scalar(),
@@ -1242,14 +1178,14 @@ impl MonteCarloVanillaEngine {
             };
             if let Some(index) = cache
                 .iter()
-                .position(|(previous, _)| normalized && window == intervals && *previous == key)
+                .position(|(previous, _)| window == intervals && *previous == key)
             {
                 let entry = cache.remove(index);
                 let found = Arc::clone(&entry.1);
                 cache.push(entry);
                 return (false, Some(found));
             }
-            let retain = normalized && window == intervals && path_values <= MAX_CACHED_PATH_VALUES;
+            let retain = window == intervals && path_values <= MAX_CACHED_PATH_VALUES;
             let mut stored: usize = cache.iter().map(|(key, _)| key.storage_bytes()).sum();
             let retained_limit =
                 MAX_CACHED_PATH_VALUES.saturating_sub(path_values) * size_of::<f64>();
@@ -1272,8 +1208,6 @@ impl MonteCarloVanillaEngine {
             intervals,
             window,
             seed,
-            anchor,
-            growth: growth[0],
             sobol: sobol.as_deref(),
         };
         let mut window_start = if reverse {
@@ -1290,7 +1224,7 @@ impl MonteCarloVanillaEngine {
             let begin = block_index * BLOCK_SIZE;
             let end = ((block_index + 1) * BLOCK_SIZE).min(samples);
             let path_count = exercise_paths.block_path_count(begin, end);
-            let coordinate_count = exercise_paths.block_coordinate_count(begin, end);
+            let coordinate_count = end - begin;
             block.coordinates = if reverse {
                 let mut values = american_workspace(coordinate_count)?;
                 values.resize(coordinate_count, 0.0);
@@ -1312,7 +1246,7 @@ impl MonteCarloVanillaEngine {
                 block_index,
                 &block.coordinates[block.coordinates.len() - coordinate_count..],
                 |coordinate| {
-                    let row = terminal(coordinate);
+                    let row = terminal(coordinate)?;
                     spots.push(row);
                     cash.push(std::array::from_fn(|i| {
                         payoff(strike_spot(row, i), strikes[i])
@@ -1381,8 +1315,7 @@ impl MonteCarloVanillaEngine {
                     }
                     let mut matrices = [[[0.0; 4]; 3]; N];
                     let begin = index * BLOCK_SIZE;
-                    let width = exercise_paths
-                        .block_coordinate_count(begin, (begin + BLOCK_SIZE).min(samples));
+                    let width = BLOCK_SIZE.min(samples - begin);
                     let values = &block.coordinates[row * width..(row + 1) * width];
                     let mut states = block.spots.iter_mut().zip(&mut block.cash);
                     exercise_paths.visit_row(index, values, |value| {
@@ -1392,7 +1325,7 @@ impl MonteCarloVanillaEngine {
                         if decide {
                             apply_exercise(*spots, cash, &coefficients)?;
                         }
-                        *spots = spots_at_step(value);
+                        *spots = spots_at_step(value)?;
                         for (index, (cash, matrix)) in
                             cash.iter_mut().zip(&mut matrices).enumerate()
                         {
@@ -1915,15 +1848,13 @@ fn checkpoint_replay_preserves_pseudorandom_and_sobol_paths() -> Result<()> {
                 intervals,
                 window: intervals,
                 seed: 1729,
-                anchor: None,
-                growth: [0.0001, 0.02],
                 sobol: sequence,
             };
             let windowed = ExercisePaths { window: 6, ..full };
             for block_index in 0..samples.div_ceil(BLOCK_SIZE) {
                 let begin = block_index * BLOCK_SIZE;
                 let end = (begin + BLOCK_SIZE).min(samples);
-                let count = full.block_coordinate_count(begin, end);
+                let count = end - begin;
                 let (expected, _) = full.generate(block_index, count)?;
                 assert_eq!(
                     expected.len(),

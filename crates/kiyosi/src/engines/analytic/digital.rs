@@ -1,7 +1,5 @@
-use std::f64::consts::PI;
-
 use crate::engines::{Payoff, analytic::european::black_scholes_arguments};
-use crate::numerics::weighted_cdf;
+use crate::numerics::{LOG_DENSITY, weighted_cdf};
 use crate::{
     DigitalOption, Greek, GreeksRequest, PricingContext, PricingEngine, PricingResult, Result,
     Timestamp,
@@ -48,7 +46,6 @@ impl AnalyticDigitalEngine {
         let (risk_log, dividend_log) = context.log_discounts(expiry)?;
         let spot = context.spot_price();
         let sign = payoff.sign;
-        let width = sigma * root;
         let moneyness =
             context.log_forward_moneyness(expiry, payoff.strike, dividend_log - risk_log);
         let (d1, d2) = black_scholes_arguments(moneyness, sigma, root);
@@ -63,7 +60,7 @@ impl AnalyticDigitalEngine {
         let log_spot = spot.ln();
         let density = |log_weight: f64| {
             if d.is_finite() {
-                (log_weight - 0.5 * d * d - 0.5 * (2.0 * PI).ln()).exp()
+                (log_weight - 0.5 * d * d + LOG_DENSITY).exp()
             } else {
                 0.0
             }
@@ -77,17 +74,16 @@ impl AnalyticDigitalEngine {
             result.set(request, Greek::Delta, delta)?;
         }
         if request.has(Greek::Gamma) {
-            let forward = d1 - 0.5 * width;
             let weight = if asset {
                 discount - log_spot
             } else {
                 amount.ln() + discount - 2.0 * log_spot
             };
             let gamma_sign = if asset { sign } else { -sign };
-            let gamma = if forward == 0.0 {
+            let gamma = if moneyness == 0.0 {
                 gamma_sign * density(weight - 2.0_f64.ln() - log_width)
             } else {
-                let numerator = if asset { width - d1 } else { width + d2 };
+                let numerator = if asset { -d2 } else { d1 };
                 if numerator == 0.0 {
                     0.0
                 } else {

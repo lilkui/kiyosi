@@ -23,17 +23,13 @@ pub(super) fn survival(
     if variance == 0.0 {
         return Ok([1.0, 0.0, 0.0]);
     }
-    if !variance.is_finite() || variance <= 0.0 {
+    if !variance.is_finite() {
         return Err(unstable());
     }
     let mut sum = [0.0; 3];
     let mut converged = false;
     if variance < 0.25 {
-        let inverse_variance = if variance.is_normal() {
-            variance.recip()
-        } else {
-            f64::INFINITY
-        };
+        let inverse_variance = variance.recip();
         sum[0] = -(-2.0 * (x / ratio) * (y / ratio)).exp_m1();
         let mut add = |k: f64, direct: bool| {
             let exponent = if direct {
@@ -46,22 +42,12 @@ pub(super) fn survival(
             if k != 0.0 {
                 sum[0] += sign * weight;
             }
-            if derivatives {
+            if derivatives && weight != 0.0 {
                 let numerator = if direct { 2.0 * k } else { -2.0 * (y + k) };
-                if numerator != 0.0 {
-                    let slope = numerator * inverse_variance;
-                    let first = weight * slope;
-                    let second = first * slope;
-                    if weight.is_normal() && first.is_normal() && second.is_normal() {
-                        sum[1] += sign * first;
-                        sum[2] += sign * second;
-                    } else {
-                        // Preserve derivatives when variance or weight underflows.
-                        let log_slope = numerator.abs().ln() - 2.0 * ratio.ln();
-                        sum[1] += sign * (exponent + log_slope).exp().copysign(numerator);
-                        sum[2] += sign * (exponent + 2.0 * log_slope).exp();
-                    }
-                }
+                let slope = numerator * inverse_variance;
+                let first = sign * weight * slope;
+                sum[1] += first;
+                sum[2] += first * slope;
             }
             weight
         };
