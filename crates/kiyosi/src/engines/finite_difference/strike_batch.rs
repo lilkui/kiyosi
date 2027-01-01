@@ -472,9 +472,7 @@ impl BoundaryTerm {
         let strike = forward.clamp(range[0], range[1]);
         let moneyness = crate::numerics::log_ratio(self.spot, strike) + (dividend - risk);
         let (d1, d2) = super::black_scholes_arguments(moneyness, sigma, self.remaining.sqrt());
-        let limit = if d2.is_nan() || d1.is_nan() {
-            return None;
-        } else if strike < forward {
+        let limit = if strike < forward {
             super::weighted_cdf(strike, risk, -d2)
         } else {
             super::weighted_cdf(self.spot, dividend, d1)
