@@ -40,16 +40,12 @@ impl DeterministicAverage {
         change: f64,
     ) -> (f64, f64) {
         let residual = terms.strike_residual(valuation, strike, reference);
-        let magnitude = reference.max(residual.abs());
-        // Preserve tiny cash changes and leave room to add large ones before discounting.
-        let scale = if magnitude < 1.0 {
-            f64::from_bits((1023 + 512) << 52)
-        } else if magnitude > 0.5 * f64::MAX {
-            0.5
+        if residual == 0.0 {
+            // Discount the growth before rounding it to a cash amount.
+            (change, reference)
         } else {
-            1.0
-        };
-        (change.mul_add(reference * scale, -residual * scale), scale)
+            (change.mul_add(reference, -residual), 1.0)
+        }
     }
 
     fn distance(self, terms: &AverageTerms, valuation: Timestamp, strike: f64) -> f64 {
@@ -89,12 +85,7 @@ impl DeterministicAverage {
             Self::ArithmeticChange { reference, change } => {
                 let (distance, scale) =
                     Self::arithmetic_distance(terms, valuation, strike, reference, change);
-                let payoff = (sign * distance).max(0.0);
-                if log_discount == 0.0 {
-                    payoff / scale
-                } else {
-                    scaled_cash(payoff, log_discount - scale.ln())
-                }
+                discounted_product(scale, (sign * distance).max(0.0), log_discount)
             }
             Self::Cash(average) => {
                 let payoff = (sign * (average - strike)).max(0.0);
