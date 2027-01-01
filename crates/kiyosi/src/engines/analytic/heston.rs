@@ -766,7 +766,7 @@ fn affine_tail_decay(model: &HestonParameters, time: f64, frequency: f64) -> f64
     // and bound the finite-time corrections by |g exp(-d*time)|.
     let g = (a + b.abs()) / (a - b.abs());
     let residual = g * (-elapsed).exp();
-    if !residual.is_finite() || residual >= 1.0 {
+    if residual >= 1.0 {
         return 0.0;
     }
     // Beyond elapsed = 1, a * exp(-a*time) decreases as well.
@@ -778,11 +778,7 @@ fn affine_tail_decay(model: &HestonParameters, time: f64, frequency: f64) -> f64
     }
     let decay = model.initial_variance() / xi_squared * terminal
         + (model.mean_reversion_speed() * model.long_run_variance() / xi_squared) * drift;
-    if decay.is_finite() {
-        decay.max(0.0)
-    } else {
-        0.0
-    }
+    if decay.is_finite() { decay } else { 0.0 }
 }
 
 fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
@@ -818,14 +814,10 @@ fn tail_modulus_bound(f: &Integrand<'_>, frequency: f64) -> f64 {
     let ratio = kappa / gamma;
     let loading = (s / gamma) * (-2.0 * (-elapsed).exp_m1())
         / (1.0 + ratio + (1.0 - ratio) * (-elapsed).exp());
-    let heston = if loading.is_normal() && elapsed.is_normal() {
-        let reversion = (0.25 * f.time * kappa) * f.model.long_run_variance();
-        let extra = if reversion.is_normal() {
-            reversion * loading
-        } else {
-            0.0
-        };
-        damping(initial * loading * 0.5 + extra)
+    let reversion = 0.25 * f.time * kappa * f.model.long_run_variance();
+    let decay = initial * loading * 0.5 + reversion * loading;
+    let heston = if decay.is_finite() {
+        damping(decay)
     } else {
         1.0
     };
