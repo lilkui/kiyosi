@@ -558,11 +558,9 @@ fn prepare_rollback<T: AutocallableTerms>(
             expiry_levels.push(ki.level);
         }
     }
-    for r in note
-        .events()
-        .iter()
-        .filter(|r| r.time() > context.valuation_time())
-    {
+    let events = note.events();
+    let pending = events.partition_point(|r| r.time() <= context.valuation_time());
+    for r in &events[pending..] {
         let first = levels.len();
         if r.has_knock_out() {
             levels.push(r.knock_out_level());
