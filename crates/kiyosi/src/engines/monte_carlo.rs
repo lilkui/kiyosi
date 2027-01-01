@@ -545,6 +545,21 @@ mod tests {
     }
 
     #[test]
+    fn failed_draws_reach_the_price_check_even_in_zero_payoff_blocks() {
+        for draw in [f64::NAN, f64::INFINITY] {
+            let mut block = Moments::default();
+            block.add(draw, false);
+            let mut total = Moments::default();
+            total.add(0.0, false);
+            total.merge(block, false);
+            assert!(matches!(
+                scaled_value(total.scale, total.mean, 0.0),
+                Err(Error::ComputationFailure(_))
+            ));
+        }
+    }
+
+    #[test]
     fn moments_collect_variance_only_when_requested() {
         for variance in [false, true] {
             let mut sample = Moments::default();
@@ -1150,7 +1165,7 @@ impl MonteCarloVanillaEngine {
         };
         let ([total], [pairs], seed) =
             path_samples(self.settings.sampling, 1, statistics, |normals| {
-                Ok([payoff.at_normal(normals[0])?])
+                Ok([payoff.at_normal(normals[0])])
             })?;
         Ok((total, pairs, payoff.log_scale, Some(seed)))
     }
@@ -1162,7 +1177,7 @@ impl MonteCarloVanillaEngine {
         let (totals, _, seed) = path_samples(self.settings.sampling, 1, false, |normals| {
             let mut values = [0.0; N];
             for (value, payoff) in values.iter_mut().zip(payoffs) {
-                *value = payoff.at_normal(normals[0])?;
+                *value = payoff.at_normal(normals[0]);
             }
             Ok(values)
         })?;
@@ -1170,7 +1185,11 @@ impl MonteCarloVanillaEngine {
             .iter()
             .zip(payoffs)
             .map(|(sample, payoff)| {
-                PricingResult::new(scaled_value(sample.scale, sample.mean, payoff.log_scale)?)
+                PricingResult::new(discounted_product(
+                    sample.scale,
+                    sample.mean,
+                    payoff.log_scale,
+                ))
             })
             .collect::<Result<_>>()?;
         Ok((results, seed))
@@ -1257,19 +1276,15 @@ struct TerminalPayoff {
 }
 
 impl TerminalPayoff {
-    fn at_normal(&self, normal: f64) -> Result<f64> {
+    fn at_normal(&self, normal: f64) -> f64 {
         let distance = self.diffusion.mul_add(normal, self.moneyness);
-        let payoff = if self.sign * distance <= 0.0 {
+        if self.sign * distance <= 0.0 {
             0.0
         } else if self.sign < 0.0 {
             -distance.exp_m1()
         } else {
             -(-distance).exp_m1() * (self.diffusion * normal).exp()
-        };
-        if !payoff.is_finite() {
-            return Err(unstable());
         }
-        Ok(payoff)
     }
 }
 
@@ -2247,8 +2262,9 @@ impl Moments {
             self.scale = value.abs();
         }
         self.count += 1;
+        // Keep a failed draw visible even before the first nonzero sample.
         let value = if self.scale == 0.0 {
-            0.0
+            value
         } else {
             value / self.scale
         };

@@ -88,10 +88,14 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
             let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
             scale += risk;
         }
-        if future < dates.len() {
-            model
-                .dividend_curve()
-                .validate_time(dates[dates.len() - 1])?;
+        let volatility = model.volatility();
+        if let Some(&last) = dates[future..].last() {
+            model.dividend_curve().validate_time(last)?;
+            if !(volatility * valuation.years_until(last).sqrt()).is_finite() {
+                return Err(Error::ComputationFailure(
+                    "non-finite range transition".into(),
+                ));
+            }
         }
         let lower = if option.lower_bound() == 0.0 {
             f64::NEG_INFINITY
@@ -105,7 +109,6 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
             f64::INFINITY
         };
         let mut log_expected_hits = f64::NEG_INFINITY;
-        let volatility = model.volatility();
         for date in &dates[future..] {
             crate::cancellation::check()?;
             let (carry, _) = context.covered_forward_factors(*date)?;
@@ -123,11 +126,6 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
             }
             let root = valuation.years_until(*date).sqrt();
             let deviation = volatility * root;
-            if !deviation.is_finite() {
-                return Err(Error::ComputationFailure(
-                    "non-finite range transition".into(),
-                ));
-            }
             let standardized_bound = |bound| {
                 let moneyness = context.log_forward_moneyness(*date, bound, carry);
                 standardize(-moneyness, volatility, root) + 0.5 * deviation

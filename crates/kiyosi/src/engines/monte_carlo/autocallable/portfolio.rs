@@ -1163,24 +1163,16 @@ impl Event {
             knock_out: event.knock_out,
             coupon_barrier: event.coupon_barrier,
             // Defer unrepresentable cashflows until a path actually pays them.
-            payments: [false, true].map(|hit| {
-                [false, true].map(|due| {
-                    event
-                        .discounted_payment(due, hit, discount)
-                        .unwrap_or(f64::NAN)
-                })
-            }),
+            payments: [false, true]
+                .map(|hit| [false, true].map(|due| event.discounted_payment(due, hit, discount))),
         }
     }
 
-    fn pay(&self, lane: &mut Lane, log_return: f64) -> Result<bool> {
+    fn pay(&self, lane: &mut Lane, log_return: f64) -> bool {
         let hit = self.knock_out.is_some_and(|level| log_return >= level);
         let due = log_return >= self.coupon_barrier;
         lane.cash += self.payments[usize::from(hit)][usize::from(due)];
-        if !lane.cash.is_finite() {
-            return Err(unstable());
-        }
-        Ok(hit)
+        hit
     }
 }
 
@@ -1426,7 +1418,9 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
             if base.steps[step].observe_knock_in {
                 minimum = minimum.min(log_return);
             }
-            let mut apply = |(index, action): &(usize, SharedAction), live: &mut [usize]| {
+            let mut apply = |(index, action): &(usize, SharedAction),
+                             live: &mut [usize]|
+             -> Result<()> {
                 let lane = &mut states[*index];
                 if lane.terminated {
                     return Ok(());
@@ -1442,9 +1436,6 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                                     .partition_point(|&(level, _)| level <= log_return);
                             if crossed > lane.next_threshold {
                                 let cash = lane.cash + event.payments[1][0];
-                                if !cash.is_finite() {
-                                    return Err(unstable());
-                                }
                                 sums.add(strip.offset + lane.next_threshold, cash);
                                 if crossed < strip.levels.len() {
                                     sums.add(strip.offset + crossed, -cash);
@@ -1453,7 +1444,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                             }
                             crossed == strip.levels.len()
                         } else {
-                            event.pay(lane, log_return)?
+                            event.pay(lane, log_return)
                         }
                     }
                     SharedAction::Maturity(discount) => {
@@ -1466,9 +1457,6 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                         knock_in(lane, floor);
                         let cash = lane.cash
                             + plan.discounted_terminal(log_return, lane.knocked_in, *discount)?;
-                        if !cash.is_finite() {
-                            return Err(unstable());
-                        }
                         if let Some(strip) =
                             strip.filter(|strip| strip.variation == PortfolioVariation::KnockOut)
                         {
@@ -1481,9 +1469,6 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                                     let hit = lane.cash
                                         + plan.discounted_terminal(log_return, true, *discount)?;
                                     let difference = hit - cash;
-                                    if !difference.is_finite() {
-                                        return Err(unstable());
-                                    }
                                     sums.add(strip.offset + start, difference);
                                 }
                             }
@@ -1630,9 +1615,6 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
             knock_in(lane, floor);
             lane.cash +=
                 plan.discounted_terminal(log_return, lane.knocked_in, self.expiry_discount)?;
-            if !lane.cash.is_finite() {
-                return Err(unstable());
-            }
         }
         Ok(())
     }
@@ -1672,7 +1654,7 @@ fn observe(
         let lane = &mut states[index];
         let event = &events[index];
         knock_in(lane, minimum);
-        if !event.pay(lane, log_return)? {
+        if !event.pay(lane, log_return) {
             if survivors != position {
                 live[survivors] = index;
             }

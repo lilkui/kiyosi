@@ -434,12 +434,6 @@ impl Accumulator {
                 self.observation_clock_time(),
             )?
         };
-        let Ok(total) = u32::try_from(fixings.len()) else {
-            return Ok(None);
-        };
-        if !(f64::from(total) * self.daily_quantity()).is_finite() {
-            return Ok(None);
-        }
         let future = &observations[observations.partition_point(|&time| time <= valuation)..];
         let expiry_only = (future.last() != Some(&expiry)).then_some(expiry);
         let mut events = Vec::with_capacity(future.len() + usize::from(expiry_only.is_some()));

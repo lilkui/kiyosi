@@ -55,17 +55,14 @@ pub(super) fn checked_price(
     [risk_log, dividend_log]: [f64; 2],
     relative_upper_error: f64,
 ) -> Result<f64> {
-    if !value.is_finite() {
-        return Err(unstable());
-    }
     if !payoff.is_digital() {
         let scale = scaled(spot, dividend_log).max(scaled(payoff.strike, risk_log));
         let value = crate::numerics::checked_with_scale(value, scale)?;
-        return Ok(value.max(if payoff.is_american() {
-            payoff.value(spot)
+        return Ok(if payoff.is_american() {
+            value.max(payoff.value(spot))
         } else {
-            0.0
-        }));
+            value
+        });
     }
     let bound = scaled(
         payoff.payout().unwrap_or(spot),
@@ -75,17 +72,11 @@ pub(super) fn checked_price(
             dividend_log
         },
     );
-    let tolerance = 64.0 * f64::EPSILON * bound;
-    let upper_error = bound * relative_upper_error;
-    if value < -tolerance
-        || value - bound
-            > tolerance
-                + if upper_error.is_finite() {
-                    upper_error
-                } else {
-                    0.0
-                }
-    {
+    if !value.is_finite() {
+        return Err(unstable());
+    }
+    let tolerance = 64.0 * f64::EPSILON;
+    if value < -tolerance * bound || value - bound > (tolerance + relative_upper_error) * bound {
         return Err(Error::ComputationFailure(
             "finite-difference digital price violates payoff bounds".into(),
         ));

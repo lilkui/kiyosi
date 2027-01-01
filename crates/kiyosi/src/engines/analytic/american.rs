@@ -182,9 +182,6 @@ fn bjerksund_call(
     static QUADRATURE: LazyLock<BivariateQuadrature> =
         LazyLock::new(|| bivariate_quadrature((0.5 * (5.0_f64.sqrt() - 1.0)).sqrt()));
 
-    if time == 0.0 {
-        return Ok((spot - strike).max(0.0));
-    }
     if dividend <= 0.0 {
         return Ok(european_value);
     }
@@ -203,7 +200,7 @@ fn bjerksund_call(
     } else {
         (root - offset) / variance
     };
-    if variance == 0.0 || !variance.is_finite() || !excess.is_finite() || excess <= 0.0 {
+    if variance == 0.0 || !excess.is_finite() || excess <= 0.0 {
         return Err(Error::ComputationFailure(
             "Bjerksund-Stensland exercise exponent is numerically unstable".into(),
         ));
@@ -379,9 +376,11 @@ impl PricingEngine<AmericanOption> for BjerksundStenslandVanillaEngine {
         let valuation = context.valuation_time();
         let expiry = option.expiry_time();
         let time = valuation.years_until(expiry);
-        context.validate_curve_coverage(option.expiry_time())?;
         let call = option.option_type() == OptionType::Call;
-        if time > 0.0 && (if call { rate } else { dividend }) < 0.0 {
+        if time == 0.0 {
+            return AnalyticEuropeanEngine.price(option.vanilla(), context);
+        }
+        if (if call { rate } else { dividend }) < 0.0 {
             return Err(Error::UnsupportedOperation(
                 "Bjerksund-Stensland requires a non-negative transformed interest rate".into(),
             ));

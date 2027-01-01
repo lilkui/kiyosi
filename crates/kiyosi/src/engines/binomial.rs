@@ -448,10 +448,7 @@ fn banded_american(
                 // Use the original spot at the root, as in the full rollback.
                 exercised = exercise > 0.0 && exercise > continuation;
             }
-            *value = continuation.max(exercise);
-            if !value.is_finite() {
-                return Err(unstable());
-            }
+            *value = exercise_value(continuation, exercise);
             node_spot *= step_up;
         }
         std::mem::swap(&mut values, &mut next);
@@ -896,7 +893,7 @@ fn native(
             })?
         };
         let price = if payoff.is_american() {
-            price.max(payoff.value(spot))
+            exercise_value(price, payoff.value(spot))
         } else {
             price
         };
@@ -935,6 +932,15 @@ fn native(
         budget,
     )?;
     values.with_greeks(payoff.sign, spot, [up, down, up * up], request, steps)
+}
+
+// f64::max would replace a failed continuation with a finite exercise value.
+fn exercise_value(continuation: f64, intrinsic: f64) -> f64 {
+    if intrinsic > continuation {
+        intrinsic
+    } else {
+        continuation
+    }
 }
 
 fn full_american<const N: usize>(
@@ -977,13 +983,12 @@ fn full_american<const N: usize>(
         let mut asset = lowest;
         for node in 0..=level {
             let intrinsic = exercise(asset);
-            let value = std::array::from_fn(|lane| {
-                rollback(values[node][lane], values[node + 1][lane]).max(intrinsic[lane])
+            values[node] = std::array::from_fn(|lane| {
+                exercise_value(
+                    rollback(values[node][lane], values[node + 1][lane]),
+                    intrinsic[lane],
+                )
             });
-            if value.iter().any(|v| !v.is_finite()) {
-                return Err(unstable());
-            }
-            values[node] = value;
             asset *= up_squared;
         }
         lowest *= up;
@@ -1001,7 +1006,7 @@ fn full_american<const N: usize>(
             price: if exercised {
                 intrinsic[lane]
             } else {
-                continuation.max(lattice_intrinsic[lane])
+                exercise_value(continuation, lattice_intrinsic[lane])
             },
             first: first.map(|row| row[lane]),
             second: second.map(|row| row[lane]),

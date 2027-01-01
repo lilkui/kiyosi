@@ -2417,8 +2417,7 @@ struct Operator {
     nx: usize,
     rows: usize,
     variance_base: Vec<[f64; 3]>,
-    volatilities: Vec<f64>,
-    asset_stencils: Option<Vec<super::grid::PreparedLogStencil>>,
+    variances: Vec<f64>,
     mixed: Vec<f64>,
     dx: Vec<[f64; 3]>,
     dv: Vec<[f64; 3]>,
@@ -2475,10 +2474,10 @@ impl Operator {
             coefficients
         };
         let mut variance_base = vec![[0.0; 3]; dynamic_rows];
-        let mut volatilities = Vec::new();
+        let mut variances = Vec::new();
         let mut mixed = vec![0.0; rows];
         if let Some(nodes) = variance {
-            volatilities.reserve_exact(dynamic_rows);
+            variances.reserve_exact(dynamic_rows);
             for (j, &value) in nodes.iter().take(dynamic_rows).enumerate() {
                 if j % 1024 == 0 {
                     crate::cancellation::check()?;
@@ -2494,15 +2493,14 @@ impl Operator {
                 if variance_base[j].iter().any(|x| !x.is_finite()) || !mixed[j].is_finite() {
                     return Err(unstable());
                 }
-                volatilities.push(value.sqrt());
+                variances.push(value);
             }
         }
         Ok(Self {
             nx,
             rows,
             variance_base,
-            volatilities,
-            asset_stencils: asset.prepared_stencils()?,
+            variances,
             mixed,
             dx: derivatives(&asset.nodes),
             dv: variance.map_or_else(Vec::new, derivatives),
@@ -2564,36 +2562,21 @@ impl Operator {
                 }
             }
         }
-        let fallback_volatility = deterministic.sqrt();
-        let volatilities = &self.volatilities;
-        let asset_stencils = &self.asset_stencils;
+        let variances = &self.variances;
         let carry = rate - dividend;
         let tile_width = nx * ASSET_LANES;
-        let coefficients_for = |first_row, assets: &mut [[f64; 3]]| {
+        let coefficients_for = |first_row, assets: &mut [[f64; 3]]| -> Result<()> {
             for (lane, coefficients) in assets.chunks_exact_mut(nx).enumerate() {
                 crate::cancellation::check()?;
-                let volatility = volatilities
+                let variance = variances
                     .get(first_row + lane)
                     .copied()
-                    .unwrap_or(fallback_volatility);
-                let interior = &mut coefficients[1..nx - 1];
-                let variance = volatility * volatility;
-                if let Some(stencils) = asset_stencils
-                    .as_ref()
-                    .filter(|_| super::grid::PreparedLogStencil::bounded([variance, rate, carry]))
-                {
-                    for (row, stencil) in interior.iter_mut().zip(stencils) {
-                        *row = stencil.coefficients(rate, carry, variance);
-                        row[1] += rate / 2.0;
-                    }
-                    continue;
-                }
-                for (i, row) in interior.iter_mut().enumerate() {
-                    *row = asset_grid.coefficients(i + 1, rate, dividend, volatility);
+                    .unwrap_or(deterministic);
+                for (i, row) in coefficients[1..nx - 1].iter_mut().enumerate() {
+                    *row = asset_grid
+                        .stencil(i + 1)
+                        .coefficients(rate, carry, variance);
                     row[1] += rate / 2.0;
-                    if row.iter().any(|x| !x.is_finite()) {
-                        return Err(unstable());
-                    }
                 }
             }
             Ok(())
@@ -3084,9 +3067,9 @@ impl Operator {
                 crate::cancellation::check()?;
                 if N == 1 {
                     let edges = [edges[0][0], edges[1][0]];
-                    solve_asset_tile(tile.as_flattened_mut(), factors, edges)?;
+                    solve_asset_tile(tile.as_flattened_mut(), factors, edges);
                 } else {
-                    solve_packed_asset_tile(tile, factors, edges)?;
+                    solve_packed_asset_tile(tile, factors, edges);
                 }
             }
             Ok(())
@@ -3210,19 +3193,15 @@ fn transpose_variance_strip(strip: &mut [&mut [f64]], factors: &[[f64; 3]]) -> R
     Ok(())
 }
 
-fn solve_asset_tile(tile: &mut [f64], factors: &[AssetFactor], edges: [f64; 2]) -> Result<()> {
+fn solve_asset_tile(tile: &mut [f64], factors: &[AssetFactor], edges: [f64; 2]) {
     if tile.len() == ASSET_LANES * factors.len() {
-        solve_asset_rows::<true>(tile, factors, edges)
+        solve_asset_rows::<true>(tile, factors, edges);
     } else {
-        solve_asset_rows::<false>(tile, factors, edges)
+        solve_asset_rows::<false>(tile, factors, edges);
     }
 }
 
-fn solve_asset_rows<const FULL: bool>(
-    tile: &mut [f64],
-    factors: &[AssetFactor],
-    edges: [f64; 2],
-) -> Result<()> {
+fn solve_asset_rows<const FULL: bool>(tile: &mut [f64], factors: &[AssetFactor], edges: [f64; 2]) {
     let nx = factors.len();
     let mut rows = tile.chunks_exact_mut(nx);
     let mut rows: [&mut [f64]; ASSET_LANES] =
@@ -3263,18 +3242,14 @@ fn solve_asset_rows<const FULL: bool>(
     for row in &mut rows[..lanes] {
         row[0] = edges[0];
         row[nx - 1] = edges[1];
-        if row.iter().any(|value| !value.is_finite()) {
-            return Err(unstable());
-        }
     }
-    Ok(())
 }
 
 fn solve_packed_asset_tile<const N: usize>(
     tile: &mut [[f64; N]],
     factors: &[AssetFactor],
     [left, right]: [[f64; N]; 2],
-) -> Result<()> {
+) {
     let nx = factors.len();
     for (variance, row) in tile.chunks_exact_mut(nx).enumerate() {
         row[0] = left;
@@ -3295,15 +3270,7 @@ fn solve_packed_asset_tile<const N: usize>(
             }
             next = *cell;
         }
-        if interior
-            .as_flattened()
-            .iter()
-            .any(|value| !value.is_finite())
-        {
-            return Err(unstable());
-        }
     }
-    Ok(())
 }
 
 fn solve_variance_strip<const N: usize, const BLOCKED: bool>(

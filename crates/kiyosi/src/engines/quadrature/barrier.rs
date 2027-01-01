@@ -223,8 +223,8 @@ pub(in crate::engines) fn continuous_price(
     shift: f64,
 ) -> Result<f64> {
     let time = context.valuation_time().years_until(option.expiry_time());
-    let width = sigma * time.sqrt();
-    let drift = (rate - dividend - 0.5 * sigma * sigma) * time;
+    let drift_rate = rate - dividend - 0.5 * sigma * sigma;
+    let (_, width, log_discount) = super::transition(time, drift_rate, sigma, rate)?;
     let barrier = log_ratio(option.barrier_level(), context.spot_price()) + shift;
     let carry = (rate - dividend) * time;
     let mean_distance = |level| {
@@ -232,9 +232,6 @@ pub(in crate::engines) fn continuous_price(
     };
     let strike_mean = mean_distance(option.strike());
     let barrier_mean = mean_distance(option.barrier_level());
-    if width <= 0.0 || !width.is_finite() || !drift.is_finite() {
-        return Err(invalid_transition());
-    }
     let extent = settings.integration_standard_deviations;
     let upper = extent
         + if option.option_type() == OptionType::Call {
@@ -251,7 +248,6 @@ pub(in crate::engines) fn continuous_price(
     } else {
         -1.0
     };
-    let log_discount = -rate * time;
     let integrand = |z: f64, distance: f64, to_barrier: f64, log_measure: f64| {
         let live = if up {
             to_barrier >= 0.0
@@ -340,7 +336,7 @@ pub(in crate::engines) fn continuous_price(
             rebate,
             barrier,
             barrier_mean - shift,
-            drift / time,
+            drift_rate,
             sigma,
             time,
             rate,

@@ -160,15 +160,15 @@ impl PricingEngine for AnalyticEuropeanEngine {
         let rate = model.risk_free_curve().covered_forward_rate(valuation);
         let dividend = model.dividend_curve().covered_forward_rate(valuation);
         let log_density = -0.5 * d1 * d1 + LOG_DENSITY;
-        let regular = log_density.is_finite() && d2.is_finite() && (d1 * d2).is_finite();
+        let regular = (d1 * d2).is_finite();
         // Scale before exponentiation so representable derivatives survive tail underflow.
         let density = |weight: f64, factor: f64| {
-            if !regular || factor == 0.0 {
-                0.0
-            } else {
+            if regular {
                 (log_density + weight + factor.abs().ln())
                     .exp()
                     .copysign(factor)
+            } else {
+                0.0
             }
         };
         let log_width = sigma.ln() + root.ln();

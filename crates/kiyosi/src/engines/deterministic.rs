@@ -1344,7 +1344,7 @@ pub(super) fn barrier_value(
 pub(super) fn binary(contract: &Contract<'_>, context: &PricingContext) -> Result<f64> {
     let monitoring = contract.monitoring;
     match contract.settlement(context)? {
-        Settlement::Value(value) => return checked(scaled_cash(value, 0.0)),
+        Settlement::Value(value) => return checked(value),
         Settlement::AtExpiry => {}
         Settlement::Pending => {
             let touch = first_touch(

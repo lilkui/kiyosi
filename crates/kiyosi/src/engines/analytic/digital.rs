@@ -84,13 +84,8 @@ impl AnalyticDigitalEngine {
                 gamma_sign * density(weight - 2.0_f64.ln() - log_width)
             } else {
                 let numerator = if asset { -d2 } else { d1 };
-                if numerator == 0.0 {
-                    0.0
-                } else {
-                    gamma_sign
-                        * density(weight + numerator.abs().ln() - 2.0 * log_width)
-                            .copysign(numerator)
-                }
+                gamma_sign
+                    * density(weight + numerator.abs().ln() - 2.0 * log_width).copysign(numerator)
             };
             result.set(request, Greek::Gamma, gamma)?;
         }

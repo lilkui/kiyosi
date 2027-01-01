@@ -289,7 +289,6 @@ impl PricingEngine<EuropeanOption> for QuadratureVanillaEngine {
         let (rate, dividend, sigma) = crate::engines::flat_bsm(context)?;
         validate_life(option, context)?;
         let expiry = option.expiry_time();
-        context.validate_curve_coverage(expiry)?;
         let payoff = Payoff::vanilla(option.option_type(), option.strike(), false);
         if sigma == 0.0 {
             return crate::engines::deterministic::vanilla_to_expiry(
@@ -302,6 +301,7 @@ impl PricingEngine<EuropeanOption> for QuadratureVanillaEngine {
         if time == 0.0 {
             return Ok(payoff.value(context.spot_price()));
         }
+        context.validate_curve_coverage(expiry)?;
         let carry = (rate - dividend) * time;
         let (width, half_variance) = log_transition(sigma, time, carry)?;
         let forward = context.log_forward_moneyness(expiry, payoff.strike, carry);
@@ -471,9 +471,6 @@ fn european_price(
     let call = sign > 0.0;
     let density_center = if call { width } else { 0.0 };
     let upper = extent + density_center;
-    if !upper.is_finite() {
-        return Err(invalid_transition());
-    }
     let kink = -log_moneyness / width;
     let mut breaks = vec![-extent, upper];
     if kink > -extent && kink < upper {
@@ -542,7 +539,7 @@ fn american_curve(
     let drift_step = drift / intervals;
     let discount = -rate * time / intervals;
     let extent = settings.integration_standard_deviations * width + drift.abs();
-    if !extent.is_finite() || !discount.is_finite() || deviation <= 0.0 {
+    if !discount.is_finite() || deviation <= 0.0 {
         return Err(invalid_transition());
     }
     let nodes = integration_nodes(-extent, extent, settings.asset_step_count, &[0.0], 1)?;

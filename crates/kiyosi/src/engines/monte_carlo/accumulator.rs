@@ -91,15 +91,9 @@ impl MonteCarloAccumulatorEngine {
         option.validate_pricing(context)?;
         let (quantity, settlement) = option.initial(context);
         if let Some(value) = settlement {
-            if !value.is_finite() {
-                return Err(unstable());
-            }
             let mut moments = Moments::default();
             moments.add(value, false);
             return Ok((moments, moments, true, None));
-        }
-        if !quantity.is_finite() {
-            return Err(unstable());
         }
         context.validate_curve_coverage(option.expiry_time())?;
         let valuation = context.valuation_time();
@@ -177,11 +171,11 @@ impl MonteCarloAccumulatorEngine {
                         quantity += events[index].before;
                     }
                     if knock_out.is_some_and(|gap| sign * (gap + noise) >= 0.0) {
-                        return Ok([scaled_value(
+                        return Ok([crate::numerics::discounted_product(
                             quantity,
                             unit_payoff(spot_at(log_return)?, distance),
                             *log_discount,
-                        )?]);
+                        )]);
                     }
                     if let Some(events) = &fixed {
                         quantity += events[index].at;
@@ -193,15 +187,12 @@ impl MonteCarloAccumulatorEngine {
                                 1.0
                             };
                     }
-                    if !quantity.is_finite() {
-                        return Err(unstable());
-                    }
                 }
-                Ok([scaled_value(
+                Ok([crate::numerics::discounted_product(
                     quantity,
                     unit_payoff(spot_at(log_return)?, distance),
                     terminal_log_discount,
-                )?])
+                )])
             })?;
         Ok((moments, pairs, false, Some(seed)))
     }

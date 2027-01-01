@@ -643,18 +643,17 @@ fn reanchor_coupon(rate: f64, anchor: f64, quote: f64) -> f64 {
     if rate == anchor {
         return quote;
     }
-    // Scaling by a power of two leaves room for cancellation after a large spread.
-    let scale = if (rate - anchor + quote).is_finite() {
-        1.0
-    } else {
-        0.25
-    };
-    // Preserve a small quote or spread when the other terms nearly cancel.
+    // Add opposing terms first and preserve small spreads through cancellation.
     let mut sum = crate::numerics::Sum::default();
-    for term in [rate, -anchor, quote] {
-        sum.add(term * scale);
+    sum.add(rate);
+    if rate.is_sign_negative() == anchor.is_sign_negative() {
+        sum.add(-anchor);
+        sum.add(quote);
+    } else {
+        sum.add(quote);
+        sum.add(-anchor);
     }
-    sum.total() / scale
+    sum.total()
 }
 
 macro_rules! snowball_coupon {

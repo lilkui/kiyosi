@@ -388,7 +388,7 @@ impl MonteCarloAsianEngine {
                 return Ok((result, error));
             }
             Prepared::Geometric(payoff) => super::path_means(settings, 1, statistics, |normals| {
-                payoff.geometric(normals[0], request)
+                Ok(payoff.geometric(normals[0], request))
             })?,
             Prepared::Arithmetic(grid) => grid.sample(settings, request, statistics)?,
         };
@@ -429,10 +429,19 @@ impl MonteCarloAsianEngine {
         let start = o.averaging_start;
         let expiry = o.terms.expiry_time();
         let flat = rates.is_some();
-        context.validate_curve_horizon(expiry)?;
         let single = o.period() == 0.0;
         let strike = o.strike_residual(valuation, o.terms.strike(), 0.0);
-        if !geometric && !single && strike <= 0.0 {
+        let affine = !geometric && !single && strike <= 0.0;
+        let curves = if flat || single || affine {
+            context.validate_curve_horizon(expiry)?;
+            None
+        } else {
+            Some([
+                Curve::new(model.risk_free_curve(), valuation, expiry)?,
+                Curve::new(model.dividend_curve(), valuation, expiry)?,
+            ])
+        };
+        if affine {
             let average = ArithmeticAffine::new(o, context)?;
             let price = average.price(o.sign(), context.spot_price(), strike)?;
             let delta = if o.sign() > 0.0 {
@@ -460,14 +469,6 @@ impl MonteCarloAsianEngine {
         let log_discount = model
             .risk_free_curve()
             .covered_log_factor(valuation, expiry)?;
-        let curves = if flat || single {
-            None
-        } else {
-            Some([
-                Curve::new(model.risk_free_curve(), valuation, expiry)?,
-                Curve::new(model.dividend_curve(), valuation, expiry)?,
-            ])
-        };
         let carry_between = |from, to| match &curves {
             Some([risk, dividend]) => -risk.log_factor(from, to) + dividend.log_factor(from, to),
             None => rate * (to - from) - dividend * (to - from),
@@ -502,7 +503,7 @@ impl MonteCarloAsianEngine {
                 log_base_width: sigma.ln() + 0.5 * variance_time.ln(),
                 sign: o.sign(),
             };
-            if !p.mean.is_finite() || !p.width.is_finite() {
+            if !p.mean.is_finite() {
                 return Err(crate::engines::monte_carlo::unstable());
             }
             Ok(Prepared::Geometric(p))
@@ -550,16 +551,10 @@ impl MonteCarloAsianEngine {
                 lead_width_ratio: (lead / dt).sqrt(),
                 interval_forward,
             };
-            if [
-                p.drift,
-                p.width,
-                p.lead_drift,
-                p.lead_width,
-                p.interval_forward,
-            ]
-            .iter()
-            .chain(&interval_drifts)
-            .any(|v| !v.is_finite())
+            if [p.drift, p.lead_drift]
+                .iter()
+                .chain(&interval_drifts)
+                .any(|v| !v.is_finite())
             {
                 return Err(crate::engines::monte_carlo::unstable());
             }
@@ -618,7 +613,7 @@ impl ArithmeticGrid {
                 }
                 for ((moment, payoff), control) in moments.iter_mut().zip(payoffs).zip(&controls) {
                     if let Some(payoff) = payoff {
-                        let value = payoff.arithmetic(path, request, control.as_ref())?[0];
+                        let value = payoff.arithmetic(path, request, control.as_ref())[0];
                         moment.add(value, false);
                     }
                 }
@@ -655,7 +650,7 @@ impl ArithmeticGrid {
         let (mut means, error, seed) =
             super::path_means(settings, self.dimensions, statistics, |normals| {
                 let path = self.path(normals, control.is_some())?;
-                self.payoff.arithmetic(path, request, control.as_ref())
+                Ok(self.payoff.arithmetic(path, request, control.as_ref()))
             })?;
         if let Some(control) = control {
             for (mean, expected) in means.iter_mut().zip(control.expected) {
@@ -676,9 +671,9 @@ impl ArithmeticGrid {
         let lead_normal = if lead { normals[0] } else { 0.0 };
         let lead_growth = p.lead_drift + p.lead_width * lead_normal;
         let (mut growth, mut relative_sum, mut log_sum) = (0.0, 0.0, f64::NEG_INFINITY);
-        let (mut normal_sum, mut weighted_normals) = (0.0, 0.0);
+        let increments = &normals[usize::from(lead)..];
         let mut geometric_growth = 0.0;
-        for (index, &normal) in normals[usize::from(lead)..].iter().enumerate() {
+        for (index, &normal) in increments.iter().enumerate() {
             super::check_path_step(index)?;
             let drift = if interval_drifts.is_empty() {
                 p.drift
@@ -693,10 +688,6 @@ impl ArithmeticGrid {
             } / f64::from(p.step_count);
             if geometric {
                 geometric_growth += fraction * growth;
-            }
-            if p.width < f64::MIN_POSITIVE {
-                normal_sum += normal;
-                weighted_normals += fraction * normal_sum;
             }
             if growth > 600.0 || log_sum != f64::NEG_INFINITY {
                 // Above exp(600), unit offsets fall below floating-point precision.
@@ -724,7 +715,17 @@ impl ArithmeticGrid {
                 + lead_growth.exp()
                     * (rest * p.interval_forward.exp_m1() + relative_sum * p.interval_forward.exp())
         });
-        let vanishing_center = (weighted_normals + p.lead_width_ratio * lead_normal) / rest;
+        // If the step width underflows, sum the trapezoid weights in standard deviations.
+        let vanishing_center = if p.width < f64::MIN_POSITIVE {
+            let mut weighted = 0.0;
+            for (step, &normal) in (0..p.step_count).zip(increments.iter().rev()) {
+                super::check_path_step(step as usize)?;
+                weighted += (f64::from(step) + 0.5) * normal;
+            }
+            (weighted / f64::from(p.step_count) + p.lead_width_ratio * lead_normal) / rest
+        } else {
+            0.0
+        };
         Ok(ArithmeticPath {
             lead_growth,
             geometric_growth,
@@ -762,11 +763,11 @@ struct GeometricParameters {
 }
 
 impl GeometricParameters {
-    fn geometric(&self, normal: f64, request: GreeksRequest) -> Result<[f64; 3]> {
+    fn geometric(&self, normal: f64, request: GreeksRequest) -> [f64; 3] {
         let distance = self.mean + self.width * normal;
         let standardized = self.center + normal;
         if self.sign * standardized <= 0.0 {
-            return Ok([0.0; 3]);
+            return [0.0; 3];
         }
         let log_strike = self.strike.ln();
         let log_payoff = if distance.abs() < 1e-5 && standardized.is_finite() {
@@ -798,15 +799,8 @@ impl GeometricParameters {
         } else {
             0.0
         };
-        checked_sample([(log_payoff + self.log_discount).exp(), delta, gamma])
+        [(log_payoff + self.log_discount).exp(), delta, gamma]
     }
-}
-
-fn checked_sample(values: [f64; 3]) -> Result<[f64; 3]> {
-    if values.iter().any(|v| !v.is_finite()) {
-        return Err(crate::engines::monte_carlo::unstable());
-    }
-    Ok(values)
 }
 
 fn result(means: [f64; 3], request: GreeksRequest) -> Result<PricingResult> {
@@ -1107,7 +1101,7 @@ impl ArithmeticParameters {
         path: ArithmeticPath,
         request: GreeksRequest,
         control: Option<&GeometricControl>,
-    ) -> Result<[f64; 3]> {
+    ) -> [f64; 3] {
         let ArithmeticPath {
             lead_growth,
             geometric_growth,
@@ -1131,7 +1125,7 @@ impl ArithmeticParameters {
                     *value -= term;
                 }
             }
-            checked_sample(values)
+            values
         };
         let log_strike = self.strike.ln();
         if log_c >= log_strike {

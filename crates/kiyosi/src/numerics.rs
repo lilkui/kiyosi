@@ -246,12 +246,7 @@ pub(crate) fn nearby_product_log_ratio(left: [f64; 3], right: [f64; 3]) -> Optio
 }
 
 pub(crate) fn standardize(value: f64, volatility: f64, root: f64) -> f64 {
-    let width = volatility * root;
-    if width < f64::MIN_POSITIVE {
-        (value / volatility) / root
-    } else {
-        value / width
-    }
+    value / volatility / root
 }
 pub(crate) fn scaled_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
     if amount == 0.0 {
@@ -299,10 +294,10 @@ pub(crate) fn weighted_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
 }
 
 pub(crate) fn discounted_product(scale: f64, weight: f64, log_discount: f64) -> f64 {
-    if scale == 0.0 || weight == 0.0 {
-        return 0.0_f64.copysign(weight);
-    }
     let value = scale * weight;
+    if scale == 0.0 || weight == 0.0 || log_discount == 0.0 {
+        return value;
+    }
     let discount = log_discount.exp();
     if discount.is_normal() && value.is_normal() {
         value * discount

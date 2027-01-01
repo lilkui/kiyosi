@@ -160,10 +160,10 @@ impl Contract<'_> {
                 Ok(0.0)
             };
         }
-        context.validate_curve_coverage(option.expiry_time())?;
         if option.future_observation_times(valuation) == [option.expiry_time()] {
             return self.expiry_fixing_price(context);
         }
+        context.validate_curve_coverage(option.expiry_time())?;
         let spot = context.spot_price();
         let upper = option.barrier_type().is_up();
         let shift = analytic_log_shift(option, context, sigma)?;

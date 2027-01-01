@@ -239,13 +239,8 @@ impl AverageTerms {
         context: &PricingContext,
         geometric: bool,
     ) -> Result<DeterministicAverage> {
-        let model = context.bsm_parameters()?;
         let valuation = context.valuation_time();
         let expiry = self.terms.expiry_time();
-        let carry = |from, to| -> Result<f64> {
-            Ok(model.dividend_curve().log_factor(from, to)?
-                - model.risk_free_curve().log_factor(from, to)?)
-        };
         let start = self.averaging_start.max(valuation);
         let period = self.period();
         let spot = context.spot_price();
@@ -271,6 +266,12 @@ impl AverageTerms {
             };
         }
 
+        let model = context.bsm_parameters()?;
+        context.validate_curve_coverage(expiry)?;
+        let carry = |from, to| -> Result<f64> {
+            Ok(model.dividend_curve().covered_log_factor(from, to)?
+                - model.risk_free_curve().covered_log_factor(from, to)?)
+        };
         let mut arithmetic_change = Some(Sum::default());
         let mut log_total = f64::NEG_INFINITY;
         let mut cumulative = Sum::default();

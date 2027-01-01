@@ -298,7 +298,7 @@ impl AnalyticHestonEuropeanEngine {
         let log_moneyness = context.log_forward_moneyness(end, strike, dividend - risk);
         if model.vol_of_vol() == 0.0 {
             let sigma = average_variance(model, time).sqrt();
-            if !sigma.is_finite() || sigma <= 0.0 {
+            if sigma <= 0.0 {
                 return Err(computation());
             }
             return lognormal_price(

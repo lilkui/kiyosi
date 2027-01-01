@@ -232,13 +232,10 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
                 + c * (fa / (fc - fa)) * (fb / (fc - fb));
         }
         let quarter = a + (b - a) * 0.25;
-        if !trial.is_finite()
-            || trial <= quarter.min(b)
-            || trial >= quarter.max(b)
-            || (bisected && (trial - b).abs() >= 0.5 * (b - c).abs())
-            || (!bisected && (trial - b).abs() >= 0.5 * (c - d).abs())
-            || (bisected && (b - c).abs() <= s.parameter_tolerance)
-            || (!bisected && (c - d).abs() <= s.parameter_tolerance)
+        let previous = if bisected { b - c } else { c - d }.abs();
+        if !(quarter.min(b) < trial && trial < quarter.max(b))
+            || (trial - b).abs() >= 0.5 * previous
+            || previous <= s.parameter_tolerance
         {
             trial = a + (b - a) * 0.5;
             bisected = true;

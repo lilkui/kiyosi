@@ -297,11 +297,6 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
                 vol2 * lead + std::f64::consts::LN_2 + log_divided - 2.0 * log_average_growth;
             (variance / tau).sqrt()
         };
-        if !adjusted_vol.is_finite() {
-            return Err(Error::ComputationFailure(
-                "invalid arithmetic variance".into(),
-            ));
-        }
         if adjusted_vol == 0.0 {
             let distance = o.sign() * moneyness;
             if distance <= 0.0 {

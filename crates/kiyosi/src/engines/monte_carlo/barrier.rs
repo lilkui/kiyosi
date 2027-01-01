@@ -2,7 +2,7 @@ use super::{check_path_step, greeks, path_means_lazy, scaled_value, unstable};
 use crate::engines::analytic::barrier::{hit_value, resolved_price};
 use crate::engines::analytic::european::lognormal_price;
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::log_ratio;
+use crate::numerics::{log_ratio, scaled_cash};
 use crate::{
     AnalyticEuropeanEngine, BarrierOption, DoubleBarrierOption, Greek, GreeksRequest,
     NumericalShiftSettings, ObservationMode, OptionType, PricingContext, PricingEngine,
@@ -325,11 +325,10 @@ impl MonteCarloBarrierEngine {
                     }
                 }
                 if touched && !knock_in {
-                    knocked_out = scaled_value(
+                    knocked_out = scaled_cash(
                         option.rebate(),
-                        1.0,
                         if at_hit { discount } else { log_discount },
-                    )?;
+                    );
                     break;
                 }
             }
@@ -341,9 +340,8 @@ impl MonteCarloBarrierEngine {
                 asset - option.strike()
             };
             let intrinsic = (sign * payoff).max(0.0);
-            let weighted = |amount: f64, log_weight: f64| {
-                scaled_value(amount.abs(), amount.signum(), log_discount + log_weight)
-            };
+            let weighted =
+                |amount: f64, log_weight: f64| scaled_cash(amount, log_discount + log_weight);
             let (value, first, second) = if let Some(value) = conditioned {
                 (value, 0.0, 0.0)
             } else if let Some((upper_gap, terminal_upper, band)) = double_barrier {
@@ -366,30 +364,25 @@ impl MonteCarloBarrierEngine {
                     } else {
                         survival.ln()
                     },
-                )? + weighted(
+                ) + weighted(
                     rebate,
                     if knock_in {
                         survival.ln()
                     } else {
                         (-survival).ln_1p()
                     },
-                )?;
+                );
                 let difference = (if knock_in { -1.0 } else { 1.0 }) * (intrinsic - rebate);
-                let derivative = |weight: f64| {
-                    scaled_value(
-                        difference.abs(),
-                        difference.signum() * weight.signum(),
-                        log_discount + weight.abs().ln(),
-                    )
-                };
+                let derivative =
+                    |weight: f64| weighted(difference * weight.signum(), weight.abs().ln());
                 (
                     value,
                     if delta || gamma {
-                        derivative(first)?
+                        derivative(first)
                     } else {
                         0.0
                     },
-                    if gamma { derivative(second)? } else { 0.0 },
+                    if gamma { derivative(second) } else { 0.0 },
                 )
             } else if continuous {
                 let distance_to_barrier = terminal_barrier + noise;
@@ -414,8 +407,8 @@ impl MonteCarloBarrierEngine {
                 } else {
                     option.rebate()
                 };
-                let value = weighted(intrinsic, if knock_in { exponent } else { survival })?
-                    + weighted(rebate, if knock_in { survival } else { exponent })?;
+                let value = weighted(intrinsic, if knock_in { exponent } else { survival })
+                    + weighted(rebate, if knock_in { survival } else { exponent });
                 let mut first = 0.0;
                 let mut second = 0.0;
                 if (delta || gamma) && slope > 0.0 && exponent > f64::NEG_INFINITY {
@@ -424,9 +417,9 @@ impl MonteCarloBarrierEngine {
                     first = weighted(
                         if up { -difference } else { difference },
                         exponent + slope.ln(),
-                    )?;
+                    );
                     if gamma {
-                        second = weighted(-difference, exponent + 2.0 * slope.ln())?;
+                        second = weighted(-difference, exponent + 2.0 * slope.ln());
                     }
                 }
                 (value, first, second)
@@ -442,7 +435,7 @@ impl MonteCarloBarrierEngine {
                                 option.rebate()
                             },
                             0.0,
-                        )?
+                        )
                     },
                     0.0,
                     0.0,
@@ -462,9 +455,6 @@ impl MonteCarloBarrierEngine {
             } else {
                 0.0
             };
-            if [value, d, g].iter().any(|x| !x.is_finite()) {
-                return Err(unstable());
-            }
             Ok([value, d, g])
         };
         let (means, error, seed) = path_means_lazy(

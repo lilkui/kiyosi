@@ -217,19 +217,12 @@ fn solve<I, E: PricingEngine<I> + ?Sized>(
     if let Some(prepared) = &prepared {
         prepared.validate_solver_seed()?;
     }
-    let checked = |price: f64| {
-        if !price.is_finite() {
-            return Err(Error::ComputationFailure("non-finite coupon price".into()));
-        }
-        Ok(price)
-    };
-    let checked_price = |note: &I| {
+    let scalar_price = |note: &I| {
         crate::cancellation::check()?;
-        let price = match &prepared {
-            Some(prepared) => prepared.price(note, context)?,
-            None => engine.price(note, context)?,
-        };
-        checked(price)
+        match &prepared {
+            Some(prepared) => prepared.price(note, context),
+            None => engine.price(note, context),
+        }
     };
     let residual = |value: f64| {
         let residual = value - observed;
@@ -284,18 +277,18 @@ fn solve<I, E: PricingEngine<I> + ?Sized>(
         curve = None;
     }
     let (lower, upper) = match bounds {
-        Ok(Some([lower, upper])) => (checked(lower)?, checked(upper)?),
+        Ok(Some([lower, upper])) => (lower, upper),
         Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted => {
             return Err(error.into());
         }
-        Ok(None) | Err(_) => (checked_price(&lower_note)?, checked_price(&upper_note)?),
+        Ok(None) | Err(_) => (scalar_price(&lower_note)?, scalar_price(&upper_note)?),
     };
+    let (mut flo, fhi) = (residual(lower)?, residual(upper)?);
     if lower == upper {
         return Err(Error::UnsupportedOperation(
             "coupon does not affect remaining cashflows".into(),
         ));
     }
-    let (mut flo, fhi) = (residual(lower)?, residual(upper)?);
     if flo.abs() <= s.price_tolerance {
         return Ok(lo);
     }
@@ -313,14 +306,14 @@ fn solve<I, E: PricingEngine<I> + ?Sized>(
         if let Some(pricer) = &curve {
             let fraction = (coupon - s.lower_bound) / span;
             match pricer(&note, fraction) {
-                Ok(Some(value)) => return checked(value),
+                Ok(Some(value)) => return Ok(value),
                 Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted => {
                     return Err(error.into());
                 }
                 Ok(None) | Err(_) => {}
             }
         }
-        checked_price(&note)
+        scalar_price(&note)
     };
     let fraction = (observed - lower) / (upper - lower);
     let coupon = lo + span * fraction;

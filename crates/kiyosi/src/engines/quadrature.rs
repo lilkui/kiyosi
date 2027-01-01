@@ -20,7 +20,7 @@ use crate::{Error, Result};
 fn transition(time: f64, drift_rate: f64, sigma: f64, rate: f64) -> Result<(f64, f64, f64)> {
     let drift = drift_rate * time;
     let deviation = sigma * time.sqrt();
-    if !drift.is_finite() || !deviation.is_finite() || deviation <= 0.0 {
+    if !drift.is_finite() || deviation <= 0.0 {
         return Err(Error::ComputationFailure(
             "quadrature transition is not representable".into(),
         ));

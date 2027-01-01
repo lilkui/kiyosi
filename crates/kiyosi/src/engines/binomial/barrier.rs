@@ -243,9 +243,6 @@ impl CoxRossRubinsteinBarrierEngine {
                 usize::from(request.has(Greek::Delta))
             };
             let (price, nodes) = european_levels(&values, p, discount.log_factor, level)?;
-            if !price.is_finite() || nodes.iter().any(|value| !value.is_finite()) {
-                return Err(unstable());
-            }
             second = nodes;
             first = if level == 2 {
                 [
@@ -385,7 +382,12 @@ impl CoxRossRubinsteinBarrierEngine {
                         values[hit].fill(scaled(option.rebate(), log_discount));
                     }
                 }
-                if values[..count].iter().any(|x| !x.is_finite()) {
+                // The next gap can use an FFT or log weights, which can mask invalid nodes.
+                if values[..count]
+                    .iter()
+                    .chain(vanilla.iter().take(count))
+                    .any(|x| !x.is_finite())
+                {
                     return Err(unstable());
                 }
                 if level == 1 {
@@ -438,11 +440,11 @@ impl CoxRossRubinsteinBarrierEngine {
                     if discount.factor.is_normal() {
                         rollback_level(nodes, continuation, rebate, live, |lower, upper| {
                             discount.rollback_normal(lower, upper, p)
-                        })?;
+                        });
                     } else {
                         rollback_level(nodes, continuation, rebate, live, |lower, upper| {
                             discount.rollback_scaled(lower, upper, p)
-                        })?;
+                        });
                     }
                     later = current;
                 }
@@ -463,13 +465,7 @@ impl CoxRossRubinsteinBarrierEngine {
             let high = spot * (up * up - 1.0);
             let low = spot * (1.0 - down * down);
             let denominator = 0.5 * spot * (up * up - down * down);
-            if high.is_finite()
-                && low.is_finite()
-                && denominator.is_finite()
-                && high != 0.0
-                && low != 0.0
-                && denominator != 0.0
-            {
+            if high.is_finite() && low > 0.0 && denominator.is_finite() && denominator > 0.0 {
                 result.set(
                     request,
                     Greek::Gamma,
@@ -760,9 +756,6 @@ impl TerminalGap {
             };
             values[i] = payoff
                 + (log_rebate + self.cash.log_mass(relative(&rebate_nodes)) + weight_scale).exp();
-            if !values[i].is_finite() {
-                return Err(unstable());
-            }
         }
         Ok(())
     }
@@ -798,7 +791,7 @@ fn rollback_gap(
             crate::cancellation::check()?;
             rollback_level(&mut values[..=end], &mut [], 0.0, 0..end, |lower, upper| {
                 discount.rollback(lower, upper, probability)
-            })?;
+            });
         }
         return Ok(());
     }
@@ -879,9 +872,6 @@ fn rollback_gap(
                 work,
             )?
         };
-        if !values[i].is_finite() {
-            return Err(unstable());
-        }
     }
     Ok(())
 }
@@ -892,7 +882,7 @@ fn rollback_level(
     rebate: f64,
     live: std::ops::Range<usize>,
     rollback: impl Fn(f64, f64) -> f64,
-) -> Result<()> {
+) {
     let count = values.len() - 1;
     let pass = |nodes: &mut [f64]| {
         for i in 0..nodes.len() - 1 {
@@ -908,14 +898,6 @@ fn rollback_level(
         values[..live.start].copy_from_slice(&vanilla[..live.start]);
         values[live.end..count].copy_from_slice(&vanilla[live.end..count]);
     }
-    if values[..count]
-        .iter()
-        .chain(vanilla.iter().take(count))
-        .any(|value| !value.is_finite())
-    {
-        return Err(unstable());
-    }
-    Ok(())
 }
 
 impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
@@ -1098,7 +1080,7 @@ mod tests {
                     0.0,
                     0..end,
                     |lower, upper| discount.rollback(lower, upper, probability),
-                )?;
+                );
             }
             terminal.rollback(
                 &mut values,
@@ -1134,7 +1116,7 @@ mod tests {
                 0.0,
                 0..end,
                 |lower, upper| discount.rollback(lower, upper, probability),
-            )?;
+            );
         }
         let mut work = GAP_ROLLBACK_BUDGET;
         rollback_gap(

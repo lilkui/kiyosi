@@ -110,7 +110,9 @@ impl MonteCarloDigitalEngine {
                 },
             ])
         })?;
-        let mut result = PricingResult::new(scaled_value(amount, means[0], log_scale)?)?;
+        let mut result = PricingResult::new(crate::numerics::discounted_product(
+            amount, means[0], log_scale,
+        ))?;
         let log_width = sigma.ln() + root.ln();
         // For asset Greeks one factor of spot cancels against the payoff scale.
         let log_spot = spot.ln();
@@ -123,18 +125,22 @@ impl MonteCarloDigitalEngine {
             result.set(
                 request,
                 Greek::Delta,
-                scaled_value(greek_amount, means[1], log_scale + delta_weight)?,
+                crate::numerics::discounted_product(
+                    greek_amount,
+                    means[1],
+                    log_scale + delta_weight,
+                ),
             )?;
         }
         if request.has(Greek::Gamma) {
             result.set(
                 request,
                 Greek::Gamma,
-                scaled_value(
+                crate::numerics::discounted_product(
                     greek_amount,
                     means[2],
                     log_scale + delta_weight - log_spot - log_width,
-                )?,
+                ),
             )?;
         }
         let standard_error = standard_error

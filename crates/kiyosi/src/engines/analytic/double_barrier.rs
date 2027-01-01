@@ -3,9 +3,9 @@ use crate::Timestamp;
 use crate::engines::analytic::barrier::resolved_price_with_state;
 use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
-    GAUSS_LEGENDRE_UNIT_5, LOG_DENSITY, Sum, adaptive_simpson, checked, log_difference,
-    log_interval_mass, log_mean_exponential, log_narrow_interval_mass, log_normal_tail, log_ratio,
-    scaled_cash,
+    GAUSS_LEGENDRE_UNIT_5, LOG_DENSITY, Sum, adaptive_simpson, checked, checked_with_scale,
+    log_add, log_difference, log_interval_mass, log_mean_exponential, log_narrow_interval_mass,
+    log_normal_tail, log_ratio, scaled_cash,
 };
 use crate::{
     AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOptionChanges, BarrierType, Error,
@@ -109,6 +109,7 @@ pub(super) struct AbsorbingDistribution {
     upper: f64,
     spot: f64,
     volatility: f64,
+    deviation: f64,
     drift: f64,
     time: f64,
 }
@@ -126,6 +127,12 @@ impl AbsorbingDistribution {
         let upper_distance = log_ratio(upper, context.spot_price());
         let half_variance = 0.5 * sigma * sigma;
         let drift = rate - dividend - half_variance;
+        let deviation = sigma * time.sqrt();
+        if deviation <= 0.0 || !(drift * time).is_finite() {
+            return Err(Error::ComputationFailure(
+                "double-barrier transition is not representable".into(),
+            ));
+        }
         // Keep the mean log spot relative to each wall before scaling by tiny volatility.
         let terminal = |wall, log_spot| {
             context
@@ -144,6 +151,7 @@ impl AbsorbingDistribution {
             upper,
             spot: context.spot_price(),
             volatility: sigma,
+            deviation,
             drift,
             time,
         })
@@ -169,6 +177,7 @@ impl AbsorbingDistribution {
             band,
             spot,
             volatility,
+            deviation,
             drift,
             time,
             ..
@@ -197,14 +206,8 @@ impl AbsorbingDistribution {
                     self.terminal_lower,
                 )
             };
-        let deviation = volatility * time.sqrt();
         let variance = deviation * deviation;
         let ratio = deviation / band;
-        if deviation <= 0.0 || !deviation.is_finite() || !(drift * time).is_finite() {
-            return Err(Error::ComputationFailure(
-                "double-barrier transition is not representable".into(),
-            ));
-        }
         let lower = payoff_lower.max(0.0);
         let upper = payoff_upper.min(band);
         let log_spot_weight = order.abs() * spot.ln();
@@ -384,18 +387,13 @@ impl AbsorbingDistribution {
                 sum = difference;
             }
         }
-        let value = sum.total();
-        if !value.is_finite() || value < -1e-12 * scale {
-            return Err(Error::ComputationFailure(
-                "double-barrier density series produced an invalid moment".into(),
-            ));
-        }
+        let value = checked_with_scale(sum.total(), scale)?;
         if !converged {
             return Err(Error::NonConvergence(
                 "double-barrier density series did not converge".into(),
             ));
         }
-        Ok(value.max(0.0))
+        Ok(value)
     }
     fn narrow_knock_out(&self, strike: f64, call: bool, discount: f64) -> Result<Option<f64>> {
         let (width, start, opposite, drift) = if call {
@@ -413,8 +411,8 @@ impl AbsorbingDistribution {
                 self.drift,
             )
         };
-        let deviation = self.volatility * self.time.sqrt();
-        if width <= 0.0 || !deviation.is_finite() || width > self.band {
+        let deviation = self.deviation;
+        if width <= 0.0 || width > self.band {
             return Ok(None);
         }
         let x = start / deviation;
@@ -591,8 +589,9 @@ impl AbsorbingDistribution {
                     }
                 }
             }
-            let value = sum.total();
-            if !value.is_finite() || value < -1e-12 || base.is_nan() || base == f64::INFINITY {
+            // The leading image has unit weight and the first spectral term is bounded by π.
+            let value = checked_with_scale(sum.total(), PI)?;
+            if base.is_nan() || base == f64::INFINITY {
                 return Err(Error::ComputationFailure(
                     "double-barrier exit density is not representable".into(),
                 ));
@@ -602,16 +601,11 @@ impl AbsorbingDistribution {
                     "double-barrier exit density did not converge".into(),
                 ));
             }
-            Ok(base + value.max(0.0).ln())
+            Ok(base + value.ln())
         };
         let lower = boundary(self.initial, self.upper_distance, -self.drift)?;
         let upper = boundary(self.upper_distance, self.initial, self.drift)?;
-        let scale = lower.max(upper);
-        Ok(if scale == f64::NEG_INFINITY {
-            scale
-        } else {
-            scale + ((lower - scale).exp() + (upper - scale).exp()).ln()
-        })
+        Ok(log_add(lower, upper))
     }
 
     fn log_hit_bound(&self, distance: f64, toward: f64) -> f64 {
@@ -806,7 +800,7 @@ fn remote_knock_out_value(
     // Near one wall the asset and cash moments can lose the whole payoff.
     // Use the single-wall price only if the other wall cannot change it at this precision.
     let near = density.initial.min(density.upper_distance);
-    if near > 1e-6 * density.volatility * density.time.sqrt() {
+    if near > 1e-6 * density.deviation {
         return Ok(None);
     }
     let (level, kind, omitted) = if density.initial <= density.upper_distance {
@@ -835,29 +829,6 @@ fn remote_knock_out_value(
     Ok((log_scale + omitted <= price.ln() + log_roundoff).then_some(price))
 }
 
-fn vanilla_payoff_underflows(
-    option: &DoubleBarrierOption,
-    density: &AbsorbingDistribution,
-    [rate, dividend]: [f64; 2],
-) -> bool {
-    let moneyness = log_ratio(density.spot, option.strike()) + (rate - dividend) * density.time;
-    let (d1, d2) = super::european::black_scholes_arguments(
-        moneyness,
-        density.volatility,
-        density.time.sqrt(),
-    );
-    let (argument, log_scale) = if option.option_type() == OptionType::Call {
-        (d1, density.spot.ln() - dividend * density.time)
-    } else {
-        (-d2, option.strike().ln() - rate * density.time)
-    };
-    // The discounted paying leg bounds the vanilla payoff. Leave a log unit
-    // of headroom below half the smallest subnormal for rounding.
-    argument < -10.0
-        && log_scale.is_finite()
-        && log_scale - 0.5 * argument * argument < f64::from_bits(1).ln() - 2.0
-}
-
 fn analytic_price(
     option: &DoubleBarrierOption,
     context: &PricingContext,
@@ -875,9 +846,7 @@ fn analytic_price(
     let call = option.option_type() == OptionType::Call;
     let strike = option.strike();
     let knock_in = option.knock_in();
-    let direct_value = if vanilla_payoff_underflows(option, &density, [rate, dividend]) {
-        Some(0.0)
-    } else if knock_in {
+    let direct_value = if knock_in {
         if option.payoff_requires_touch() {
             Some(AnalyticEuropeanEngine.price(option.vanilla(), context)?)
         } else if let Ok(Some(surviving)) = density.narrow_knock_out(strike, call, discount) {
@@ -906,7 +875,10 @@ fn analytic_price(
         };
         let cash = density.moment(0, bounds, discount + option.strike().ln(), knock_in)?;
         let asset = density.moment(1, bounds, discount, knock_in)?;
-        if call { asset - cash } else { cash - asset }
+        checked_with_scale(
+            if call { asset - cash } else { cash - asset },
+            asset.max(cash),
+        )?
     };
     if option.rebate() != 0.0 {
         value += if option.rebate_timing() == RebateTiming::AtHit && !option.knock_in() {
@@ -915,19 +887,7 @@ fn analytic_price(
             density.cash_value(option.rebate(), rate, !option.knock_in())?
         };
     }
-    if !value.is_finite()
-        || value
-            < -1e-11
-                * 1.0_f64
-                    .max(context.spot_price())
-                    .max(option.strike())
-                    .max(option.rebate())
-    {
-        return Err(Error::ComputationFailure(
-            "analytic double-barrier price is not representable".into(),
-        ));
-    }
-    Ok(value.max(0.0))
+    checked(value)
 }
 
 pub(crate) fn hit_value(option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
@@ -948,21 +908,17 @@ mod tests {
 
     #[test]
     fn unrepresentable_double_barrier_transition_is_computation_failure() {
-        let distribution = AbsorbingDistribution {
-            initial: 0.5,
-            upper_distance: 0.5,
-            terminal_lower: 0.5,
-            terminal_upper: -0.5,
-            band: 1.0,
-            lower: 1.0,
-            upper: std::f64::consts::E,
-            spot: 1.5,
-            volatility: f64::MAX,
-            drift: 0.0,
-            time: 4.0,
-        };
+        let start = crate::Date::new(2025, 1, 1).unwrap().start_of_day();
+        let model = crate::BlackScholesMertonParameters::new(0.0, 0.0, f64::MAX).unwrap();
+        let context = PricingContext::new(model, 1.5, start).unwrap();
         assert!(matches!(
-            distribution.moment(0, [0.0, 1.0], 0.0, false),
+            AbsorbingDistribution::new(
+                1.0,
+                2.0,
+                start.add_days(1460).unwrap(),
+                &context,
+                (0.0, 0.0, f64::MAX)
+            ),
             Err(Error::ComputationFailure(_))
         ));
     }

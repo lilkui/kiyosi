@@ -98,52 +98,7 @@ pub(super) struct SpatialGrid {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct LogStencil {
-    left: f64,
-    right: f64,
-    down: f64,
-    up: f64,
-}
-
-impl LogStencil {
-    fn new(left: f64, right: f64) -> Self {
-        Self {
-            left,
-            right,
-            down: -(-left).exp_m1(),
-            up: right.exp_m1(),
-        }
-    }
-
-    fn coefficients(self, rate: f64, dividend: f64, sigma: f64) -> [f64; 3] {
-        let carry = rate - dividend;
-        let variance = sigma * sigma;
-        let drift = carry - 0.5 * variance;
-        let down_slope = self.down / self.left;
-        let up_slope = self.up / self.right;
-        let difference = up_slope - down_slope;
-        // Fit the log drift and discounted spot moments. Switch to one-sided drift
-        // when both moments would require a negative jump rate.
-        let (a, c) = if difference > 8.0 * f64::EPSILON && self.up.is_finite() {
-            let first =
-                (0.5 * variance * up_slope + carry * (1.0 - up_slope)) / difference / self.left;
-            let a = first.max(-carry / self.down).max(0.0);
-            (a, ((a * self.down + carry) / self.up).max(0.0))
-        } else {
-            let variance = variance.max((drift * self.right).max(-drift * self.left));
-            let width = self.left + self.right;
-            (
-                (variance - drift * self.right) / width / self.left,
-                (variance + drift * self.left) / width / self.right,
-            )
-        };
-        [a, -a - c - rate, c]
-    }
-}
-
-// Coefficients for the moment-matching branch, with the fixed mesh
-// divisions performed once for the Heston variance rows.
-pub(super) struct PreparedLogStencil {
+pub(super) struct LogStencil {
     variance_weight: f64,
     carry_weight: f64,
     down: f64,
@@ -151,39 +106,27 @@ pub(super) struct PreparedLogStencil {
     inverse_up: f64,
 }
 
-impl PreparedLogStencil {
-    // With bounded stencil weights and inputs, the unrolled expressions have
-    // enough exponent headroom to avoid per-node overflow checks.
-    const LIMIT: f64 = 1e80;
-
-    fn new(stencil: LogStencil) -> Option<Self> {
-        let up_slope = stencil.up / stencil.right;
-        let difference = up_slope - stencil.down / stencil.left;
-        if difference <= 8.0 * f64::EPSILON || !stencil.up.is_finite() {
-            return None;
+impl LogStencil {
+    fn new(left: f64, right: f64) -> Result<Self> {
+        let down = -(-left).exp_m1();
+        let up = right.exp_m1();
+        let up_slope = up / right;
+        let scale = ((up_slope - down / left) * left).recip();
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(invalid_grid(
+                "finite-difference grid cannot resolve the spot and log moments",
+            ));
         }
-        let scale = (difference * stencil.left).recip();
-        let result = Self {
+        Ok(Self {
             variance_weight: 0.5 * up_slope * scale,
             carry_weight: (1.0 - up_slope) * scale,
-            down: stencil.down,
-            inverse_down: stencil.down.recip(),
-            inverse_up: stencil.up.recip(),
-        };
-        (scale.is_normal()
-            && Self::bounded([
-                result.variance_weight,
-                result.carry_weight,
-                result.inverse_down,
-                result.inverse_up,
-            ]))
-        .then_some(result)
+            down,
+            inverse_down: down.recip(),
+            inverse_up: up.recip(),
+        })
     }
 
-    pub fn bounded<const N: usize>(values: [f64; N]) -> bool {
-        values.into_iter().all(|value| value.abs() <= Self::LIMIT)
-    }
-
+    // Fit the log and spot moments, using one-sided drift for negative jump rates.
     #[inline]
     pub fn coefficients(&self, rate: f64, carry: f64, variance: f64) -> [f64; 3] {
         let first = self.variance_weight * variance + self.carry_weight * carry;
@@ -257,14 +200,19 @@ impl SpatialGrid {
         barrier: f64,
     ) -> Result<()> {
         // Check the cell where the barrier rolls back to after carry.
-        let cell = if self.is_uniform() {
-            &self.stencils[0]
+        let (cell, left, right) = if self.is_uniform() {
+            (&self.stencils[0], self.spacing, self.spacing)
         } else {
             let level = scaled_cash(
                 barrier,
                 risk.log_factor(0.0, time) - dividend.log_factor(0.0, time),
             );
-            &self.stencils[self.nearest(level).clamp(1, self.count - 1) - 1]
+            let i = self.nearest(level).clamp(1, self.count - 1);
+            (
+                &self.stencils[i - 1],
+                self.nodes[i] - self.nodes[i - 1],
+                self.nodes[i + 1] - self.nodes[i],
+            )
         };
         let variance = sigma * sigma;
         for current in std::iter::once(0.0)
@@ -272,10 +220,10 @@ impl SpatialGrid {
             .chain(dividend.ends())
         {
             crate::cancellation::check()?;
-            let [down, _, up] =
-                cell.coefficients(risk.rate(current), dividend.rate(current), sigma);
+            let rate = risk.rate(current);
+            let [down, _, up] = cell.coefficients(rate, rate - dividend.rate(current), variance);
             // A one-sided jump can preserve carry only by adding variance on a coarse grid.
-            if down * cell.left * cell.left + up * cell.right * cell.right > 2.0 * variance {
+            if down * left * left + up * right * right > 2.0 * variance {
                 return Err(crate::Error::ComputationFailure(
                     "scheduled barrier grid drift overwhelms diffusion; increase asset_step_count"
                         .into(),
@@ -347,14 +295,14 @@ impl SpatialGrid {
             ));
         }
         self.stencils = if uniform {
-            vec![LogStencil::new(self.spacing, self.spacing)]
+            vec![LogStencil::new(self.spacing, self.spacing)?]
         } else {
             let mut stencils = Vec::with_capacity(nodes.len() - 2);
             for (i, cell) in nodes.windows(3).enumerate() {
                 if i % 1024 == 0 {
                     crate::cancellation::check()?;
                 }
-                stencils.push(LogStencil::new(cell[1] - cell[0], cell[2] - cell[1]));
+                stencils.push(LogStencil::new(cell[1] - cell[0], cell[2] - cell[1])?);
             }
             stencils
         };
@@ -450,24 +398,13 @@ impl SpatialGrid {
         }
     }
 
-    pub fn coefficients(&self, index: usize, rate: f64, dividend: f64, sigma: f64) -> [f64; 3] {
-        self.stencils[if self.is_uniform() { 0 } else { index - 1 }]
-            .coefficients(rate, dividend, sigma)
+    pub fn stencil(&self, index: usize) -> &LogStencil {
+        &self.stencils[if self.is_uniform() { 0 } else { index - 1 }]
     }
 
-    pub fn prepared_stencils(&self) -> Result<Option<Vec<PreparedLogStencil>>> {
-        let mut prepared = Vec::with_capacity(self.count - 1);
-        for index in 1..self.count {
-            if index % 1024 == 0 {
-                crate::cancellation::check()?;
-            }
-            let stencil = self.stencils[if self.is_uniform() { 0 } else { index - 1 }];
-            let Some(stencil) = PreparedLogStencil::new(stencil) else {
-                return Ok(None);
-            };
-            prepared.push(stencil);
-        }
-        Ok(Some(prepared))
+    pub fn coefficients(&self, index: usize, rate: f64, dividend: f64, sigma: f64) -> [f64; 3] {
+        self.stencil(index)
+            .coefficients(rate, rate - dividend, sigma * sigma)
     }
 
     pub fn is_uniform(&self) -> bool {
@@ -1135,22 +1072,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prepared_log_stencil_matches_spot_moment_coefficients() {
-        assert!(PreparedLogStencil::new(LogStencil::new(1e-17, 1e-17)).is_none());
+    fn log_stencil_matches_spot_and_log_moments() {
         for [left, right] in [[0.01, 0.01], [0.1, 0.005], [0.002, 0.12]] {
-            let stencil = LogStencil::new(left, right);
-            let prepared = PreparedLogStencil::new(stencil).unwrap();
+            let stencil = LogStencil::new(left, right).unwrap();
             for [rate, dividend, volatility] in [
                 [0.04, 0.01, 0.2_f64],
                 [0.01, 0.04, 0.0],
                 [-0.05, 0.01, 0.25],
             ] {
-                let reference = stencil.coefficients(rate, dividend, volatility);
-                let actual = prepared.coefficients(rate, rate - dividend, volatility.powi(2));
-                for (value, expected) in actual.into_iter().zip(reference) {
-                    assert!(
-                        (value - expected).abs() <= 32.0 * f64::EPSILON * expected.abs().max(1.0)
-                    );
+                let carry = rate - dividend;
+                let variance = volatility.powi(2);
+                let [a, b, c] = stencil.coefficients(rate, carry, variance);
+                assert!(a >= 0.0 && c >= 0.0);
+                assert!((a + b + c + rate).abs() < 1e-12);
+                assert!((a * (-left).exp_m1() + c * right.exp_m1() - carry).abs() < 1e-12);
+                if a > 0.0 && c > 0.0 {
+                    assert!((c * right - a * left - carry + 0.5 * variance).abs() < 1e-12);
                 }
             }
         }

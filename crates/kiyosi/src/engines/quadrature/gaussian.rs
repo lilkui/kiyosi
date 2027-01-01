@@ -136,7 +136,7 @@ fn narrow_strike_payoff(
     let z = -mean / deviation;
     let width = span / deviation;
     let density_variation = z.abs() * width.abs() + 0.5 * width * width;
-    if !density_variation.is_finite() || density_variation > 0.125 {
+    if !(0.0..=0.125).contains(&density_variation) {
         return None;
     }
     // Five-point Gauss-Legendre on the unit interval. The density varies slowly

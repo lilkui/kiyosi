@@ -93,6 +93,15 @@ impl Factors {
     #[inline(never)]
     fn factor_row(&mut self, i: usize, dt: f64, theta: f64) -> Result<()> {
         let [a, b, c] = self.coefficients[i];
+        if theta == 0.0 {
+            if !b.is_finite() {
+                return Err(unstable());
+            }
+            if -dt * b > 1.0 {
+                return Err(invalid_grid("explicit finite-difference grid is unstable"));
+            }
+            return Ok(());
+        }
         self.upper[i] = -theta * dt * c;
         let mut diagonal = 1.0 - theta * dt * b;
         if i > 0 {
@@ -193,7 +202,6 @@ pub(super) struct Stepper {
     factors: Vec<Factors>,
     active: usize,
     local: Option<crate::market::LocalVolatilityProjection>,
-    local_stencils: Option<Vec<super::grid::PreparedLogStencil>>,
     local_operator: Option<(usize, [u64; 3])>,
 }
 
@@ -262,7 +270,7 @@ impl PackedStep<'_> {
 impl Stepper {
     const FACTOR_CACHE_LEN: usize = 3;
     // Budget seven doubles per cached or incoming factor, including one spare per row.
-    // This also covers local factors, projection and prepared stencils.
+    // This also covers local factors and projection.
     pub(super) const PEAK_BYTES_PER_NODE: u64 =
         ((Self::FACTOR_CACHE_LEN + 1) * size_of::<[f64; 7]>() + size_of::<f64>()) as u64;
 
@@ -271,7 +279,6 @@ impl Stepper {
             factors: Vec::new(),
             active: 0,
             local: None,
-            local_stencils: None,
             local_operator: None,
         }
     }
@@ -288,7 +295,6 @@ impl Stepper {
             }],
             active: 0,
             local: None,
-            local_stencils: None,
             local_operator: None,
         }
     }
@@ -349,9 +355,6 @@ impl Stepper {
         [dt, theta, rate, dividend]: [f64; 4],
     ) -> Result<()> {
         if self.local.is_none() {
-            if theta != 0.0 {
-                self.local_stencils = space.prepared_stencils()?;
-            }
             self.local = Some(crate::market::LocalVolatilityProjection::new(
                 surface,
                 &space.spots,
@@ -373,35 +376,15 @@ impl Stepper {
             let volatility = (!same_operator)
                 .then(|| projection.project(surface, bracket))
                 .transpose()?;
-            let carry = rate - dividend;
-            let prepared = self.local_stencils.as_deref().filter(|_| {
-                theta != 0.0 && super::grid::PreparedLogStencil::bounded([rate, carry])
-            });
             for i in 0..factors.coefficients.len() {
                 if i % 1024 == 0 {
                     crate::cancellation::check()?;
                 }
                 if let Some(volatility) = &volatility {
                     let sigma = volatility(i + 1) * scale;
-                    let variance = sigma * sigma;
-                    let row = if let Some(stencils) =
-                        prepared.filter(|_| super::grid::PreparedLogStencil::bounded([variance]))
-                    {
-                        stencils[i].coefficients(rate, carry, variance)
-                    } else {
-                        space.coefficients(i + 1, rate, dividend, sigma)
-                    };
-                    if row.iter().any(|v| !v.is_finite()) {
-                        return Err(unstable());
-                    }
-                    factors.coefficients[i] = row;
+                    factors.coefficients[i] = space.coefficients(i + 1, rate, dividend, sigma);
                 }
-                if theta == 0.0 && -dt * factors.coefficients[i][1] > 1.0 {
-                    return Err(invalid_grid("explicit finite-difference grid is unstable"));
-                }
-                if theta != 0.0 {
-                    factors.factor_row(i, dt, theta)?;
-                }
+                factors.factor_row(i, dt, theta)?;
             }
             self.local_operator = operator;
             factors.key = key;
@@ -505,28 +488,17 @@ impl Stepper {
             if let Some(index) = self.factors.iter().position(|f| f.key == key) {
                 index
             } else {
-                let mut coefficients = Vec::with_capacity(size);
-                for i in 1..count {
-                    let row = grid.coefficients(i, rate, dividend, sigma);
-                    if row.iter().any(|v| !v.is_finite()) {
-                        return Err(unstable());
-                    }
-                    if theta == 0.0 && -dt * row[1] > 1.0 {
-                        return Err(invalid_grid("explicit finite-difference grid is unstable"));
-                    }
-                    coefficients.push(row);
-                }
                 let mut factors = Factors {
                     key,
-                    coefficients,
+                    coefficients: (1..count)
+                        .map(|i| grid.coefficients(i, rate, dividend, sigma))
+                        .collect(),
                     upper: vec![0.0; size],
                     multipliers: vec![0.0; size],
                     inverse: vec![0.0; size],
                 };
-                if theta != 0.0 {
-                    for i in 0..size {
-                        factors.factor_row(i, dt, theta)?;
-                    }
+                for i in 0..size {
+                    factors.factor_row(i, dt, theta)?;
                 }
                 if self.factors.len() < Self::FACTOR_CACHE_LEN {
                     self.factors.push(factors);

@@ -577,7 +577,6 @@ impl MonteCarloVanillaEngine {
             return self.price(option, context);
         }
         if uses_terminal_sampling(option, rate, dividend) {
-            context.validate_curve_coverage(option.expiry_time())?;
             crate::instruments::monitoring::validate_life(option, context)?;
             validate_exercise_intervals(self.settings.step_count)?;
             return <Self as PricingEngine<EuropeanOption>>::price(self, option.vanilla(), context);

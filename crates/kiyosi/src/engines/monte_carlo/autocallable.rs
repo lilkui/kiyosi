@@ -9,7 +9,7 @@ use crate::instruments::autocallable::ObservationEvent;
 use crate::instruments::autocallable::pricing::{
     Initial, fixed_value, future_event_times, initial, validate_with_work_check,
 };
-use crate::numerics::log_ratio;
+use crate::numerics::{log_ratio, scaled_cash};
 use crate::risk::analytics::CouponPricer;
 use crate::{
     Error, Greek, GreeksRequest, NumericalShiftSettings, PricingContext, PricingEngine,
@@ -573,14 +573,14 @@ impl CashEvent {
         }
     }
 
-    fn discounted_payment(self, coupon_due: bool, knocked_out: bool, discount: f64) -> Result<f64> {
+    fn discounted_payment(self, coupon_due: bool, knocked_out: bool, discount: f64) -> f64 {
         let coupon = if coupon_due { self.period_coupon } else { 0.0 };
         let amount = if knocked_out {
             self.redemption + coupon
         } else {
             coupon
         };
-        scaled_value(1.0, amount, discount)
+        scaled_cash(amount, discount)
     }
 }
 
@@ -749,11 +749,8 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 }
                 if let Some(event) = step.event {
                     let hit = event.knock_out.is_some_and(|level| log_return >= level);
-                    cash[lane] += event.discounted_payment(
-                        log_return >= event.coupon_barrier,
-                        hit,
-                        discount,
-                    )?;
+                    cash[lane] +=
+                        event.discounted_payment(log_return >= event.coupon_barrier, hit, discount);
                     if hit {
                         active[lane] = false;
                         monitoring[lane] = None;
@@ -761,7 +758,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 }
             }
             if active.iter().all(|active| !active) {
-                return finite_payoffs(cash);
+                return Ok(cash);
             }
         }
         for (lane, plan) in plans.into_iter().enumerate() {
@@ -774,7 +771,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 cash[lane] += plan.discounted_terminal(log_return, hit, discount)?;
             }
         }
-        finite_payoffs(cash)
+        Ok(cash)
     }
 
     fn spot_payoffs<const N: usize, const SHARED_GROWTH: bool>(
@@ -809,16 +806,13 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 knocked_in[lane] |= step.observe_knock_in && below;
                 if let Some(event) = step.event {
                     let hit = event.knock_out.is_some_and(|level| log_return >= level);
-                    cash[lane] += event.discounted_payment(
-                        log_return >= event.coupon_barrier,
-                        hit,
-                        discount,
-                    )?;
+                    cash[lane] +=
+                        event.discounted_payment(log_return >= event.coupon_barrier, hit, discount);
                     active[lane] = !hit;
                 }
             }
             if active.iter().all(|active| !active) {
-                return finite_payoffs(cash);
+                return Ok(cash);
             }
         }
         for lane in 0..N {
@@ -831,7 +825,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                 cash[lane] += plan.discounted_terminal(log_return, knocked_in[lane], discount)?;
             }
         }
-        finite_payoffs(cash)
+        Ok(cash)
     }
 
     fn discounted_terminal(&self, log_return: f64, knocked_in: bool, discount: f64) -> Result<f64> {
@@ -840,7 +834,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             _ => 0.0,
         };
         let spot = scaled_value(self.initial_spot, 1.0, drift + log_return)?;
-        scaled_value(1.0, self.note.terminal(spot, knocked_in), discount)
+        Ok(scaled_cash(self.note.terminal(spot, knocked_in), discount))
     }
 
     fn shares_thresholds(&self, other: &Self) -> Result<bool> {
@@ -890,10 +884,10 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
                     let payment = plan.steps[index]
                         .event
                         .expect("shared paths identify the same cash events");
-                    *cash += payment.discounted_payment(coupon_due, knocked_out, discount)?;
+                    *cash += payment.discounted_payment(coupon_due, knocked_out, discount);
                 }
                 if knocked_out {
-                    return finite_payoffs(coupons);
+                    return Ok(coupons);
                 }
             }
         }
@@ -901,15 +895,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
         for (cash, plan) in coupons.iter_mut().zip(plans) {
             *cash += plan.discounted_terminal(log_return, knocked_in, discount)?;
         }
-        finite_payoffs(coupons)
-    }
-}
-
-fn finite_payoffs<const N: usize>(values: [f64; N]) -> Result<[f64; N]> {
-    if values.iter().all(|value| value.is_finite()) {
-        Ok(values)
-    } else {
-        Err(unstable())
+        Ok(coupons)
     }
 }
 
