@@ -24,7 +24,7 @@ The benchmark measures per-request native latency for pre-constructed instrument
 
 ## Requirements
 
-- Linux with Python 3.12+ (standard library only; no third-party Python packages are required).
+- Linux with Python 3.12+ (standard library only).
 - Rust 1.85+ (matching the workspace `rust-version`).
 - C++17 compiler and Boost headers.
 - QuantLib C++ 1.44 compiled with `-O3 -DNDEBUG`, with `quantlib-config` on `PATH` and shared libraries resolvable by the dynamic linker.
@@ -51,7 +51,7 @@ python benchmarks/quantlib/run.py --no-build --case european-bsm-atm-call --case
 
 | Option / Variable | Behavior |
 | --- | --- |
-| `--case ID` | Limits execution to the specified case ID. Repeatable; duplicates are deduplicated in order. |
+| `--case ID` | Runs only the specified case ID. Repeatable; duplicates are removed in order. |
 | `--validate-only` | Runs validation (and Monte Carlo seed ensembles) without adaptation or timing. Sets `ratio` to `null`. |
 | `--no-build` | Reuses executables listed in `build/quantlib_bench.build.json`. Fails if either executable path or SHA-256 fingerprint differs from the build record. |
 | `QUANTLIB_CONFIG` | Command for locating QuantLib flags and version (default: `quantlib-config`). |
@@ -79,7 +79,7 @@ Each run atomically writes `benchmarks/quantlib/build/report.json`, overwriting 
 ### Key Interpretation Rules
 
 - **Accuracy gating:** every batch in `validation`, `adaptation`, and `samples` checks price and all requested Greeks against `abs(value - reference) + uncertainty <= budget`. Monte Carlo cases must also pass a separate 32-seed ensemble check before timing. See [Methodology](methodology.md#evaluation-protocol) for exact formulas.
-- **Timing ratio:** `ratio` is `quantlib.median_ns / kiyosi.median_ns`. Values greater than `1.0` indicate lower Kiyosi latency. For Greeks cases, each timed request computes and returns the price and the full Greek set together.
+- **Timing ratio:** `ratio` is `quantlib.median_ns / kiyosi.median_ns`. Values above `1.0` mean Kiyosi is faster. Greeks requests compute and return the price and all requested Greeks in one call.
 - **Multi-worker cases:** `-8-workers` cases compare 8-worker Kiyosi against single-threaded QuantLib 1.44 (whose built-in Monte Carlo engine is single-threaded). To compute Kiyosi's own parallel scaling, divide the single-worker case's `kiyosi.median_ns` by the paired `-8-workers` case's `kiyosi.median_ns`.
 - **Invariants and failure handling:**
   - `ratio` is `null` in `--validate-only` mode and whenever a case fails any check or times out (120 seconds per native invocation).
@@ -95,7 +95,7 @@ Each case prints one summary line:
 european-bsm-atm-call passed K 0.032 us  Q 0.451 us  Q/K 14.094
 ```
 
-*(Illustrative format; actual timings depend on hardware, compiler versions, and build flags.)*
+*(Example format; timings vary by hardware, compiler, and build flags.)*
 
 ## Tests
 

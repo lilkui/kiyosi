@@ -6,9 +6,9 @@ The [required case list](required_cases.txt) contains **67 cases** across **23 b
 
 Enforced by `run.py` (`suite()`) and verified by `test_run.SuiteTests`:
 
-- Case IDs in `required_cases.txt`, `cases/*.json`, and `references/*.json` are nonempty, unique, and form identical sets.
+- Case IDs in `required_cases.txt`, `cases/*.json`, and `references/*.json` are nonempty, unique, and identical across all three.
 - Every reference entry's `provenance.family` and `provenance.inputs` match the corresponding case definition.
-- Contract and market inputs are shared identically between backends; numerical parameters are stored separately under `profiles.kiyosi` and `profiles.quantlib`.
+- Backends share identical contract and market inputs; numerical parameters live under `profiles.kiyosi` and `profiles.quantlib`.
 - Native adapters and engines validate contract inputs; human review determines whether a case represents a meaningful financial scenario.
 
 ## Coverage Matrix
@@ -65,7 +65,7 @@ The following 14 public Kiyosi engines have no verified direct built-in QuantLib
 
 ## Limitations and Known Gaps
 
-- **Flat BSM scope:** analytic, quadrature, CRR, Greeks, and Monte Carlo cases use flat rates, dividends, and volatilities. No term-structure, dividend-schedule, or stress/tail/boundary sweeps (expiry, zero volatility, near-barrier, or high vol-of-vol) are benchmarked.
+- **Flat BSM scope:** analytic, quadrature, CRR, Greeks, and Monte Carlo cases use flat rates, dividends, and volatilities. Term structures, dividend schedules, and stress or boundary sweeps (expiry, zero volatility, near-barrier, high vol-of-vol) are not benchmarked.
 - **Barriers and touches:** only initially untouched, continuously monitored contracts without discrete monitoring, historical fixings, or discrete dividend jumps.
   - Analytic single-barrier rebates pay at hit for knock-out and at expiry for knock-in.
   - Analytic double barriers require zero rebate and strike strictly between barriers. Double touches cover cash-at-expiry only (no asset-settled double touch or KIKO/KOKI hybrid triggers).
@@ -75,7 +75,7 @@ The following 14 public Kiyosi engines have no verified direct built-in QuantLib
 - **Greeks:** not benchmarked for local volatility, Heston, barriers, digitals, Asians, quadrature, CRR, or Monte Carlo.
 - **Heston:** covers three conventional ATM scenarios only; does not cover extreme correlation, Feller-violation stress, or tail strikes.
 - **Local volatility:** uses a single 2x2 supplied surface (`operation = price`); `surface_point` is implemented by both adapters but not included in `required_cases.txt`.
-- **Monte Carlo:** disables antithetic variates, control variates, and quasi-random (Sobol) sampling. Primary seed `5` is rejected on barrier cases to avoid QuantLib stream coupling. Reported ratios apply strictly to the reviewed error budgets, path counts, and profiles.
+- **Monte Carlo:** disables antithetic variates, control variates, and quasi-random (Sobol) sampling. Primary seed `5` is rejected on barrier cases to avoid QuantLib stream coupling. Reported ratios apply only to these error budgets, path counts, and profiles.
 - **American quadrature:** not benchmarked; QuantLib's `QdFpAmerican` solves iteratively for the exercise boundary rather than performing backward continuation-value integration.
-- **Engine-level algorithm note:** `QuadratureVanillaEngine` (`time_step_count = 1`) and QuantLib's `IntegralEngine` use different numerical integration strategies.
+- **Quadrature integration:** `QuadratureVanillaEngine` (`time_step_count = 1`) and QuantLib's `IntegralEngine` use different numerical integration strategies.
 

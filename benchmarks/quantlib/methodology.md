@@ -7,7 +7,7 @@ Generator script names and `calibration/` paths in the reproduction section refe
 ## Common Conventions
 
 - **Day count and compounding:** both adapters use `Actual/365 Fixed` and continuous compounding with flat rates/dividends (except local volatility surfaces, which supply time/spot-dependent volatility).
-- **Pre-constructed timing:** each adapter parses CLI `key=value` arguments, rejects unknown or duplicate keys, constructs the instrument, model, and engine once, and then executes only the pricing call inside the timed loop. Both adapters guard timed calls against dead-code elimination (`std::hint::black_box` in Rust; `volatile` outputs and `std::atomic_signal_fence(std::memory_order_seq_cst)` in C++).
+- **Pre-constructed timing:** each adapter parses `key=value` arguments (rejecting unknown or duplicate keys), builds the instrument, model, and engine once, and times only the pricing call. Both adapters guard timed calls against dead-code elimination (`std::hint::black_box` in Rust; `volatile` outputs and `std::atomic_signal_fence(std::memory_order_seq_cst)` in C++).
 - **Independent numerical profiles:** backends may use different numerical methods, domains, step counts, integration settings, or RNG streams. Each backend must satisfy the same accuracy gate before its latency is compared.
 - **Validation ownership:** contract and numerical input validation belongs to the native adapters and underlying pricing engines, not to `run.py`.
 
@@ -80,7 +80,7 @@ Covers `single_barrier_bsm`, `binary_barrier_bsm`, `touch_bsm`, `double_barrier_
 | Double-barrier vanilla | `DoubleBarrierOption` / `AnalyticDoubleBarrierEngine` | Zero rebate; strike strictly between lower and upper barriers. |
 | Double-touch / double-no-touch | `DoubleBarrierOption` / `AnalyticDoubleBarrierBinaryEngine` | European exercise; cash paid unconditionally at expiry on activation/survival. |
 
-Under continuous monitoring, an asset-at-hit payoff equals the barrier level `H` at first passage, so adapters represent it as a cash-or-nothing payoff of amount `H`. Terminal binary barriers retain the terminal strike condition, distinguishing them from unconditional touch options.
+Under continuous monitoring, an asset-at-hit payoff equals the barrier level `H` at first passage, so adapters represent it as a cash-or-nothing payoff of amount `H`. Unlike unconditional touch options, terminal binary barriers keep the terminal strike condition.
 
 `generate_barrier_references.py` integrates the killed Brownian log-price density (using image series of 8 and 12 terms per side for double barriers) against cash, asset, and vanilla payoffs; at-hit payments use the Laplace transform of the inverse-Gaussian hitting time. When negative rates produce a negative discriminant, the exponential factor is expanded in a power series and integrated term-by-term against hitting-time moments. `Decimal` evaluation uses 90 and 110 significant digits (with Laplacian continued-fraction normal tails above 8 standard deviations), supporting `uncertainty = 1e-12` and `error_budget = 1e-9`.
 
@@ -104,7 +104,10 @@ Both adapters reject initially touched barriers and unsupported settlement timin
 - **Spatial grid and schemes:** Kiyosi uses log-spot coordinates with `scheme = rannacher`, `upper = automatic` for European vanilla, and `upper = 400` for all other 1D FD cases (continuous barriers pin the corresponding boundary). QuantLib uses `scheme = crank_nicolson`, `damping = 2`, and `domain = automatic`. Fixed grid counts are calibrated for accuracy rather than equal local node density across meshers.
 - **BSM FD (`fd_bsm`):** `error_budget = 0.003`. Both backends use `space = 800`, `time = 400`, except QuantLib uses `time = 16000` on `fd-bsm-up-no-touch-asset-expiry` and `time = 1600` on `fd-bsm-up-one-touch-cash-hit` to eliminate terminal boundary error that spatial refinement alone does not resolve. Analytical references use `uncertainty = 1e-12`; the American put shares the converged FD reference from `references/numerical.json` (`uncertainty = 5e-5`).
 - **Local volatility (`fd_local_vol`):** `error_budget = 0.005`. The supplied 2x2 surface is linearly interpolated in time and spot with constant spot-endpoint extrapolation and strict date coverage. QuantLib transposes the time-major matrix into `FixedLocalVolSurface`, enables extrapolation, and sets `localVol = true`. Its `mesher_vol` (`0.5` in checked-in cases) sizes only the automatic mesh and does not affect the PDE diffusion coefficient. Kiyosi uses `space = 800` with `time = 200` for American put and up asset no-touch, and `time = 100` for the remaining 9 cases. QuantLib uses `space = 800` with `time = 400`, except `time = 16000` for up asset no-touch and `time = 1600` for up cash one-touch.
-- **Local-vol references:** generated offline via QuantLib 1.44 first-order time extrapolation plus independently refined space correction, varying `mesher_vol` (`0.4`/`0.5`/`0.6`) to probe domain sensitivity. Asset digital and asset terminal binary barrier cases require very fine spatial grids (`space = 25600` / `51200`), and the asset terminal binary barrier reference uses `implicit_euler` (`damping = 0`) to avoid terminal jump oscillations. Uncertainties equal `2 * (sum of observed time, space, and domain shifts) + 1e-10` (capped at 10% of `error_budget`). Rejected reference attempts are archived in `calibration/local_vol_rejected_references.json`. Both adapters also implement `operation = surface_point`, though all checked-in cases use `operation = price`.
+- **Local-vol references:** generated offline via QuantLib 1.44 first-order time extrapolation plus independently refined space correction, varying `mesher_vol` (`0.4`/`0.5`/`0.6`) to probe domain sensitivity.
+  - Asset digital and asset terminal binary barrier cases require very fine spatial grids (`space = 25600` / `51200`), and the asset terminal binary barrier reference uses `implicit_euler` (`damping = 0`) to avoid terminal jump oscillations.
+  - Uncertainties equal `2 * (sum of observed time, space, and domain shifts) + 1e-10` (capped at 10% of `error_budget`). Rejected reference attempts are archived in `calibration/local_vol_rejected_references.json`.
+  - Both adapters also implement `operation = surface_point`, though all checked-in cases use `operation = price`.
 
 ## Greeks (`european_bsm_greeks`, `fd_bsm_greeks`)
 
@@ -170,4 +173,10 @@ Run generator and calibration scripts from the offline worktree root as `python 
 
 Recorded calibration evidence captures measured outputs from a specific library revision (for example, Kiyosi `0.19.0` for `calibration/barriers.json` and `references/american_monte_carlo.json`). When verifying against another build, judge agreement by the declared accuracy gates rather than bit-exact floating-point equality.
 
-To add or modify a case: define the error budget and validation seeds first, update and regenerate paired `cases/` and `references/` entries in the offline worktree, verify convergence and contract semantics, copy the pair into the working tree, update `required_cases.txt` and this table if needed, and run `python benchmarks/quantlib/run.py --validate-only` before collecting timings.
+### Adding or Modifying a Case
+
+1. Define the error budget and validation seeds first.
+2. Update and regenerate paired `cases/` and `references/` entries in the offline worktree.
+3. Verify convergence and contract semantics.
+4. Copy the pair into the working tree and update `required_cases.txt` and the table above if needed.
+5. Run `python benchmarks/quantlib/run.py --validate-only` before collecting timings.
