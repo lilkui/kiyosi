@@ -85,11 +85,7 @@ impl TerminalVariance {
             let weight = distance.ln() - distance + log_add(cash_remainder, asset_remainder);
             scaled_cash(strike, risk + weight)
         } else {
-            let exprel = if asset_tail == 0.0 {
-                1.0
-            } else {
-                -(-asset_tail).exp_m1() / asset_tail
-            };
+            let exprel = -(-asset_tail).exp_m1() / asset_tail;
             let weight = -(-distance).exp_m1() - distance * (-distance).exp() * exprel;
             scaled_cash(strike * weight, risk)
         };

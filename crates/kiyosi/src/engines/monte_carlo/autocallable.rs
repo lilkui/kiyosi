@@ -2,8 +2,8 @@ use std::{ops::RangeInclusive, sync::Arc};
 
 use super::{LazyPath, Moments, MonteCarloEstimate, MonteCarloSettings, SkippingPath};
 use super::{
-    check_path_step, estimate, path_samples_lazy, path_samples_skipping, scaled_value, transition,
-    unstable,
+    check_path_step, estimate, path_samples_lazy, path_samples_skipping, scaled_value, unstable,
+    validate_transition,
 };
 use crate::instruments::autocallable::ObservationEvent;
 use crate::instruments::autocallable::pricing::{
@@ -302,9 +302,20 @@ impl MonteCarloAutocallableEngine {
         let daily = terms.daily_knock_in() && !state.knocked_in && note.knock_in_affects_payoff();
         let initial_spot = context.spot_price();
         let safe_returns = super::safe_log_returns(initial_spot);
+        let horizon = valuation.years_until(expiry);
+        let drift_rate = rate - dividend - 0.5 * sigma * sigma;
+        validate_transition(drift_rate, rate, horizon)?;
+        let transition = |from: Timestamp, to: Timestamp| {
+            let dt = from.years_until(to);
+            [
+                drift_rate * dt,
+                sigma * dt.sqrt(),
+                -rate * valuation.years_until(to),
+            ]
+        };
         // Near a fixing forward, adding the drift can erase all sampled variation.
         // In that regime compare the noise with date-specific forward thresholds.
-        let centered = sigma * valuation.years_until(expiry).sqrt() < f64::EPSILON.sqrt();
+        let centered = sigma * horizon.sqrt() < f64::EPSILON.sqrt();
         let mut knock_in = terms.knock_in.map(|ki| log_ratio(ki.level, initial_spot));
         let expiry_knock_in = note.observes_knock_in(note.expiry_time());
         if let Some(shared) = shared.filter(|_| daily && !centered) {
@@ -312,13 +323,8 @@ impl MonteCarloAutocallableEngine {
                 steps,
                 events,
                 excursion,
-            }) = shared.prepare(
-                note,
-                context,
-                self.settings,
-                [rate, dividend, sigma],
-                &charge,
-            )? {
+            }) = shared.prepare(note, context, self.settings, transition, &charge)?
+            {
                 let bridge_eligible =
                     safe_returns.contains(&excursion) && safe_returns.contains(&-excursion);
                 if bridge_eligible {
@@ -363,13 +369,7 @@ impl MonteCarloAutocallableEngine {
         let mut excursion = 0.0;
         for &date in &dates {
             crate::cancellation::check()?;
-            let (drift, diffusion, discount) = transition(
-                rate,
-                dividend,
-                sigma,
-                previous.years_until(date),
-                valuation.years_until(date),
-            )?;
+            let [drift, diffusion, discount] = transition(previous, date);
             excursion += drift.abs() + 20.0 * diffusion;
             let record = note.events().get(next).filter(|r| r.time() == date);
             if record.is_some() {
@@ -409,7 +409,7 @@ impl MonteCarloAutocallableEngine {
                 .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
                     steps.len(),
                 )?;
-            BridgePlan::new(valuation, &dates, &steps, [rate, dividend, sigma])?
+            BridgePlan::new(valuation, &dates, &steps, drift_rate, sigma)?
                 .map_or(Sampling::Direct, Sampling::Bridge)
         } else {
             Sampling::Direct
@@ -475,7 +475,8 @@ impl BridgePlan {
         valuation: Timestamp,
         dates: &[Timestamp],
         steps: &[PathStep],
-        [rate, dividend, sigma]: [f64; 3],
+        drift_rate: f64,
+        sigma: f64,
     ) -> Result<Option<Self>> {
         let mut intervals = Vec::new();
         let mut first = 0;
@@ -489,12 +490,11 @@ impl BridgePlan {
                 } else {
                     dates[first - 1]
                 };
-                let (drift, diffusion, _) =
-                    transition(rate, dividend, sigma, start.years_until(dates[end]), 0.0)?;
+                let dt = start.years_until(dates[end]);
                 intervals.push(BridgeInterval {
                     end,
-                    drift,
-                    diffusion,
+                    drift: drift_rate * dt,
+                    diffusion: sigma * dt.sqrt(),
                 });
                 first = end + 1;
             }

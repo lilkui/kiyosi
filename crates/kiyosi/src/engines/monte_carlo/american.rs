@@ -1597,9 +1597,6 @@ fn solve_quadratic(samples: [[f64; 4]; 3]) -> Option<[f64; 3]> {
                     .abs()
                     .total_cmp(&matrix[right][column].abs())
             })?;
-            if !matrix[pivot][column].is_finite() {
-                return None;
-            }
             if matrix[pivot][column].abs() <= 1e-14 * scale {
                 singular = true;
                 break;

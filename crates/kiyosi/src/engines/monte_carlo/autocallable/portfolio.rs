@@ -7,7 +7,7 @@ use super::super::{BLOCK_SIZE, BlockRunner, PathBlocks, skipped_sample_pair};
 use super::{
     AutocallableNote, AutocallableTerms, CashEvent, Error, Moments, MonteCarloAutocallableEngine,
     MonteCarloSettings, PathPlan, PathStep, PricingContext, Result, Sample, SkippingPath,
-    check_path_step, transition, unstable,
+    check_path_step, unstable,
 };
 use crate::engines::deterministic;
 use crate::instruments::autocallable::PortfolioVariation;
@@ -95,7 +95,7 @@ impl<'a> DailyGrids<'a> {
         note: &'a AutocallableNote<T>,
         context: &PricingContext,
         settings: MonteCarloSettings,
-        [rate, dividend, sigma]: [f64; 3],
+        transition: impl Fn(Timestamp, Timestamp) -> [f64; 3],
         charge: impl Fn(u64) -> Result<()>,
     ) -> Result<Option<SparsePath>> {
         let Some(clock) = note.observation_clock_time() else {
@@ -143,13 +143,7 @@ impl<'a> DailyGrids<'a> {
             let mut excursion = 0.0;
             for &date in &dates {
                 crate::cancellation::check()?;
-                let (drift, diffusion, discount) = transition(
-                    rate,
-                    dividend,
-                    sigma,
-                    previous.years_until(date),
-                    valuation.years_until(date),
-                )?;
+                let [drift, diffusion, discount] = transition(previous, date);
                 excursion += drift.abs() + 20.0 * diffusion;
                 steps.push(PathStep {
                     transition: [drift, diffusion, discount],

@@ -265,25 +265,19 @@ fn analytic_price(
             && value.abs() <= f64::EPSILON.sqrt() * scale
         {
             // The reflected payoff is a full lognormal option when the signs agree.
-            let cash_weight = if ratio == 0.0 {
-                0.0
-            } else {
-                2.0 * (carry / sigma / sigma - 0.5) * ratio
-            };
-            if cash_weight.is_finite() {
-                return super::european::lognormal_price(
-                    spot,
-                    x,
-                    reflected_forward,
-                    (
-                        cash_weight + 2.0 * ratio - dividend * t,
-                        cash_weight - rate * t,
-                    ),
-                    sigma,
-                    t.sqrt(),
-                    phi,
-                );
-            }
+            let cash_weight = 2.0 * (carry / sigma / sigma - 0.5) * ratio;
+            return super::european::lognormal_price(
+                spot,
+                x,
+                reflected_forward,
+                (
+                    cash_weight + 2.0 * ratio - dividend * t,
+                    cash_weight - rate * t,
+                ),
+                sigma,
+                t.sqrt(),
+                phi,
+            );
         }
         Ok(eta * side * leg(asset, cash, side, side * y1, reflected_forward))
     };
@@ -394,21 +388,13 @@ pub(super) fn barrier_terms(
     let carry_time = carry * time;
     let argument = |distance| standardize(distance + carry_time, sigma, root) + 0.5 * width;
     let reflected = move |amount, discount, argument, barrier_strike, asset| {
-        let exponent = if ratio == 0.0 {
-            0.0
-        } else {
-            2.0 * (if asset { mu + 1.0 } else { mu }) * ratio
-        };
+        let exponent = 2.0 * (if asset { mu + 1.0 } else { mu }) * ratio;
         if argument < -10.0 && exponent > 0.0 {
             // Combine the reflection weight and Gaussian exponent before either rounds.
             let drift_shift = if asset { 0.5 } else { -0.5 };
             let direct =
                 standardize(forward + (barrier_strike - shift), sigma, root) + drift_shift * width;
-            let cross = if barrier_strike == 0.0 {
-                0.0
-            } else {
-                2.0 * (ratio / width) * (barrier_strike / width)
-            };
+            let cross = 2.0 * (ratio / width) * (barrier_strike / width);
             return scaled_cash(
                 amount,
                 log_normal_tail(argument, discount - 0.5 * direct * direct - cross),
@@ -605,7 +591,7 @@ fn integrated_hit_value(
     } else {
         endpoint
     };
-    if !lower.is_finite() || !peak.is_finite() {
+    if !peak.is_finite() {
         return Err(Error::ComputationFailure(
             "barrier hit integral is not representable".into(),
         ));

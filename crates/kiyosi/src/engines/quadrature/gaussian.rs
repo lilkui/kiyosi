@@ -295,9 +295,6 @@ pub(super) fn cell_moments(left: f64, right: f64, mean: f64, deviation: f64) -> 
             };
         }
         let weighted_density = |z: f64| {
-            if !z.is_finite() {
-                return [0.0; 3];
-            }
             let density = (-0.5 * z * z + LOG_DENSITY - log_mass).exp();
             [density, z * density, (z * z + 2.0) * density]
         };

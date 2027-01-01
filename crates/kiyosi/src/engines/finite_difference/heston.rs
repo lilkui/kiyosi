@@ -2777,6 +2777,10 @@ impl Operator {
                 .enumerate()
             {
                 crate::cancellation::check()?;
+                // Exercise can mask a non-finite continuation in f64::max.
+                if row.as_flattened().iter().any(|x| !x.is_finite()) {
+                    return Err(unstable());
+                }
                 for (((value, old), multiplier), intrinsic) in
                     row.iter_mut().zip(old).zip(&mut *correction).zip(intrinsic)
                 {
@@ -3257,9 +3261,6 @@ fn solve_variance_strip<const N: usize, const BLOCKED: bool>(
         });
         let row = row.as_flattened_mut();
         solve_variance_row(row, other.map(<[_]>::as_flattened), inverse, upper);
-        if row.iter().any(|value| !value.is_finite()) {
-            return Err(unstable());
-        }
     }
     Ok(())
 }

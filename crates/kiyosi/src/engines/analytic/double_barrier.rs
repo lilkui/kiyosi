@@ -246,11 +246,7 @@ impl AbsorbingDistribution {
             let log_image = |k: f64, reflected: bool| {
                 let shift = k * band;
                 let distance = if reflected { initial + shift } else { shift };
-                let exponent = if distance == 0.0 {
-                    base
-                } else {
-                    base - 2.0 * distance * slope
-                };
+                let exponent = base - 2.0 * distance * slope;
                 let low = (centered(lower) + 2.0 * distance) / deviation;
                 let high = (centered(upper) + 2.0 * distance) / deviation;
                 if low >= high {
@@ -267,11 +263,8 @@ impl AbsorbingDistribution {
                     } else {
                         boundary - initial + shift
                     };
-                    let reflection = if distance == 0.0 || reflected_boundary == 0.0 {
-                        0.0
-                    } else {
-                        2.0 * (distance / deviation) * (reflected_boundary / deviation)
-                    };
+                    let reflection =
+                        2.0 * (distance / deviation) * (reflected_boundary / deviation);
                     log_normal_tail(z, base - 0.5 * free_z * free_z - reflection)
                 };
                 let large = if high < 0.0 {
@@ -735,11 +728,7 @@ fn narrow_image_survival(x: f64, opposite: f64, y: f64, band: f64) -> f64 {
     // the starting spot is close to either wall.
     let pair = |offset: f64, gap: f64| {
         let near = x + offset;
-        let exponent = if offset == 0.0 {
-            0.0
-        } else {
-            -offset * (x - y + 0.5 * offset)
-        };
+        let exponent = -offset * (x - y + 0.5 * offset);
         let change = -gap * (near - y + 0.5 * gap);
         let wall = -2.0 * near * y;
         exponent.exp()

@@ -1,5 +1,6 @@
 use super::{
-    Moments, check_path_step, estimate, path_samples_lazy, scaled_value, transition, unstable,
+    Moments, check_path_step, estimate, path_samples_lazy, scaled_value, unstable,
+    validate_transition,
 };
 use crate::{
     Accumulator, OptionType, PricingContext, PricingEngine, Result,
@@ -120,20 +121,25 @@ impl MonteCarloAccumulatorEngine {
             option.future_observation_times(context)?
         };
         let mut steps = self.settings.scheduled_steps(dates.len())?;
+        let carry_rate = rate - dividend;
+        let half_variance_rate = 0.5 * sigma * sigma;
+        validate_transition(
+            carry_rate - half_variance_rate,
+            rate,
+            valuation.years_until(option.expiry_time()),
+        )?;
         for date in dates {
             crate::cancellation::check()?;
             let elapsed = valuation.years_until(date);
-            let (_, diffusion, log_discount) =
-                transition(rate, dividend, sigma, previous.years_until(date), elapsed)?;
-            let carry = (rate - dividend) * elapsed;
-            let half_variance = 0.5 * sigma * sigma * elapsed;
+            let carry = carry_rate * elapsed;
+            let half_variance = half_variance_rate * elapsed;
             let distance =
                 |level| context.log_forward_moneyness(date, level, carry) - half_variance;
             let accumulates = fixed.is_none() && option.accumulates_at(date, option.calendar());
             steps.push((
                 carry - half_variance,
-                diffusion,
-                log_discount,
+                sigma * previous.years_until(date).sqrt(),
+                -rate * elapsed,
                 option
                     .observes_knock_out(date, accumulates)
                     .then(|| distance(option.knock_out_level())),

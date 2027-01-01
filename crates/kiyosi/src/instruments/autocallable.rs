@@ -670,13 +670,11 @@ impl<T: SnowballCouponTerms> AutocallableNote<T> {
         let anchor = terms.autocall_observations[0].coupon_rate();
         let maturity = terms.maturity_coupon_rate();
         let lower = reanchor_coupon(anchor, maturity, minimum);
-        Some(
-            if lower.is_finite() && reanchor_coupon(maturity, anchor, lower) < minimum {
-                libm::nextafter(lower, f64::INFINITY)
-            } else {
-                lower
-            },
-        )
+        Some(if reanchor_coupon(maturity, anchor, lower) < minimum {
+            libm::nextafter(lower, f64::INFINITY)
+        } else {
+            lower
+        })
     }
 
     /// Returns a note with the supplied first observation coupon and preserved coupon spreads.

@@ -340,7 +340,6 @@ impl AnalyticHestonEuropeanEngine {
         if negligible_wing(
             model,
             time,
-            -1.0_f64.copysign(log_moneyness),
             log_moneyness,
             scale,
             self.settings.absolute_tolerance,
@@ -442,13 +441,12 @@ pub(crate) fn strike_outside_terminal_spot_bounds(
 fn negligible_wing(
     model: &HestonParameters,
     time: f64,
-    sign: f64,
     log_moneyness: f64,
     scale: f64,
     tolerance: f64,
 ) -> bool {
-    let distance = -sign * log_moneyness;
-    if !distance.is_finite() || distance <= 0.0 || tolerance == 0.0 {
+    let distance = log_moneyness.abs();
+    if distance == 0.0 || tolerance == 0.0 {
         return false;
     }
     let kappa = model.mean_reversion_speed();
@@ -465,9 +463,10 @@ fn negligible_wing(
     }
     let mut lower = 0.0;
     let mut order = upper;
+    let call = log_moneyness < 0.0;
     while order > lower {
         // Calls need one additional power of the terminal asset to bound their payoff.
-        let power = if sign > 0.0 { 1.0 + order } else { -order };
+        let power = if call { 1.0 + order } else { -order };
         let source = 0.5 * order * (order + 1.0);
         let loading = 2.0 * source * time;
         let drift = (model.correlation() * xi * power - kappa).max(0.0);
