@@ -560,6 +560,26 @@ fn evolve_spot(spot: &mut f64, growth: f64) -> Result<f64> {
     Ok(*spot)
 }
 
+fn should_exercise(
+    spot: f64,
+    strike: f64,
+    intrinsic: f64,
+    coefficients: Option<[f64; 3]>,
+) -> Result<bool> {
+    let Some([constant, linear, quadratic]) = coefficients else {
+        return Ok(false);
+    };
+    if intrinsic <= 0.0 {
+        return Ok(false);
+    }
+    let x = spot / strike;
+    let continuation = constant + x * (linear + x * quadratic);
+    if !continuation.is_finite() {
+        return Err(unstable());
+    }
+    Ok(intrinsic / strike > continuation)
+}
+
 impl MonteCarloVanillaEngine {
     fn default_american_spot_shift(context: &PricingContext) -> f64 {
         0.08 * context.spot_price()
@@ -661,18 +681,9 @@ impl MonteCarloVanillaEngine {
                     check_path_step(step as usize)?;
                     evolve_spot(&mut current, diffusion.mul_add(draws.normal(), drift).exp())?;
                     let intrinsic = payoff.value(current);
-                    if intrinsic > 0.0 {
-                        if let Some([constant, linear, quadratic]) = coefficients {
-                            let x = current / strike;
-                            let continuation = constant + x * (linear + x * quadratic);
-                            if !continuation.is_finite() {
-                                return Err(unstable());
-                            }
-                            if intrinsic / strike > continuation {
-                                let elapsed = dt * f64::from(step + 1);
-                                return Ok([scaled_value(1.0, intrinsic, -rate * elapsed)?]);
-                            }
-                        }
+                    if should_exercise(current, strike, intrinsic, coefficients)? {
+                        let elapsed = dt * f64::from(step + 1);
+                        return Ok([scaled_value(1.0, intrinsic, -rate * elapsed)?]);
                     }
                 }
                 evolve_spot(&mut current, diffusion.mul_add(draws.normal(), drift).exp())?;
@@ -1350,29 +1361,20 @@ impl MonteCarloVanillaEngine {
                 }
             });
         }
-        let apply_exercise =
-            |spots: [f64; S], cash: &mut [f64; N], coefficients: &[Option<[f64; 3]>; N]| {
-                for (i, (cash, coefficient)) in cash.iter_mut().zip(coefficients).enumerate() {
-                    let spot = strike_spot(spots, i);
-                    let strike = strikes[i];
-                    let Some([constant, linear, quadratic]) = *coefficient else {
-                        continue;
-                    };
-                    let intrinsic = payoff(spot, strike);
-                    if intrinsic <= 0.0 {
-                        continue;
-                    }
-                    let x = spot / strike;
-                    let continuation = constant + x * (linear + x * quadratic);
-                    if !continuation.is_finite() {
-                        return Err(unstable());
-                    }
-                    if intrinsic / strike > continuation {
-                        *cash = intrinsic;
-                    }
+        let apply_exercise = |spots: [f64; S],
+                              cash: &mut [f64; N],
+                              coefficients: &[Option<[f64; 3]>; N]|
+         -> Result<()> {
+            for (i, (cash, coefficient)) in cash.iter_mut().zip(coefficients).enumerate() {
+                let spot = strike_spot(spots, i);
+                let strike = strikes[i];
+                let intrinsic = payoff(spot, strike);
+                if should_exercise(spot, strike, intrinsic, *coefficient)? {
+                    *cash = intrinsic;
                 }
-                Ok(())
-            };
+            }
+            Ok(())
+        };
         let mut coefficients = [None; N];
         // Regression synchronizes all paths at every exercise date. Small
         // per-date rows are cheaper to scan serially even on long time grids.
@@ -1763,6 +1765,16 @@ fn solve_quadratic(samples: [[f64; 4]; 3]) -> Option<[f64; 3]> {
 mod tests {
     use super::*;
     use crate::{BlackScholesMertonParameters, Date, engines::MonteCarloSettings};
+
+    #[test]
+    fn exercise_requires_a_strict_gain_over_finite_continuation() -> Result<()> {
+        let fit = Some([0.0, 0.0, 1.0]);
+        assert!(!should_exercise(50.0, 100.0, 25.0, fit)?);
+        assert!(should_exercise(50.0, 100.0, 26.0, fit)?);
+        assert!(!should_exercise(50.0, 100.0, 26.0, None)?);
+        assert!(should_exercise(f64::MAX, 1.0, 1.0, fit).is_err());
+        Ok(())
+    }
 
     #[test]
     fn cache_retention_limit_does_not_trigger_path_replay() -> Result<()> {
