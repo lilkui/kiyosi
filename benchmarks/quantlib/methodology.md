@@ -1,101 +1,148 @@
-# 基准测试方法
+# Benchmark Methodology
 
-误差预算、数值参数和蒙特卡洛验证门限见 `cases/*.json`，参考值、不确定度和来源见 `references/*.json`。运行器只读取固定输入。文中的生成脚本和 `calibration/` 路径均相对于离线工作树的 `benchmarks/quantlib/`。
+Error budgets, contract/market inputs, per-backend numerical profiles, and Monte Carlo validation thresholds live in `cases/*.json`. Reference values, uncertainties, and provenance metadata live in `references/*.json`. The runner reads only these checked-in files as fixed inputs.
 
-两个适配器均采用 Actual/365 Fixed 日计数与连续复利利率。两端的数值方法、网格区域、区间/节点数及随机数流可以不同，但须先通过相同的精度门限，再对比延迟。
+Generator script names and `calibration/` paths in the reproduction section refer to `benchmarks/quantlib/` in the offline worktree at commit `e77caee7f71e8c2c8714311077864a16c93abc78`.
 
-## 数字期权与亚式期权
+## Common Conventions
 
-QuantLib 对到期结算的现金/资产数字期权使用 `AnalyticEuropeanEngine`，对连续几何平均亚式期权使用 `AnalyticContinuousGeometricAveragePriceAsianEngine`，对连续算术平均亚式期权使用 `ContinuousArithmeticAsianLevyEngine`。其 Turnbull–Wakeman 引擎采用离散平均。
+- **Day count and compounding:** both adapters use `Actual/365 Fixed` and continuous compounding with flat rates/dividends (except local volatility surfaces, which supply time/spot-dependent volatility).
+- **Pre-constructed timing:** each adapter parses CLI `key=value` arguments, rejects unknown or duplicate keys, constructs the instrument, model, and engine once, and then executes only the pricing call inside the timed loop. Both adapters guard timed calls against dead-code elimination (`std::hint::black_box` in Rust; `volatile` outputs and `std::atomic_signal_fence(std::memory_order_seq_cst)` in C++).
+- **Independent numerical profiles:** backends may use different numerical methods, domains, step counts, integration settings, or RNG streams. Each backend must satisfy the same accuracy gate before its latency is compared.
+- **Validation ownership:** contract and numerical input validation belongs to the native adapters and underlying pricing engines, not to `run.py`.
 
-平均期自估值日起算，不含历史记录。几何平均合约使用新起算（unseasoned）构造函数；若显式传入起算日，则会进入不支持的已起算（seasoned）路径。算术平均合约传入起算日，并将当前累计均值设为零。算术平均用例要求 `abs(r-q)`、`abs(r-q+sigma²)` 和 `abs(2(r-q)+sigma²)` 均不小于 `1e-6`。该对比校验双方共用的双矩对数正态近似，而非相对真实算术平均亚式期权价格的误差。独立 Decimal 公式在 50/80 位有效数字下做精度收敛核验；误差预算为 `1e-9`，参考值不确定度为 `1e-12`。
+## Evaluation Protocol
 
-## 障碍期权与触碰期权
+`run.py` evaluates each case in four sequential stages:
 
-| 合约 | QuantLib 原生工具/引擎 | 结算方式 |
+1. **`validation`:** runs 1 iteration with `warmup_iterations = 0` (`skip_warmup=true`) on `kiyosi` and then `quantlib`, checking price and any requested Greeks.
+2. **`seed_ensemble` (Monte Carlo families `mc_*` only):** runs 1 un-warmed request per validation seed on each backend outside timed batches. All validation checks must pass before adaptation starts.
+3. **`adaptation` (skipped under `--validate-only`):** runs independently per backend with `warmup_iterations = 3`. Starting at `count = 1` (up to 12 attempts), it doubles/scales `count` until `elapsed_ns >= 20_000_000` (20 ms) using:
+
+   ```text
+   count = min(1_000_000_000, max(count + 1, ceil(count * 20_000_000 / elapsed_ns * 1.1)))
+   ```
+
+   Every adaptation batch is accuracy-checked. Failure to reach 20 ms within 12 attempts fails the case.
+4. **`samples` (skipped under `--validate-only`):** collects 15 paired batches using each backend's adapted iteration count with `warmup_iterations = 3`. Pair order alternates: `kiyosi` runs first on odd 1-based pairs (1, 3, ..., 15) and `quantlib` runs first on even pairs (2, 4, ..., 14). Every sample batch is accuracy-checked.
+
+### Accuracy and Timeout Gates
+
+- **Per-metric bound:** for price and every requested Greek, the reference uncertainty must satisfy `0 <= uncertainty <= 0.1 * budget` with finite values, and every batch must satisfy:
+
+  ```text
+  abs(value - reference) + uncertainty <= budget
+  ```
+
+- **Timeout:** every native subprocess invocation (including `--info`) has a 120-second timeout.
+- **Latency summary:** per-request durations `elapsed_ns / iterations` across the 15 samples produce `median_ns` and `iqr_ns` (`Q3 - Q1`) via `statistics.quantiles(..., n=4, method="inclusive")`. The reported `ratio` is `quantlib.median_ns / kiyosi.median_ns`.
+
+## European Vanilla (`european_bsm`)
+
+Compares `AnalyticEuropeanEngine` against QuantLib's `VanillaOption` with `AnalyticEuropeanEngine` across ATM call, ITM call, and OTM put scenarios (`error_budget = 1e-9`). References use an independent Python `Decimal` BSM closed form with Gaussian power series and continued-fraction tails (`uncertainty = 1e-13`).
+
+## Quadrature (`quadrature_vanilla`, `quadrature_digital`)
+
+Compares Kiyosi's `QuadratureVanillaEngine` (Gaussian transition quadrature; `time_step_count = 1` for European) and `QuadratureDigitalEngine` (composite Simpson integration over the paying side of the strike, centered on the shifted normal density for asset payoffs) against QuantLib's `IntegralEngine`.
+
+- Kiyosi profiles fix `asset_step_count = 512` and `integration_standard_deviations = 8`. QuantLib's `IntegralEngine` uses default settings (empty profile).
+- Error budgets are `1e-5` (`quadrature-bsm-european-call`), `0.02` (`quadrature-bsm-cash-call`), and `0.2` (`quadrature-bsm-asset-put`).
+- References come from the independent `Decimal` BSM closed form (`uncertainty = 1e-13`).
+
+## Cox–Ross–Rubinstein Binomial Trees (`crr_vanilla`, `crr_barrier`)
+
+Compares `CoxRossRubinsteinVanillaEngine` and `CoxRossRubinsteinBarrierEngine` against QuantLib's `BinomialVanillaEngine<CoxRossRubinstein>` and `BinomialBarrierEngine<CoxRossRubinstein, DiscretizedBarrierOption>`.
+
+- Passing equal step counts `(count, count)` to `BinomialBarrierEngine` disables Boyle–Lau adjustment, and the explicit template avoids Derman–Kani.
+- Both backends use `step_count = 512` for European/American vanilla (`error_budget = 0.005`) and `step_count = 2048` for down-and-out call (`error_budget = 0.02`).
+- European and barrier references use independent `Decimal` BSM and reflection formulas (`uncertainty = 1e-13`). The American put shares the converged FD reference from `references/numerical.json` (`uncertainty = 5e-5`).
+
+## Digital and Asian Options
+
+Covers `digital_bsm`, `geometric_asian_bsm`, and `arithmetic_asian_bsm`.
+
+- **Digital (`digital_bsm`):** compares `AnalyticDigitalEngine` against QuantLib `VanillaOption` with `AnalyticEuropeanEngine` (`CashOrNothingPayoff` / `AssetOrNothingPayoff`), paying at expiry.
+- **Continuous geometric Asian (`geometric_asian_bsm`):** compares `AnalyticGeometricAveragePriceEngine` against QuantLib `AnalyticContinuousGeometricAveragePriceAsianEngine`. QuantLib receives the unseasoned `ContinuousAveragingAsianOption` constructor; passing an averaging start date routes to a seasoned path that QuantLib rejects.
+- **Continuous arithmetic Asian (`arithmetic_asian_bsm`):** compares `TurnbullWakemanArithmeticAveragePriceEngine` against QuantLib `ContinuousArithmeticAsianLevyEngine` (current running average initialized to `0.0`). Both adapters require `averaging_start == valuation` (no historical fixings) and reject near-singular Levy denominators where `|r - q| < 1e-6`, `|r - q + sigma^2| < 1e-6`, or `|2(r - q) + sigma^2| < 1e-6`.
+- This comparison validates agreement on the shared two-moment lognormal approximation, not error relative to the exact arithmetic Asian option price.
+- All six cases use `error_budget = 1e-9` and independent `Decimal` references checked at 50 and 80 significant digits (`uncertainty = 1e-12`).
+
+## Barriers and Touches
+
+Covers `single_barrier_bsm`, `binary_barrier_bsm`, `touch_bsm`, `double_barrier_bsm`, and `double_touch_bsm`.
+
+| Contract | QuantLib Instrument / Engine | Settlement Semantics |
 | --- | --- | --- |
-| 单障碍香草期权 | `BarrierOption` / `AnalyticBarrierEngine` | 敲出返还金在触碰时支付；敲入返还金在到期支付 |
-| 到期现金/资产二元障碍期权 | `BarrierOption` / `AnalyticBinaryBarrierEngine` | `AmericanExercise(..., payoffAtExpiry=true)` 保留到期行权价条件 |
-| 单触碰期权 | `VanillaOption` / `AnalyticDigitalAmericanEngine` | 收益行权价等于障碍价；由行权标志选择触碰即付或到期支付 |
-| 单不触碰期权 | `VanillaOption` / `AnalyticDigitalAmericanKOEngine` | 未触碰存续时在到期支付 |
-| 双障碍香草期权 | `DoubleBarrierOption` / `AnalyticDoubleBarrierEngine` | 零返还金；行权价位于上下障碍之间 |
-| 双障碍现金触碰/不触碰期权 | `DoubleBarrierOption` / `AnalyticDoubleBarrierBinaryEngine` | 欧式行权；到期支付 |
+| Single-barrier vanilla | `BarrierOption` / `AnalyticBarrierEngine` | Knock-out rebate paid at hit; knock-in rebate paid at expiry. |
+| Terminal binary barrier | `BarrierOption` / `AnalyticBinaryBarrierEngine` | `AmericanExercise(..., payoffAtExpiry=true)` retains the terminal strike condition. |
+| One-touch | `VanillaOption` / `AnalyticDigitalAmericanEngine` | Payoff strike equals barrier level; exercise flag selects `at_hit` or `at_expiry`. |
+| No-touch | `VanillaOption` / `AnalyticDigitalAmericanKOEngine` | Paid at expiry if the barrier is never breached. |
+| Double-barrier vanilla | `DoubleBarrierOption` / `AnalyticDoubleBarrierEngine` | Zero rebate; strike strictly between lower and upper barriers. |
+| Double-touch / double-no-touch | `DoubleBarrierOption` / `AnalyticDoubleBarrierBinaryEngine` | European exercise; cash paid unconditionally at expiry on activation/survival. |
 
-连续监控下触碰即付的资产价值等于障碍水平，因此可用支付该金额的原生现金二元期权表示。到期二元障碍期权还会保留到期行权价条件，有别于无条件触碰期权。
+Under continuous monitoring, an asset-at-hit payoff equals the barrier level `H` at first passage, so adapters represent it as a cash-or-nothing payoff of amount `H`. Terminal binary barriers retain the terminal strike condition, distinguishing them from unconditional touch options.
 
-`generate_barrier_references.py` 将吸收壁布朗运动的对数价格密度与现金、资产和香草收益函数积分；触碰即付部分采用首达时间的拉普拉斯变换。负利率使闭式解的根号内为负时，生成器将指数因子展开成幂级数，按首达时间的各阶矩逐项积分。Decimal 计算采用 90/110 位有效数字，双障碍每侧取 8/12 个镜像项，正态分布尾部从 8 个标准差起采用拉普拉斯连分式计算。收敛验证证据支撑各场景 `1e-12` 的参考值不确定度与 `1e-9` 的解析误差预算。QuantLib 双障碍引擎的级数项数在参数配置中显式指定；其双障碍二元引擎固定使用 99 项 Hui 级数，没有公开的收敛控制参数，因此采用独立价格门限。
+`generate_barrier_references.py` integrates the killed Brownian log-price density (using image series of 8 and 12 terms per side for double barriers) against cash, asset, and vanilla payoffs; at-hit payments use the Laplace transform of the inverse-Gaussian hitting time. When negative rates produce a negative discriminant, the exponential factor is expanded in a power series and integrated term-by-term against hitting-time moments. `Decimal` evaluation uses 90 and 110 significant digits (with Laplacian continued-fraction normal tails above 8 standard deviations), supporting `uncertainty = 1e-12` and `error_budget = 1e-9`.
 
-## 有限差分
+In `cases/barriers.json`, QuantLib's `AnalyticDoubleBarrierEngine` explicitly sets `series = 5`. `AnalyticDoubleBarrierBinaryEngine` has no public series-convergence control in QuantLib 1.44 and uses its fixed built-in Hui series; it is gated against the independent reference price.
 
-BSM 与给定局部波动率用例涵盖欧式/美式香草期权、现金/资产数字期权、单障碍香草期权与到期二元障碍期权、到期结算单不触碰期权以及触碰即付单触碰期权。数字期权直接使用原生数字收益类型。有限差分触碰期权将收益行权价设为障碍水平：
+## Finite Difference (`fd_bsm`, `fd_local_vol`)
 
-| 合约 | 原生障碍类型 | 二元期权方向 | 返还金 |
+Both BSM and supplied local-volatility suites cover European/American vanilla options, cash/asset digitals, single-barrier vanilla, terminal binary barriers, no-touch at expiry, and one-touch at hit (11 cases each).
+
+QuantLib maps touch options to `FdBlackScholesBarrierEngine` with payoff strike equal to the barrier level and inverted binary direction so survival pays zero and the rebate supplies the at-hit payment:
+
+| Touch Contract | QuantLib Barrier Type | Binary Side | Rebate |
 | --- | --- | --- | --- |
-| 向下不触碰 | DownOut | Call | 0 |
-| 向上不触碰 | UpOut | Put | 0 |
-| 向下单触碰（触碰即付） | DownOut | Put | 现金赔付额，或资产赔付对应的障碍价 |
-| 向上单触碰（触碰即付） | UpOut | Call | 现金赔付额，或资产赔付对应的障碍价 |
+| Down no-touch (at expiry) | `DownOut` | Call | `0` |
+| Up no-touch (at expiry) | `UpOut` | Put | `0` |
+| Down one-touch (at hit) | `DownOut` | Put | Cash payout, or barrier level `H` for asset payout |
+| Up one-touch (at hit) | `UpOut` | Call | Cash payout, or barrier level `H` for asset payout |
 
-反向二元收益在未触碰存续时支付为零，触碰即付金额由返还金提供。两个适配器均拒绝已触碰的障碍和不支持的结算方式。Kiyosi 一维有限差分以对数现货为坐标。普通欧式用例使用 `upper=automatic`（`asset_upper_boundary=None`）。其余一维用例显式指定现货上界，下界自动选择，连续障碍固定相应端点。QuantLib 使用自动对数网格，阻尼与敏感度计算的差异保留在计时中。
+Both adapters reject initially touched barriers and unsupported settlement timings.
 
-普通欧式和连续单障碍普通期权在行权价折点沿对数现货做终端收益单元平均，包含局部波动率敲入的香草延续价值。
-BSM 普通欧式自动网格以扣除确定性持有成本后的行权价加密节点，回推完成后再应用股息贴现。
+- **Spatial grid and schemes:** Kiyosi uses log-spot coordinates with `scheme = rannacher`, `upper = automatic` for European vanilla, and `upper = 400` for all other 1D FD cases (continuous barriers pin the corresponding boundary). QuantLib uses `scheme = crank_nicolson`, `damping = 2`, and `domain = automatic`. Fixed grid counts are calibrated for accuracy rather than equal local node density across meshers.
+- **BSM FD (`fd_bsm`):** `error_budget = 0.003`. Both backends use `space = 800`, `time = 400`, except QuantLib uses `time = 16000` on `fd-bsm-up-no-touch-asset-expiry` and `time = 1600` on `fd-bsm-up-one-touch-cash-hit` to eliminate terminal boundary error that spatial refinement alone does not resolve. Analytical references use `uncertainty = 1e-12`; the American put shares the converged FD reference from `references/numerical.json` (`uncertainty = 5e-5`).
+- **Local volatility (`fd_local_vol`):** `error_budget = 0.005`. The supplied 2x2 surface is linearly interpolated in time and spot with constant spot-endpoint extrapolation and strict date coverage. QuantLib transposes the time-major matrix into `FixedLocalVolSurface`, enables extrapolation, and sets `localVol = true`. Its `mesher_vol` (`0.5` in checked-in cases) sizes only the automatic mesh and does not affect the PDE diffusion coefficient. Kiyosi uses `space = 800` with `time = 200` for American put and up asset no-touch, and `time = 100` for the remaining 9 cases. QuantLib uses `space = 800` with `time = 400`, except `time = 16000` for up asset no-touch and `time = 1600` for up cash one-touch.
+- **Local-vol references:** generated offline via QuantLib 1.44 first-order time extrapolation plus independently refined space correction, varying `mesher_vol` (`0.4`/`0.5`/`0.6`) to probe domain sensitivity. Asset digital and asset terminal binary barrier cases require very fine spatial grids (`space = 25600` / `51200`), and the asset terminal binary barrier reference uses `implicit_euler` (`damping = 0`) to avoid terminal jump oscillations. Uncertainties equal `2 * (sum of observed time, space, and domain shifts) + 1e-10` (capped at 10% of `error_budget`). Rejected reference attempts are archived in `calibration/local_vol_rejected_references.json`. Both adapters also implement `operation = surface_point`, though all checked-in cases use `operation = price`.
 
-`calibration/fd_bsm.json` 与 `calibration/fd_local_vol.json` 记录 `selected` 主配置，主配置使用自动域时另记录 `explicit_boundary` 显式上界对照。`domain_constant_spacing` 扩大上界，并以整数区间数保持主网格近似相同的平均 `Δln S`。例如下障碍 80 的 `[80,400]`、800 区间扩展为 `[80,600]`、1002 区间。上障碍固定主网格上界时，仅在扩域会改变延续价值网格的情况下记录扩域对照。合约价位附近加密的节点间距取决于求解域。
+## Greeks (`european_bsm_greeks`, `fd_bsm_greeks`)
 
-局部波动率的 Kiyosi 主配置使用 800 个空间步。美式看跌和向上资产不触碰使用 200 个时间步，以留出误差余量。其余用例使用 100 个时间步。`initial_time_400` 对照配置使用 400 个时间步。局部波动率敲入使用 `continuation_constant_spacing` 探针控制全域延续价值网格的平均对数步长。两个网格共用区间数，因此扩域会同时影响另一网格的空间误差。
+Each timed iteration performs one native request returning price and all requested Greeks together.
 
-固定网格规模的计时不代表达到任意误差预算的最低耗时；不同网格策略的相同节点数也不代表相同局部分辨率。
+- **Conventions:** `Actual/365 Fixed`; Theta is measured with respect to forward calendar valuation time (per year); Vega, Rho, and Dividend Rho are quoted per unit (decimal) change in volatility, rate, or dividend yield.
+- **Analytic European:** requests `delta`, `gamma`, `theta`, `vega`, `rho`, and `dividend_rho` via `PricingEngine::price_with_greeks` (Kiyosi) and one `recalculate()` call (QuantLib). Price and all six Greek error budgets are `1e-9`. References use closed-form `Decimal` derivatives checked at 50 and 80 significant digits (`uncertainty = 1e-13`).
+- **BSM Finite Difference:** requests `delta`, `gamma`, and `theta` on vanilla European call and American put (`price` budget `0.003`; `delta` `5e-4`, `gamma` `1e-4`, `theta` `0.02`). Kiyosi extracts price and Greeks from a single grid rollback with time slices (`benchmark_european_grid_greeks` / `benchmark_american_grid_greeks`); QuantLib extracts them from one `recalculate()` call.
+- **FD Greek references:** the European call uses `Decimal` derivatives (price uncertainty `1e-12`; Greek uncertainties `1e-13`). American put Greeks come from QuantLib 1.44's QdFp exercise-boundary solver using second-order spot and forward valuation-time stencils with Richardson extrapolation, cross-checked against independently refined QuantLib FD (continuation-region PDE for instantaneous Theta). Empirical uncertainty equals `2 * max(refinement or cross-check difference) + 1e-12`: approximately `5.47e-6` (Delta), `6.92e-8` (Gamma), and `1.07e-5` (Theta).
 
-BSM 用例的误差预算为 `0.003`。欧式参考值复用独立 Decimal 公式；美式看跌期权共用 [references/numerical.json](references/numerical.json) 中 Rust 与 QuantLib 在时间、空间和求解域上的收敛结果，经验不确定度为 `5e-5`。QuantLib 的向上资产不触碰与向上现金单触碰需要更多时间步来消除终端边界误差，仅加密空间网格无法修复该误差。精确参数配置以及独立的空间、时间和求解域检查记录在 `cases/fd_bsm.json` 和 `calibration/fd_bsm.json` 中。
+## Heston (`heston_analytic`, `heston_fd_european`, `heston_fd_american`)
 
-局部波动率用例的误差预算为 `0.005`。给定的波动率曲面在时间与现货维度上做线性插值，对现货端点做截断，并要求日期在覆盖范围内。QuantLib 将按时间行组织的输入转置后填入 `FixedLocalVolSurface`，并启用 `localVol=true`。其 `mesher_vol` 仅控制自动网格尺寸；微分算子的波动率不来自隐含波动率或 Dupire 转换。
+Covers three ATM scenarios (analytic European call, FD European call, and FD American put):
 
-局部波动率参考值通过独立的 QuantLib 收敛驱动程序生成，分别调整时间步数、空间网格和网格器求解域。资产数字期权与资产到期二元障碍期权需要格外细密的空间网格；后者使用隐式欧拉格式生成参考值，以避免终端跳变振荡。不确定度取观测到的时间、空间与求解域偏移量之和的两倍再加 `1e-10`（经验估计），上限为用例误差预算的 10%。未通过的收敛方案保留在 `calibration/local_vol_rejected_references.json` 中；资产数字与资产二元障碍的检查还对 Rust 的网格与求解域做了独立收敛验证。
+- **Analytic (`heston_analytic`, `error_budget = 1e-7`):** Kiyosi uses adaptive Fourier integration with a deterministic-variance control variate (`absolute_tolerance = 1e-9`, `relative_tolerance = 1e-9`, `max_evaluations = 10000`). QuantLib uses `AnalyticHestonEngine` (`relative_tolerance = 1e-9`, `max_evaluations = 10000`). Reference uses Gatheral adaptive Lobatto and independent exp-sinh Fourier integration (`uncertainty = 1e-11`).
+- **Finite difference (`heston_fd_european`, `heston_fd_american`, `error_budget = 0.005`):** Kiyosi uses modified Craig–Sneyd ADI with Ikonen–Toivanen American splitting on log-spot and variance including zero (`asset_steps = 200`, `variance_steps = 50`, `time_steps = 200`, `asset_upper = 400`, `variance_upper = 0.6`). QuantLib uses `FdHestonVanillaEngine` with `Hundsdorfer` scheme and automatic domain (`asset_steps = 200`, `variance_steps = 100`, `time_steps = 200`, `damping_steps = 0`). The European case shares the Fourier reference (`uncertainty = 1e-11`); the American put uses first-order joint and independent-dimension FD extrapolation (`uncertainty ≈ 1.28e-4`).
 
-## Greeks
+Calibration variants for Heston are recorded inline under `cases/heston.json`'s `calibration` key.
 
-每次计时迭代执行一次原生请求。Kiyosi 解析用例调用 `price_with_greeks`，有限差分用例从同一次网格回推提取价格和 Greeks。有限差分配置须支持时间切片才能通过校验。QuantLib 调用一次 `recalculate()`，从该次计算的结果读取价格和各项 Greeks。
+## Monte Carlo (`mc_european_bsm`, `mc_barrier_bsm`, `mc_american_bsm`)
 
-两端均采用 Actual/365 Fixed。Theta 沿估值时间前进的方向计算，估值时间以年计。Vega 按十进制波动率报告，Rho 和 Dividend Rho 按十进制利率报告。
+Both backends run pseudorandom sampling (`pseudo_random`) with antithetic variates and control variates disabled, using nonzero 32-bit seeds. Paths are generated fresh on every timed request.
 
-解析欧式用例的价格和各项 Greek 的误差预算均为 `1e-9`。BSM 有限差分欧式看涨和美式看跌的价格预算为 `0.003`，Delta、Gamma 和 Theta 的预算分别为 `5e-4`、`1e-4` 和 `0.02`。
+- **Seed policy:** validation runs 32 fixed seeds `1009 + 97*i` for `i = 0..31` (chosen before inspecting results). Timing uses the separate seed `1729`. `run.py` enforces at least 16 distinct validation seeds, disjoint from `timing_seed`.
+- **RNG and barrier treatment:** Kiyosi uses PCG32 with Box–Muller and conditional Brownian-bridge survival probability (1 exact step for European). QuantLib uses Mersenne Twister with inverse-normal sampling, `withSteps(1)` for European/barrier, and a fixed auxiliary MT stream seeded with `5` for barrier crossing. Both barrier adapters reject primary seed `5` to avoid stream coupling (evidence in `calibration/monte_carlo_seed_collision.json`).
+- **Worker configurations:** European call, down-and-out call, and American put each have a 1-worker case and a paired `-8-workers` case sharing identical `path_count`, seed, reference price, and error thresholds within the pair. Kiyosi configures a dedicated thread pool during setup (before warmup); the first warmup initializes the pool so timed requests measure steady-state pricing. QuantLib 1.44's built-in Monte Carlo engines run single-threaded in both configurations (see QuantLib 1.44's [path-sampling loop](https://github.com/lballabio/QuantLib/blob/v1.44/ql/methods/montecarlo/montecarlomodel.hpp#L82-L113)).
+- **Path counts across backends:** backends are calibrated independently. In `cases/monte_carlo.json`, Kiyosi and QuantLib differ on two European/barrier pairs (`mc-european-call` / `-8-workers`: 131,072 vs 262,144; `mc-barrier-down-out-call` / `-8-workers`: 65,536 vs 131,072) and match on the remaining two (65,536).
+- **Ensemble limits:**
+  - European and barrier (`error_budget = 0.10`): `max_abs_error + uncertainty <= 0.10`, `rmse + uncertainty <= 0.05`, `abs(signed_bias) + uncertainty <= 0.025`, `sample_stddev <= 0.05`. References reuse `Decimal` BSM and absorbing-density formulas (`uncertainty = 1e-12`).
+  - American put (`error_budget = 0.15`): `max_abs_error + uncertainty <= 0.15`, `rmse + uncertainty <= 0.075`, `abs(signed_bias) + uncertainty <= 0.05`, `sample_stddev <= 0.075`. Reference reuses the converged FD price (`uncertainty = 5e-5`).
 
-在有限差分用例中，Kiyosi 从同一次回推中提取时间切片。欧式 Theta 使用估值日前后各一天的切片。美式期权的行权期从估值日开始，Theta 使用向前一天的切片。QuantLib 在同一次回推中使用向前 0.99 天的快照。
+### American Least-Squares Monte Carlo (`mc_american_bsm`)
 
-`generate_greek_references.py` 读取相同场景的独立价格参考值，并为每项 Greek 生成参考值。欧式 Greeks 使用闭式导数，分别以 50 位和 80 位 Decimal 精度计算。
+Both backends use `path_count = 65536`, `step_count = 50`, and `basis = quadratic_monomial`. Kiyosi fits `1, S/K, (S/K)^2` on in-the-money pricing paths with lower-degree fallback for rank-deficient samples. QuantLib's `MakeMCAmericanEngine` uses `calibration_path_count = 32768`, `calibration_seed = seed + 10000` (enforced disjoint from all pricing seeds), and `LsmBasisSystem::Monomial` of polynomial order 2. Both refit regression coefficients on every pricing request; QuantLib's calibration, variance, and exercise-probability work remain inside the timed loop. Calibration experiments and convergence evidence are stored under `references/american_monte_carlo.json`'s `calibration` key.
 
-美式 Greeks 的参考值来自 QuantLib 1.44 的 QdFp 行权边界算法。校准分别细化积分配置、现货步长和估值时间步长。有限差分交叉校验分别细化时间和空间网格，并用延续区 PDE 计算瞬时 Theta。美式 Greek 的经验不确定度等于细化和交叉校验所得最大差值的两倍加 `1e-12`。各次校准计算的原始结果和对照数据见 [references/greeks.json](references/greeks.json)。
+## Reference Maintenance and Reproduction
 
-## Heston
-
-用例涵盖解析欧式看涨期权，以及有限差分欧式看涨期权和美式看跌期权，误差预算分别为 `1e-7` 和 `0.005`。这些常规平值（ATM）用例并非尾部或稳定性普查。Kiyosi 的自适应傅里叶积分使用确定性方差控制变量；QuantLib 使用 Gatheral 表示配合自适应 Lobatto 积分。欧式参考值由独立的 Lobatto 与 exp-sinh 积分收敛计算提供。
-
-Kiyosi 有限差分采用改进 Craig–Sneyd ADI 格式与 Ikonen–Toivanen 美式分裂。标的轴使用对数现货，方差轴包含零方差。基准显式设置现货和方差上界。QuantLib 采用 Hundsdorfer 格式、原生美式收益投影与自动求解域。校准分别扩大现货与方差域，现货扩域保持近似相同的平均对数步长。美式参考值结合了联合网格与各维度独立外推证据，其经验不确定度不超过用例误差预算的 10%。
-
-## 蒙特卡洛
-
-两个后端均使用伪随机抽样，关闭对偶路径和控制变量。随机种子为非零 32 位整数。两个后端用相同种子生成各自的路径，每次调用均生成样本。
-
-精度校验使用 32 个预设种子 `1009 + 97*i`（`i=0..31`），并用这组种子的经验结果判断是否通过门限。计时前完成这项校验，`--validate-only` 模式也执行同一项校验。计时使用独立种子 `1729`。
-
-欧式看涨、下敲出看涨和美式看跌各有一对工作线程配置。每对配置使用相同的路径数、种子、参考价格和精度门限。基线中的 Kiyosi 使用一个工作线程，`-8-workers` 用例中的 Kiyosi 使用 8 个工作线程。QuantLib 1.44 内置引擎在两组配置中均使用一个工作线程，逐条生成并处理路径。[QuantLib 1.44 的路径采样循环](https://github.com/lballabio/QuantLib/blob/v1.44/ql/methods/montecarlo/montecarlomodel.hpp#L82-L113)
-
-Kiyosi 的基准适配器在定价前检查可用 CPU 并设置专用线程池的上限。首次并行预热创建线程池，计时测量复用该线程池的定价延迟。两种线程配置使用按单工作线程校准的路径数，各自校验精度。
-
-欧式与障碍用例要求绝对误差加参考值不确定度不超过 `0.10`、RMSE 加不确定度不超过 `0.05`、有符号偏差绝对值加不确定度不超过 `0.025`、样本标准差不超过 `0.05`。参考值复用独立的 Decimal BSM 公式与吸收密度公式。路径数与时间步数的收敛结果与逐种子结果一并记录在 `calibration/monte_carlo.json` 中。
-
-Kiyosi 使用 PCG32/Box–Muller 与条件桥存续概率；QuantLib 使用 MT/逆正态抽样，并用固定种子为 5 的独立 MT 随机流抽样障碍穿越。两端的障碍协议均拒绝主种子 5，以避免随机流耦合。`calibration/monte_carlo_seed_collision.json` 记录使用种子 1 至 32 验证随机流耦合的证据。验证种子在检查验证结果前确定。路径数均指物理路径数。
-
-### 美式最小二乘蒙特卡洛
-
-美式看跌期权使用共用的细化有限差分参考值。门限要求绝对误差加不确定度不超过 `0.15`，RMSE 加不确定度与样本标准差不超过 `0.075`，有符号偏差绝对值加不确定度不超过 `0.05`。
-
-Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶回退。QuantLib 使用独立的校准路径、二次单项式加内置收益基函数，并将校准种子偏移 10000。两者在每次定价请求时均重新拟合。QuantLib 的校准、方差与行权概率计算保留在计时范围内。路径数、行权网格与校准路径数的收敛结果与参考价格一同存放在 `references/american_monte_carlo.json` 的 `calibration` 字段中。路径标准误无法约束回归与行权偏差。
-
-## 维护
-
-提交 `e77caee7` 包含与本套用例和参考值匹配的生成脚本、校准脚本和校准证据。生成脚本会覆盖所在工作树的产物。请从仓库根目录创建独立工作树，在其中复现障碍期权参考值。环境要求见 [README](README.md#运行)。
+Commit `e77caee7f71e8c2c8714311077864a16c93abc78` preserves the offline generator scripts, calibration scripts, and recorded calibration evidence matching the checked-in suite. Generators overwrite files in their worktree, so reproduce them in a detached worktree:
 
 ```sh
 git worktree add --detach ../kiyosi-offline e77caee7f71e8c2c8714311077864a16c93abc78
@@ -106,21 +153,21 @@ python benchmarks/quantlib/calibrate_barriers.py
 git diff -- benchmarks/quantlib/references/barriers.json
 ```
 
-参考值文件记录独立计算结果，校准证据记录特定版本的实测结果。例如障碍校准使用 Kiyosi 0.19.0。复核时请按精度门限判断，库版本和浮点尾数可能不同。
+Run generator and calibration scripts from the offline worktree root as `python benchmarks/quantlib/<script>`. Native calibration scripts depend on the built adapters from the command above. Run `calibrate_numerical.py` first to produce the shared American FD evidence consumed by BSM FD, American Monte Carlo, and FD Greek reference generators.
 
-表中脚本均在离线工作树根目录通过 `python benchmarks/quantlib/<脚本名>` 执行。原生校准依赖上例的构建命令。先运行 `calibrate_numerical.py` 生成共用美式有限差分证据，再生成 BSM 有限差分、美式蒙特卡洛和相关 Greeks 参考值。
-
-| 用例文件 | 参考值生成 | 校准证据 |
+| Case File | Reference Generator | Calibration Evidence |
 | --- | --- | --- |
-| `european.json` | `generate_european_references.py` | 参考值文件内含 Decimal 精度收敛结果 |
-| `digitals_asian.json` | `generate_digitals_asian_references.py` | 参考值文件内含精度证据；原生检查见 `test_digitals_asian.py` |
-| `barriers.json` | `generate_barrier_references.py` | `calibrate_barriers.py` |
-| `numerical.json` | `calibrate_numerical.py` | 参考值、共用的美式有限差分证据和原生校准结果均记录在 `references/numerical.json` 中 |
-| `fd_bsm.json` | `generate_fd_references.py` | `calibrate_fd.py` |
-| `fd_local_vol.json` | `generate_local_vol_references.py` | `calibrate_local_vol.py` |
-| `greeks.json` | `generate_greek_references.py` | 使用欧式和 BSM 有限差分价格参考，细化证据保存在参考值文件中 |
-| `heston.json` | `generate_heston_references.py` | `calibrate_heston.py` 将网格边界和校准记录一并写入 `cases/heston.json` |
-| `monte_carlo.json` | `generate_mc_references.py` | `calibrate_monte_carlo.py` |
-| `american_monte_carlo.json` | `calibrate_american_monte_carlo.py`，复用共用的美式有限差分证据 | 同一文件的 `calibration` 字段 |
+| `european.json` | `generate_european_references.py` | Inline Decimal convergence values in `references/european.json`. |
+| `digitals_asian.json` | `generate_digitals_asian_references.py` | Inline precision evidence; native checks in `test_digitals_asian.py`. |
+| `barriers.json` | `generate_barrier_references.py` | `calibrate_barriers.py` (`calibration/barriers.json`). |
+| `numerical.json` | `calibrate_numerical.py` | Inline shared American FD evidence and native calibration in `references/numerical.json`. |
+| `fd_bsm.json` | `generate_fd_references.py` | `calibrate_fd.py` (`calibration/fd_bsm.json`). |
+| `fd_local_vol.json` | `generate_local_vol_references.py` | `calibrate_local_vol.py` (`calibration/fd_local_vol.json`, `calibration/local_vol_rejected_references.json`). |
+| `greeks.json` | `generate_greek_references.py` | Reuses European and BSM FD price references; refinement evidence inline in `references/greeks.json`. |
+| `heston.json` | `generate_heston_references.py` | `calibrate_heston.py` (inline `calibration` key in `cases/heston.json`). |
+| `monte_carlo.json` | `generate_mc_references.py` | `calibrate_monte_carlo.py` (`calibration/monte_carlo.json`, `calibration/monte_carlo_seed_collision.json`). |
+| `american_monte_carlo.json` | `calibrate_american_monte_carlo.py` (reuses shared American FD evidence) | Inline `calibration` key in `references/american_monte_carlo.json`. |
 
-变更用例时，先确定精度门限和验证种子，在离线工作树中同步场景，核验参考值和收敛结果。审阅定价类别、合约含义与后端设置后，将用例和参考值成对写入当前工作树，核对 `required_cases.txt` 并在本节记录复现方式。执行全量精度校验后再比较延迟。
+Recorded calibration evidence captures measured outputs from a specific library revision (for example, Kiyosi `0.19.0` for `calibration/barriers.json` and `references/american_monte_carlo.json`). When verifying against another build, judge agreement by the declared accuracy gates rather than bit-exact floating-point equality.
+
+To add or modify a case: define the error budget and validation seeds first, update and regenerate paired `cases/` and `references/` entries in the offline worktree, verify convergence and contract semantics, copy the pair into the working tree, update `required_cases.txt` and this table if needed, and run `python benchmarks/quantlib/run.py --validate-only` before collecting timings.

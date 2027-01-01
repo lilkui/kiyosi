@@ -1,33 +1,81 @@
-# 覆盖范围与排除项
+# Benchmark Coverage and Exclusions
 
-[必测清单](required_cases.txt)包含 67 个用例，涉及 20 个引擎。5 个用例测量价格和 Greeks。欧式看涨、下敲出看涨和美式看跌各有一个使用 8 个 Kiyosi 工作线程的蒙特卡洛用例。
+The [required case list](required_cases.txt) contains **67 cases** across **23 benchmark families**, exercising **20 of the 34** public `*Engine` types exported by `kiyosi`. Five cases measure price together with Greeks, and three Monte Carlo cases have paired `-8-workers` variants.
 
-清单、用例和参考值的 ID 必须唯一且集合一致。参考值中的定价类别和输入须与用例一致。两个适配器共用合约与市场输入，各自读取数值参数。原生适配器与定价引擎负责校验合约。用例是否代表预期的金融场景由人工审阅。
+## Suite Integrity Invariants
 
-## 排除的引擎
+Enforced by `run.py` (`suite()`) and verified by `test_run.SuiteTests`:
 
-以下引擎在相同合约、模型与算法下，没有经过验证的 QuantLib 内置直接对应实现。仅价格相近、代理组合复制或自定义 QuantLib 产品引擎均不符合纳入条件。
+- Case IDs in `required_cases.txt`, `cases/*.json`, and `references/*.json` are nonempty, unique, and form identical sets.
+- Every reference entry's `provenance.family` and `provenance.inputs` match the corresponding case definition.
+- Contract and market inputs are shared identically between backends; numerical parameters are stored separately under `profiles.kiyosi` and `profiles.quantlib`.
+- Native adapters and engines validate contract inputs; human review determines whether a case represents a meaningful financial scenario.
 
-| 引擎 | 排除原因 |
+## Coverage Matrix
+
+| Family | File | Cases | Kiyosi Engine | QuantLib 1.44 Engine | Error Budget | Ref. Uncertainty |
+| --- | --- | ---: | --- | --- | --- | --- |
+| `european_bsm` | `european.json` | 3 | `AnalyticEuropeanEngine` | `AnalyticEuropeanEngine` | `1e-9` | `1e-13` |
+| `european_bsm_greeks` | `greeks.json` | 3 | `AnalyticEuropeanEngine` | `AnalyticEuropeanEngine` | `1e-9` (price & 6 Greeks) | `1e-13` |
+| `quadrature_vanilla` | `numerical.json` | 1 | `QuadratureVanillaEngine` | `IntegralEngine` | `1e-5` | `1e-13` |
+| `quadrature_digital` | `numerical.json` | 2 | `QuadratureDigitalEngine` | `IntegralEngine` | `0.02`, `0.2` | `1e-13` |
+| `crr_vanilla` | `numerical.json` | 2 | `CoxRossRubinsteinVanillaEngine` | `BinomialVanillaEngine<CoxRossRubinstein>` | `0.005` | `1e-13` (Eur), `5e-5` (Am) |
+| `crr_barrier` | `numerical.json` | 1 | `CoxRossRubinsteinBarrierEngine` | `BinomialBarrierEngine<CoxRossRubinstein, DiscretizedBarrierOption>` | `0.02` | `1e-13` |
+| `digital_bsm` | `digitals_asian.json` | 2 | `AnalyticDigitalEngine` | `AnalyticEuropeanEngine` | `1e-9` | `1e-12` |
+| `geometric_asian_bsm` | `digitals_asian.json` | 2 | `AnalyticGeometricAveragePriceEngine` | `AnalyticContinuousGeometricAveragePriceAsianEngine` | `1e-9` | `1e-12` |
+| `arithmetic_asian_bsm` | `digitals_asian.json` | 2 | `TurnbullWakemanArithmeticAveragePriceEngine` | `ContinuousArithmeticAsianLevyEngine` | `1e-9` | `1e-12` |
+| `single_barrier_bsm` | `barriers.json` | 2 | `AnalyticBarrierEngine` | `AnalyticBarrierEngine` | `1e-9` | `1e-12` |
+| `binary_barrier_bsm` | `barriers.json` | 2 | `AnalyticBinaryBarrierEngine` | `AnalyticBinaryBarrierEngine` | `1e-9` | `1e-12` |
+| `touch_bsm` | `barriers.json` | 6 | `AnalyticBinaryBarrierEngine` | `AnalyticDigitalAmericanEngine` / `AnalyticDigitalAmericanKOEngine` | `1e-9` | `1e-12` |
+| `double_barrier_bsm` | `barriers.json` | 2 | `AnalyticDoubleBarrierEngine` | `AnalyticDoubleBarrierEngine` | `1e-9` | `1e-12` |
+| `double_touch_bsm` | `barriers.json` | 2 | `AnalyticDoubleTouchEngine` | `AnalyticDoubleBarrierBinaryEngine` | `1e-9` | `1e-12` |
+| `fd_bsm` | `fd_bsm.json` | 11 | `FiniteDifferenceVanillaEngine`, `FiniteDifferenceDigitalEngine`, `FiniteDifferenceBarrierEngine`, `FiniteDifferenceBinaryBarrierEngine` | `FdBlackScholesVanillaEngine` / `FdBlackScholesBarrierEngine` | `0.003` | `1e-12` (10), `5e-5` (Am) |
+| `fd_bsm_greeks` | `greeks.json` | 2 | `FiniteDifferenceVanillaEngine` | `FdBlackScholesVanillaEngine` | `0.003` (price); `5e-4` / `1e-4` / `0.02` (Delta/Gamma/Theta) | `1e-12` (Eur), `5e-5` (Am); Am Greeks up to `1.07e-5` |
+| `fd_local_vol` | `fd_local_vol.json` | 11 | Same 4 non-Heston FD engines as `fd_bsm` | `FdBlackScholesVanillaEngine` / `FdBlackScholesBarrierEngine` (`localVol=true`) | `0.005` | `1.36e-6` to `2.33e-4` |
+| `heston_analytic` | `heston.json` | 1 | `AnalyticHestonEuropeanEngine` | `AnalyticHestonEngine` | `1e-7` | `1e-11` |
+| `heston_fd_european` | `heston.json` | 1 | `FiniteDifferenceHestonVanillaEngine` | `FdHestonVanillaEngine` (`Hundsdorfer`) | `0.005` | `1e-11` |
+| `heston_fd_american` | `heston.json` | 1 | `FiniteDifferenceHestonVanillaEngine` | `FdHestonVanillaEngine` (`Hundsdorfer`) | `0.005` | `1.28e-4` |
+| `mc_european_bsm` | `monte_carlo.json` | 3 | `MonteCarloVanillaEngine` | `MakeMCEuropeanEngine<PseudoRandom>` | `0.10` | `1e-12` |
+| `mc_barrier_bsm` | `monte_carlo.json` | 3 | `MonteCarloBarrierEngine` | `MakeMCBarrierEngine<PseudoRandom>` | `0.10` | `1e-12` |
+| `mc_american_bsm` | `american_monte_carlo.json` | 2 | `MonteCarloVanillaEngine` | `MakeMCAmericanEngine<PseudoRandom>` | `0.15` | `5e-5` |
+
+### Multi-Worker and Greeks Coverage
+
+- **Multi-worker (`workers = 8` on Kiyosi; `workers = 1` on QuantLib):** `mc-european-call-8-workers`, `mc-barrier-down-out-call-8-workers`, and `mc-american-put-8-workers`.
+- **Greeks:**
+  - `european-bsm-atm-call-greeks`, `european-bsm-itm-call-greeks`, `european-bsm-otm-put-greeks`: `delta`, `gamma`, `theta`, `vega`, `rho`, `dividend_rho`.
+  - `fd-bsm-european-call-greeks`, `fd-bsm-american-put-greeks`: `delta`, `gamma`, `theta`.
+
+## Excluded Engines
+
+The following 14 public Kiyosi engines have no verified direct built-in QuantLib 1.44 counterpart under matching contract, model, and algorithm semantics. Price approximations, replicating portfolios, and custom QuantLib engines are excluded.
+
+| Kiyosi Engine | Reason for Exclusion |
 | --- | --- |
-| BjerksundStenslandVanillaEngine | Kiyosi 使用 2002 版近似公式；QuantLib 使用 1993 版。 |
-| AnalyticRangeAccrualEngine | QuantLib 的利率区间累计在合约与模型语义上不同。 |
-| QuadratureBarrierEngine | 缺少经验证的对应内置数值积分引擎。 |
-| QuadratureAccumulatorEngine, QuadratureAutocallableEngine | 缺少经验证的原生合约和引擎对应实现。 |
-| CoxRossRubinsteinDigitalEngine | QuantLib 的二叉树香草引擎要求普通香草收益。 |
-| FiniteDifferenceDoubleBarrierEngine, FiniteDifferenceDoubleTouchEngine | 缺少经验证的对应原生 BSM/局部波动率有限差分引擎。 |
-| FiniteDifferenceAccumulatorEngine, FiniteDifferenceAutocallableEngine | 缺少经验证的原生合约和引擎对应实现。 |
-| MonteCarloDigitalEngine | QuantLib 的美式首达数字期权不同于欧式到期数字期权。 |
-| MonteCarloAsianEngine | 连续平均不同于 QuantLib 的离散定盘蒙特卡洛。 |
-| MonteCarloAccumulatorEngine, MonteCarloAutocallableEngine | 缺少经验证的原生合约和引擎对应实现。 |
+| `BjerksundStenslandVanillaEngine` | Kiyosi implements the 2002 approximation; QuantLib implements the 1993 version. |
+| `AnalyticRangeAccrualEngine` | QuantLib's interest-rate range accrual has different contract and model semantics. |
+| `QuadratureBarrierEngine` | No verified built-in quadrature barrier engine counterpart. |
+| `QuadratureAccumulatorEngine`, `QuadratureAutocallableEngine` | No verified built-in contract and engine counterpart. |
+| `CoxRossRubinsteinDigitalEngine` | QuantLib's binomial vanilla engine requires a plain vanilla payoff. |
+| `FiniteDifferenceDoubleBarrierEngine`, `FiniteDifferenceDoubleTouchEngine` | No verified built-in BSM/local-volatility FD counterpart. |
+| `FiniteDifferenceAccumulatorEngine`, `FiniteDifferenceAutocallableEngine` | No verified built-in contract and engine counterpart. |
+| `MonteCarloDigitalEngine` | QuantLib's American first-passage digital differs from European terminal digitals. |
+| `MonteCarloAsianEngine` | Continuous averaging differs from QuantLib's discrete-fixing Monte Carlo engine. |
+| `MonteCarloAccumulatorEngine`, `MonteCarloAutocallableEngine` | No verified built-in contract and engine counterpart. |
 
-## 纳入基准测试的引擎限制
+## Limitations and Known Gaps
 
-- 美式数值积分：QuantLib 的 QdFpAmerican 通过迭代求解行权边界定价，而非逆向积分延续价值。
-- 有限差分二元障碍：在 BSM 与给定局部波动率下，覆盖到期结算的现金或资产二元障碍、到期结算的单不触碰及触碰即付的单触碰。到期结算的单触碰缺少经过验证的通用原生映射。
-- 解析双障碍：仅限连续监控 BSM、零返还金且行权价严格位于上下障碍之间。双触碰仅匹配到期现金赔付；排除 KIKO/KOKI 混合触发与资产赔付双触碰。
-- 蒙特卡洛障碍：仅限零返还金的连续监控单障碍。
-- 亚式期权：仅限自估值日至到期日的新起算（unseasoned）连续平均、平坦利率且无历史样本。算术平均用例排除接近零的持有成本与奇异 Levy 分母；详见[测试方法](methodology.md#数字期权与亚式期权)。
-- 障碍与触碰合约：仅限初始未触碰的连续监控合约，不含定期监控、历史记录或离散分红跳变。解析香草障碍的敲入返还金在到期支付，敲出返还金在触碰时支付。触碰即付的不触碰期权在业务上无实际合约意义。
+- **Flat BSM scope:** analytic, quadrature, CRR, Greeks, and Monte Carlo cases use flat rates, dividends, and volatilities. No term-structure, dividend-schedule, or stress/tail/boundary sweeps (expiry, zero volatility, near-barrier, or high vol-of-vol) are benchmarked.
+- **Barriers and touches:** only initially untouched, continuously monitored contracts without discrete monitoring, historical fixings, or discrete dividend jumps.
+  - Analytic single-barrier rebates pay at hit for knock-out and at expiry for knock-in.
+  - Analytic double barriers require zero rebate and strike strictly between barriers. Double touches cover cash-at-expiry only (no asset-settled double touch or KIKO/KOKI hybrid triggers).
+  - Monte Carlo barriers require zero rebate.
+  - FD binary barriers cover terminal cash/asset binary barriers, no-touch at expiry, and one-touch at hit. One-touch at expiry lacks a verified general built-in QuantLib FD mapping, and no-touch at hit is excluded as financially vacuous.
+- **Asian options:** restricted to unseasoned continuous averaging from valuation date to expiry with flat rates and no historical fixings. Arithmetic Asian cases compare the shared two-moment Levy approximation and exclude near-zero carry and singular Levy denominators (see [Methodology](methodology.md#digital-and-asian-options)).
+- **Greeks:** not benchmarked for local volatility, Heston, barriers, digitals, Asians, quadrature, CRR, or Monte Carlo.
+- **Heston:** covers three conventional ATM scenarios only; does not cover extreme correlation, Feller-violation stress, or tail strikes.
+- **Local volatility:** uses a single 2x2 supplied surface (`operation = price`); `surface_point` is implemented by both adapters but not included in `required_cases.txt`.
+- **Monte Carlo:** disables antithetic variates, control variates, and quasi-random (Sobol) sampling. Primary seed `5` is rejected on barrier cases to avoid QuantLib stream coupling. Reported ratios apply strictly to the reviewed error budgets, path counts, and profiles.
+- **American quadrature:** not benchmarked; QuantLib's `QdFpAmerican` solves iteratively for the exercise boundary rather than performing backward continuation-value integration.
+- **Engine-level algorithm note:** `QuadratureVanillaEngine` (`time_step_count = 1`) and QuantLib's `IntegralEngine` use different numerical integration strategies.
 
-Greeks 用例覆盖平坦 BSM 的三个解析欧式香草场景，以及有限差分欧式看涨和美式看跌。解析用例请求 Delta、Gamma、Theta、Vega、Rho 和 Dividend Rho。有限差分用例请求 Delta、Gamma 和 Theta。精度门限与延迟比值适用于所记录的用例与参数配置。

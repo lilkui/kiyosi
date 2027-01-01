@@ -1,42 +1,113 @@
-# QuantLib 原生基准测试
+# QuantLib Native Benchmark
 
-在相同的精度门限下比较 Kiyosi Rust 和 QuantLib C++ 的原生定价延迟。固定清单包含 [67 个用例](required_cases.txt)。合约范围见[覆盖范围与排除项](coverage.md)，误差预算和参考值复现步骤见[测试方法](methodology.md)。
+Compares native pricing latency between Kiyosi (Rust) and QuantLib 1.44 (C++ `-O3 -DNDEBUG`) across the [67 reviewed cases](required_cases.txt) under shared accuracy gates. The suite covers 23 benchmark families and 20 Kiyosi pricing engines.
 
-## 运行
+- [Methodology](methodology.md): evaluation protocol, error budgets, per-family pricing semantics, and offline reference reproduction.
+- [Coverage](coverage.md): suite inventory, coverage matrix, excluded engines, and known limitations.
 
-使用 Linux、Rust 1.85+、Python 3.12+ 虚拟环境、C++17 编译器、Boost 头文件和以 `-O3 -DNDEBUG` 编译的 QuantLib C++ 1.44。确保 `quantlib-config` 在 PATH 中，动态链接器能载入 QuantLib。完整清单需要至少 8 个可用逻辑 CPU。Python 脚本仅使用标准库。
+## Scope
 
-在仓库根目录执行以下命令。首次运行构建两个适配器。
+The benchmark measures per-request native latency for pre-constructed instruments, models, and engines after both backends pass identical accuracy gates against fixed reference values. It does not measure Python binding overhead, instrument construction cost, or runtime performance outside the checked-in `cases/` definitions.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `run.py` | Orchestrates builds, adapter verification, accuracy gating, paired timing, and report generation. |
+| `test_run.py` | `unittest` checks for suite integrity, runner invariants, and single-worker Rust adapter accuracy. |
+| `required_cases.txt` | Authoritative list of the 67 required case IDs. |
+| `quantlib.cpp`, `*.hpp` | QuantLib C++17 adapter (`quantlib_bench`) dispatching all 23 benchmark families. |
+| `rust/` | Cargo package `kiyosi-quantlib-bench` (`quantlib_bench` binary) dispatching Kiyosi engines. |
+| `cases/*.json` | Fixed contract/market inputs, per-backend numerical profiles, error budgets, and Monte Carlo validation policies (10 files). |
+| `references/*.json` | Fixed reference values, uncertainties, and provenance metadata matching `cases/` (10 files). |
+| `build/` | Build artifacts, `quantlib_bench.build.json` build record, and `report.json` output. |
+
+## Requirements
+
+- Linux with Python 3.12+ (standard library only; no third-party Python packages are required).
+- Rust 1.85+ (matching the workspace `rust-version`).
+- C++17 compiler and Boost headers.
+- QuantLib C++ 1.44 compiled with `-O3 -DNDEBUG`, with `quantlib-config` on `PATH` and shared libraries resolvable by the dynamic linker.
+- At least 8 available logical CPUs to run the full suite (required by the `-8-workers` Monte Carlo cases).
+
+`run.py` enforces QuantLib version `1.44` via `quantlib-config --version`, the compiled `QL_VERSION` macro returned by `--info`, and any versioned `libQuantLib` shared library path reported by `ldd`. It also verifies that the Kiyosi adapter reports `fd_greeks_single_rollback: true`.
+
+## Running
+
+Run all commands from the repository root. The first invocation builds both native adapters and records their paths, toolchains, compile commands, and SHA-256 fingerprints in `benchmarks/quantlib/build/quantlib_bench.build.json`.
 
 ```sh
-# 校验精度并计时
+# Build both adapters, validate accuracy, and collect paired latency samples
 python benchmarks/quantlib/run.py
 
-# 只做精度校验，包含蒙特卡洛多种子检验
+# Reuse recorded builds and validate accuracy only (includes Monte Carlo seed ensembles)
 python benchmarks/quantlib/run.py --no-build --validate-only
 
-# 选择一个或多个用例
+# Run one or more specific cases (repeatable --case flag)
 python benchmarks/quantlib/run.py --no-build --case european-bsm-atm-call --case fd-bsm-american-put-greeks
 ```
 
-非标准安装可设置 `QUANTLIB_CONFIG` 和 `LD_LIBRARY_PATH`。编译器和附加参数分别读取 `CXX` 与 `CXXFLAGS`。`--no-build` 复用构建记录中的程序，要求两个程序的路径和指纹与记录一致。修改原生代码后请重新构建。
+### Options and Environment Variables
 
-## 读报告
+| Option / Variable | Behavior |
+| --- | --- |
+| `--case ID` | Limits execution to the specified case ID. Repeatable; duplicates are deduplicated in order. |
+| `--validate-only` | Runs validation (and Monte Carlo seed ensembles) without adaptation or timing. Sets `ratio` to `null`. |
+| `--no-build` | Reuses executables listed in `build/quantlib_bench.build.json`. Fails if either executable path or SHA-256 fingerprint differs from the build record. |
+| `QUANTLIB_CONFIG` | Command for locating QuantLib flags and version (default: `quantlib-config`). |
+| `CXX` | C++17 compiler command (default: `c++`). |
+| `CXXFLAGS` | Additional flags appended to the QuantLib C++ compile command (before `-O3 -DNDEBUG`). |
+| `RUSTFLAGS` | Recorded verbatim in build metadata; used by Cargo during release builds. |
+| `LD_LIBRARY_PATH` | Used by the dynamic linker for non-standard QuantLib shared-library locations. |
 
-每次运行将结果原子写入 `benchmarks/quantlib/build/report.json`，覆盖该路径的上次报告。请在空闲机器上单独运行。报告记录源码及构建版本、编译参数、机器信息、实际用例参数、参考值、原始样本与失败原因。
+Rebuild without `--no-build` after modifying Rust or C++ adapter sources or compiler flags.
 
-- 两端均须满足 `abs(value - reference) + uncertainty <= budget`。初始校验、批次调整和计时各自检查价格及全部请求的 Greeks。蒙特卡洛用例还须通过多种子检验。
-- 初始校验和每个验证种子各执行一次请求。调整批次和正式采样时，原生程序先预热三次，再对预先构造的合约、模型和引擎计时。每个后端独立调整迭代次数，目标批次时长为 20 毫秒。单批超时为 120 秒。
-- 正式计时采集 15 对样本，第一对先运行 Kiyosi，之后逐对交替顺序。用每批耗时除以迭代次数，统计中位数与四分位距。Greeks 用例每次请求同时返回价格和整组 Greeks。
-- `ratio` 是 QuantLib 与 Kiyosi 的中位延迟之比，大于 1 表示 Kiyosi 延迟较低。`-8-workers` 比较 Kiyosi 八线程与 QuantLib 单线程。Kiyosi 自身的并行加速比需用配对用例的单线程中位延迟除以八线程中位延迟。
-- 校验模式或用例失败时，`ratio` 为 `null`。用例失败不影响其他用例执行，任一失败使进程以非零状态退出。运行期间适配器文件发生变化时，整份报告的比值失效。
+## Interpreting Reports
 
-## 测试
+Each run atomically writes `benchmarks/quantlib/build/report.json`, overwriting the previous report at that path. Run timing benchmarks on an otherwise idle host.
+
+### Top-Level Structure
+
+- `status`: `"passed"` only if every executed case passes and executable integrity holds; otherwise `"failed"`.
+- `utc`, `wall_seconds`, `machine`: timestamp, total wall time, OS, `lscpu` output, and Python version.
+- `source`: Git `HEAD` revision and `git status --porcelain` state (explicitly marked unavailable if `git` fails).
+- `build`: build record containing Rust and C++ commands, compiler/toolchain versions, `RUSTFLAGS`, `quantlib_config_version`, and executable SHA-256 fingerprints.
+- `libraries`, `runtime_linkage`: JSON output of `<adapter> --info` for both binaries and `ldd` output for `quantlib_bench`.
+- `protocol`: execution parameters (`validate_only`, `target_ns`, `paired_samples`, `order`, `warmup_iterations`).
+- `cases`: per-case inputs, profiles, reference values (excluding `provenance`), per-backend results (`max_errors`, raw `validation`/`adaptation`/`samples` batches, optional `seed_ensemble`, `median_ns`, `iqr_ns`), `status`, `ratio`, and optional `error`.
+
+### Key Interpretation Rules
+
+- **Accuracy gating:** every batch in `validation`, `adaptation`, and `samples` checks price and all requested Greeks against `abs(value - reference) + uncertainty <= budget`. Monte Carlo cases must also pass a separate 32-seed ensemble check before timing. See [Methodology](methodology.md#evaluation-protocol) for exact formulas.
+- **Timing ratio:** `ratio` is `quantlib.median_ns / kiyosi.median_ns`. Values greater than `1.0` indicate lower Kiyosi latency. For Greeks cases, each timed request computes and returns the price and the full Greek set together.
+- **Multi-worker cases:** `-8-workers` cases compare 8-worker Kiyosi against single-threaded QuantLib 1.44 (whose built-in Monte Carlo engine is single-threaded). To compute Kiyosi's own parallel scaling, divide the single-worker case's `kiyosi.median_ns` by the paired `-8-workers` case's `kiyosi.median_ns`.
+- **Invariants and failure handling:**
+  - `ratio` is `null` in `--validate-only` mode and whenever a case fails any check or times out (120 seconds per native invocation).
+  - A failure in one case records `error` (`<backend>/<stage>: <reason>`) and does not stop remaining cases.
+  - Any failed case causes `run.py` to exit non-zero.
+  - If either native executable's SHA-256 fingerprint changes during a run, every case in the report is marked `"failed"` with `ratio: null` and the run exits non-zero.
+
+### Console Output
+
+Each case prints one summary line:
+
+```text
+european-bsm-atm-call passed K 0.032 us  Q 0.451 us  Q/K 14.094
+```
+
+*(Illustrative format; actual timings depend on hardware, compiler versions, and build flags.)*
+
+## Tests
 
 ```sh
-# 检查清单、计时和报告，并用 Rust 适配器验证单工作线程请求
+# Suite integrity, runner invariants, and single-worker Rust adapter accuracy (no QuantLib required)
 python -m unittest discover -s benchmarks/quantlib
 
-# 在安装 QuantLib 的机器上检查两端全部用例
+# Full CI subset without compiling Rust
+python3 -m unittest test_run.SuiteTests test_run.RunnerTests  # run from benchmarks/quantlib/
+
+# Validate both Kiyosi and QuantLib across all 67 cases
 python benchmarks/quantlib/run.py --validate-only
 ```
+
+CI runs `test_run.SuiteTests` and `test_run.RunnerTests` independently and runs `test_run.NativeRustTests` (single-worker Rust requests against checked-in references) from `benchmarks/quantlib/`.
