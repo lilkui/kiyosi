@@ -194,10 +194,11 @@ def adapters(report, no_build):
     if info["quantlib"]["version"] != "1.44":
         raise ValueError("QuantLib 1.44 headers required")
     linkage = report["runtime_linkage"] = optional_command(["ldd", QUANTLIB])
+    paths = report["quantlib_runtime_paths"] = []
     for path in re.findall(r"libQuantLib\S* => (\S+)", linkage):
-        version = re.search(
-            r"(?:QuantLib[-_]|\.so\.)(\d+\.\d+)", Path(path).resolve().name
-        )
+        resolved = Path(path).resolve()
+        paths.append(str(resolved))
+        version = re.search(r"(?:QuantLib[-_]|\.so\.)(\d+\.\d+)", resolved.name)
         if version and version[1] != "1.44":
             raise ValueError(f"QuantLib 1.44 required, found {path}")
     return tools

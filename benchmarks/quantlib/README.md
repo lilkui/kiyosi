@@ -73,6 +73,7 @@ Each run atomically writes `benchmarks/quantlib/build/report.json`, overwriting 
 - `source`: Git `HEAD` revision and `git status --porcelain` state (explicitly marked unavailable if `git` fails).
 - `build`: build record containing Rust and C++ commands, compiler/toolchain versions, `RUSTFLAGS`, `quantlib_config_version`, and executable SHA-256 fingerprints.
 - `libraries`, `runtime_linkage`: JSON output of `<adapter> --info` for both binaries and `ldd` output for `quantlib_bench`.
+- `quantlib_runtime_paths`: resolved QuantLib shared library paths used for version checks. Empty when `ldd` reports no matching path.
 - `protocol`: execution parameters (`validate_only`, `target_ns`, `paired_samples`, `order`, `warmup_iterations`).
 - `cases`: per-case inputs, profiles, reference values (excluding `provenance`), per-backend results (`max_errors`, raw `validation`/`adaptation`/`samples` batches, optional `seed_ensemble`, `median_ns`, `iqr_ns`), `status`, `ratio`, and optional `error`.
 
