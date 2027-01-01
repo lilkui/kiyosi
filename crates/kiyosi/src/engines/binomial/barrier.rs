@@ -187,19 +187,8 @@ impl CoxRossRubinsteinBarrierEngine {
         let knock_in = option.barrier_type().is_knock_in();
         let breached = |level: usize, node: usize| {
             let offset = (2.0 * node as f64 - level as f64) * width;
-            let distance = log_barrier + offset;
-            if distance.abs() <= 4.0 * f64::EPSILON * (log_barrier.abs() + offset.abs()).max(1.0) {
-                let asset = scaled(spot, offset);
-                if upper {
-                    asset >= option.barrier_level()
-                } else {
-                    asset <= option.barrier_level()
-                }
-            } else if upper {
-                distance >= 0.0
-            } else {
-                distance <= 0.0
-            }
+            let order = super::node_cmp(spot, option.barrier_level(), log_barrier, offset);
+            if upper { order.is_ge() } else { order.is_le() }
         };
         // Use the spot-Greek crossover so the center price is independent of the request.
         let reflection =

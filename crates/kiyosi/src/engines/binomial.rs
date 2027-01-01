@@ -735,6 +735,29 @@ fn binomial_upper_tail(
     Some(tail.total() / total.total())
 }
 
+fn node_cmp(spot: f64, level: f64, log_gap: f64, growth: f64) -> std::cmp::Ordering {
+    let distance = log_gap + growth;
+    // Adjacent levels can round to the same log gap. Resolve ties in price units.
+    if distance.abs() <= 4.0 * f64::EPSILON * (log_gap.abs() + growth.abs()).max(1.0) {
+        scaled(spot, growth).total_cmp(&level)
+    } else {
+        distance.total_cmp(&0.0)
+    }
+}
+
+fn terminal_node_pays(payoff: Payoff, spot: f64, moneyness: f64, growth: f64) -> bool {
+    if payoff.is_digital() {
+        let order = node_cmp(spot, payoff.strike, moneyness, growth);
+        if payoff.sign > 0.0 {
+            order.is_gt()
+        } else {
+            order.is_lt()
+        }
+    } else {
+        payoff.sign * (moneyness + growth) > 0.0
+    }
+}
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "Validated binomial counts fit exactly in f64."
@@ -765,8 +788,8 @@ fn terminal_tail_levels(
         while low < high {
             let mid = low.midpoint(high);
             let node = offset + if call { mid } else { n - mid };
-            let distance = moneyness + (2.0 * node as f64 - steps as f64) * width;
-            if payoff.sign * distance > 0.0 {
+            let growth = (2.0 * node as f64 - steps as f64) * width;
+            if terminal_node_pays(payoff, spot, moneyness, growth) {
                 high = mid;
             } else {
                 low = mid + 1;
@@ -866,21 +889,21 @@ fn native(
                         crate::cancellation::check()?;
                     }
                     let growth = (2.0 * node as f64 - steps as f64) * width;
-                    let distance = payoff.sign * (log_moneyness + growth);
+                    if !terminal_node_pays(payoff, spot, log_moneyness, growth) {
+                        return Ok(f64::NEG_INFINITY);
+                    }
                     let log_asset = log_spot + growth;
+                    if payoff.is_digital() {
+                        return Ok(cash.unwrap_or(log_asset));
+                    }
                     // Weight the terminal payoff before exponentiating any remote node.
-                    Ok(if distance <= 0.0 {
-                        f64::NEG_INFINITY
-                    } else if payoff.is_digital() {
-                        cash.unwrap_or(log_asset)
+                    let distance = payoff.sign * (log_moneyness + growth);
+                    let paying_leg = if payoff.sign > 0.0 {
+                        log_asset
                     } else {
-                        let paying_leg = if payoff.sign > 0.0 {
-                            log_asset
-                        } else {
-                            log_strike
-                        };
-                        paying_leg + (-(-distance).exp_m1()).ln()
-                    })
+                        log_strike
+                    };
+                    Ok(paying_leg + (-(-distance).exp_m1()).ln())
                 })
                 .collect::<Result<Vec<_>>>()?;
             terminal_levels(steps, p, discount.log_factor, tail_level, |node| {

@@ -89,6 +89,26 @@ fn european_tree_prices_a_wide_million_step_lattice() -> Result<()> {
 }
 
 #[test]
+fn digital_tree_distinguishes_adjacent_strikes_at_the_upper_node() -> Result<()> {
+    let (start, end) = dates();
+    let engine = CoxRossRubinsteinDigitalEngine::new(BinomialSettings { step_count: 1 })?;
+    let sigma = 0.55_f64;
+    let upper = 100.0 * sigma.exp();
+    // The second market forces the full log-space sum instead of the tail shortcut.
+    for rate in [0.0, -0.5] {
+        let context = market(100.0, rate, 0.0, sigma);
+        let put = |strike| {
+            let option = DigitalOption::cash_or_nothing(OptionType::Put, strike, 1.0, start, end)?;
+            engine.price(&option, &context)
+        };
+        let down_probability = (sigma.exp() - rate.exp()) / (sigma.exp() - (-sigma).exp());
+        assert!((put(upper)? - down_probability * (-rate).exp()).abs() < 1e-14);
+        assert!((put(f64::from_bits(upper.to_bits() + 1))? - (-rate).exp()).abs() < 1e-14);
+    }
+    Ok(())
+}
+
+#[test]
 fn cash_digital_tree_prices_a_wide_million_step_lattice() -> Result<()> {
     let (start, end) = dates();
     let engine = CoxRossRubinsteinDigitalEngine::new(BinomialSettings {
