@@ -4,18 +4,20 @@
 [![CI](https://github.com/lilkui/kiyosi/actions/workflows/ci.yml/badge.svg)](https://github.com/lilkui/kiyosi/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/lilkui/kiyosi/blob/main/LICENSE.txt)
 
-**简体中文** | [English](https://github.com/lilkui/kiyosi/blob/main/README.en.md)
+**简体中文** | [English](https://github.com/lilkui/kiyosi/blob/main/README.en.md) · [在线文档](https://lilkui.github.io/kiyosi/)
 
-Kiyosi 是一个衍生品定价库，核心引擎用 Rust 编写，为 Python 用户提供易用的 API。
+Kiyosi 是一个衍生品定价库，核心引擎用 Rust 编写，并提供 Python API。
 
 ## 特性
 
-- **高性能内核**：核心计算由 Rust 实现；耗时计算期间释放 GIL，支持 Python 多线程并发，并内置并行蒙特卡洛线程池。
-- **产品覆盖**：包括香草、数字、障碍和亚式期权，以及雪球、凤凰、累购/累沽、区间累计等国内常见的场外结构化产品。
-- **合约与引擎解耦**：同一合约可切换解析解、数值积分、二叉树、有限差分和蒙特卡洛等定价引擎，便于交叉验证。
-- **模型支持**：提供 Black–Scholes–Merton（BSM）、局部波动率和 Heston 模型。
-- **场外实务支持**：内置上交所交易日历、交易时间波动率惯例与观察日程生成；支持隐含波动率、雪球/凤凰隐含票息反解及存续期历史状态估值。
-- **批量求解与类型注解**：支持行权价与多合约批量定价、有限差分网格跨现货复用与曲面求解，提供不可变 `.replace(...)` 情景更新与完整 `.pyi` 类型注解。
+- **产品覆盖**：支持香草、数字、障碍、亚式期权，以及雪球、凤凰、累购累沽和区间累计等结构化产品。
+- **定价模型**：支持 Black–Scholes–Merton（BSM）、局部波动率和 Heston 模型。
+- **定价引擎**：提供解析解、数值积分、二叉树、有限差分及蒙特卡洛等方法，可在兼容引擎之间切换。
+- **风险分析**：支持希腊值计算、隐含波动率反解，以及雪球和凤凰的隐含票息反解。
+- **场外估值**：提供上交所交易日历、交易时间波动率惯例、观察日程生成及存续期历史状态估值。
+- **批量计算**：支持多行权价和多合约定价，以及有限差分网格复用和价格曲面求解。
+- **并行计算**：耗时调用释放 GIL，支持 Python 多线程并发及并行蒙特卡洛模拟。
+- **Python API**：提供类型注解，不可变对象可通过 `.replace(...)` 更新参数。
 
 ## 安装
 
@@ -35,11 +37,13 @@ cd kiyosi
 pip install .
 ```
 
+Rust 用户也可直接从本仓库引入独立的 Rust 核心库 [`crates/kiyosi/`](https://github.com/lilkui/kiyosi/tree/main/crates/kiyosi)（需要 **Rust ≥ 1.85**，不依赖 Python）。
+
 ## 快速上手
 
-公开 API 分为三个子模块：`kiyosi.instruments`（合约定义）、`kiyosi.market`（市场参数、利率曲线与交易日历）和 `kiyosi.pricing`（定价引擎与反解器）。
+公开 API 分为三个子模块：`kiyosi.instruments`（合约定义）、`kiyosi.market`（市场参数、利率曲线、交易日历与观察日程）和 `kiyosi.pricing`（定价引擎与反解器）。
 
-使用 BSM 解析解为欧式看涨期权定价、提取希腊值并反解隐含波动率：
+使用 BSM 解析引擎为欧式看涨期权定价，计算希腊值，并反解隐含波动率：
 
 ```python
 from datetime import datetime
@@ -65,13 +69,15 @@ context = PricingContext(
     valuation_time=start,
 )
 engine = AnalyticEuropeanEngine()
-result = engine.price_with_greeks(option, context, greeks="delta")
-price, delta = result.price, result.require("delta")
+result = engine.price_with_greeks(option, context, greeks=["delta", "gamma", "theta"])
+price = result.price
 sigma = implied_volatility(
     engine, option, context, observed_price=price, lower_bound=0.1, upper_bound=0.3
 )
 print(f"Price: {price:.6f}")  # Price: 9.227006
-print(f"Delta: {delta:.6f}")  # Delta: 0.586851
+print(f"Delta: {result.require('delta'):.6f}")  # Delta: 0.586851
+print(f"Gamma: {result.require('gamma'):.6f}")  # Gamma: 0.018951
+print(f"Theta: {result.require('theta'):.6f}")  # Theta: -5.089319
 print(f"Implied volatility: {sigma:.2%}")  # Implied volatility: 20.00%
 ```
 
@@ -127,16 +133,18 @@ unit_price = engine.price(note, context)
 quote = implied_coupon(
     engine, note, context, observed_price=1.0, quote_convention="shift_maturity_coupon"
 )
+quoted_note = note.with_coupon(**quote)
+repriced = engine.price(quoted_note, context)
 print(f"Unit price: {unit_price:.6f}")  # Unit price: 0.989426
-print(f"Par coupon: {quote['first_observation_coupon']:.2%}")  # Par coupon: 15.82%
+print(f"Par annual coupon: {quote['first_observation_coupon']:.2%}")  # Par annual coupon: 15.82%
+print(f"Repriced unit price: {repriced:.6f}")  # Repriced unit price: 1.000000
 ```
 
 </details>
 
 更多示例见 [`examples/python/`](https://github.com/lilkui/kiyosi/tree/main/examples/python)。
 
-<details>
-<summary>支持产品与算法</summary>
+## 支持的产品与算法
 
 | 金融产品 | BSM | 局部波动率 | Heston |
 | --- | --- | --- | --- |
@@ -154,11 +162,9 @@ print(f"Par coupon: {quote['first_observation_coupon']:.2%}")  # Par coupon: 15.
 | 累购、累沽 | 数值积分、有限差分、蒙特卡洛模拟 | 有限差分 | — |
 | 区间累计 | 解析解（区间概率求和） | — | — |
 
-</details>
-
 ## 基准测试
 
-在相同精度门限下，对比 Kiyosi（Rust）与 QuantLib 1.44（C++ `-O3`）的原生计算延迟。结果见 [Kiyosi 与 QuantLib 性能对比报告](https://lilkui.github.io/kiyosi/reports/quantlib-benchmark.html)，本地复现见 [`benchmarks/quantlib/`](https://github.com/lilkui/kiyosi/tree/main/benchmarks/quantlib)。
+在相同精度门限下，对比 Kiyosi（Rust）与 QuantLib 1.44（C++ `-O3 -DNDEBUG`）的原生计算延迟。结果见 [Kiyosi 与 QuantLib 性能对比报告](https://lilkui.github.io/kiyosi/reports/quantlib-benchmark.html)，本地复现见 [`benchmarks/quantlib/`](https://github.com/lilkui/kiyosi/tree/main/benchmarks/quantlib)。
 
 ## 免责声明
 

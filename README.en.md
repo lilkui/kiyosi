@@ -4,18 +4,20 @@
 [![CI](https://github.com/lilkui/kiyosi/actions/workflows/ci.yml/badge.svg)](https://github.com/lilkui/kiyosi/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/lilkui/kiyosi/blob/main/LICENSE.txt)
 
-[简体中文](https://github.com/lilkui/kiyosi/blob/main/README.md) | **English**
+[简体中文](https://github.com/lilkui/kiyosi/blob/main/README.md) | **English** · [Documentation](https://lilkui.github.io/kiyosi/)
 
-Kiyosi is a derivatives pricing library with a Rust core engine and an easy-to-use Python API.
+Kiyosi is a derivatives pricing library with a core engine written in Rust and a Python API.
 
 ## Features
 
-- **High-performance core**: Core computation is implemented in Rust; it releases the GIL during heavy computation to support Python multithreaded concurrency and includes a built-in parallel Monte Carlo thread pool.
-- **Product coverage**: Covers vanilla, digital, barrier, and Asian options, as well as OTC structured products common in China such as snowballs, Phoenix notes, accumulators/decumulators, and range accruals.
-- **Decoupled contracts and engines**: Switch between analytic solutions, numerical quadrature, binomial trees, finite differences, and Monte Carlo simulation for the same contract for easy cross-validation.
-- **Model support**: Supports Black–Scholes–Merton (BSM), local volatility, and Heston models.
-- **OTC practice support**: Built-in SSE trading calendar, trading-time volatility conventions, and observation schedule generation; supports implied volatility, snowball/Phoenix implied coupon solving, and lifecycle valuation with historical state.
-- **Batch solving & type annotations**: Supports strike and multi-contract batch pricing, finite-difference grid reuse across spots and surface solving, immutable `.replace(...)` scenario updates, and complete `.pyi` type stubs.
+- **Product coverage**: Supports vanilla, digital, barrier, and Asian options, as well as structured products such as snowballs, Phoenix notes, accumulators/decumulators, and range accruals.
+- **Pricing models**: Supports Black–Scholes–Merton (BSM), local volatility, and Heston models.
+- **Pricing engines**: Provides analytic, quadrature, binomial tree, finite-difference, and Monte Carlo engines, allowing you to switch between compatible methods.
+- **Risk analytics**: Computes Greeks, solves for implied volatility, and calculates implied coupons for snowballs and Phoenix notes.
+- **OTC valuation**: Includes an SSE trading calendar, trading-time volatility conventions, observation schedule generation, and lifecycle valuation with historical state.
+- **Batch pricing**: Supports multi-strike and multi-contract pricing, finite-difference grid reuse, and price surface solving.
+- **Parallelism**: Releases the GIL during compute-intensive calls to support Python multithreading, alongside parallel Monte Carlo simulation.
+- **Python API**: Fully type-annotated, with immutable objects that can be updated via `.replace(...)`.
 
 ## Installation
 
@@ -35,11 +37,13 @@ cd kiyosi
 pip install .
 ```
 
+Rust users can also depend directly on the standalone Rust core crate at [`crates/kiyosi/`](https://github.com/lilkui/kiyosi/tree/main/crates/kiyosi) (**Rust ≥ 1.85**, no Python dependency).
+
 ## Quick start
 
-The public API is organized into three submodules: `kiyosi.instruments` (contract definitions), `kiyosi.market` (market parameters, yield curves, and trading calendars), and `kiyosi.pricing` (pricing engines and solvers).
+The public API is organized into three submodules: `kiyosi.instruments` (contract definitions), `kiyosi.market` (market parameters, yield curves, trading calendars, and observation schedules), and `kiyosi.pricing` (pricing engines and solvers).
 
-Price a European call option, extract Greeks, and solve for implied volatility using the BSM analytic solution:
+Price a European call option, compute Greeks, and solve for implied volatility with the BSM analytic engine:
 
 ```python
 from datetime import datetime
@@ -65,13 +69,15 @@ context = PricingContext(
     valuation_time=start,
 )
 engine = AnalyticEuropeanEngine()
-result = engine.price_with_greeks(option, context, greeks="delta")
-price, delta = result.price, result.require("delta")
+result = engine.price_with_greeks(option, context, greeks=["delta", "gamma", "theta"])
+price = result.price
 sigma = implied_volatility(
     engine, option, context, observed_price=price, lower_bound=0.1, upper_bound=0.3
 )
 print(f"Price: {price:.6f}")  # Price: 9.227006
-print(f"Delta: {delta:.6f}")  # Delta: 0.586851
+print(f"Delta: {result.require('delta'):.6f}")  # Delta: 0.586851
+print(f"Gamma: {result.require('gamma'):.6f}")  # Gamma: 0.018951
+print(f"Theta: {result.require('theta'):.6f}")  # Theta: -5.089319
 print(f"Implied volatility: {sigma:.2%}")  # Implied volatility: 20.00%
 ```
 
@@ -127,40 +133,38 @@ unit_price = engine.price(note, context)
 quote = implied_coupon(
     engine, note, context, observed_price=1.0, quote_convention="shift_maturity_coupon"
 )
+quoted_note = note.with_coupon(**quote)
+repriced = engine.price(quoted_note, context)
 print(f"Unit price: {unit_price:.6f}")  # Unit price: 0.989426
-print(f"Par coupon: {quote['first_observation_coupon']:.2%}")  # Par coupon: 15.82%
+print(f"Par annual coupon: {quote['first_observation_coupon']:.2%}")  # Par annual coupon: 15.82%
+print(f"Repriced unit price: {repriced:.6f}")  # Repriced unit price: 1.000000
 ```
 
 </details>
 
 See [`examples/python/`](https://github.com/lilkui/kiyosi/tree/main/examples/python) for more examples.
 
-<details>
-<summary>Supported products and algorithms</summary>
+## Supported products and algorithms
 
 | Product | BSM | Local volatility | Heston |
 | --- | --- | --- | --- |
-| European vanilla options | Analytic, quadrature, binomial tree, FD, MC | FD | Analytic, FD |
-| American vanilla options | Bjerksund–Stensland 2002 approximation, quadrature, binomial tree, FD, least-squares MC | FD | FD |
-| Digital options | Analytic, quadrature, binomial tree, FD, MC | FD | — |
-| Geometric-average Asian options | Analytic (continuous average), MC | — | — |
-| Arithmetic-average Asian options | Turnbull–Wakeman continuous-average approximation, MC | — | — |
-| Single-barrier options | Analytic, quadrature, binomial tree, FD, MC | FD | — |
-| Double-barrier options | Analytic series, FD, MC | FD | — |
-| Binary barriers, one-touch and no-touch options | Analytic, FD | FD | — |
-| Double-touch and double-no-touch options | Analytic series, FD | FD | — |
-| Snowballs, binary and ternary snowballs | Quadrature, FD, MC | FD | — |
-| Phoenix notes | Quadrature, FD, MC | FD | — |
-| Accumulators and decumulators | Quadrature, FD, MC | FD | — |
+| European vanilla options | Analytic, quadrature, binomial tree, finite differences, Monte Carlo | Finite differences | Analytic, finite differences |
+| American vanilla options | Bjerksund–Stensland 2002 approximation, quadrature, binomial tree, finite differences, least-squares Monte Carlo | Finite differences | Finite differences |
+| Digital options | Analytic, quadrature, binomial tree, finite differences, Monte Carlo | Finite differences | — |
+| Geometric-average Asian options | Analytic (continuous average), Monte Carlo | — | — |
+| Arithmetic-average Asian options | Turnbull–Wakeman continuous-average approximation, Monte Carlo | — | — |
+| Single-barrier options | Analytic, quadrature, binomial tree, finite differences, Monte Carlo | Finite differences | — |
+| Double-barrier options | Analytic (series), finite differences, Monte Carlo | Finite differences | — |
+| Binary barriers, one-touch, and no-touch options | Analytic, finite differences | Finite differences | — |
+| Double-touch and double-no-touch options | Analytic (series), finite differences | Finite differences | — |
+| Snowballs, binary and ternary snowballs | Quadrature, finite differences, Monte Carlo | Finite differences | — |
+| Phoenix notes | Quadrature, finite differences, Monte Carlo | Finite differences | — |
+| Accumulators and decumulators | Quadrature, finite differences, Monte Carlo | Finite differences | — |
 | Range accruals | Analytic (sum of range probabilities) | — | — |
-
-Abbreviations: FD = finite differences; MC = Monte Carlo simulation.
-
-</details>
 
 ## Benchmarks
 
-Compare the native computation latency of Kiyosi (Rust) and QuantLib 1.44 (C++ `-O3`) under the same accuracy thresholds. See the [Kiyosi vs. QuantLib benchmark report](https://lilkui.github.io/kiyosi/reports/quantlib-benchmark.html) for results, or [`benchmarks/quantlib/`](https://github.com/lilkui/kiyosi/tree/main/benchmarks/quantlib) to reproduce them locally.
+Compare the native computation latency of Kiyosi (Rust) and QuantLib 1.44 (C++ `-O3 -DNDEBUG`) under matching accuracy thresholds. See the [Kiyosi vs. QuantLib benchmark report](https://lilkui.github.io/kiyosi/reports/quantlib-benchmark.html) for results, and [`benchmarks/quantlib/`](https://github.com/lilkui/kiyosi/tree/main/benchmarks/quantlib) to reproduce them locally.
 
 ## Disclaimer
 
