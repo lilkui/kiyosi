@@ -48,6 +48,16 @@ Name Rust `#[test]` functions for the behavior they verify. In Python, use `test
 
 CI checks benchmark case coverage with `unittest`.
 
+## QuantLib benchmark maintenance
+
+Use `benchmarks/quantlib/` only to compare native Kiyosi and QuantLib latency for the reviewed cases in `cases/` under the same accuracy thresholds. Expand the suite or CLI only for an explicit comparison need. Prioritize fixes for accuracy, timing fairness, or reproducibility, and avoid speculative hardening for hypothetical inputs or workflows outside those cases.
+
+- Generate references and calibrate settings offline, treating checked-in files as fixed inputs. When changing a case, verify its references and document how to reproduce them in [methodology.md](benchmarks/quantlib/methodology.md).
+- Limit case integrity checks to required case IDs, uniqueness, and matching reference families and inputs. Leave financial validation to pricing engines and native adapters, and numerical edge cases to the Rust core.
+- Publish a latency ratio only when both adapters pass every applicable price and Greeks check across validation, adaptive batching, and timing, plus multi-seed Monte Carlo checks where applicable. Include reference uncertainty in each error budget.
+- Preserve native timing, warmups, adaptive batches, and alternating paired samples. Record the raw samples, settings, build and machine details, and failures needed to reproduce and interpret results.
+- After simplifying the runner, verify the full checked-in suite against the previous version. Limit benchmark tests to case integrity, adapter execution, accuracy checks, timing, and reporting.
+
 ## Commits
 
 Use Conventional Commits.
