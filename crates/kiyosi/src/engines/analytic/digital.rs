@@ -56,37 +56,19 @@ impl AnalyticDigitalEngine {
             None => (spot, dividend_log, d1),
         };
         let mut result = PricingResult::new(weighted_cdf(amount, discount, sign * d))?;
-        let log_width = sigma.ln() + root.ln();
-        let log_spot = spot.ln();
-        let density = |log_weight: f64| {
-            if d.is_finite() {
-                (log_weight - 0.5 * d * d + LOG_DENSITY).exp()
-            } else {
-                0.0
-            }
-        };
+        let width = sigma * root;
+        let density = (discount - 0.5 * d * d + LOG_DENSITY).exp();
         if request.has(Greek::Delta) {
             let delta = if asset {
-                weighted_cdf(1.0, discount, sign * d) + sign * density(discount - log_width)
+                weighted_cdf(1.0, discount, sign * d) + sign * density / width
             } else {
-                sign * density(amount.ln() + discount - log_spot - log_width)
+                sign * density * amount / spot / width
             };
             result.set(request, Greek::Delta, delta)?;
         }
         if request.has(Greek::Gamma) {
-            let weight = if asset {
-                discount - log_spot
-            } else {
-                amount.ln() + discount - 2.0 * log_spot
-            };
-            let gamma_sign = if asset { sign } else { -sign };
-            let gamma = if moneyness == 0.0 {
-                gamma_sign * density(weight - 2.0_f64.ln() - log_width)
-            } else {
-                let numerator = if asset { -d2 } else { d1 };
-                gamma_sign
-                    * density(weight + numerator.abs().ln() - 2.0 * log_width).copysign(numerator)
-            };
+            let numerator = if asset { d2 } else { d1 * amount / spot };
+            let gamma = -sign * density * (numerator / width) / spot / width;
             result.set(request, Greek::Gamma, gamma)?;
         }
         Ok(result)

@@ -296,7 +296,7 @@ impl MonteCarloBarrierEngine {
                 check_path_step(index)?;
                 noise = width.mul_add(z, noise);
                 terminal = mean + noise;
-                if !bounded_log_path && scaled_value(spot, 1.0, terminal)? <= 0.0 {
+                if !bounded_log_path && scaled_value(spot, terminal)? <= 0.0 {
                     return Err(unstable());
                 }
                 if observation.is_some_and(|(lower, upper)| {
@@ -310,7 +310,7 @@ impl MonteCarloBarrierEngine {
                 }) {
                     touched = true;
                     if condition_on_hit && steps.len() - index > 8 {
-                        let asset = scaled_value(spot, 1.0, terminal)?;
+                        let asset = scaled_value(spot, terminal)?;
                         let remaining = dates[index].years_until(expiry);
                         conditioned = Some(lognormal_price(
                             asset,
@@ -332,7 +332,7 @@ impl MonteCarloBarrierEngine {
                     break;
                 }
             }
-            let asset = scaled_value(spot, 1.0, terminal)?;
+            let asset = scaled_value(spot, terminal)?;
             let distance = moneyness + noise;
             let payoff = if distance.abs() < 0.5 {
                 option.strike() * distance.exp_m1()

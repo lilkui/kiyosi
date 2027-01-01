@@ -2,7 +2,7 @@ use super::{
     Payoff, RollbackWork, StrikeGroups, curve::Curve, validate_rollback_work as validate_work,
 };
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::{discounted_product, scaled_cash as scaled, weighted_cdf};
+use crate::numerics::{scaled_cash as scaled, weighted_cdf};
 use crate::{
     AmericanOption, AnalyticDigitalEngine, DigitalOption, Error, EuropeanOption, Greek,
     GreeksRequest, NumericalShiftSettings, OptionType, PricingContext, PricingEngine,
@@ -1183,7 +1183,7 @@ impl VanillaGrid {
                 let [fraction, first, second] = self.grid.space.sample_log(&self.grid.spline, spot);
                 let discount = self.discount[1];
                 [
-                    discounted_product(spot, fraction, discount),
+                    scaled(spot * fraction, discount),
                     scaled(fraction + first, discount),
                     scaled((first + second) / spot, discount),
                 ]

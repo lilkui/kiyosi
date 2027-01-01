@@ -450,70 +450,24 @@ fn banded_american_put_preserves_price_within_the_truncation_budget() -> Result<
 }
 
 #[test]
-fn wide_tree_preserves_the_up_branch_when_the_squared_jump_overflows() -> Result<()> {
+fn one_step_tree_matches_the_zero_carry_formula_and_rejects_unrepresentable_probabilities()
+-> Result<()> {
     let (start, end) = dates();
     let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
         step_count: 1,
         ..Default::default()
     })?;
-    let context = market(100.0, 0.0, 0.0, 355.0);
+    let context = market(100.0, 0.0, 0.0, 0.8);
     // At zero carry each one-step ATM price is spot * tanh(sigma / 2).
     for direction in [OptionType::Call, OptionType::Put] {
         let option = EuropeanOption::new(direction, 100.0, start, end)?;
-        assert!((engine.price(&option, &context)? - 100.0).abs() < 1e-10);
+        assert!((engine.price(&option, &context)? - 100.0 * 0.4_f64.tanh()).abs() < 1e-10);
     }
     let call = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
     assert!(matches!(
         engine.price(&call, &market(100.0, 0.0, 300.0, 500.0)),
         Err(Error::ComputationFailure(_))
     ));
-    Ok(())
-}
-
-#[test]
-fn tree_discounts_preserve_representable_prices_after_factor_rounding() -> Result<()> {
-    let (start, end) = dates();
-    let settings = BinomialSettings { step_count: 1 };
-    let sigma = 0.2_f64;
-    let probability = sigma.exp_m1() / (2.0 * sigma).exp_m1();
-    for (rate, amount) in [(744.0, 1e300_f64), (800.0, 1e300), (-800.0, 1e-300)] {
-        let context = market(amount, rate, rate, sigma);
-        let digital = DigitalOption::cash_or_nothing(OptionType::Call, amount, amount, start, end)?;
-        let vanilla = EuropeanOption::new(OptionType::Call, amount, start, end)?;
-        let barrier = BarrierOption::new(BarrierOptionTerms::new(
-            OptionType::Call,
-            amount,
-            start,
-            end,
-            2.0 * amount,
-            BarrierType::UpAndOut,
-        ))?;
-        let expected_cash = (amount.ln() + probability.ln() - rate).exp();
-        let expected_call = expected_cash * sigma.exp_m1();
-        for (actual, expected) in [
-            (
-                CoxRossRubinsteinDigitalEngine::new(settings)?.price(&digital, &context)?,
-                expected_cash,
-            ),
-            (
-                CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
-                    step_count: settings.step_count,
-                    ..Default::default()
-                })?
-                .price(&vanilla, &context)?,
-                expected_call,
-            ),
-            (
-                CoxRossRubinsteinBarrierEngine::new(settings)?.price(&barrier, &context)?,
-                expected_call,
-            ),
-        ] {
-            assert!(
-                (actual / expected - 1.0).abs() < 1e-12,
-                "{rate}: {actual} != {expected}"
-            );
-        }
-    }
     Ok(())
 }
 
@@ -643,49 +597,10 @@ fn market(spot: f64, rate: f64, dividend: f64, sigma: f64) -> PricingContext {
 }
 
 #[test]
-fn cash_digital_gamma_survives_an_overflowing_node_spacing() -> Result<()> {
-    let (start, end) = dates();
-    let engine = CoxRossRubinsteinDigitalEngine::new(BinomialSettings { step_count: 2 })?;
-    let spot = 1e308;
-    let option = DigitalOption::cash_or_nothing(OptionType::Call, spot, spot, start, end)?;
-    for sigma in [0.8, 1.0] {
-        let result = engine.price_with_greeks(
-            &option,
-            &market(spot, 0.0, 0.0, sigma),
-            GreeksRequest::new([Greek::Gamma]),
-        )?;
-        // Only the highest node pays, so the lower slope is zero.
-        let jump = (sigma * 2.0_f64.sqrt()).exp();
-        let expected = 2.0 / (jump - 1.0) / (jump - jump.recip());
-        assert!((spot * result.require(Greek::Gamma)? - expected).abs() < 1e-12);
-    }
-    Ok(())
-}
-
-#[test]
-fn cash_digital_keeps_finite_price_when_discounted_payout_overflows() -> Result<()> {
-    let payout = 1.75e308;
-    let (start, end) = dates();
-    let unit = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 1.0, start, end)?;
-    let large = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, payout, start, end)?;
-    let context = market(100.0, -0.05, -0.05, 0.2);
-    for step_count in [15, 16_001] {
-        let engine = CoxRossRubinsteinDigitalEngine::new(BinomialSettings { step_count })?;
-        let expected = engine.price(&unit, &context)? * payout;
-        let price = engine.price(&large, &context)?;
-        assert!(
-            (price / expected - 1.0).abs() < 1e-12,
-            "{step_count}: {price}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn one_step_gamma_falls_back_after_log_space_pricing() -> Result<()> {
+fn one_step_gamma_uses_the_requested_spot_shift() -> Result<()> {
     let (start, end) = dates();
     let option = EuropeanOption::new(OptionType::Call, 100_000.0, start, end)?;
-    let context = market(100_000.0, -700.0, -700.0, 0.2);
+    let context = market(100_000.0, 0.03, 0.03, 0.2);
     let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
         step_count: 1,
         ..Default::default()
@@ -700,7 +615,8 @@ fn one_step_gamma_falls_back_after_log_space_pricing() -> Result<()> {
             ..Default::default()
         },
     )?;
-    assert!((result.price() / 1.010_864_749_797_835_8e308 - 1.0).abs() < 1e-12);
+    let expected = 100_000.0 * (-0.03_f64).exp() * 0.1_f64.tanh();
+    assert!((result.price() / expected - 1.0).abs() < 1e-12);
     assert!((result.require(Greek::Gamma)? / result.price() * shift * shift).abs() < 1e-12);
     Ok(())
 }
@@ -1325,7 +1241,7 @@ fn implied_brackets_intersect_tree_domain_for_all_supported_contracts() {
 }
 
 #[test]
-fn deterministic_endpoints_and_underflowed_tail_weights_remain_finite() {
+fn deterministic_endpoints_and_deep_tail_prices_match_independent_values() {
     let (start, end) = dates();
     let digital = CoxRossRubinsteinDigitalEngine::default();
     for rate in [-3.2_f64, 3.2] {
@@ -1347,17 +1263,16 @@ fn deterministic_endpoints_and_underflowed_tail_weights_remain_finite() {
             }
         }
     }
-    let option = EuropeanOption::new(OptionType::Call, 1e280 * 8.0_f64.exp(), start, end).unwrap();
-    let context = market(1e280, 0.04, 0.01, 0.2);
+    let option = EuropeanOption::new(OptionType::Call, 100.0 * 2.0_f64.exp(), start, end).unwrap();
+    let context = market(100.0, 0.04, 0.01, 0.2);
     let engine = CoxRossRubinsteinVanillaEngine::new(BinomialVanillaSettings {
         step_count: 2048,
         ..Default::default()
     })
     .unwrap();
-    // Tail probabilities underflow individually, while their payoff-weighted sum is positive.
     let price = engine.price(&option, &context).unwrap();
-    // The reference uses a direct CRR rollback.
-    assert!((price / 2.249_054_371_067_649e-140 - 1.0).abs() < 1e-9);
+    // Independent 55-digit sum of CRR terminal probabilities times discounted payoffs.
+    assert!((price / 1.180_780_749_831_597_5e-22 - 1.0).abs() < 1e-9);
     assert_eq!(
         price,
         engine

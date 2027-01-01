@@ -1094,14 +1094,7 @@ fn tree_result(
         }
     }
     if request.has(Greek::Gamma) && steps >= 2 && up_squared.is_finite() {
-        let slope = |change: f64, width: f64| {
-            let spacing = spot * width;
-            if spacing.is_infinite() {
-                change / width / spot
-            } else {
-                change / spacing
-            }
-        };
+        let slope = |change: f64, width: f64| change / width / spot;
         let high = slope(second[2] - second[1], up_squared - 1.0);
         let low = slope(second[1] - second[0], 1.0 - down * down);
         let gamma = slope(high - low, 0.5 * (up_squared - down * down));
@@ -1346,23 +1339,7 @@ struct StepDiscount {
 impl StepDiscount {
     #[inline]
     fn rollback(self, lower: f64, upper: f64, probability: f64) -> f64 {
-        if self.factor.is_normal() {
-            self.rollback_normal(lower, upper, probability)
-        } else {
-            self.rollback_scaled(lower, upper, probability)
-        }
-    }
-
-    fn rollback_normal(self, lower: f64, upper: f64, probability: f64) -> f64 {
         self.factor * ((1.0 - probability) * lower + probability * upper)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn rollback_scaled(self, lower: f64, upper: f64, probability: f64) -> f64 {
-        // Combine each node with its probability and discount before restoring its scale.
-        scaled(lower, self.log_factor + (-probability).ln_1p())
-            + scaled(upper, self.log_factor + probability.ln())
     }
 }
 
@@ -1387,24 +1364,16 @@ fn tree_parameters(
     let up = width.exp();
     let down = 1.0 / up;
     let log_factor = -rate * dt;
+    let factor = log_factor.exp();
     // Divide both legs by the up factor to keep the exponential arguments nonpositive.
     let p = (carry - width).exp() * (-(carry + width)).exp_m1() / (-2.0 * width).exp_m1();
     if !up.is_finite()
         || up == down
-        || !log_factor.is_finite()
+        || !factor.is_normal()
         || !(0.0..=1.0).contains(&p)
         || (p == 0.0 && carry != -width)
     {
         return Err(unstable());
     }
-    Ok((
-        width,
-        up,
-        down,
-        StepDiscount {
-            log_factor,
-            factor: log_factor.exp(),
-        },
-        p,
-    ))
+    Ok((width, up, down, StepDiscount { log_factor, factor }, p))
 }

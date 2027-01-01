@@ -1,7 +1,6 @@
 use crate::numerics::{
     LOG_DENSITY, checked, log_difference, log_normal_cdf, standardize, weighted_cdf,
 };
-use std::f64::consts::LN_2;
 
 use crate::{
     Error, EuropeanOption, Greek, GreeksRequest, OptionType, PricingContext, PricingEngine,
@@ -126,10 +125,9 @@ impl PricingEngine for AnalyticEuropeanEngine {
         } = european_value(option, context, sigma, root)?;
         let mut result = PricingResult::new(price)?.with_request(request, GreeksRequest::all());
         let want = |g| request.has(g);
-        let probability =
-            |factor: f64| weighted_cdf(factor.abs(), dividend_log, sign * d1).copysign(factor);
+        let probability = weighted_cdf(1.0, dividend_log, sign * d1);
         if want(Greek::Delta) {
-            result.set(request, Greek::Delta, sign * probability(1.0))?;
+            result.set(request, Greek::Delta, sign * probability)?;
         }
         if want(Greek::Rho) {
             let rate_time = model
@@ -138,7 +136,7 @@ impl PricingEngine for AnalyticEuropeanEngine {
             result.set(
                 request,
                 Greek::Rho,
-                sign * weighted_cdf(strike, risk_log + rate_time.ln(), sign * d2),
+                sign * rate_time * weighted_cdf(strike, risk_log, sign * d2),
             )?;
         }
         if want(Greek::DividendRho) {
@@ -148,7 +146,7 @@ impl PricingEngine for AnalyticEuropeanEngine {
             result.set(
                 request,
                 Greek::DividendRho,
-                -sign * weighted_cdf(spot, dividend_log + dividend_time.ln(), sign * d1),
+                -sign * dividend_time * spot * probability,
             )?;
         }
         if !Greek::ALL
@@ -159,61 +157,42 @@ impl PricingEngine for AnalyticEuropeanEngine {
         }
         let rate = model.risk_free_curve().covered_forward_rate(valuation);
         let dividend = model.dividend_curve().covered_forward_rate(valuation);
-        let log_density = -0.5 * d1 * d1 + LOG_DENSITY;
-        let regular = (d1 * d2).is_finite();
-        // Scale before exponentiation so representable derivatives survive tail underflow.
-        let density = |weight: f64, factor: f64| {
-            if regular {
-                (log_density + weight + factor.abs().ln())
-                    .exp()
-                    .copysign(factor)
-            } else {
-                0.0
-            }
-        };
-        let log_width = sigma.ln() + root.ln();
-        let log_gamma = dividend_log - spot.ln() - log_width;
-        let log_vega = spot.ln() + dividend_log + root.ln();
+        let density = (dividend_log - 0.5 * d1 * d1 + LOG_DENSITY).exp();
+        let gamma = density / spot / width;
+        let vega = spot * density * root;
         for greek in Greek::ALL {
             if !want(greek) {
                 continue;
             }
             let value = match greek {
                 Greek::Delta | Greek::Rho | Greek::DividendRho => continue,
-                Greek::Gamma => density(log_gamma, 1.0),
-                Greek::Speed if moneyness == 0.0 => -density(log_gamma - spot.ln(), 1.5),
-                Greek::Speed => -density(log_gamma - spot.ln() - log_width, d1 + width),
+                Greek::Gamma => gamma,
+                Greek::Speed => -gamma * (1.0 + d1 / width) / spot,
                 Greek::Theta => {
                     let drift = rate - dividend;
                     let carry = if drift.abs() <= 0.5 * rate.abs() {
                         // Use the option price when the two carry legs nearly cancel.
-                        rate * price - sign * spot * probability(drift)
+                        rate * price - sign * spot * probability * drift
                     } else {
-                        let cash = weighted_cdf(rate.abs(), risk_log, sign * d2).copysign(rate);
-                        sign * (spot * probability(dividend) - strike * cash)
+                        let cash = rate * weighted_cdf(1.0, risk_log, sign * d2);
+                        sign * (spot * probability * dividend - strike * cash)
                     };
-                    carry - density(log_vega + sigma.ln() - time.ln() - LN_2, 1.0)
+                    carry - 0.5 * vega * sigma / time
                 }
                 Greek::Charm => {
                     let drift = (-0.5 / time).mul_add(moneyness, rate - dividend);
-                    sign * probability(dividend)
-                        - density(dividend_log - log_width, drift)
-                        - density(dividend_log + sigma.ln() - root.ln() - 2.0 * LN_2, 1.0)
+                    sign * probability * dividend - density * (drift / width + 0.25 * sigma / root)
                 }
                 Greek::Color => {
-                    density(log_gamma, dividend)
-                        + d1.signum()
-                            * density(log_gamma - log_width + d1.abs().ln(), rate - dividend)
-                        + density(log_gamma - LN_2 - time.ln(), 1.0 - d1 * d2)
+                    gamma
+                        * (dividend
+                            + d1 * (rate - dividend) / width
+                            + (1.0 - d1 * d2) / (2.0 * time))
                 }
-                Greek::Vega => density(log_vega, 1.0),
-                Greek::Volga if moneyness == 0.0 => {
-                    -density(log_vega + sigma.ln() + time.ln() - 2.0 * LN_2, 1.0)
-                }
-                Greek::Volga => density(log_vega - sigma.ln(), d1 * d2),
-                Greek::Vanna if moneyness == 0.0 => density(dividend_log + root.ln() - LN_2, 1.0),
-                Greek::Vanna => -density(dividend_log - sigma.ln(), d2),
-                Greek::Zomma => density(log_gamma - sigma.ln(), d1 * d2 - 1.0),
+                Greek::Vega => vega,
+                Greek::Volga => vega * d1 * (d2 / sigma),
+                Greek::Vanna => -density * (d2 / sigma),
+                Greek::Zomma => gamma * (d1 * d2 - 1.0) / sigma,
             };
             result.set(request, greek, value)?;
         }
@@ -278,7 +257,7 @@ fn lognormal_value(
 ) -> Result<LognormalValue> {
     let (asset_log, risk_log) = log_discounts;
     let width = volatility * root_time;
-    if !width.is_finite() {
+    if !width.is_normal() {
         return Err(Error::ComputationFailure(
             "unstable volatility limit".into(),
         ));
@@ -292,26 +271,12 @@ fn lognormal_value(
             log_moneyness,
             standardized,
             width,
-            volatility.ln() + root_time.ln(),
             sign,
         )
     } else {
         let asset = weighted_cdf(spot, asset_log, sign * d1);
         let cash = weighted_cdf(strike, risk_log, sign * d2);
-        let direct = sign * (asset - cash);
-        if (direct > 0.0 && direct.is_normal()) || (asset == 0.0 && cash == 0.0) {
-            direct
-        } else {
-            // Subtract before rounding when separate discounted legs lose precision.
-            let asset = log_moneyness + log_normal_cdf(sign * d1);
-            let cash = log_normal_cdf(sign * d2);
-            let difference = if sign > 0.0 {
-                log_difference(asset, cash)
-            } else {
-                log_difference(cash, asset)
-            };
-            (strike.ln() + risk_log + difference).exp()
-        }
+        sign * (asset - cash)
     };
     Ok(LognormalValue {
         price: checked(value)?,
@@ -331,18 +296,11 @@ pub(in crate::engines) fn narrow_or_tail_price(
     moneyness: f64,
     center: f64,
     width: f64,
-    log_width: f64,
     sign: f64,
 ) -> f64 {
     let distance = center.abs();
-    // The standardized gap remains available when the simulated forward rounds to strike.
-    let log_fraction = |gap: f64| {
-        if gap == 0.0 {
-            log_width + distance.ln()
-        } else {
-            (-gap).exp_m1().abs().ln()
-        }
-    };
+    let log_width = width.ln();
+    let log_fraction = |gap: f64| (-gap).exp_m1().abs().ln();
     if distance < 10.0 {
         let squared = center * center;
         let time_value = log_width - 0.5 * squared
@@ -393,28 +351,15 @@ mod tests {
     use super::black_scholes_arguments;
 
     #[test]
-    fn arguments_preserve_scaled_moneyness_and_underflowing_width() {
+    fn arguments_preserve_near_strike_moneyness() {
         for (spot, strike, expected) in [
-            (1e300, 5e299, std::f64::consts::LN_2),
-            (1e-300, 5e-301, std::f64::consts::LN_2),
+            (100.0, 50.0, std::f64::consts::LN_2),
             (1.0 + f64::EPSILON, 1.0, f64::EPSILON.ln_1p()),
-            (
-                f64::MAX,
-                f64::MIN_POSITIVE,
-                f64::MAX.ln() - f64::MIN_POSITIVE.ln(),
-            ),
-            (
-                f64::MIN_POSITIVE,
-                f64::MAX,
-                f64::MIN_POSITIVE.ln() - f64::MAX.ln(),
-            ),
         ] {
             let (d1, d2) =
                 black_scholes_arguments(crate::numerics::log_ratio(spot, strike), 1.0, 1.0);
             assert!((d1 - (expected + 0.5)).abs() <= f64::EPSILON);
             assert!((d2 - (expected - 0.5)).abs() <= f64::EPSILON);
         }
-        let tiny = f64::from_bits(1);
-        assert_eq!(black_scholes_arguments(tiny, tiny, 0.5), (2.0, 2.0));
     }
 }

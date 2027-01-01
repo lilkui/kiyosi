@@ -13,7 +13,7 @@ use crate::engines::deterministic::{
 };
 use crate::engines::{HestonIntegrationSettings, rollback_pool};
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::{checked_with_scale, discounted_product, log_ratio, scaled_cash};
+use crate::numerics::{checked_with_scale, log_ratio, scaled_cash};
 use crate::{
     AmericanOption, Error, EuropeanOption, GreeksRequest, HestonParameterChanges, HestonParameters,
     PricingContext, PricingContextChanges, PricingEngine, PricingResult, Result, Timestamp,
@@ -576,16 +576,7 @@ pricing!(AmericanOption, true);
 
 fn variance_at(model: &HestonParameters, time: f64) -> f64 {
     let x = model.mean_reversion_speed() * time;
-    let rise = -(-x).exp_m1();
-    let growth = if rise == 0.0 && time > 0.0 && model.mean_reversion_speed() > 0.0 {
-        scaled_cash(
-            model.long_run_variance(),
-            model.mean_reversion_speed().ln() + time.ln(),
-        )
-    } else {
-        model.long_run_variance() * rise
-    };
-    model.initial_variance() * (-x).exp() + growth
+    model.initial_variance() * (-x).exp() - model.long_run_variance() * (-x).exp_m1()
 }
 
 fn variance_nodes(count: i32, upper: f64, initial: f64, scale: f64) -> Result<Vec<f64>> {
@@ -1692,9 +1683,6 @@ fn rollback_primal<const N: usize>(
                     continue;
                 }
                 let [left, right] = boundary.at(a)?;
-                if !left.is_finite() || !right.is_finite() {
-                    return Err(unstable());
-                }
                 edges[0][lane] = left;
                 edges[1][lane] = right;
             }
@@ -2178,32 +2166,18 @@ fn european_payoff_bounds(
     } else {
         (payoff.strike, risk)
     };
-    let upper = discounted_product(scale, amount, log_discount);
-    let lower = if distance > 0.0 {
-        let fraction = -(-distance).exp_m1();
-        if upper.is_normal() {
-            upper * fraction
-        } else {
-            discounted_product(scale, amount, log_discount + fraction.ln())
-        }
-    } else {
-        0.0
-    };
+    let upper = scaled_cash(scale * amount, log_discount);
+    let lower = upper * -(-distance.max(0.0)).exp_m1();
     let certain = lower.to_bits() == upper.to_bits()
         || strike_outside_terminal_spot_bounds(model, time, moneyness, [risk, dividend]);
-    Ok(([crate::numerics::checked(lower)?, upper], certain))
+    Ok(([lower, crate::numerics::checked(upper)?], certain))
 }
 
 fn checked_european_grid_price(price: f64, [lower, upper]: [f64; 2]) -> Result<f64> {
     if !price.is_finite() {
         return Err(unstable());
     }
-    let scale = if upper.is_finite() {
-        upper
-    } else {
-        price.max(lower)
-    };
-    if (price - upper).max(lower - price) > (64.0 * f64::EPSILON) * scale {
+    if (price - upper).max(lower - price) > (64.0 * f64::EPSILON) * upper {
         let message = if price < 0.0 {
             NEGATIVE_EUROPEAN_GRID_QUOTE
         } else {
@@ -2557,9 +2531,6 @@ impl Operator {
                 }
                 *row = base;
                 row[1] -= rate / 2.0;
-                if !row[1].is_finite() {
-                    return Err(unstable());
-                }
             }
         }
         let variances = &self.variances;

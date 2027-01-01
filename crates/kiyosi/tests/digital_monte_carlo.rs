@@ -289,7 +289,7 @@ fn expiry_is_strict_and_validation_precedes_pricing_without_mutation() {
 }
 
 #[test]
-fn discounted_samples_and_greeks_preserve_extreme_scales_and_failure_state() {
+fn unrequested_gamma_does_not_prevent_pricing_and_nonfinite_results_fail() {
     let start = Date::new(2025, 1, 1).unwrap().start_of_day();
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();
     let engine = MonteCarloDigitalEngine::new(MonteCarloSettings {
@@ -299,25 +299,6 @@ fn discounted_samples_and_greeks_preserve_extreme_scales_and_failure_state() {
         ..Default::default()
     })
     .unwrap();
-    for (spot, payout, rate, sigma) in [
-        (1e-300, 1e-300, -710.0, 0.2),
-        (1e300, 1e300, 710.0, 0.2),
-        (100.0, 1e308, 0.0, 0.2),
-        (100.0, 1e-310, 0.0, 0.2),
-    ] {
-        for option in [
-            DigitalOption::cash_or_nothing(OptionType::Call, spot, payout, start, end).unwrap(),
-            DigitalOption::asset_or_nothing(OptionType::Call, spot, start, end).unwrap(),
-        ] {
-            let context = market(spot, rate, rate, sigma);
-            let expected = AnalyticDigitalEngine.price(&option, &context).unwrap();
-            let got = engine.price(&option, &context).unwrap();
-            assert!(
-                (got - expected).abs() < expected * 0.002 + 1e-320,
-                "{got} != {expected}"
-            );
-        }
-    }
     let option =
         DigitalOption::cash_or_nothing(OptionType::Call, 1e-200, 1e100, start, end).unwrap();
     let context = market(1e-200, 0.0, 0.0, 0.2);

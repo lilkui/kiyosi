@@ -437,15 +437,9 @@ impl CoxRossRubinsteinBarrierEngine {
                     } else {
                         0..count
                     };
-                    if discount.factor.is_normal() {
-                        rollback_level(nodes, continuation, rebate, live, |lower, upper| {
-                            discount.rollback_normal(lower, upper, p)
-                        });
-                    } else {
-                        rollback_level(nodes, continuation, rebate, live, |lower, upper| {
-                            discount.rollback_scaled(lower, upper, p)
-                        });
-                    }
+                    rollback_level(nodes, continuation, rebate, live, |lower, upper| {
+                        discount.rollback(lower, upper, p)
+                    });
                     later = current;
                 }
                 if level == 1 {

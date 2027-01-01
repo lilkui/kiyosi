@@ -14,45 +14,6 @@ from kiyosi.market import (
 from kiyosi.pricing import numerical_greeks
 
 
-def test_vanna_survives_underflow_of_combined_stencil_scales(subtests):
-    start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
-    context = PricingContext(
-        model_parameters=BlackScholesMertonParameters(
-            risk_free_rate=0, dividend_yield=0, volatility=1e-200
-        ),
-        spot_price=1e-200,
-        valuation_time=start,
-    )
-    for kind, engine in (
-        (
-            GeometricAveragePriceOption,
-            pricing.AnalyticGeometricAveragePriceEngine(),
-        ),
-        (
-            ArithmeticAveragePriceOption,
-            pricing.TurnbullWakemanArithmeticAveragePriceEngine(),
-        ),
-    ):
-        with subtests.test(kind=kind):
-            option = kind(
-                option_type="call",
-                strike=5e-201,
-                effective_time=start,
-                averaging_start_time=start,
-                expiry_time=end,
-            )
-            result = numerical_greeks(
-                engine,
-                option,
-                context,
-                greeks="vanna",
-                spot_shift=1e-201,
-                volatility_shift=1e-201,
-            )
-            assert result.price == pytest.approx(5e-201, rel=0, abs=5e-213)
-            assert result.vanna == 0
-
-
 def test_concurrent_asian_delta_requests_preserve_results_and_errors(subtests):
     start, end = datetime(2025, 1, 1), datetime(2026, 1, 1)
     context = PricingContext(

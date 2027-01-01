@@ -11,7 +11,7 @@ use std::{
 use rayon::prelude::*;
 
 use super::{greeks, quote_distinct_strikes};
-use crate::numerics::discounted_product;
+use crate::numerics::scaled_cash;
 use crate::{
     Error, EuropeanOption, GreeksRequest, NumericalShiftSettings, OptionType, PricingContext,
     PricingEngine, PricingResult, Result,
@@ -479,7 +479,7 @@ mod tests {
             );
             let ([sample], _, _) = path_samples(settings, 1, false, |_| Ok([7.0]))?;
             assert_eq!(sample.count, 65_536);
-            assert_eq!(sample.scale * sample.mean, 7.0);
+            assert_eq!(sample.mean, 7.0);
         }
         Ok(())
     }
@@ -519,7 +519,6 @@ mod tests {
                     for (eager, lazy) in [(&eager[0], &lazy[0]), (&eager_pairs[0], &lazy_pairs[0])]
                     {
                         assert_eq!(eager.count, lazy.count);
-                        assert_eq!(eager.scale.to_bits(), lazy.scale.to_bits());
                         assert_eq!(eager.mean.to_bits(), lazy.mean.to_bits());
                         assert_eq!(eager.m2.to_bits(), lazy.m2.to_bits());
                     }
@@ -553,7 +552,7 @@ mod tests {
             total.add(0.0, false);
             total.merge(block, false);
             assert!(matches!(
-                scaled_value(total.scale, total.mean, 0.0),
+                crate::numerics::finite_price(total.mean),
                 Err(Error::ComputationFailure(_))
             ));
         }
@@ -574,10 +573,9 @@ mod tests {
             }
             for result in [sample, merged] {
                 assert_eq!(result.count, 3);
-                assert_eq!(result.scale, 8.0);
-                assert!((result.mean - 5.0 / 12.0).abs() < 1e-15);
-                let expected = if variance { 19.0 / 24.0 } else { 0.0 };
-                assert!((result.m2 - expected).abs() < 1e-15);
+                assert!((result.mean - 10.0 / 3.0).abs() < 1e-15);
+                let expected = if variance { 152.0 / 3.0 } else { 0.0 };
+                assert!((result.m2 - expected).abs() < 1e-14);
             }
         }
     }
@@ -647,7 +645,6 @@ mod tests {
                         let (samples, pairs, _) = path_samples(settings, 2, true, payoff).unwrap();
                         for i in 0..2 {
                             assert_eq!(means[i].count, path_count as usize);
-                            assert_eq!(means[i].scale.to_bits(), samples[i].scale.to_bits());
                             assert_eq!(means[i].mean.to_bits(), samples[i].mean.to_bits());
                             assert_eq!(means[i].m2, 0.0);
                             assert_eq!(unused_pairs[i].count, 0);
@@ -1184,13 +1181,7 @@ impl MonteCarloVanillaEngine {
         let results = totals
             .iter()
             .zip(payoffs)
-            .map(|(sample, payoff)| {
-                PricingResult::new(discounted_product(
-                    sample.scale,
-                    sample.mean,
-                    payoff.log_scale,
-                ))
-            })
+            .map(|(sample, payoff)| PricingResult::new(scaled_cash(sample.mean, payoff.log_scale)))
             .collect::<Result<_>>()?;
         Ok((results, seed))
     }
@@ -1235,7 +1226,7 @@ impl EuropeanPayoff {
         let carry = (rate - dividend) * time;
         let half_variance = (0.5 * diffusion) * diffusion;
         let drift = carry - half_variance;
-        if !drift.is_finite() {
+        if !drift.is_finite() || diffusion == 0.0 {
             return Err(unstable());
         }
         let moneyness =
@@ -1246,19 +1237,6 @@ impl EuropeanPayoff {
         } else {
             option.strike().ln() - rate * time
         };
-        let (diffusion, moneyness, log_scale) =
-            if !diffusion.is_normal() && moneyness.abs() < f64::MIN_POSITIVE {
-                // The payoff is linear at these widths. Move a power of two into
-                // its monetary scale before multiplying the volatility by root time.
-                let unit = f64::MIN_POSITIVE.sqrt();
-                (
-                    (sigma / unit) * root_time,
-                    moneyness / unit,
-                    log_scale + unit.ln(),
-                )
-            } else {
-                (diffusion, moneyness, log_scale)
-            };
         Ok(Self::Sampled(TerminalPayoff {
             sign,
             diffusion,
@@ -1295,7 +1273,7 @@ impl PricingEngine for MonteCarloVanillaEngine {
         context: &PricingContext,
     ) -> Result<(f64, Option<u64>)> {
         let (sample, _, log_scale, seed) = self.sample(option, context, false)?;
-        Ok((scaled_value(sample.scale, sample.mean, log_scale)?, seed))
+        Ok((scaled_value(sample.mean, log_scale)?, seed))
     }
 
     /// Returns the price, standard error and asymptotic 95% confidence interval.
@@ -1454,7 +1432,7 @@ fn estimate(
     known: bool,
     seed: Option<u64>,
 ) -> Result<MonteCarloEstimate> {
-    let price = scaled_value(sample.scale, sample.mean, log_discount)?;
+    let price = scaled_value(sample.mean, log_discount)?;
     let standard_error = if settings.sampling == MonteCarloSampling::Sobol {
         None
     } else if known {
@@ -1483,9 +1461,8 @@ fn sampling_standard_error(
         return Ok(None);
     }
     let deviation =
-        (uncertainty.m2.max(0.0) / (uncertainty.count - 1) as f64 / uncertainty.count as f64)
-            .sqrt();
-    scaled_value(uncertainty.scale, deviation, log_discount).map(Some)
+        (uncertainty.m2 / (uncertainty.count - 1) as f64 / uncertainty.count as f64).sqrt();
+    scaled_value(deviation, log_discount).map(Some)
 }
 
 pub(crate) fn path_means<const N: usize>(
@@ -1522,7 +1499,7 @@ fn path_sample_means<const N: usize>(
 ) -> Result<([f64; N], Option<f64>, u64)> {
     let mut means = [0.0; N];
     for (mean, moment) in means.iter_mut().zip(&moments) {
-        *mean = scaled_value(moment.scale, moment.mean, 0.0)?;
+        *mean = crate::numerics::finite_price(moment.mean)?;
     }
     let standard_error = if statistics {
         sampling_standard_error(settings, moments[0], pairs[0], 0.0)?
@@ -2230,8 +2207,8 @@ fn safe_log_returns(spot: f64) -> std::ops::RangeInclusive<f64> {
     low.max(low - log_spot)..=high.min(high - log_spot)
 }
 
-fn scaled_value(scale: f64, weight: f64, log_discount: f64) -> Result<f64> {
-    let result = discounted_product(scale, weight, log_discount);
+fn scaled_value(amount: f64, log_discount: f64) -> Result<f64> {
+    let result = scaled_cash(amount, log_discount);
     if !result.is_finite() {
         return Err(unstable());
     }
@@ -2241,7 +2218,6 @@ fn scaled_value(scale: f64, weight: f64, log_discount: f64) -> Result<f64> {
 #[derive(Clone, Copy, Default)]
 struct Moments {
     count: usize,
-    scale: f64,
     mean: f64,
     m2: f64,
 }
@@ -2252,22 +2228,7 @@ impl Moments {
         reason = "Sample counts are bounded by the validated path limit of ten million and fit exactly in f64."
     )]
     fn add(&mut self, value: f64, variance: bool) {
-        // Normalize before accumulating so finite prices survive overflowing sums and squares.
-        if value.abs() > self.scale {
-            let ratio = self.scale / value.abs();
-            self.mean *= ratio;
-            if variance {
-                self.m2 *= ratio * ratio;
-            }
-            self.scale = value.abs();
-        }
         self.count += 1;
-        // Keep a failed draw visible even before the first nonzero sample.
-        let value = if self.scale == 0.0 {
-            value
-        } else {
-            value / self.scale
-        };
         let delta = value - self.mean;
         self.mean += delta / self.count as f64;
         if variance {
@@ -2284,27 +2245,14 @@ impl Moments {
             *self = other;
             return;
         }
-        let scale = self.scale.max(other.scale);
-        let left = if scale == 0.0 {
-            0.0
-        } else {
-            self.scale / scale
-        };
-        let right = if scale == 0.0 {
-            0.0
-        } else {
-            other.scale / scale
-        };
-        let delta = other.mean * right - self.mean * left;
+        let delta = other.mean - self.mean;
         let count = self.count + other.count;
-        self.mean = self.mean * left + delta * (other.count as f64 / count as f64);
+        let weight = other.count as f64 / count as f64;
+        self.mean += delta * weight;
         if variance {
-            self.m2 = self.m2 * left * left
-                + other.m2 * right * right
-                + delta * delta * (self.count as f64 * (other.count as f64 / count as f64));
+            self.m2 += other.m2 + delta * delta * (self.count as f64 * weight);
         }
         self.count = count;
-        self.scale = scale;
     }
 }
 

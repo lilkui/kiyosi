@@ -105,18 +105,15 @@ impl Request {
         let rate = self.number("rate")?;
         let dividend = self.number("dividend")?;
         let volatility: f64 = self.number("volatility")?;
-        if !spot.is_finite() || spot <= 0.0 || !volatility.is_finite() || volatility <= 0.0 {
-            return Err("positive finite spot and volatility required".into());
+        if volatility == 0.0 {
+            return Err("positive volatility required".into());
         }
         Ok([spot, rate, dividend, volatility])
     }
 
     pub fn bsm_inputs(&mut self) -> Result<[f64; 5], Failure> {
         let [spot, rate, dividend, volatility] = self.bsm_market()?;
-        let strike: f64 = self.number("strike")?;
-        if !strike.is_finite() || strike <= 0.0 {
-            return Err("positive finite strike required".into());
-        }
+        let strike = self.number("strike")?;
         Ok([spot, strike, rate, dividend, volatility])
     }
 

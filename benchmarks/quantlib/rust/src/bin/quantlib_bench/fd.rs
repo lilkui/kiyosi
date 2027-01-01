@@ -105,15 +105,13 @@ pub fn prepare_product(
         value => return Err(format!("invalid barrier_type: {value}").into()),
     };
     let up = matches!(barrier_type, BarrierType::UpAndIn | BarrierType::UpAndOut);
-    if barrier <= 0.0
-        || !barrier.is_finite()
-        || (if up {
-            context.spot_price() >= barrier
-        } else {
-            context.spot_price() <= barrier
-        })
-    {
-        return Err("positive initially untouched barrier required".into());
+    let touched = if up {
+        context.spot_price() >= barrier
+    } else {
+        context.spot_price() <= barrier
+    };
+    if touched {
+        return Err("initially untouched barrier required".into());
     }
     if product == "touch" {
         let mut terms = TouchOptionTerms::new(valuation, expiry, barrier, barrier_type);

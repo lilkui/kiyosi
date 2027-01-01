@@ -100,7 +100,7 @@ impl MonteCarloAccumulatorEngine {
         let initial_spot = context.spot_price();
         let safe_returns = super::safe_log_returns(initial_spot);
         let spot_at = |log_return| {
-            let spot = scaled_value(initial_spot, 1.0, log_return)?;
+            let spot = scaled_value(initial_spot, log_return)?;
             if spot <= 0.0 {
                 return Err(unstable());
             }
@@ -171,9 +171,8 @@ impl MonteCarloAccumulatorEngine {
                         quantity += events[index].before;
                     }
                     if knock_out.is_some_and(|gap| sign * (gap + noise) >= 0.0) {
-                        return Ok([crate::numerics::discounted_product(
-                            quantity,
-                            unit_payoff(spot_at(log_return)?, distance),
+                        return Ok([crate::numerics::scaled_cash(
+                            quantity * unit_payoff(spot_at(log_return)?, distance),
                             *log_discount,
                         )]);
                     }
@@ -188,9 +187,8 @@ impl MonteCarloAccumulatorEngine {
                             };
                     }
                 }
-                Ok([crate::numerics::discounted_product(
-                    quantity,
-                    unit_payoff(spot_at(log_return)?, distance),
+                Ok([crate::numerics::scaled_cash(
+                    quantity * unit_payoff(spot_at(log_return)?, distance),
                     terminal_log_discount,
                 )])
             })?;
@@ -205,7 +203,7 @@ impl PricingEngine<Accumulator> for MonteCarloAccumulatorEngine {
         context: &PricingContext,
     ) -> Result<(f64, Option<u64>)> {
         let (sample, _, _, seed) = self.sample(option, context, false)?;
-        Ok((scaled_value(sample.scale, sample.mean, 0.0)?, seed))
+        Ok((crate::numerics::finite_price(sample.mean)?, seed))
     }
     /// Returns a price with optional standard error and asymptotic 95% confidence interval.
     ///

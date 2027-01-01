@@ -378,7 +378,7 @@ fn bracket(nodes: &[f64], value: f64) -> (usize, f64) {
 }
 
 fn interpolate(low: f64, high: f64, weight: f64) -> f64 {
-    // Endpoint-relative interpolation preserves positive subnormal constants.
+    // Interpolate from the closer endpoint to keep constants and knots exact.
     if weight <= 0.5 {
         low + weight * (high - low)
     } else {

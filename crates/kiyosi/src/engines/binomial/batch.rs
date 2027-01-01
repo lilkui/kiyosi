@@ -322,16 +322,13 @@ impl CoxRossRubinsteinVanillaEngine {
         }
         self.settings.validate_rollback()?;
         let (_, up, down, discount, probability) = parameters(market, dt)?;
-        if !discount.factor.is_normal() {
-            return Ok(None);
-        }
         let payoffs =
             options.map(|option| Payoff::vanilla(option.option_type(), option.strike(), true));
         let values = full_american(
             payoffs,
             [context.spot_price(), up, down],
             self.settings.step_count,
-            |lower, upper| discount.rollback_normal(lower, upper, probability),
+            |lower, upper| discount.rollback(lower, upper, probability),
             Some(budget),
         )?;
         Ok(Some(values.map(|value| value.price)))

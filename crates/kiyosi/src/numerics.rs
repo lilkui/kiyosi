@@ -256,7 +256,7 @@ pub(crate) fn scaled_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
     }
 }
 pub(crate) fn scaled_cash(amount: f64, exponent: f64) -> f64 {
-    discounted_product(1.0, amount, exponent)
+    amount * exponent.exp()
 }
 
 fn normal_cdf(value: f64) -> f64 {
@@ -284,27 +284,10 @@ pub(crate) fn log_normal_tail(value: f64, exponent: f64) -> f64 {
 }
 
 pub(crate) fn weighted_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
-    let discount = exponent.exp();
-    let discounted = amount * discount;
-    if argument < -10.0 || !discount.is_normal() || !discounted.is_normal() {
+    if argument < -10.0 {
         scaled_cdf(amount, exponent, argument)
     } else {
-        discounted * normal_cdf(argument)
-    }
-}
-
-pub(crate) fn discounted_product(scale: f64, weight: f64, log_discount: f64) -> f64 {
-    let value = scale * weight;
-    if scale == 0.0 || weight == 0.0 || log_discount == 0.0 {
-        return value;
-    }
-    let discount = log_discount.exp();
-    if discount.is_normal() && value.is_normal() {
-        value * discount
-    } else {
-        (scale.ln() + weight.abs().ln() + log_discount)
-            .exp()
-            .copysign(weight)
+        amount * exponent.exp() * normal_cdf(argument)
     }
 }
 
@@ -517,38 +500,6 @@ mod price_validation_tests {
         );
         assert_eq!(exact_geometric_interpolation(1.0, 2.0, 1, 2), None);
         assert_eq!(exact_geometric_interpolation(1.0, 3.0, 1, 2), None);
-    }
-
-    #[test]
-    fn signed_cash_scaling_preserves_sign_and_extreme_finite_values() {
-        for sign in [-1.0, 1.0] {
-            for (amount, exponent, expected) in [
-                (3.0, 0.0, 3.0),
-                ((-700.0_f64).exp(), 1000.0, 300.0_f64.exp()),
-                (700.0_f64.exp(), -1000.0, (-300.0_f64).exp()),
-                (f64::MAX, 0.0, f64::MAX),
-                (
-                    f64::MIN_POSITIVE,
-                    -std::f64::consts::LN_2,
-                    f64::MIN_POSITIVE / 2.0,
-                ),
-                (f64::from_bits(1), std::f64::consts::LN_2, f64::from_bits(2)),
-                // References rounded from high-precision exponential arithmetic.
-                (f64::from_bits(1), 1000.0, 9.733_444_573_000_164e110),
-                (f64::MAX, -1454.0, f64::from_bits(1)),
-            ] {
-                let actual = scaled_cash(sign * amount, exponent);
-                assert!((actual / (sign * expected) - 1.0).abs() < 1e-13);
-            }
-            for exponent in [-1000.0, 0.0, 1000.0] {
-                let zero = sign * 0.0_f64;
-                assert_eq!(scaled_cash(zero, exponent).to_bits(), zero.to_bits());
-            }
-            assert_eq!(
-                scaled_cash(sign * f64::from_bits(1), -1.0).to_bits(),
-                (sign * 0.0_f64).to_bits()
-            );
-        }
     }
 
     #[test]

@@ -274,20 +274,6 @@ fn invalid_table_partitions_are_rejected() {
 }
 
 #[test]
-fn interpolation_preserves_extreme_positive_constant_surfaces() {
-    for value in [f64::from_bits(1), f64::MIN_POSITIVE, f64::MAX] {
-        let s = surface(vec![vec![value; 2]; 2]);
-        for spot in [80.0, 90.0, 100.0, 110.0, 140.0] {
-            assert_eq!(
-                s.volatility(Date::new(2025, 7, 2).unwrap().start_of_day(), spot)
-                    .unwrap(),
-                value
-            );
-        }
-    }
-}
-
-#[test]
 fn context_replacement_checks_coverage_and_preserves_absolute_surface() {
     let c = context(surface(vec![vec![0.2, 0.4]; 2]));
     let ModelParameters::LocalVolatility(m) = c.model_parameters() else {

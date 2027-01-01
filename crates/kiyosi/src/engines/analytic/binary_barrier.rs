@@ -207,19 +207,6 @@ impl Contract<'_> {
                     _ => true,
                 }
         });
-        if digital.is_none() && sigma * sigma == 0.0 {
-            let probability = hit_value(1.0, terminal_ratio, forward, carry, sigma, t, 0.0)?;
-            let weight = if knock_in {
-                probability
-            } else {
-                1.0 - probability
-            };
-            return if weight == 0.0 {
-                Ok(0.0)
-            } else {
-                checked(scaled_cash(amount, discount + weight.ln()))
-            };
-        }
         let strike = digital.map_or(option.barrier_level(), DigitalOption::strike);
         let strike_above = strike > option.barrier_level();
         let direction = digital.map(DigitalOption::option_type);

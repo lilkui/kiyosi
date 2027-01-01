@@ -2,7 +2,7 @@ use super::{
     Complex64, HestonParameters, complex_expm1, difference_from_black, logrel_minus_one,
     small_reversion_coefficient,
 };
-use crate::numerics::{checked, discounted_product, log_add, scaled_cash};
+use crate::numerics::{checked, log_add, scaled_cash};
 
 /// The centered terminal log spot is V(T)/xi minus a fixed offset when
 /// rho = 1 and kappa = xi/2. V(T)/xi follows a Poisson mixture of gamma laws.
@@ -67,7 +67,7 @@ impl TerminalVariance {
         }
         if distance <= 0.0 {
             let price = if sign > 0.0 {
-                discounted_product(spot, -(-moneyness).exp_m1(), dividend)
+                scaled_cash(spot * -(-moneyness).exp_m1(), dividend)
             } else {
                 0.0
             };
@@ -75,7 +75,7 @@ impl TerminalVariance {
         }
         let asset_tail = (distance / self.scale) * (-self.elapsed).exp();
         let price = if sign > 0.0 {
-            discounted_product(spot, self.scale, dividend - asset_tail)
+            scaled_cash(spot * self.scale, dividend - asset_tail)
         } else if distance < 0.125 {
             // The put weight is x*exp(-x)*(exprel(x)-exprel(-asset_tail)).
             // Expand the two remainders separately near the support boundary.
@@ -94,7 +94,7 @@ impl TerminalVariance {
                 -(-asset_tail).exp_m1() / asset_tail
             };
             let weight = -(-distance).exp_m1() - distance * (-distance).exp() * exprel;
-            discounted_product(strike, weight, risk)
+            scaled_cash(strike * weight, risk)
         };
         Some(checked(price))
     }

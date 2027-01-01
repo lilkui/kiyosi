@@ -43,7 +43,7 @@ fn current_events_settle_before_sampling_with_strict_acceleration() {
 }
 
 #[test]
-fn scalar_price_survives_confidence_interval_overflow() {
+fn scalar_price_survives_sample_variance_overflow() {
     let start = Date::new(2024, 12, 31).unwrap().start_of_day();
     let end = day(1, 2);
     let option = Accumulator::new(AccumulatorTerms {
@@ -65,7 +65,7 @@ fn scalar_price_survives_confidence_interval_overflow() {
         ..Default::default()
     })
     .unwrap();
-    let quantity = 6e307;
+    let quantity = 1e160;
     let expected = engine
         .price_with_statistics(&option, &context)
         .unwrap()

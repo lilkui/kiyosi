@@ -635,24 +635,11 @@ impl AutocallableTerms for TernarySnowballTerms {}
 /// This trait is sealed; see [`crate::implied_snowball_coupon`] for an example.
 pub trait SnowballCouponTerms: AutocallableTerms + sealed::SnowballCoupon {}
 
-#[expect(
-    clippy::float_cmp,
-    reason = "Equal coupons must retain an exact zero spread."
-)]
 fn reanchor_coupon(rate: f64, anchor: f64, quote: f64) -> f64 {
-    if rate == anchor {
-        return quote;
-    }
-    // Add opposing terms first and preserve small spreads through cancellation.
     let mut sum = crate::numerics::Sum::default();
     sum.add(rate);
-    if rate.is_sign_negative() == anchor.is_sign_negative() {
-        sum.add(-anchor);
-        sum.add(quote);
-    } else {
-        sum.add(quote);
-        sum.add(-anchor);
-    }
+    sum.add(-anchor);
+    sum.add(quote);
     sum.total()
 }
 

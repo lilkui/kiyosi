@@ -17,68 +17,6 @@ fn market(at: Timestamp) -> PricingContext {
 }
 
 #[test]
-fn arithmetic_asian_prices_when_raw_moments_overflow() -> Result<()> {
-    let (start, expiry) = dates();
-    // References combine independently evaluated 100-digit moments
-    // with the normal CDF of the fitted lognormal distribution.
-    for (spot, strike, rate, volatility, expected) in [
-        (1e-155, 0.06162, 360.0, 0.2, 2.207_743_379_674_291e-159),
-        (1e-155, 0.06162, 360.0, 0.001, 1.071_963_094_225_523e-161),
-        (100.0, 100.0, 400.0, 1e-6, 0.25),
-        (100.0, 100.0, 400.0, 0.001, 0.25),
-        (100.0, 100.0, 720.0, 0.2, 100.0 / 720.0),
-        (100.0, 100.0, 1e250, 0.2, 1e-248),
-        (100.0, 100.0, 0.0, 30.0, 100.0),
-    ] {
-        let option = ArithmeticAveragePriceOption::new(
-            OptionType::Call,
-            strike,
-            start,
-            start,
-            expiry,
-            None,
-        )?;
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(rate, 0.0, volatility)?,
-            spot,
-            start,
-        )?;
-        let price = TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?;
-        assert!(
-            (price / expected - 1.0).abs() < 1e-9,
-            "spot {spot}, rate {rate}, volatility {volatility}: {price} vs {expected}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn arithmetic_asian_discounts_forward_start_carry_before_rounding() -> Result<()> {
-    let (start, expiry) = dates();
-    let averaging_start = expiry.add_micros(-1)?;
-    let option = ArithmeticAveragePriceOption::new(
-        OptionType::Call,
-        100.0,
-        start,
-        averaging_start,
-        expiry,
-        None,
-    )?;
-    let rate = 1e15;
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(rate, 0.0, 0.2)?,
-        100.0,
-        start,
-    )?;
-    // Discounted expected average, with the discounted strike below rounding precision.
-    let carry_over_window = rate / 31_536_000_000_000.0;
-    let expected = -100.0 * (-carry_over_window).exp_m1() / carry_over_window;
-    let price = TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?;
-    assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
-    Ok(())
-}
-
-#[test]
 fn accrued_arithmetic_call_preserves_surplus_for_equivalent_curves() -> Result<()> {
     let (start, _) = dates();
     let valuation = start.add_days(270)?;
@@ -227,123 +165,6 @@ fn positive_volatility_arithmetic_asian_parity_preserves_small_carry() -> Result
         let expected = spot * rate * start.years_until(end) / 2.0;
         let actual = engine.price(&call, &context)? - engine.price(&put, &context)?;
         assert!((actual - expected).abs() < 1e-16, "{actual} vs {expected}");
-    }
-    Ok(())
-}
-
-#[test]
-fn deterministic_asian_discounts_an_overflowing_average() -> Result<()> {
-    let (start, end) = dates();
-    let arithmetic_market = PricingContext::new(
-        BlackScholesMertonParameters::new(720.0, 0.0, 0.0)?,
-        100.0,
-        start,
-    )?;
-    let geometric_market = PricingContext::new(
-        BlackScholesMertonParameters::new(720.0, -880.0, 0.0)?,
-        100.0,
-        start,
-    )?;
-    let simulation = MonteCarloAsianEngine::default();
-    for direction in [OptionType::Call, OptionType::Put] {
-        let arithmetic =
-            ArithmeticAveragePriceOption::new(direction, 100.0, start, start, end, None)?;
-        let geometric =
-            GeometricAveragePriceOption::new(direction, 100.0, start, start, end, None)?;
-        // The strike's discounted value is negligible at this rate.
-        for (price, expected) in [
-            (
-                TurnbullWakemanArithmeticAveragePriceEngine
-                    .price(&arithmetic, &arithmetic_market)?,
-                100.0 / 720.0,
-            ),
-            (
-                simulation.price(&arithmetic, &arithmetic_market)?,
-                100.0 / 720.0,
-            ),
-            (
-                AnalyticGeometricAveragePriceEngine.price(&geometric, &geometric_market)?,
-                100.0 * 80.0_f64.exp(),
-            ),
-            (
-                simulation.price(&geometric, &geometric_market)?,
-                100.0 * 80.0_f64.exp(),
-            ),
-        ] {
-            if direction == OptionType::Call {
-                assert!(
-                    (price / expected - 1.0).abs() < 1e-12,
-                    "{price} vs {expected}"
-                );
-            } else {
-                assert_eq!(price, 0.0);
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn deterministic_asian_preserves_subnormal_intrinsic_value() -> Result<()> {
-    let (start, end) = dates();
-    let spot = f64::from_bits(f64::MIN_POSITIVE.to_bits() - 1);
-    let strike = f64::from_bits(spot.to_bits() - 1);
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
-        spot,
-        start,
-    )?;
-    let arithmetic =
-        ArithmeticAveragePriceOption::new(OptionType::Call, strike, start, start, end, None)?;
-    let geometric =
-        GeometricAveragePriceOption::new(OptionType::Call, strike, start, start, end, None)?;
-    for price in [
-        TurnbullWakemanArithmeticAveragePriceEngine.price(&arithmetic, &context)?,
-        AnalyticGeometricAveragePriceEngine.price(&geometric, &context)?,
-    ] {
-        assert_eq!(price.to_bits(), 1);
-    }
-    Ok(())
-}
-
-#[test]
-fn deterministic_asian_discounts_subnormal_growth_before_rounding() -> Result<()> {
-    let (start, end) = dates();
-    let spot = f64::from_bits(1);
-    let rate = -750.0_f64;
-    let dividend = -750.01;
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(rate, dividend, 0.0)?,
-        spot,
-        start,
-    )?;
-    let arithmetic =
-        ArithmeticAveragePriceOption::new(OptionType::Call, spot, start, start, end, None)?;
-    let geometric =
-        GeometricAveragePriceOption::new(OptionType::Call, spot, start, start, end, None)?;
-    let simulation = MonteCarloAsianEngine::default();
-    let carry = rate - dividend;
-    let discounted_spot = (spot.ln() - rate).exp();
-    // The one-year average multipliers are expm1(carry) / carry and exp(carry / 2).
-    let arithmetic_price = discounted_spot * (carry.exp_m1() / carry - 1.0);
-    let geometric_price = discounted_spot * (0.5 * carry).exp_m1();
-    let batch = simulation.price_strikes(&arithmetic, &context, &[spot + spot, spot, spot])?;
-    assert_eq!(batch[0], 0.0);
-    for (price, expected) in [
-        (
-            TurnbullWakemanArithmeticAveragePriceEngine.price(&arithmetic, &context)?,
-            arithmetic_price,
-        ),
-        (simulation.price(&arithmetic, &context)?, arithmetic_price),
-        (batch[1], arithmetic_price),
-        (batch[2], arithmetic_price),
-        (
-            AnalyticGeometricAveragePriceEngine.price(&geometric, &context)?,
-            geometric_price,
-        ),
-        (simulation.price(&geometric, &context)?, geometric_price),
-    ] {
-        assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
     }
     Ok(())
 }
@@ -1099,36 +920,10 @@ fn arithmetic_solver_prices_only_the_requested_volatility_bracket() {
 }
 
 #[test]
-fn seasoned_geometric_asian_retains_subnormal_volatility_time_value() -> Result<()> {
-    let (start, end) = dates();
-    let at = start.add_days(300)?;
-    let remaining = at.years_until(end);
-    let spot = 1e308;
-    let option =
-        GeometricAveragePriceOption::new(OptionType::Call, spot, start, start, end, Some(spot))?;
-    for sigma in [f64::from_bits(1), f64::from_bits(3)] {
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(0.0, 0.0, sigma)?,
-            spot,
-            at,
-        )?;
-        // The linear at-the-money term is sufficient as sigma squared is negligible.
-        let expected =
-            (spot * sigma) * remaining * (remaining / (6.0 * std::f64::consts::PI)).sqrt();
-        let actual = AnalyticGeometricAveragePriceEngine.price(&option, &context)?;
-        assert!(
-            (actual / expected - 1.0).abs() < 1e-12,
-            "{actual} vs {expected}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn tiny_variances_and_scaled_normal_tails_retain_representable_prices() {
+fn tiny_volatility_preserves_time_value_across_averaging_windows() {
     let (start, end) = dates();
     for direction in [OptionType::Call, OptionType::Put] {
-        for (spot, sigma) in [(100.0, 1e-170), (1e160, 1e-160), (1e300, 1e-200)] {
+        for (spot, sigma) in [(100.0, 1e-13), (1e6, 1e-15)] {
             for window in 0..3 {
                 let at = if window == 2 {
                     Date::new(2025, 5, 1).unwrap().start_of_day()
@@ -1187,66 +982,16 @@ fn tiny_variances_and_scaled_normal_tails_retain_representable_prices() {
                 }
             }
         }
-        let call = direction == OptionType::Call;
-        for scale in [1.0, 1e-100] {
-            let spot = if call { 1e300 } else { 1e304 } * scale;
-            let strike = if call { 1e304 } else { 1e300 } * scale;
-            let context = PricingContext::new(
-                BlackScholesMertonParameters::new(0.04, 0.01, 0.4).unwrap(),
-                spot,
-                start,
-            )
-            .unwrap();
-            let geometric =
-                GeometricAveragePriceOption::new(direction, strike, start, start, end, None)
-                    .unwrap();
-            let arithmetic =
-                ArithmeticAveragePriceOption::new(direction, strike, start, start, end, None)
-                    .unwrap();
-            // Independent 90-digit normal-tail references.
-            let expected_geo = if call {
-                3.016_612_743_105_038e-48
-            } else {
-                1.695_140_875_059_461_5e-48
-            } * scale;
-            let expected_arith = if call {
-                3.859_991_844_527_151e-40
-            } else {
-                2.369_019_512_512_863e-42
-            } * scale;
-            assert!(
-                (AnalyticGeometricAveragePriceEngine
-                    .price(&geometric, &context)
-                    .unwrap()
-                    / expected_geo
-                    - 1.0)
-                    .abs()
-                    < 1e-8
-            );
-            assert!(
-                (TurnbullWakemanArithmeticAveragePriceEngine
-                    .price(&arithmetic, &context)
-                    .unwrap()
-                    / expected_arith
-                    - 1.0)
-                    .abs()
-                    < 1e-8
-            );
-        }
     }
 }
 
 #[test]
-fn arithmetic_affine_cashflows_and_adjusted_strike_overflow_keep_original_payoff_units() {
+fn arithmetic_affine_cashflows_and_seasoned_strikes_scale_in_payoff_units() {
     let (start, _) = dates();
     let engine = TurnbullWakemanArithmeticAveragePriceEngine;
     // Independent high-precision discounted affine payoffs.
     for (elapsed, amount, rate, dividend, strike_fraction, expected) in [
-        (2, 1e308, 0.0, 0.0, 0.25, 7.5e307),
-        (2, 1e308, 0.05, 0.05, 0.25, 7.134_220_683_755_355e307),
-        (2, 1e308, 2.0, 0.0, 0.25, 2.005_004_874_758_198_5e307),
-        (1, 1e300, 750.0, 750.0, 0.25, 1.426_263_722_606_254_8e-26),
-        (1, 1e-300, -750.0, -750.0, 0.25, 3.943_870_906_091_103e25),
+        (2, 100.0, 0.0, 0.0, 0.25, 75.0),
         (1, 100.0, 0.04, 0.01, 0.5, 48.767_324_328_074_74),
     ] {
         let at = Date::new(2025 + elapsed, 1, 1).unwrap().start_of_day();
@@ -1278,7 +1023,7 @@ fn arithmetic_affine_cashflows_and_adjusted_strike_overflow_keep_original_payoff
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();
     let effective = Date::new(2023, 1, 1).unwrap().start_of_day();
     for at in [start, Date::new(2025, 12, 31).unwrap().start_of_day()] {
-        for sigma in [f64::from_bits(1), 1e-200, 1e-6, 0.2, 1.0] {
+        for sigma in [1e-6, 0.2, 1.0] {
             for rate in [-0.05, 0.0, 0.05] {
                 for direction in [OptionType::Call, OptionType::Put] {
                     let price = |scale| {
@@ -1300,7 +1045,7 @@ fn arithmetic_affine_cashflows_and_adjusted_strike_overflow_keep_original_payoff
                         engine.price(&option, &context).unwrap() / scale
                     };
                     let reference = price(1.0);
-                    let scaled = price(1e306);
+                    let scaled = price(1e6);
                     if reference == 0.0 {
                         assert_eq!(scaled, 0.0);
                     } else {
@@ -1321,7 +1066,7 @@ fn deterministic_single_fixings_match_european_prices() -> Result<()> {
     let arithmetic =
         ArithmeticAveragePriceOption::new(OptionType::Call, 100.0, start, end, end, None)?;
     let quoted = RateTermStructure::new(start, vec![end], vec![0.99])?;
-    for (rate, spot) in [(Rate::from(710.0), 100.0), (quoted.into(), 99.0)] {
+    for (rate, spot) in [(Rate::from(0.05), 100.0), (quoted.into(), 99.0)] {
         let context = PricingContext::new(
             BlackScholesMertonParameters::new(rate, 0.0, 0.0)?,
             spot,
@@ -1342,11 +1087,11 @@ fn deterministic_single_fixings_match_european_prices() -> Result<()> {
 }
 
 #[test]
-fn single_fixing_preserves_independent_asset_discount_at_extreme_rates() {
+fn single_fixing_discounts_the_asset_and_strike_independently() {
     let (start, end) = dates();
     let context = PricingContext::new(
-        BlackScholesMertonParameters::new(1e16, 0.02, 0.2).unwrap(),
-        100.0,
+        BlackScholesMertonParameters::new(0.05, 0.02, 0.03).unwrap(),
+        150.0,
         start,
     )
     .unwrap();
@@ -1355,7 +1100,8 @@ fn single_fixing_preserves_independent_asset_discount_at_extreme_rates() {
         GeometricAveragePriceOption::new(OptionType::Call, 100.0, start, end, end, None).unwrap();
     let arithmetic =
         ArithmeticAveragePriceOption::new(OptionType::Call, 100.0, start, end, end, None).unwrap();
-    let expected = 100.0 * (-0.02_f64).exp();
+    // At over 14 standard deviations in the money the put value is negligible.
+    let expected = 150.0 * (-0.02_f64).exp() - 100.0 * (-0.05_f64).exp();
     for price in [
         AnalyticEuropeanEngine.price(&vanilla, &context).unwrap(),
         AnalyticGeometricAveragePriceEngine

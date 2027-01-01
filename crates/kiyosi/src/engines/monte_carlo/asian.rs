@@ -1,10 +1,10 @@
-use super::{BLOCK_SIZE, BlockRunner, Moments, PathBlocks, sample_normal_pair, scaled_value};
+use super::{BLOCK_SIZE, BlockRunner, Moments, PathBlocks, sample_normal_pair};
 use crate::engines::analytic::european::narrow_or_tail_price;
 use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
 use crate::numerics::{
     LOG_DENSITY, Sum, checked, log_add, log_difference, log_mean_exponential, log_normal_cdf,
-    scaled_cash, standardize,
+    scaled_cash,
 };
 use crate::{
     ArithmeticAveragePriceOption, Error, GeometricAveragePriceOption, Greek, GreeksRequest,
@@ -497,13 +497,11 @@ impl MonteCarloAsianEngine {
                 weight,
                 log_discount,
                 mean,
-                center: standardize(mean, sigma, root),
                 width: sigma * root,
-                log_width: sigma.ln() + weight.ln() + 0.5 * variance_time.ln(),
                 log_base_width: sigma.ln() + 0.5 * variance_time.ln(),
                 sign: o.sign(),
             };
-            if !p.mean.is_finite() {
+            if !p.mean.is_finite() || p.width == 0.0 {
                 return Err(crate::engines::monte_carlo::unstable());
             }
             Ok(Prepared::Geometric(p))
@@ -548,13 +546,13 @@ impl MonteCarloAsianEngine {
                     carry_between(0.0, lead) - 0.5 * sigma * sigma * lead
                 },
                 lead_width: sigma * lead.sqrt(),
-                lead_width_ratio: (lead / dt).sqrt(),
                 interval_forward,
             };
-            if [p.drift, p.lead_drift]
-                .iter()
-                .chain(&interval_drifts)
-                .any(|v| !v.is_finite())
+            if p.width == 0.0
+                || [p.drift, p.lead_drift]
+                    .iter()
+                    .chain(&interval_drifts)
+                    .any(|v| !v.is_finite())
             {
                 return Err(crate::engines::monte_carlo::unstable());
             }
@@ -631,7 +629,7 @@ impl ArithmeticGrid {
                 prices.iter_mut().zip(payoffs).zip(totals).zip(controls)
             {
                 if payoff.is_some() {
-                    let mean = scaled_value(total.scale, total.mean, 0.0)?;
+                    let mean = crate::numerics::finite_price(total.mean)?;
                     *price = Some(mean + control.map_or(0.0, |c| c.expected[0]));
                 }
             }
@@ -670,7 +668,7 @@ impl ArithmeticGrid {
         let interval_drifts = &self.interval_drifts;
         let lead_normal = if lead { normals[0] } else { 0.0 };
         let lead_growth = p.lead_drift + p.lead_width * lead_normal;
-        let (mut growth, mut relative_sum, mut log_sum) = (0.0, 0.0, f64::NEG_INFINITY);
+        let (mut growth, mut relative_sum) = (0.0, 0.0);
         let increments = &normals[usize::from(lead)..];
         let mut geometric_growth = 0.0;
         for (index, &normal) in increments.iter().enumerate() {
@@ -689,43 +687,18 @@ impl ArithmeticGrid {
             if geometric {
                 geometric_growth += fraction * growth;
             }
-            if growth > 600.0 || log_sum != f64::NEG_INFINITY {
-                // Above exp(600), unit offsets fall below floating-point precision.
-                if log_sum == f64::NEG_INFINITY {
-                    log_sum = (1.0 - 0.5 / f64::from(p.step_count) + relative_sum).ln();
-                }
-                log_sum = log_add(log_sum, fraction.ln() + growth);
-            } else {
-                relative_sum += fraction * growth.exp_m1();
-            }
+            relative_sum += fraction * growth.exp_m1();
         }
         let half = 0.5 / f64::from(p.step_count);
         let rest = 1.0 - half;
         let log_spot = p.spot.ln();
-        let log_rest = if log_sum == f64::NEG_INFINITY {
-            rest.ln() + (relative_sum / rest).ln_1p()
-        } else {
-            log_sum
-        };
+        let log_rest = rest.ln() + (relative_sum / rest).ln_1p();
         let log_q = log_spot + p.weight.ln() + lead_growth + log_rest + p.interval_forward;
         let log_c = log_spot + p.weight.ln() + lead_growth + half.ln();
         // Keep tiny growth separate from the unit value and monetary scale.
-        let extra = (log_sum == f64::NEG_INFINITY).then(|| {
-            lead_growth.exp_m1()
-                + lead_growth.exp()
-                    * (rest * p.interval_forward.exp_m1() + relative_sum * p.interval_forward.exp())
-        });
-        // If the step width underflows, sum the trapezoid weights in standard deviations.
-        let vanishing_center = if p.width < f64::MIN_POSITIVE {
-            let mut weighted = 0.0;
-            for (step, &normal) in (0..p.step_count).zip(increments.iter().rev()) {
-                super::check_path_step(step as usize)?;
-                weighted += (f64::from(step) + 0.5) * normal;
-            }
-            (weighted / f64::from(p.step_count) + p.lead_width_ratio * lead_normal) / rest
-        } else {
-            0.0
-        };
+        let extra = lead_growth.exp_m1()
+            + lead_growth.exp()
+                * (rest * p.interval_forward.exp_m1() + relative_sum * p.interval_forward.exp());
         Ok(ArithmeticPath {
             lead_growth,
             geometric_growth,
@@ -733,7 +706,6 @@ impl ArithmeticGrid {
             log_q,
             log_c,
             extra,
-            vanishing_center,
         })
     }
 }
@@ -745,8 +717,7 @@ struct ArithmeticPath {
     log_spot: f64,
     log_q: f64,
     log_c: f64,
-    extra: Option<f64>,
-    vanishing_center: f64,
+    extra: f64,
 }
 
 struct GeometricParameters {
@@ -756,30 +727,18 @@ struct GeometricParameters {
     log_discount: f64,
     mean: f64,
     width: f64,
-    log_width: f64,
     log_base_width: f64,
-    center: f64,
     sign: f64,
 }
 
 impl GeometricParameters {
     fn geometric(&self, normal: f64, request: GreeksRequest) -> [f64; 3] {
         let distance = self.mean + self.width * normal;
-        let standardized = self.center + normal;
-        if self.sign * standardized <= 0.0 {
+        if self.sign * distance <= 0.0 {
             return [0.0; 3];
         }
         let log_strike = self.strike.ln();
-        let log_payoff = if distance.abs() < 1e-5 && standardized.is_finite() {
-            log_strike
-                + self.log_width
-                + standardized.abs().ln()
-                + if distance == 0.0 {
-                    0.0
-                } else {
-                    (distance.exp_m1().abs() / distance.abs()).ln()
-                }
-        } else if self.sign > 0.0 {
+        let log_payoff = if self.sign > 0.0 {
             log_strike + distance + (-(-distance).exp_m1()).ln()
         } else {
             log_strike + (-distance.exp_m1()).ln()
@@ -980,7 +939,6 @@ struct ArithmeticParameters {
     step_count: i32,
     lead_drift: f64,
     lead_width: f64,
-    lead_width_ratio: f64,
     interval_forward: f64,
 }
 
@@ -1013,12 +971,7 @@ impl ArithmeticParameters {
         let n = f64::from(self.step_count);
         let first_weight = 1.0 - 0.5 / n;
         let log_asset_scale = self.spot.ln() + self.weight.ln();
-        if self.width < 1e-5
-            || self.width > 0.8
-            || self.log_discount.abs() > 50.0
-            || self.spot.ln().abs() > 200.0
-            || log_asset_scale.abs() > 200.0
-        {
+        if self.width < 1e-5 {
             return Ok(None);
         }
         // Each increment contributes to all the future fixings after it.
@@ -1109,7 +1062,6 @@ impl ArithmeticParameters {
             log_q,
             log_c,
             extra,
-            vanishing_center,
         } = path;
         let residual = |mut values: [f64; 3]| {
             if let Some(control) = control {
@@ -1146,19 +1098,14 @@ impl ArithmeticParameters {
             ]);
         }
         let log_b = log_strike + (-(log_c - log_strike).exp_m1()).ln();
-        let mut forward = log_q - log_b;
-        if let Some(extra) = extra {
-            let excess = self.baseline + self.weight * extra;
-            let b = (log_b - log_spot).exp();
-            if b > 0.0 && (excess / b).abs() < 0.5 {
-                forward = (excess / b).ln_1p();
-            }
-        }
-        let center = if self.width < f64::MIN_POSITIVE && forward.abs() < f64::MIN_POSITIVE {
-            vanishing_center
+        let excess = self.baseline + self.weight * extra;
+        let relative = excess / (log_b - log_spot).exp();
+        let forward = if relative.abs() < 0.5 {
+            relative.ln_1p()
         } else {
-            forward / self.width
+            log_q - log_b
         };
+        let center = forward / self.width;
         let d1 = center + 0.5 * self.width;
         let d2 = center - 0.5 * self.width;
         let price = if self.width < 1e-5 {
@@ -1168,7 +1115,6 @@ impl ArithmeticParameters {
                 forward,
                 center,
                 self.width,
-                self.log_width,
                 self.sign,
             )
         } else {

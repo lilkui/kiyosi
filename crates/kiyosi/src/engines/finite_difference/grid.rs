@@ -82,6 +82,7 @@ pub(super) fn spot_floor(spot: f64, level: f64, width: f64) -> f64 {
     let margin = width.max(1e-3);
     let wings = scaled_cash(level, -margin);
     let query = scaled_cash(spot, -0.25 * margin);
+    // A log grid requires a strictly positive lower boundary.
     wings.min(query).max(f64::from_bits(1))
 }
 

@@ -2,12 +2,12 @@ use kiyosi::engines::{MonteCarloGridSettings, MonteCarloSampling, MonteCarloSett
 use kiyosi::*;
 
 #[test]
-fn deterministic_arithmetic_weights_large_segment_before_scaling() -> Result<()> {
+fn deterministic_arithmetic_weights_the_last_curve_segment_by_duration() -> Result<()> {
     let start = date(1, 1);
     let expiry = start.add_days(365)?;
     let dividend =
-        RateTermStructure::new(start, vec![start.add_days(361)?, expiry], vec![1.0, 100.0])?;
-    let spot = 1e307;
+        RateTermStructure::new(start, vec![start.add_days(361)?, expiry], vec![1.0, 1.005])?;
+    let spot = 100.0;
     let market = PricingContext::new(
         BlackScholesMertonParameters::new(0.0, dividend, 0.0)?,
         spot,
@@ -15,7 +15,7 @@ fn deterministic_arithmetic_weights_large_segment_before_scaling() -> Result<()>
     )?;
     let option =
         ArithmeticAveragePriceOption::new(OptionType::Call, spot, start, start, expiry, None)?;
-    let expected = spot * (4.0 / 365.0) * (99.0 / 100.0_f64.ln() - 1.0);
+    let expected = spot * (4.0 / 365.0) * (0.005 / 0.005_f64.ln_1p() - 1.0);
     let price = MonteCarloAsianEngine::default().price(&option, &market)?;
     assert!(
         (price / expected - 1.0).abs() < 1e-12,
@@ -869,12 +869,7 @@ fn tiny_volatility_scaling_and_seasoned_negative_gamma_survive() {
         step_count: 64,
     })
     .unwrap();
-    for (spot, sigma) in [
-        (100.0_f64, 1e-170_f64),
-        (1e160, 1e-160),
-        (1e300, 1e-200),
-        (1e300, f64::from_bits(1)),
-    ] {
+    for (spot, sigma) in [(100.0_f64, 1e-8_f64), (100.0, 1e-14)] {
         let expected = (spot.ln() + sigma.ln()).exp() / (6.0 * std::f64::consts::PI).sqrt();
         let context = PricingContext::new(
             BlackScholesMertonParameters::new(0.0, 0.0, sigma).unwrap(),
@@ -1223,53 +1218,22 @@ fn unseeded_analyses_pin_request_samples_without_mutation() {
 }
 
 #[test]
-fn arithmetic_validates_interval_drift_without_rejecting_a_finite_payoff() {
-    let start = date(1, 1);
-    let option = ArithmeticAveragePriceOption::new(
-        OptionType::Put,
-        100.0,
-        start,
-        start,
-        Date::new(2035, 1, 1).unwrap().start_of_day(),
-        None,
-    )
-    .unwrap();
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(0.0, 0.0, 1e154).unwrap(),
-        100.0,
-        start,
-    )
-    .unwrap();
-    let engine = MonteCarloAsianEngine::new(MonteCarloGridSettings {
-        sampling: MonteCarloSettings {
-            path_count: 1,
-            seed: Some(42),
-            ..Default::default()
-        },
-        step_count: 100,
-    })
-    .unwrap();
-    // Every sampled future contribution vanishes; the initial trapezoid fixes 0.5.
-    assert!((engine.price(&option, &context).unwrap() - 99.5).abs() < 1e-12);
-}
-
-#[test]
 fn node_curve_affine_history_preserves_the_accrual_residual() {
     let start = date(1, 1);
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();
     let option = ArithmeticAveragePriceOption::new(
         OptionType::Call,
-        (90.0 / 365.0) * 1e308,
+        (90.0 / 365.0) * 120.0,
         start,
         start,
         end,
-        1e308,
+        120.0,
     )
     .unwrap();
     let curve = RateTermStructure::new(start, vec![end], vec![1.0]).unwrap();
     let context = PricingContext::new(
         BlackScholesMertonParameters::new(curve, 0.0, 0.2).unwrap(),
-        1e-100,
+        0.001,
         date(4, 1),
     )
     .unwrap();
@@ -1282,8 +1246,8 @@ fn node_curve_affine_history_preserves_the_accrual_residual() {
         .into(),
     )
     .unwrap();
-    // Exact residual of 90/365 times the supplied history minus the supplied strike.
-    let expected = 3.417_534_776_600_547_4e291;
+    // High-precision value of (90 * history + 275 * spot) / 365 minus the quoted strike.
+    let expected = 0.000_753_424_657_536_777_3;
     assert!((engine.price(&option, &context).unwrap() / expected - 1.0).abs() < 1e-12);
 }
 

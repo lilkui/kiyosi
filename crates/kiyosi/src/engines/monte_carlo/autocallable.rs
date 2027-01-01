@@ -179,7 +179,7 @@ impl MonteCarloAutocallableEngine {
         }
         let ([base_price, high_price, low_price], _, seed) =
             base.sample(self.settings, [&base, &high, &low], false, true)?;
-        let price = |moment: Moments| scaled_value(moment.scale, moment.mean, 0.0);
+        let price = |moment: Moments| crate::numerics::finite_price(moment.mean);
         Ok(Some((
             [price(base_price)?, price(high_price)?, price(low_price)?],
             seed,
@@ -224,7 +224,7 @@ impl MonteCarloAutocallableEngine {
         };
         let mut prices = [0.0; N];
         for (price, moment) in prices.iter_mut().zip(moments) {
-            *price = scaled_value(moment.scale, moment.mean, 0.0)?;
+            *price = crate::numerics::finite_price(moment.mean)?;
         }
         Ok(Some((prices, seed)))
     }
@@ -660,7 +660,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
 
     fn validate_return(&self, log_return: f64) -> Result<()> {
         if !self.safe_returns.contains(&log_return)
-            && scaled_value(self.initial_spot, 1.0, log_return)? <= 0.0
+            && scaled_value(self.initial_spot, log_return)? <= 0.0
         {
             return Err(unstable());
         }
@@ -833,7 +833,7 @@ impl<T: AutocallableTerms> PathPlan<'_, T> {
             Sampling::Forward(centers) => centers[centers.len() - 1][0],
             _ => 0.0,
         };
-        let spot = scaled_value(self.initial_spot, 1.0, drift + log_return)?;
+        let spot = scaled_value(self.initial_spot, drift + log_return)?;
         Ok(scaled_cash(self.note.terminal(spot, knocked_in), discount))
     }
 
@@ -906,7 +906,7 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>> for MonteCarloAuto
         context: &PricingContext,
     ) -> Result<(f64, Option<u64>)> {
         let (sample, _, _, seed) = self.sample(option, context, false)?;
-        Ok((scaled_value(sample.scale, sample.mean, 0.0)?, seed))
+        Ok((crate::numerics::finite_price(sample.mean)?, seed))
     }
     /// Returns a price with optional standard error and asymptotic 95% confidence interval.
     ///
@@ -1058,8 +1058,8 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>> for MonteCarloAuto
         }
         let ([low, high], _, _) = lower.sample(self.settings, [&lower, &upper], false, false)?;
         Ok(Some([
-            scaled_value(low.scale, low.mean, 0.0)?,
-            scaled_value(high.scale, high.mean, 0.0)?,
+            crate::numerics::finite_price(low.mean)?,
+            crate::numerics::finite_price(high.mean)?,
         ]))
     }
 

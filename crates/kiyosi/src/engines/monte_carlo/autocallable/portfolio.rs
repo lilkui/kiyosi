@@ -7,7 +7,7 @@ use super::super::{BLOCK_SIZE, BlockRunner, PathBlocks, skipped_sample_pair};
 use super::{
     AutocallableNote, AutocallableTerms, CashEvent, Error, Moments, MonteCarloAutocallableEngine,
     MonteCarloSettings, PathPlan, PathStep, PricingContext, Result, Sample, SkippingPath,
-    check_path_step, scaled_value, transition, unstable,
+    check_path_step, transition, unstable,
 };
 use crate::engines::deterministic;
 use crate::instruments::autocallable::PortfolioVariation;
@@ -641,7 +641,7 @@ fn sample_scalar<T: AutocallableTerms>(
 ) -> Result<(f64, u64)> {
     work.charge(settings, plan.steps.len() as u64 + 1)?;
     let ([moment], _, seed) = plan.sample(settings, [plan], false, false)?;
-    Ok((scaled_value(moment.scale, moment.mean, 0.0)?, seed))
+    Ok((crate::numerics::finite_price(moment.mean)?, seed))
 }
 
 fn price_groups<T: AutocallableTerms>(
@@ -1327,7 +1327,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
             }
         }
         for ((index, _), moment) in self.notes.iter().zip(total) {
-            prices[*index] = scaled_value(moment.scale, moment.mean, 0.0)?;
+            prices[*index] = crate::numerics::finite_price(moment.mean)?;
         }
         let path_count = f64::from(settings.path_count);
         for strip in strips.iter().flatten() {

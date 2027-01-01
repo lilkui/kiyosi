@@ -10,8 +10,7 @@ use crate::instruments::{
     monitoring::{Monitoring, validate_life},
 };
 use crate::numerics::{
-    Sum, checked, checked_with_scale, discounted_product, finite_price as finite, log_ratio,
-    scaled_cash,
+    Sum, checked, checked_with_scale, finite_price as finite, log_ratio, scaled_cash,
 };
 use crate::{
     Accumulator, BarrierOption, DoubleBarrierOption, Error, ModelParameters, ObservationMode,
@@ -2022,7 +2021,7 @@ fn accumulator_settlement(
     } else {
         option.unit_payoff(spot)
     };
-    finite(discounted_product(quantity, unit_payoff, discount))
+    finite(scaled_cash(quantity * unit_payoff, discount))
 }
 
 pub(super) fn average(

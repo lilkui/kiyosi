@@ -2060,11 +2060,11 @@ fn accumulator_settlement_preserves_the_quoted_strike_difference() -> Result<()>
 }
 
 #[test]
-fn accumulator_discounts_large_settlement_before_rounding() -> Result<()> {
+fn accumulator_discounts_purchases_through_the_last_fixing() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = start.add_days(365)?;
     let context = PricingContext::new(
-        BlackScholesMertonParameters::new(750.0, 750.0, 0.0)?,
+        BlackScholesMertonParameters::new(0.05, 0.05, 0.0)?,
         110.0,
         start,
     )?;
@@ -2077,14 +2077,14 @@ fn accumulator_discounts_large_settlement_before_rounding() -> Result<()> {
             ..AccumulatorTerms::new(
                 100.0,
                 knock_out_level,
-                1e300,
+                10.0,
                 2.0,
                 start,
                 end,
                 end.time_of_day(),
             )
         })?;
-        let expected = (purchases.ln() + 1e301_f64.ln() - 750.0).exp();
+        let expected = purchases * 100.0 * (-0.05_f64).exp();
         for price in [
             FiniteDifferenceAccumulatorEngine::default().price(&option, &context)?,
             QuadratureAccumulatorEngine::default().price(&option, &context)?,

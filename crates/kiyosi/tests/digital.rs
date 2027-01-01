@@ -17,18 +17,6 @@ fn market(spot: f64, rate: f64, dividend: f64, volatility: f64) -> PricingContex
 }
 
 #[test]
-fn analytic_cash_digital_rounds_the_discounted_probability_once() -> Result<()> {
-    let (start, end) = dates();
-    let unit = f64::from_bits(1);
-    let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 2.0 * unit, start, end)?;
-    let rate = -0.7_f64.ln();
-    let price = AnalyticDigitalEngine.price(&option, &market(100.0, rate, rate, 0.2))?;
-    // The normal probability at -0.1 is about 0.46017, giving 0.64424 units.
-    assert_eq!(price.to_bits(), unit.to_bits());
-    Ok(())
-}
-
-#[test]
 fn deterministic_digital_rate_stencils_must_not_cross_the_strike() -> Result<()> {
     let (start, end) = dates();
     let option = DigitalOption::cash_or_nothing(OptionType::Call, 100.005, 1.0, start, end)?;
@@ -517,62 +505,7 @@ fn constructors_and_replacements_validate_before_returning_owned_values() {
 }
 
 #[test]
-fn log_scaled_prices_survive_discount_and_settlement_overflow_and_underflow() {
-    let (start, end) = dates();
-    for rate in [710.0, 740.0, 750.0, -710.0, -750.0] {
-        let amount = if rate > 0.0 { 1e300_f64 } else { 1e-300_f64 };
-        let context = market(amount, rate, rate, 0.2);
-        let scale = (amount.ln() - rate).exp();
-        for (direction, cash_probability, asset_probability) in [
-            (
-                OptionType::Call,
-                0.460_172_162_722_971,
-                0.539_827_837_277_029,
-            ),
-            (
-                OptionType::Put,
-                0.539_827_837_277_029,
-                0.460_172_162_722_971,
-            ),
-        ] {
-            for (option, probability) in [
-                (
-                    DigitalOption::cash_or_nothing(direction, amount, amount, start, end).unwrap(),
-                    cash_probability,
-                ),
-                (
-                    DigitalOption::asset_or_nothing(direction, amount, start, end).unwrap(),
-                    asset_probability,
-                ),
-            ] {
-                let actual = AnalyticDigitalEngine.price(&option, &context).unwrap();
-                assert!((actual / (scale * probability) - 1.0).abs() < 2e-12);
-            }
-        }
-    }
-    for direction in [OptionType::Call, OptionType::Put] {
-        let strike = if direction == OptionType::Call {
-            1e-304
-        } else {
-            1e-296
-        };
-        let context = market(1e-300, -710.0, -710.0, 0.2);
-        for option in [
-            DigitalOption::cash_or_nothing(direction, strike, 1e-300, start, end).unwrap(),
-            DigitalOption::asset_or_nothing(direction, strike, start, end).unwrap(),
-        ] {
-            let price = AnalyticDigitalEngine.price(&option, &context).unwrap();
-            assert!((price / (1e-300_f64.ln() + 710.0).exp() - 1.0).abs() < 1e-12);
-        }
-    }
-}
-
-#[test]
-#[expect(
-    clippy::float_cmp,
-    reason = "Exact comparisons select fixed test cases and payoff boundaries."
-)]
-fn selected_greeks_preserve_finite_results_and_tiny_volatility_gamma() {
+fn unrequested_nonfinite_gamma_does_not_prevent_delta() {
     let (start, end) = dates();
     let option =
         DigitalOption::cash_or_nothing(OptionType::Call, 1e-200, 1e100, start, end).unwrap();
@@ -590,44 +523,36 @@ fn selected_greeks_preserve_finite_results_and_tiny_volatility_gamma() {
             .unwrap_err(),
         Error::ComputationFailure(_)
     ));
-    for sigma in [1e-200, f64::from_bits(1)] {
-        let context = market(100.0, 0.0, 0.0, sigma)
-            .replace(PricingContextChanges {
-                valuation_time: Some(
-                    Timestamp::new(Date::new(2025, 12, 31).unwrap(), 23, 59, 59, 999_999).unwrap(),
-                ),
-                ..Default::default()
-            })
-            .unwrap();
-        for (option, expected, sign) in [
-            (
-                DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end).unwrap(),
-                5.0,
-                -1.0,
-            ),
-            (
-                DigitalOption::asset_or_nothing(OptionType::Call, 100.0, start, end).unwrap(),
-                50.0,
-                1.0,
-            ),
-        ] {
-            assert_eq!(
-                AnalyticDigitalEngine.price(&option, &context).unwrap(),
-                expected
-            );
-            let gamma = AnalyticDigitalEngine.price_with_greeks(
-                &option,
-                &context,
-                GreeksRequest::new([Greek::Gamma]),
-            );
-            if sigma == 1e-200 {
-                let value = gamma.unwrap().require(Greek::Gamma).unwrap();
-                assert!(value.is_finite() && value.signum() == sign && value.abs() > 1e200);
-            } else {
-                assert!(matches!(gamma.unwrap_err(), Error::ComputationFailure(_)));
-            }
-        }
+}
+
+#[test]
+fn at_the_money_digital_gamma_resolves_the_last_microsecond() -> Result<()> {
+    let (start, end) = dates();
+    let valuation = end.add_micros(-1)?;
+    let sigma = 1e-10;
+    let model = BlackScholesMertonParameters::new(0.0, 0.0, sigma)?;
+    let context = PricingContext::new(model, 100.0, valuation)?;
+    let width = sigma * valuation.years_until(end).sqrt();
+    for (option, weight) in [
+        (
+            DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end)?,
+            -5.0_f64,
+        ),
+        (
+            DigitalOption::asset_or_nothing(OptionType::Call, 100.0, start, end)?,
+            50.0,
+        ),
+    ] {
+        let result = AnalyticDigitalEngine.price_with_greeks(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Gamma]),
+        )?;
+        assert_eq!(result.price(), weight.abs());
+        let expected = weight / (100.0_f64.powi(2) * width * (2.0 * std::f64::consts::PI).sqrt());
+        assert!((result.require(Greek::Gamma)? / expected - 1.0).abs() < 1e-12);
     }
+    Ok(())
 }
 
 #[test]
@@ -769,30 +694,22 @@ fn itm_and_otm_native_greeks_match_quantlib() {
 #[test]
 fn asset_delta_retains_independent_high_precision_tail_values() {
     let (start, end) = dates();
+    // Independent 60-digit normal tail and density at d1 = -10.9 and 11.1.
     for (direction, log_strike, expected) in [
-        (OptionType::Call, 8.0_f64, 8.923_870_780_328_184e-38),
-        (OptionType::Put, -8.0_f64, -2.963_856_503_069_675_6e-41),
+        (OptionType::Call, 2.2_f64, 3.129_102_205_686_557e-26),
+        (OptionType::Put, -2.2_f64, -3.344_308_665_591_185e-27),
     ] {
-        for rate in [-710.0_f64, -700.0] {
-            for spot in [1.0, 1e-200] {
-                let option =
-                    DigitalOption::asset_or_nothing(direction, spot * log_strike.exp(), start, end)
-                        .unwrap();
-                let result = AnalyticDigitalEngine
-                    .price_with_greeks(
-                        &option,
-                        &market(spot, rate, rate, 0.2),
-                        GreeksRequest::new([Greek::Delta]),
-                    )
-                    .unwrap();
-                assert!(
-                    (result.require(Greek::Delta).unwrap() / (expected * (-rate - 710.0).exp())
-                        - 1.0)
-                        .abs()
-                        < 1e-10
-                );
-            }
-        }
+        let option =
+            DigitalOption::asset_or_nothing(direction, 100.0 * log_strike.exp(), start, end)
+                .unwrap();
+        let result = AnalyticDigitalEngine
+            .price_with_greeks(
+                &option,
+                &market(100.0, 0.03, 0.03, 0.2),
+                GreeksRequest::new([Greek::Delta]),
+            )
+            .unwrap();
+        assert!((result.require(Greek::Delta).unwrap() / expected - 1.0).abs() < 1e-10);
     }
 }
 

@@ -545,15 +545,9 @@ pub(crate) fn hit_value(
     let drift = -direction * drift;
     let terminal = direction * terminal_mean;
     if variance == 0.0 {
-        return if drift >= 0.0 {
-            Ok(0.0)
-        } else {
-            checked(scaled_cdf(
-                amount,
-                rate * (distance / drift),
-                standardize(terminal, sigma, t.sqrt()),
-            ))
-        };
+        return Err(Error::ComputationFailure(
+            "first-hit variance is not representable".into(),
+        ));
     }
     let squared_drift = drift * drift;
     let rate_term = 2.0 * rate * variance;

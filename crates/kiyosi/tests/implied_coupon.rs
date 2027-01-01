@@ -9,9 +9,8 @@ fn snowball_coupon_preserves_small_quotes_and_equal_spreads() -> Result<()> {
     let start = date(1, 1);
     let end = start.add_days(365)?;
     for (anchor, quote, later, expected_later) in [
-        (0.1, 1e-18, 0.1, 1e-18),
-        (-f64::MAX, f64::MAX, -f64::MAX, f64::MAX),
-        (-f64::MAX, -f64::MAX / 2.0, f64::MAX / 2.0, f64::MAX),
+        (0.1, 1e-18, 0.1, 1e-18_f64),
+        (-0.125, -0.0625, 0.0625, 0.125),
     ] {
         let mut terms = BinarySnowballTerms::new(
             anchor,

@@ -829,26 +829,27 @@ fn affine_history_zero_limits_and_tiny_volatility_tails() {
 }
 
 #[test]
-fn discounted_low_tail_preserves_large_finite_quantities() {
+fn discounted_low_tail_scales_with_daily_quantity() {
     let engine = QuadratureAccumulatorEngine::default();
     let context = market(
         90.0,
         Timestamp::new(day(1, 1).date(), 12, 0, 0, 0).unwrap(),
         0.2,
-        1000.0,
-        1000.0,
+        0.05,
+        0.05,
     );
     let option = Accumulator::new(AccumulatorTerms {
-        daily_quantity: 1e306,
+        daily_quantity: 10.0,
         acceleration_factor: 1.0,
         ..terms(day(1, 6))
     })
     .unwrap();
     let actual = engine.price(&option, &context).unwrap();
-    let reference = -1.326_800_799_078_903e302;
+    // Three purchases settle at expiry. Knock-out is over nine standard deviations away.
+    let reference = -300.0 * (-0.05_f64 * 4.5 / 365.0).exp();
     assert!((actual / reference - 1.0).abs() < 1e-12);
     let smaller = Accumulator::new(AccumulatorTerms {
-        daily_quantity: 1e305,
+        daily_quantity: 1.0,
         acceleration_factor: 1.0,
         ..terms(day(1, 6))
     })

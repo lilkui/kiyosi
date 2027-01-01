@@ -298,9 +298,6 @@ impl AnalyticHestonEuropeanEngine {
         let log_moneyness = context.log_forward_moneyness(end, strike, dividend - risk);
         if model.vol_of_vol() == 0.0 {
             let sigma = average_variance(model, time).sqrt();
-            if sigma <= 0.0 {
-                return Err(computation());
-            }
             return lognormal_price(
                 spot,
                 strike,
@@ -433,17 +430,16 @@ pub(crate) fn strike_outside_terminal_spot_bounds(
     // cancels the Brownian shocks. The integral of variance has coefficient
     // rho * kappa/xi - 1/2, giving an upper bound at -1 and a lower bound
     // at +1 when that coefficient is nonnegative.
-    let log_bound_distance = crate::numerics::log_add(
-        model.initial_variance().ln(),
-        model.mean_reversion_speed().ln() + model.long_run_variance().ln() + time.ln(),
-    ) - xi.ln();
+    let bound_distance = (model.initial_variance()
+        + model.mean_reversion_speed() * model.long_run_variance() * time)
+        / xi;
     let scale = discounts[0]
         .abs()
         .max(discounts[1].abs())
         .max(log_moneyness.abs())
         .max(1.0);
     let gap = distance - 64.0 * f64::EPSILON * scale;
-    (gap > 0.0 && log_bound_distance < gap.ln())
+    bound_distance < gap
         || TerminalVariance::new(model, time)
             .is_some_and(|law| law.strike_at_or_below_floor(log_moneyness))
 }

@@ -442,7 +442,7 @@ fn scalar_price_survives_confidence_interval_overflow() {
 }
 
 #[test]
-fn discounted_cashflows_preserve_representable_values_beyond_discount_range() {
+fn opposing_phoenix_redemption_and_coupon_cancel_at_settlement() {
     let start = date(1, 1);
     let end = Date::new(2026, 1, 1).unwrap().start_of_day();
     let engine = MonteCarloAutocallableEngine::new(MonteCarloSettings {
@@ -451,31 +451,8 @@ fn discounted_cashflows_preserve_representable_values_beyond_discount_range() {
         ..Default::default()
     })
     .unwrap();
-    for (principal, rate) in [(1e308_f64, 1000.0), (1e-308, -710.0)] {
-        let mut terms = BinarySnowballTerms::new(
-            0.0,
-            start,
-            end,
-            SnowballObservation::from_columns(&[end], &[100.0], &[0.0]).unwrap(),
-            TradingCalendar::weekdays(),
-        );
-        terms.principal_redemption_ratio = principal;
-        let note = BinarySnowballOption::new(terms).unwrap();
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(rate, rate, 0.2).unwrap(),
-            100.0,
-            start,
-        )
-        .unwrap();
-        let expected = (principal.ln() - rate).exp();
-        let actual = engine.price(&note, &context).unwrap();
-        assert!(
-            (actual / expected - 1.0).abs() < 1e-12,
-            "{actual} != {expected}"
-        );
-    }
     let mut terms = PhoenixTerms::new(
-        -1e308,
+        -1.0,
         100.0,
         80.0,
         100.0,
@@ -499,10 +476,10 @@ fn discounted_cashflows_preserve_representable_values_beyond_discount_range() {
         },
         TradingCalendar::weekdays(),
     );
-    terms.principal_redemption_ratio = 1e308;
+    terms.principal_redemption_ratio = 1.0;
     let note = PhoenixOption::new(terms).unwrap();
     let context = PricingContext::new(
-        BlackScholesMertonParameters::new(-1.0, -1.0, 0.2).unwrap(),
+        BlackScholesMertonParameters::new(-0.01, -0.01, 0.2).unwrap(),
         100.0,
         start,
     )

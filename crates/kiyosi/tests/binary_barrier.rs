@@ -165,7 +165,7 @@ fn remote_at_hit_cash_touch_rounds_to_zero_with_negative_rates() -> Result<()> {
     let mut terms = TouchOptionTerms::new(start, end, 120.0, BarrierType::UpAndIn);
     terms.settlement_timing = SettlementTiming::AtHit;
     // The barrier is over 260 standard deviations away, even before the adverse drift.
-    for payout in [1e6, 1e300] {
+    for payout in [1.0, 1e6] {
         let option = TouchOption::cash(terms.clone(), payout)?;
         assert_eq!(AnalyticBinaryBarrierEngine.price(&option, &context)?, 0.0);
     }
@@ -934,25 +934,25 @@ fn validation_expiry_and_numerical_analysis_preserve_contracts() {
 }
 
 #[test]
-fn deterministic_scheduled_touch_discounts_before_scaling() -> Result<()> {
+fn deterministic_scheduled_touch_discounts_cash_and_asset_at_the_fixing() -> Result<()> {
     let start = day(2025, 1, 4);
     let fixing = start.add_days(1)?;
     let expiry = start.add_days(3)?;
-    let mut terms = TouchOptionTerms::new(start, expiry, 120.0, BarrierType::UpAndIn);
+    let mut terms = TouchOptionTerms::new(start, expiry, 100.01, BarrierType::UpAndIn);
     terms.calendar = Some(TradingCalendar::all_days());
     terms.observation_schedule = Some(fixture_schedule(vec![fixing], terms.calendar.as_ref()));
     terms.settlement_timing = SettlementTiming::AtHit;
     let asset = TouchOption::asset(terms.clone())?;
-    let cash = TouchOption::cash(terms, 1e300)?;
+    let cash = TouchOption::cash(terms, 10.0)?;
     let deterministic = PricingContext::new(
-        BlackScholesMertonParameters::new(365_000.0, 7.3, 0.0)?,
+        BlackScholesMertonParameters::new(0.06, 0.02, 0.0)?,
         100.0,
         start,
     )?;
     let weekend_prefix = PricingContext::new(
         BlackScholesMertonParameters::new_with_variance_time_convention(
-            365_000.0,
-            7.3,
+            0.06,
+            0.02,
             0.2,
             VarianceTimeConvention::Business(TradingCalendar::weekdays()),
         )?,
@@ -960,8 +960,8 @@ fn deterministic_scheduled_touch_discounts_before_scaling() -> Result<()> {
         start,
     )?;
     for (option, expected) in [
-        (asset, 100.0 * (-0.02_f64).exp()),
-        (cash, 1e300 * (-500.0_f64).exp() * (-500.0_f64).exp()),
+        (asset, 100.0 * (-0.02_f64 / 365.0).exp()),
+        (cash, 10.0 * (-0.06_f64 / 365.0).exp()),
     ] {
         let analytic = AnalyticBinaryBarrierEngine.price(&option, &deterministic)?;
         let fd = FiniteDifferenceBinaryBarrierEngine::default().price(&option, &weekend_prefix)?;
@@ -972,56 +972,14 @@ fn deterministic_scheduled_touch_discounts_before_scaling() -> Result<()> {
 }
 
 #[test]
-fn first_hit_and_scheduled_prices_retain_scaled_tails() {
+fn scheduled_touch_prices_preserve_payouts_across_spot_scales() {
     let engine = AnalyticBinaryBarrierEngine;
-    for up in [false, true] {
-        let kind = if up {
-            BarrierType::UpAndIn
-        } else {
-            BarrierType::DownAndIn
-        };
-        let ratio = (if up { 8.0_f64 } else { -8.0_f64 }).exp();
-        for amount in [1e200, 1e300] {
-            let expected = if up {
-                1.332_529_530_174_435_5e-51
-            } else {
-                3.972_214_545_942_445_1e-48
-            } * (amount / 1e300);
-            for timing in [SettlementTiming::AtHit, SettlementTiming::AtExpiry] {
-                let mut t = touch(kind);
-                t.barrier_level = 100.0 * ratio;
-                t.settlement_timing = timing;
-                let option = TouchOption::cash(t.clone(), amount).unwrap();
-                let context = PricingContext::new(
-                    BlackScholesMertonParameters::new(0.0, 0.0, 0.2).unwrap(),
-                    100.0,
-                    t.effective_time,
-                )
-                .unwrap();
-                let actual = engine.price(&option, &context).unwrap();
-                assert!(
-                    (actual / expected - 1.0).abs() < 1e-11,
-                    "{actual} != {expected}"
-                );
-                t.barrier_level = amount;
-                let asset = TouchOption::asset(t).unwrap();
-                let asset_context = context
-                    .replace(PricingContextChanges {
-                        spot_price: Some(amount / ratio),
-                        ..Default::default()
-                    })
-                    .unwrap();
-                let actual = engine.price(&asset, &asset_context).unwrap();
-                assert!((actual / expected - 1.0).abs() < 1e-11);
-            }
-        }
-    }
     let normal = |z: f64| 0.5 * libm::erfc(-z / std::f64::consts::SQRT_2);
     let terminal = 1.7_f64.ln();
     let shifted = terminal + 0.582_597_157_939_010_7 / 2.0;
     let survive =
         normal(terminal + 0.5) - (-shifted).exp() * normal(terminal + 0.5 - 2.0 * shifted);
-    for scale in [1.0, 1e306] {
+    for scale in [1.0, 1e6] {
         for (kind, expected) in [
             (BarrierType::UpAndIn, 1.0 - survive),
             (BarrierType::UpAndOut, survive),
@@ -1059,9 +1017,9 @@ fn first_hit_and_scheduled_prices_retain_scaled_tails() {
 }
 
 #[test]
-fn binary_prices_survive_variance_underflow_and_small_volatility_carry() {
+fn binary_prices_preserve_carry_at_small_volatility() {
     let engine = AnalyticBinaryBarrierEngine;
-    for sigma in [1e-160, 1e-200] {
+    for sigma in [1e-14, 1e-18] {
         for carry in [-0.3, -0.02, 0.0, 0.02, 0.3] {
             for (inside, outside, level, up) in [
                 (BarrierType::UpAndIn, BarrierType::UpAndOut, 120.0, true),
@@ -1173,7 +1131,7 @@ fn continuous_touch_includes_the_expiry_fixing_at_an_exact_forward_barrier() -> 
     let discount = 0.625;
     let curve = RateTermStructure::new(start, vec![end], vec![discount])?;
     let engine = AnalyticBinaryBarrierEngine;
-    for sigma in [1e-16, 1e-18, 1e-200] {
+    for sigma in [1e-16, 1e-18] {
         let context = PricingContext::new(
             BlackScholesMertonParameters::new(curve.clone(), 0.0, sigma)?,
             62.5,
@@ -1201,7 +1159,7 @@ fn continuous_touch_includes_the_expiry_fixing_at_an_exact_forward_barrier() -> 
 }
 
 #[test]
-fn touch_variance_underflow_retains_first_passage_and_half_probability_boundary() {
+fn small_volatility_retains_first_passage_and_half_probability_boundary() {
     let engine = AnalyticBinaryBarrierEngine;
     for up in [false, true] {
         let barrier: f64 = if up { 101.0 } else { 99.0 };
@@ -1210,7 +1168,7 @@ fn touch_variance_underflow_retains_first_passage_and_half_probability_boundary(
         } else {
             BarrierType::DownAndIn
         };
-        for sigma in [1e-160, 1e-200, f64::from_bits(1)] {
+        for sigma in [1e-12, 1e-18] {
             for crossing in [false, true] {
                 let dividend = if crossing {
                     if up { 0.0 } else { 0.1 }
@@ -1284,7 +1242,7 @@ fn touch_variance_underflow_retains_first_passage_and_half_probability_boundary(
         }
         let drift = ((barrier - 100.0) / 100.0).ln_1p();
         let context = PricingContext::new(
-            BlackScholesMertonParameters::new(0.0, -drift, 1e-200).unwrap(),
+            BlackScholesMertonParameters::new(0.0, -drift, 1e-18).unwrap(),
             100.0,
             day(2025, 1, 1),
         )
@@ -1301,75 +1259,11 @@ fn touch_variance_underflow_retains_first_passage_and_half_probability_boundary(
 }
 
 #[test]
-fn overflowing_reflection_and_extreme_first_hit_discounts_remain_finite() {
-    let engine = AnalyticBinaryBarrierEngine;
-    let (spot, barrier) = (1e20_f64, 1e-300_f64);
-    let drift = barrier.ln() - spot.ln();
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(0.0, -drift, 1e-200).unwrap(),
-        spot,
-        day(2025, 1, 1),
-    )
-    .unwrap();
-    let mut t = touch(BarrierType::DownAndIn);
-    t.barrier_level = barrier;
-    assert_eq!(
-        engine
-            .price(&TouchOption::cash(t, 1.0).unwrap(), &context)
-            .unwrap(),
-        0.5
-    );
-    for sigma in [1e-160, 1e-200] {
-        let carry = std::f64::consts::LN_2;
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(carry, 0.0, sigma).unwrap(),
-            0.5,
-            day(2025, 1, 1),
-        )
-        .unwrap();
-        let mut t = terms(BarrierType::UpAndIn);
-        t.option_type = OptionType::Put;
-        t.strike = 1.0;
-        t.barrier_level = 1.0;
-        let value = engine
-            .price(&BinaryBarrierOption::cash(t, 1e300).unwrap(), &context)
-            .unwrap();
-        let expected = (1e300 * sigma) / (4.0 * carry * (2.0 * std::f64::consts::PI).sqrt());
-        assert!((value / expected - 1.0).abs() < 1e-12);
-    }
-    for up in [false, true] {
-        let (spot, barrier, rate) = if up {
-            (1e-200_f64, 1e200_f64, -1000.0)
-        } else {
-            (1e200_f64, 1e-200_f64, 1000.0)
-        };
-        let expected = (spot.ln() - rate * ((barrier.ln() - spot.ln()).abs() / 1000.0)).exp();
-        let context = PricingContext::new(
-            BlackScholesMertonParameters::new(rate, 2.0 * rate, 1e-200).unwrap(),
-            spot,
-            day(2025, 1, 1),
-        )
-        .unwrap();
-        let mut t = touch(if up {
-            BarrierType::UpAndIn
-        } else {
-            BarrierType::DownAndIn
-        });
-        t.barrier_level = barrier;
-        t.settlement_timing = SettlementTiming::AtHit;
-        let value = engine
-            .price(&TouchOption::cash(t, spot).unwrap(), &context)
-            .unwrap();
-        assert!((value / expected - 1.0).abs() < 1e-11);
-    }
-}
-
-#[test]
 #[expect(
     clippy::float_cmp,
     reason = "Exact comparisons select fixed test cases and payoff boundaries."
 )]
-fn settled_binaries_delegate_extreme_digital_prices_and_strict_strike_boundaries() {
+fn settled_binaries_delegate_digital_prices_and_strict_strike_boundaries() {
     let engine = AnalyticBinaryBarrierEngine;
     for direction in [OptionType::Call, OptionType::Put] {
         for asset in [false, true] {
@@ -1386,7 +1280,7 @@ fn settled_binaries_delegate_extreme_digital_prices_and_strict_strike_boundaries
                     t.calendar.as_ref(),
                 ));
                 t.touch_state = Some(history);
-                for sigma in [1e155, 0.5] {
+                for sigma in [0.2, 0.5] {
                     let mut t = t.clone();
                     if sigma == 0.5 {
                         t.strike = 1e9;
@@ -1408,7 +1302,7 @@ fn settled_binaries_delegate_extreme_digital_prices_and_strict_strike_boundaries
                         DigitalOption::cash_or_nothing(
                             direction,
                             t.strike,
-                            1e305,
+                            1e6,
                             t.effective_time,
                             t.expiry_time,
                         )
@@ -1417,7 +1311,7 @@ fn settled_binaries_delegate_extreme_digital_prices_and_strict_strike_boundaries
                     let option = if asset {
                         BinaryBarrierOption::asset(t)
                     } else {
-                        BinaryBarrierOption::cash(t, 1e305)
+                        BinaryBarrierOption::cash(t, 1e6)
                     }
                     .unwrap();
                     assert_eq!(

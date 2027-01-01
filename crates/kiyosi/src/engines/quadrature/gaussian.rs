@@ -1,6 +1,4 @@
-use crate::numerics::{
-    LOG_DENSITY, Sum, discounted_product, log_interval_mass, log_narrow_interval_mass, scaled_cash,
-};
+use crate::numerics::{LOG_DENSITY, Sum, log_interval_mass, log_narrow_interval_mass, scaled_cash};
 use crate::{Error, Result, Timestamp};
 use rustfft::{Fft, FftPlanner, num_complex::Complex64};
 use std::{
@@ -90,11 +88,7 @@ pub(super) fn integrate_terminal_with_bounds(
                     .unwrap_or_else(|| log_interval_mass(edge - deviation, edge))
             };
             let asset = -piece.cash;
-            sum.add(discounted_product(
-                asset.abs(),
-                asset.signum() * forward.exp_m1(),
-                discount + log_mass(),
-            ));
+            sum.add(scaled_cash(asset * forward.exp_m1(), discount + log_mass()));
             sum.add(scaled_cash(asset, discount + forward + strip(lower)));
             sum.add(scaled_cash(-asset, discount + forward + strip(upper)));
             continue;

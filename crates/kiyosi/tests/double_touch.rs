@@ -472,71 +472,25 @@ fn analytic_cashflows_match_series_pde_and_payout_scaling() {
 }
 
 #[test]
-fn analytic_discount_and_payout_scaling_preserve_representable_prices() {
-    let engine = AnalyticDoubleTouchEngine;
-    // Independent driftless Fourier survival and first-exit series, scaled before exponentiation.
-    for (rate, payout, one, no, hit) in [
-        (
-            -800.0,
-            1e-300,
-            1.694_588_084_898_427_2e47,
-            1.031_786_487_214_204e47,
-            Some(1.550_613_852_825_589e44),
-        ),
-        (
-            800.0,
-            1e300,
-            2.279_780_860_203_958_5e-48,
-            1.388_093_723_973_642e-48,
-            None,
-        ),
+fn unrepresentable_discounted_touch_payments_return_errors() -> Result<()> {
+    let context = market(100.0).replace(PricingContextChanges {
+        model_parameters: Some(BlackScholesMertonParameters::new(-800.0, -800.02, 0.2)?.into()),
+        ..Default::default()
+    })?;
+    for (kind, timing) in [
+        (DoubleBarrierType::KnockIn, SettlementTiming::AtExpiry),
+        (DoubleBarrierType::KnockOut, SettlementTiming::AtExpiry),
+        (DoubleBarrierType::KnockIn, SettlementTiming::AtHit),
     ] {
-        let context = market(100.0)
-            .replace(PricingContextChanges {
-                model_parameters: Some(
-                    BlackScholesMertonParameters::new(rate, rate - 0.02, 0.2)
-                        .unwrap()
-                        .into(),
-                ),
-                ..Default::default()
-            })
-            .unwrap();
-        for (kind, timing, expected) in [
-            (
-                DoubleBarrierType::KnockIn,
-                SettlementTiming::AtExpiry,
-                Some(one),
-            ),
-            (
-                DoubleBarrierType::KnockOut,
-                SettlementTiming::AtExpiry,
-                Some(no),
-            ),
-            (DoubleBarrierType::KnockIn, SettlementTiming::AtHit, hit),
-        ] {
-            let Some(expected) = expected else { continue };
-            let mut t = terms(kind);
-            t.settlement_timing = timing;
-            let option = DoubleTouchOption::cash(t.clone(), payout).unwrap();
-            let actual = engine.price(&option, &context).unwrap();
-            let tolerance = if timing == SettlementTiming::AtHit {
-                1e-8
-            } else {
-                1e-11
-            };
-            assert!(
-                (actual / expected - 1.0).abs() < tolerance,
-                "{kind:?} {timing:?}: {actual} != {expected}"
-            );
-            if rate < 0.0 {
-                let unrepresentable = DoubleTouchOption::cash(t, 1.0).unwrap();
-                assert!(matches!(
-                    engine.price(&unrepresentable, &context),
-                    Err(Error::ComputationFailure(_))
-                ));
-            }
-        }
+        let mut terms = terms(kind);
+        terms.settlement_timing = timing;
+        let option = DoubleTouchOption::cash(terms, 1.0)?;
+        assert!(matches!(
+            AnalyticDoubleTouchEngine.price(&option, &context),
+            Err(Error::ComputationFailure(_))
+        ));
     }
+    Ok(())
 }
 
 #[test]

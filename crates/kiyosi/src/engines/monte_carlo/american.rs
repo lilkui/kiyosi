@@ -621,14 +621,14 @@ impl MonteCarloVanillaEngine {
                     let intrinsic = payoff.value(current);
                     if should_exercise(current, strike, intrinsic, coefficients)? {
                         let elapsed = dt * f64::from(step + 1);
-                        return Ok([scaled_value(1.0, intrinsic, -rate * elapsed)?]);
+                        return Ok([scaled_value(intrinsic, -rate * elapsed)?]);
                     }
                 }
                 evolve_spot(&mut current, diffusion.mul_add(draws.normal(), drift).exp())?;
-                Ok([scaled_value(1.0, payoff.value(current), -rate * time)?])
+                Ok([scaled_value(payoff.value(current), -rate * time)?])
             },
         )?;
-        scaled_value(moments.scale, moments.mean, 0.0)
+        crate::numerics::finite_price(moments.mean)
     }
 
     /// Prices American strikes on the same simulated spot paths.
@@ -1400,7 +1400,7 @@ impl MonteCarloVanillaEngine {
         }
         let mut prices = immediate;
         for ((price, mean), discount) in prices.iter_mut().zip(means).zip(log_discount) {
-            *price = scaled_value(mean.scale, mean.mean, discount)?.max(*price);
+            *price = scaled_value(mean.mean, discount)?.max(*price);
         }
         Ok((prices, Some(seed)))
     }

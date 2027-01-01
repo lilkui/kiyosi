@@ -1,6 +1,5 @@
 use crate::numerics::{
-    Sum, checked, discounted_product, finite_price, log_add, log_mean_exponential, log_ratio,
-    scaled_cash,
+    Sum, checked, finite_price, log_add, log_mean_exponential, log_ratio, scaled_cash,
 };
 use crate::{
     Error, EuropeanOption, OptionType, PricingContext, Result, Timestamp,
@@ -32,27 +31,12 @@ pub(crate) enum DeterministicAverage {
 }
 
 impl DeterministicAverage {
-    fn arithmetic_distance(
-        terms: &AverageTerms,
-        valuation: Timestamp,
-        strike: f64,
-        reference: f64,
-        change: f64,
-    ) -> (f64, f64) {
-        let residual = terms.strike_residual(valuation, strike, reference);
-        if residual == 0.0 {
-            // Discount the growth before rounding it to a cash amount.
-            (change, reference)
-        } else {
-            (change.mul_add(reference, -residual), 1.0)
-        }
-    }
-
     fn distance(self, terms: &AverageTerms, valuation: Timestamp, strike: f64) -> f64 {
         match self {
-            Self::ArithmeticChange { reference, change } => {
-                Self::arithmetic_distance(terms, valuation, strike, reference, change).0
-            }
+            Self::ArithmeticChange { reference, change } => change.mul_add(
+                reference,
+                -terms.strike_residual(valuation, strike, reference),
+            ),
             Self::Cash(average) => average - strike,
             Self::Log {
                 reference,
@@ -82,18 +66,9 @@ impl DeterministicAverage {
     ) -> Result<f64> {
         let sign = terms.sign();
         let price = match self {
-            Self::ArithmeticChange { reference, change } => {
-                let (distance, scale) =
-                    Self::arithmetic_distance(terms, valuation, strike, reference, change);
-                discounted_product(scale, (sign * distance).max(0.0), log_discount)
-            }
-            Self::Cash(average) => {
-                let payoff = (sign * (average - strike)).max(0.0);
-                if log_discount == 0.0 {
-                    payoff
-                } else {
-                    scaled_cash(payoff, log_discount)
-                }
+            Self::ArithmeticChange { .. } | Self::Cash(_) => {
+                let payoff = sign * self.distance(terms, valuation, strike);
+                scaled_cash(payoff.max(0.0), log_discount)
             }
             Self::Log {
                 reference,
@@ -116,9 +91,9 @@ impl DeterministicAverage {
                     let moneyness = sign * (log_ratio(reference, strike) + growth);
                     let fraction = -(-moneyness.max(0.0)).exp_m1();
                     if sign > 0.0 {
-                        discounted_product(reference, fraction, log_discount + growth)
+                        scaled_cash(reference * fraction, log_discount + growth)
                     } else {
-                        discounted_product(strike, fraction, log_discount)
+                        scaled_cash(strike * fraction, log_discount)
                     }
                 }
             }

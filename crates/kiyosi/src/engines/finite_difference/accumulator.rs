@@ -283,24 +283,14 @@ fn solve_grid<D: Diffusion>(
     }
     let mut layers = [vec![0.0; space.count + 1], vec![0.0; space.count + 1]];
     let mut next = layers.clone();
-    let to_asset = |spot: f64, carry, factor: f64, breaks: [f64; 2]| {
+    let to_asset = |spot: f64, factor: f64, breaks: [f64; 2]| {
         if !forward_grid {
             return spot;
         }
         breaks
             .iter()
             .position(|level| level.to_bits() == spot.to_bits())
-            .map_or_else(
-                || {
-                    let asset = spot * factor;
-                    if factor.is_normal() && asset.is_normal() {
-                        asset
-                    } else {
-                        super::scaled(spot, carry)
-                    }
-                },
-                |index| levels[index],
-            )
+            .map_or(spot * factor, |index| levels[index])
     };
     let event =
         |index: usize, asset: f64, slope: f64, intercept: f64, observe: bool, accumulate: bool| {
@@ -332,7 +322,7 @@ fn solve_grid<D: Diffusion>(
     let [slope, intercept] = &mut layers;
     for (i, (slope, intercept)) in slope.iter_mut().zip(intercept).enumerate() {
         let value = super::grid::project_in_coordinates(&space, &breaks, i, |spot| {
-            let asset = to_asset(spot, carry, factor, breaks);
+            let asset = to_asset(spot, factor, breaks);
             event(
                 dates.len() - 1,
                 asset,
@@ -395,7 +385,7 @@ fn solve_grid<D: Diffusion>(
                             };
                             let slope = at(&layers[0]);
                             let intercept = at(&layers[1]);
-                            let asset = to_asset(spot, carry, factor, breaks);
+                            let asset = to_asset(spot, factor, breaks);
                             let value =
                                 event(event_index, asset, slope, intercept, observe, accumulate);
                             [value[0] - slope, value[1] - intercept]
@@ -418,7 +408,7 @@ fn solve_grid<D: Diffusion>(
                 }
                 let value = event(
                     event_index,
-                    to_asset(spot, carry, factor, breaks),
+                    to_asset(spot, factor, breaks),
                     *slope,
                     *intercept,
                     observe,

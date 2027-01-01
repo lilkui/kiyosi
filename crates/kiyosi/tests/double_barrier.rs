@@ -749,7 +749,7 @@ fn remote_reflections_vanish_in_the_zero_volatility_limit() -> Result<()> {
     let option = DoubleBarrierOption::new(contract)?;
     for (rate, dividend) in [(0.0_f64, 0.0_f64), (0.05, 0.02), (0.02, 0.05)] {
         let expected = 100.0 * (-dividend).exp() - 90.0 * (-rate).exp();
-        for volatility in [1e-150, 1e-160, 1e-170, f64::from_bits(1)] {
+        for volatility in [1e-8, 1e-12, 1e-18] {
             let context = market(100.0, start, volatility, rate, dividend);
             let price = AnalyticDoubleBarrierEngine.price(&option, &context)?;
             assert!(

@@ -7,9 +7,7 @@ use super::gaussian::{
 use super::{QuadratureSettings, flat_rates, simpson};
 use crate::engines::{Payoff, no_early_exercise};
 use crate::instruments::monitoring::validate_life;
-use crate::numerics::{
-    checked, checked_with_scale, discounted_product, log_interval_mass, log_ratio, scaled_cash,
-};
+use crate::numerics::{checked, checked_with_scale, log_interval_mass, log_ratio, scaled_cash};
 use crate::{AmericanOption, Error, EuropeanOption, PricingContext, PricingEngine, Result};
 
 /// Configures vanilla spatial quadrature and American exercise intervals.
@@ -225,7 +223,7 @@ impl QuadratureVanillaEngine {
         {
             let carry = (rate - dividend) * time;
             let (width, half_variance) = log_transition(sigma, time, carry)?;
-            match american_curve(
+            Some(american_curve(
                 unit,
                 time,
                 carry - half_variance,
@@ -233,11 +231,7 @@ impl QuadratureVanillaEngine {
                 rate,
                 self.settings,
                 Some(&work),
-            ) {
-                Ok(curve) => Some(curve),
-                Err(error @ Error::Io(_)) => return Err(error),
-                Err(_) => None,
-            }
+            )?)
         } else {
             None
         };
@@ -245,22 +239,12 @@ impl QuadratureVanillaEngine {
         for &strike in strikes {
             crate::cancellation::check()?;
             let contract = option.at_strike(strike);
-            let ratio = spot / strike;
-            if let Some(curve) = curve.as_ref().filter(|_| ratio.is_normal()) {
-                let value = match curve
-                    .price(unit, ratio, Some(&work))
-                    .and_then(|price| checked(price * strike))
-                {
-                    Ok(price) => Some(price),
-                    Err(error @ Error::Io(_)) => return Err(error),
-                    Err(_) => None,
-                };
-                if let Some(value) = value {
-                    let floor = crate::AnalyticEuropeanEngine.price(contract.vanilla(), context)?;
-                    let intrinsic = Payoff { strike, ..unit }.value(spot);
-                    prices.push(value.max(floor).max(intrinsic));
-                    continue;
-                }
+            if let Some(curve) = &curve {
+                let value = checked(curve.price(unit, spot / strike, Some(&work))? * strike)?;
+                let floor = crate::AnalyticEuropeanEngine.price(contract.vanilla(), context)?;
+                let intrinsic = Payoff { strike, ..unit }.value(spot);
+                prices.push(value.max(floor).max(intrinsic));
+                continue;
             }
             prices.push(price_american_validated(
                 &contract,
@@ -448,7 +432,7 @@ fn price_american_validated(
 fn log_transition(sigma: f64, time: f64, carry: f64) -> Result<(f64, f64)> {
     let width = sigma * time.sqrt();
     let half_variance = (0.5 * width) * width;
-    if !(carry - half_variance).is_finite() || width <= 0.0 {
+    if !(carry - half_variance).is_finite() || !width.is_normal() {
         return Err(invalid_transition());
     }
     Ok((width, half_variance))
@@ -494,9 +478,8 @@ fn european_price(
         normalized * (-0.5 * (offset - peak) * (offset + peak)).exp()
     };
     let mass = simpson(&breaks, settings.asset_step_count, integrand)?;
-    checked(discounted_product(
-        amount,
-        mass,
+    checked(scaled_cash(
+        amount * mass,
         log_discount - 0.5 * peak * peak - 0.918_938_533_204_672_7,
     ))
 }
@@ -539,7 +522,7 @@ fn american_curve(
     let drift_step = drift / intervals;
     let discount = -rate * time / intervals;
     let extent = settings.integration_standard_deviations * width + drift.abs();
-    if !discount.is_finite() || deviation <= 0.0 {
+    if !discount.is_finite() {
         return Err(invalid_transition());
     }
     let nodes = integration_nodes(-extent, extent, settings.asset_step_count, &[0.0], 1)?;

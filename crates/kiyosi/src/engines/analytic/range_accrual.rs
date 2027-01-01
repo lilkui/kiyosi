@@ -1,7 +1,6 @@
 use crate::RangeAccrualOption;
 use crate::numerics::{
-    checked, log_add, log_interval_mass, log_narrow_interval_mass, log_ratio, scaled_cash,
-    standardize,
+    Sum, checked, log_interval_mass, log_narrow_interval_mass, log_ratio, standardize,
 };
 use crate::{Error, PricingContext, PricingEngine, Result};
 
@@ -82,12 +81,7 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
             return Ok(0.0);
         }
         let term = option.effective_time().years_until(expiry);
-        let mut scale = option.notional().ln() + option.annual_coupon_rate().ln() + term.ln()
-            - (dates.len() as f64).ln();
-        if valuation < expiry {
-            let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
-            scale += risk;
-        }
+        let discount = model.risk_free_curve().factor(valuation, expiry)?;
         let volatility = model.volatility();
         if let Some(&last) = dates[future..].last() {
             model.dividend_curve().validate_time(last)?;
@@ -108,7 +102,7 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
         } else {
             f64::INFINITY
         };
-        let mut log_expected_hits = f64::NEG_INFINITY;
+        let mut expected_hits = Sum::default();
         for date in &dates[future..] {
             crate::cancellation::check()?;
             let (carry, _) = context.covered_forward_factors(*date)?;
@@ -137,13 +131,9 @@ impl PricingEngine<RangeAccrualOption> for AnalyticRangeAccrualEngine {
                 log_narrow_interval_mass(start + 0.5 * width, width).unwrap_or_else(|| {
                     log_interval_mass(start, standardized_bound(option.upper_bound()))
                 });
-            log_expected_hits = log_add(log_expected_hits, probability);
+            expected_hits.add(probability.exp());
         }
-        let value = if log_expected_hits == f64::NEG_INFINITY {
-            scaled_cash(hits, scale)
-        } else {
-            (scale + log_add(hits.ln(), log_expected_hits)).exp()
-        };
-        checked(value)
+        let fraction = (hits + expected_hits.total()) / dates.len() as f64;
+        checked(option.notional() * option.annual_coupon_rate() * term * fraction * discount)
     }
 }

@@ -98,7 +98,7 @@ def test_terminal_projection_converges_across_grid_placements(subtests, up, coun
             assert worst[index] < limits[index]
 
 
-def test_projection_preserves_large_finite_rebates():
+def test_projection_scales_with_the_rebate():
     engine = pricing.FiniteDifferenceBarrierEngine(
         asset_step_count=40,
         time_step_count=2000,
@@ -120,7 +120,9 @@ def test_projection_preserves_large_finite_rebates():
         )
         return engine.price(contract, market)
 
-    assert price(1e308) / 1e308 == pytest.approx(price(1) - price(0), rel=0, abs=1e-12)
+    assert (price(100) - price(0)) / 100 == pytest.approx(
+        price(1) - price(0), rel=0, abs=1e-12
+    )
 
 
 def test_current_observations_use_actual_spot_before_projection(subtests):

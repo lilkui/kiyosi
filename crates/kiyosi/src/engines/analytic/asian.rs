@@ -1,4 +1,4 @@
-use crate::numerics::{checked, log_difference, log_mean_exponential, log_ratio, scaled_cash};
+use crate::numerics::{checked, log_mean_exponential, log_ratio, scaled_cash};
 use crate::{ArithmeticAveragePriceOption, GeometricAveragePriceOption};
 use crate::{Error, PricingContext, PricingEngine, Result};
 
@@ -232,7 +232,6 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             .max(o.averaging_start)
             .years_until(o.terms.expiry_time());
         let carry_time = carry * delta;
-        let large_carry = carry_time >= 256.0;
         let log_average_growth = log_mean_exponential(carry_time);
         let log_mean = carry * lead + log_average_growth;
         if !log_mean.is_finite() {
@@ -269,15 +268,7 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         let vol2 = sigma * sigma;
         let variance_increment = vol2 * delta;
         let log1p_ratio = |x: f64| if x == 0.0 { 1.0 } else { x.ln_1p() / x };
-        let adjusted_vol = if large_carry {
-            // After normalizing by the squared mean, the log moment ratio is
-            // h - log1p(h/y) - log1p(h/(2y)), with h = variance_increment and
-            // y = carry_time. Terms proportional to exp(-y) are below roundoff.
-            let relative = variance_increment / carry_time;
-            let normalized_time =
-                1.0 - (log1p_ratio(relative) + 0.5 * log1p_ratio(0.5 * relative)) / carry_time;
-            sigma * ((lead + delta * normalized_time) / tau).sqrt()
-        } else if vol2 * tau < 1e-4 {
+        let adjusted_vol = if vol2 * tau < 1e-4 {
             let mean = exprel(carry_time);
             let coefficient = 2.0
                 * delta
@@ -287,32 +278,11 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
             sigma * (variance_time / tau).sqrt()
         } else {
             let second_argument = 2.0 * carry_time + variance_increment;
-            let log_divided = if second_argument > 512.0 {
-                log_difference(log_mean_exponential(second_argument), log_average_growth)
-                    - (second_argument - carry_time).ln()
-            } else {
-                divided_exprel(second_argument, carry_time).ln()
-            };
+            let log_divided = divided_exprel(second_argument, carry_time).ln();
             let variance =
                 vol2 * lead + std::f64::consts::LN_2 + log_divided - 2.0 * log_average_growth;
             (variance / tau).sqrt()
         };
-        if adjusted_vol == 0.0 {
-            let distance = o.sign() * moneyness;
-            if distance <= 0.0 {
-                return Ok(0.0);
-            }
-            let (amount, log_discount) = if o.sign() > 0.0 {
-                (spot, log_asset_discount)
-            } else {
-                (strike, log_discount)
-            };
-            return checked(crate::numerics::discounted_product(
-                amount,
-                -(-distance).exp_m1(),
-                log_discount,
-            ));
-        }
         crate::engines::analytic::european::lognormal_price(
             spot,
             strike,
