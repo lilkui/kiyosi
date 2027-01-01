@@ -244,11 +244,11 @@ fn solve<I, E: PricingEngine<I> + ?Sized>(
     let lower_note = replace(option, lo)?;
     let upper_note = replace(option, hi)?;
     crate::cancellation::check()?;
-    let (original_lo, original_hi) = (lo, hi);
+    let span = hi - lo;
     // Tight tolerances require independent pricing of each trial to account
     // for rounding in the rolled-back cash flows.
     let mut curve = None;
-    if s.price_tolerance >= 1e-10 * observed.abs().max(1.0) {
+    if span.is_finite() && s.price_tolerance >= 1e-10 * observed.abs().max(1.0) {
         let shared = match &prepared {
             Some(prepared) => prepared.prepare_coupon_pricer(&lower_note, &upper_note, context),
             None => engine.prepare_coupon_pricer(&lower_note, &upper_note, context),
@@ -311,12 +311,7 @@ fn solve<I, E: PricingEngine<I> + ?Sized>(
         let note = replace(option, coupon)?;
         crate::cancellation::check()?;
         if let Some(pricer) = &curve {
-            let span = original_hi - original_lo;
-            let fraction = if span.is_finite() {
-                (coupon - original_lo) / span
-            } else {
-                (0.5 * coupon - 0.5 * original_lo) / (0.5 * original_hi - 0.5 * original_lo)
-            };
+            let fraction = (coupon - s.lower_bound) / span;
             match pricer(&note, fraction) {
                 Ok(Some(value)) => return checked(value),
                 Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::Interrupted => {
@@ -327,20 +322,8 @@ fn solve<I, E: PricingEngine<I> + ?Sized>(
         }
         checked_price(&note)
     };
-    let span = upper - lower;
-    let fraction = if span.is_finite() {
-        (observed - lower) / span
-    } else {
-        (0.5 * observed - 0.5 * lower) / (0.5 * upper - 0.5 * lower)
-    };
-    let interpolate = |fraction| {
-        if (lo < 0.0) == (hi < 0.0) {
-            lo + (hi - lo) * fraction
-        } else {
-            lo * (1.0 - fraction) + hi * fraction
-        }
-    };
-    let coupon = interpolate(fraction);
+    let fraction = (observed - lower) / (upper - lower);
+    let coupon = lo + span * fraction;
     if lo < coupon && coupon < hi && residual(price(coupon)?)?.abs() <= s.price_tolerance {
         return Ok(coupon);
     }
