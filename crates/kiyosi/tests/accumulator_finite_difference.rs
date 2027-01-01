@@ -27,6 +27,53 @@ fn market(spot: f64, at: Timestamp) -> PricingContext {
 }
 
 #[test]
+fn disabled_knock_out_level_does_not_change_accumulator_grids() -> Result<()> {
+    let start = day(1, 1);
+    let context = market(100.0, start);
+    let engine = FiniteDifferenceAccumulatorEngine::new(FiniteDifferenceSettings {
+        asset_step_count: 400,
+        ..Default::default()
+    })?;
+    let option = Accumulator::new(AccumulatorTerms {
+        option_type: OptionType::Put,
+        knock_out_observation_schedule: Some(fixture_schedule(vec![], None)),
+        ..AccumulatorTerms::new(
+            100.0,
+            80.0,
+            1.0,
+            2.0,
+            start,
+            day(2, 1),
+            TimeOfDay::new(15, 0, 0, 0)?,
+        )
+    })?;
+    let expected = QuadratureAccumulatorEngine::default().price(&option, &context)?;
+    let prices = |contract: &Accumulator| -> Result<_> {
+        Ok([
+            engine.price(contract, &context)?,
+            FiniteDifferenceAccumulatorEngine::default()
+                .solve(contract, &context, 99.0..=101.0)?
+                .price(100.0)?,
+        ])
+    };
+    let baseline = prices(&option)?;
+    for price in baseline {
+        assert!((price - expected).abs() < 0.01, "{price} vs {expected}");
+    }
+    for level in [1e-7, 1e8] {
+        let changed = option.replace(AccumulatorChanges {
+            knock_out_level: Some(level),
+            ..Default::default()
+        })?;
+        assert_eq!(
+            prices(&changed)?.map(f64::to_bits),
+            baseline.map(f64::to_bits)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn drift_dominated_grid_resolves_the_accumulator_knock_out_fixing() -> Result<()> {
     let start = day(1, 1);
     let expiry = start.add_days(30)?;

@@ -95,6 +95,8 @@ pub struct FiniteDifferenceSettings {
     /// Sets a finite positive upper spot boundary, or uses the contract's automatic domain.
     ///
     /// Pricing requires the boundary to exceed spot, strike and any barrier level.
+    /// Accumulator grids ignore explicit knock-out schedules with no remaining
+    /// observation that can affect the payoff.
     /// The lower spot boundary is selected automatically.
     /// Automatic local-volatility domains use the maximum interpolated volatility
     /// over the remaining stochastic horizon.

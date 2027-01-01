@@ -210,10 +210,13 @@ fn solve_grid<D: Diffusion>(
     let expiry = option.expiry_time();
     let (risk, dividend) = diffusion::rate_curves(context, expiry, settings)?;
     let width = super::diffusion_log_width(context, expiry, &risk, &dividend)?;
-    let relevant = context
-        .spot_price()
-        .max(option.strike())
-        .max(option.knock_out_level());
+    // Grid projections merge coincident levels, leaving just the strike without monitoring.
+    let barrier = if option.can_price_fixings_independently(context.valuation_time()) {
+        option.strike()
+    } else {
+        option.knock_out_level()
+    };
+    let relevant = context.spot_price().max(option.strike()).max(barrier);
     let upper = settings
         .asset_upper_boundary
         .unwrap_or_else(|| diffusion_upper(relevant, width));
@@ -224,7 +227,7 @@ fn solve_grid<D: Diffusion>(
     }
     let lower = super::grid::spot_floor(
         minimum_spot,
-        option.strike().min(option.knock_out_level()),
+        option.strike().min(barrier),
         (1.5 * width).max(std::f64::consts::LN_2),
     );
     let mut space = SpatialGrid::new(settings.asset_step_count, [lower, upper], option.strike())?;
@@ -246,7 +249,7 @@ fn solve_grid<D: Diffusion>(
     )?;
     // Remove carry from the PDE when one-sided drift would swamp the actual diffusion.
     let forward_grid = !D::LOCAL && horizon_width < 0.005 && width > 8.0 * horizon_width;
-    let levels = [option.strike(), option.knock_out_level()];
+    let levels = [option.strike(), barrier];
     let event_grid = |time| {
         let carry = if forward_grid {
             dividend.log_factor(0.0, time) - risk.log_factor(0.0, time)
