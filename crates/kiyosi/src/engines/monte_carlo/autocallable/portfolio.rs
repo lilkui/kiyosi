@@ -11,7 +11,7 @@ use super::{
 };
 use crate::engines::deterministic;
 use crate::instruments::autocallable::PortfolioVariation;
-use crate::numerics::Sum;
+use crate::numerics::{Sum, finite_price};
 use crate::{ObservationSchedule, TimeOfDay, Timestamp, TradingCalendar};
 
 // Leave room for the next note's preparation and the request's Sobol table.
@@ -641,7 +641,7 @@ fn sample_scalar<T: AutocallableTerms>(
 ) -> Result<(f64, u64)> {
     work.charge(settings, plan.steps.len() as u64 + 1)?;
     let ([moment], _, seed) = plan.sample(settings, [plan], false, false)?;
-    Ok((crate::numerics::finite_price(moment.mean)?, seed))
+    Ok((finite_price(moment.mean)?, seed))
 }
 
 fn price_groups<T: AutocallableTerms>(
@@ -722,25 +722,22 @@ fn price_coupon_families<T: AutocallableTerms>(
             }
         }
         let width = coupon(high) - coupon(low);
-        if width.is_finite() {
-            strips.push((family, low, high, width));
-            for &index in family {
-                simulated[index] = index == low || index == high;
-            }
+        if !width.is_finite() {
+            continue;
+        }
+        strips.push((family, low, high, width));
+        for &index in family {
+            simulated[index] = index == low || index == high;
         }
     }
 
-    let sample = |simulated: &[bool], prices: &mut [f64]| {
-        // Every family retains its event dates and thresholds in the union grid.
-        let notes = group
-            .iter()
-            .zip(simulated)
-            .filter_map(|(note, &simulate)| simulate.then_some(note))
-            .collect::<Vec<_>>();
-        price_shared(&notes, settings, prices, work)
-    };
-    sample(&simulated, prices)?;
-    let mut retry = false;
+    // Every family retains its event dates and thresholds in the union grid.
+    let notes = group
+        .iter()
+        .zip(&simulated)
+        .filter_map(|(note, &simulate)| simulate.then_some(note))
+        .collect::<Vec<_>>();
+    price_shared(&notes, settings, prices, work)?;
     for (family, low, high, width) in strips {
         let [lower_price, upper_price] = [prices[group[low].0], prices[group[high].0]];
         for &index in family {
@@ -748,28 +745,13 @@ fn price_coupon_families<T: AutocallableTerms>(
             if simulated[index] {
                 continue;
             }
-            // Subtracting a rounded weight from one can erase a small coupon spread.
-            let value = if width > 0.0 {
-                let current = coupon(index);
-                [
-                    lower_price * ((coupon(high) - current) / width),
-                    upper_price * ((current - coupon(low)) / width),
-                ]
+            prices[group[index].0] = if width == 0.0 {
+                lower_price
             } else {
-                [lower_price, 0.0]
+                let weight = (coupon(index) - coupon(low)) / width;
+                finite_price((1.0 - weight) * lower_price + weight * upper_price)?
             };
-            let price = value[0] + value[1];
-            let magnitude = value[0].abs() + value[1].abs();
-            if !price.is_finite() || price.abs() < 1e-12 * magnitude {
-                retry = true;
-                simulated[index] = true;
-            } else {
-                prices[group[index].0] = price;
-            }
         }
-    }
-    if retry {
-        sample(&simulated, prices)?;
     }
     Ok(())
 }
@@ -855,12 +837,7 @@ fn price_shared<T: AutocallableTerms>(
             strips.push(None);
         }
     }
-    let result = Portfolio::new(&compressed, true)?
-        .price_with_strips(settings, prices, &strips, offset, work);
-    match result {
-        Err(Error::ComputationFailure(_)) => scalar_lanes(prices),
-        result => result,
-    }
+    Portfolio::new(&compressed, true)?.price_with_strips(settings, prices, &strips, offset, work)
 }
 
 #[expect(
@@ -901,7 +878,7 @@ fn threshold_families<T: AutocallableTerms>(
         } else {
             plan.knock_in.filter(|_| !plan.state.knocked_in)
         };
-        let Some(level) = level.filter(|level| level.is_finite()) else {
+        let Some(level) = level else {
             continue;
         };
         let candidates = by_key.entry(plan.family_key(variation, work)?).or_default();
@@ -1327,7 +1304,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
             }
         }
         for ((index, _), moment) in self.notes.iter().zip(total) {
-            prices[*index] = crate::numerics::finite_price(moment.mean)?;
+            prices[*index] = finite_price(moment.mean)?;
         }
         let path_count = f64::from(settings.path_count);
         for strip in strips.iter().flatten() {
@@ -1341,13 +1318,7 @@ impl<'a, 'b, T: AutocallableTerms> Portfolio<'a, 'b, T> {
                 check_path_step(i)?;
                 prefix.merge(adjustments[strip.offset + i]);
                 let delta = prefix.total() / path_count;
-                let price = base + delta;
-                if !price.is_finite()
-                    || (delta != 0.0 && price.abs() < 1e-10 * (base.abs() + delta.abs()))
-                {
-                    return Err(unstable());
-                }
-                prices[index] = price;
+                prices[index] = finite_price(base + delta)?;
             }
         }
         Ok(())

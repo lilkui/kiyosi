@@ -450,24 +450,15 @@ impl CoxRossRubinsteinBarrierEngine {
                 }
             }
         }
-        let mut result = PricingResult::new(values[0])?;
-        let denominator = spot * (up - down);
-        if denominator.is_finite() && denominator != 0.0 {
-            result.set(request, Greek::Delta, (first[1] - first[0]) / denominator)?;
-        }
-        if steps >= 2 {
-            let high = spot * (up * up - 1.0);
-            let low = spot * (1.0 - down * down);
-            let denominator = 0.5 * spot * (up * up - down * down);
-            if high.is_finite() && low > 0.0 && denominator.is_finite() && denominator > 0.0 {
-                result.set(
-                    request,
-                    Greek::Gamma,
-                    ((second[2] - second[1]) / high - (second[1] - second[0]) / low) / denominator,
-                )?;
-            }
-        }
-        Ok(result)
+        super::tree_result(
+            values[0],
+            first,
+            second,
+            spot,
+            [up, down, up * up],
+            request,
+            steps,
+        )
     }
 }
 

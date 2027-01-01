@@ -4,8 +4,8 @@ use rustfft::FftPlanner;
 
 use super::{
     Complex64, EuropeanOption, HestonIntegrationSettings, HestonParameters, OptionType, PI,
-    PricingContext, Result, TerminalVariance, characteristic_difference, checked_with_scale,
-    integrated_variance, lognormal_price, scaled_cash, strike_outside_terminal_spot_bounds,
+    PricingContext, Result, TerminalVariance, characteristic_difference, integrated_variance,
+    lognormal_price, strike_outside_terminal_spot_bounds,
 };
 
 pub(super) const MAX_STRIKES: usize = 16_384;
@@ -14,7 +14,6 @@ struct Quote {
     moneyness: f64,
     weight: f64,
     base: f64,
-    scale: f64,
 }
 
 #[expect(
@@ -49,6 +48,8 @@ pub(super) fn price_strikes(
     let risk = model.risk_free_curve().covered_log_factor(start, end)?;
     let dividend = model.dividend_curve().covered_log_factor(start, end)?;
     let spot = context.spot_price();
+    let log_asset = spot.ln() + dividend;
+    let deviation = variance.sqrt();
     let moneyness = |strike| context.log_forward_moneyness(end, strike, dividend - risk);
     let sign = if option.option_type() == OptionType::Call {
         1.0
@@ -62,11 +63,9 @@ pub(super) fn price_strikes(
     for &strike in strikes {
         crate::cancellation::check()?;
         let moneyness = moneyness(strike);
-        let weight = (spot.ln() + dividend).midpoint(strike.ln() + risk).exp() / PI;
-        let scale = scaled_cash(spot, dividend).max(scaled_cash(strike, risk));
+        let weight = log_asset.midpoint(strike.ln() + risk).exp() / PI;
         if moneyness.abs() > 16.0
             || !weight.is_normal()
-            || !scale.is_normal()
             || strike_outside_terminal_spot_bounds(model, time, moneyness, [risk, dividend])
         {
             quotes.push(None);
@@ -80,7 +79,7 @@ pub(super) fn price_strikes(
             strike,
             moneyness,
             (dividend, risk),
-            variance.sqrt(),
+            deviation,
             1.0,
             sign,
         )?;
@@ -88,7 +87,6 @@ pub(super) fn price_strikes(
             moneyness,
             weight,
             base,
-            scale,
         }));
     }
     let target = settings.absolute_tolerance / (16.0 * max_weight);
@@ -170,7 +168,7 @@ pub(super) fn price_strikes(
         {
             prices.push(None);
         } else {
-            prices.push(Some(checked_with_scale(price, quote.scale)?));
+            prices.push(Some(price));
         }
     }
     Ok(Some(prices))

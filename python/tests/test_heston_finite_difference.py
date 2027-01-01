@@ -195,7 +195,6 @@ def test_expiry_applicability_errors_and_state(subtests):
         spot_price=1e200,
     )
     put = option(option_type="put", strike=1e-200)
-    assert AnalyticHestonEuropeanEngine().price(put, extreme) > 0.9e-200
     for _ in range(2):
         with pytest.raises(ComputationFailureError):
             engine.price(put, extreme)

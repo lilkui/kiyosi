@@ -1942,10 +1942,10 @@ fn european_weighted_prices(
             return Ok(payoff_bounds[0]);
         }
         let checked_quote = |price| checked_european_grid_price(scale * price, payoff_bounds);
-        if let Some(([boundary, boundary_scale], [mut value, terminal_scale])) = edge_index
-            .and_then(|edges| edges.at(strike, discount))
-            .zip(terminal_moments.at(strike))
+        if let Some([boundary, boundary_scale]) =
+            edge_index.and_then(|edges| edges.at(strike, discount))
         {
+            let [mut value, terminal_scale] = terminal_moments.at(strike);
             // A strike splits at most one interior control volume.
             let coordinate = asset.coordinate(strike);
             let right = asset

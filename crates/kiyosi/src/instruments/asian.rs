@@ -1,6 +1,4 @@
-use crate::numerics::{
-    Sum, checked, finite_price, log_add, log_mean_exponential, log_ratio, scaled_cash,
-};
+use crate::numerics::{Sum, checked, finite_price, log_mean_exponential, log_ratio, scaled_cash};
 use crate::{
     Error, EuropeanOption, OptionType, PricingContext, Result, Timestamp,
     instruments::OptionContract,
@@ -19,15 +17,8 @@ pub(crate) struct AverageTerms {
 #[derive(Clone, Copy)]
 pub(crate) enum DeterministicAverage {
     Cash(f64),
-    Log {
-        reference: f64,
-        growth: f64,
-        geometric: bool,
-    },
-    ArithmeticChange {
-        reference: f64,
-        change: f64,
-    },
+    Geometric { reference: f64, growth: f64 },
+    ArithmeticChange { reference: f64, change: f64 },
 }
 
 impl DeterministicAverage {
@@ -38,22 +29,7 @@ impl DeterministicAverage {
                 -terms.strike_residual(valuation, strike, reference),
             ),
             Self::Cash(average) => average - strike,
-            Self::Log {
-                reference,
-                growth,
-                geometric,
-            } => {
-                let strike = if geometric {
-                    strike
-                } else {
-                    terms.strike_residual(valuation, strike, 0.0)
-                };
-                if strike <= 0.0 {
-                    f64::INFINITY
-                } else {
-                    log_ratio(reference, strike) + growth
-                }
-            }
+            Self::Geometric { reference, growth } => log_ratio(reference, strike) + growth,
         }
     }
 
@@ -65,36 +41,17 @@ impl DeterministicAverage {
         log_discount: f64,
     ) -> Result<f64> {
         let sign = terms.sign();
+        let payoff = sign * self.distance(terms, valuation, strike);
         let price = match self {
             Self::ArithmeticChange { .. } | Self::Cash(_) => {
-                let payoff = sign * self.distance(terms, valuation, strike);
                 scaled_cash(payoff.max(0.0), log_discount)
             }
-            Self::Log {
-                reference,
-                growth,
-                geometric,
-            } => {
-                let strike = if geometric {
-                    strike
+            Self::Geometric { reference, growth } => {
+                let fraction = -(-payoff.max(0.0)).exp_m1();
+                if sign > 0.0 {
+                    scaled_cash(reference * fraction, log_discount + growth)
                 } else {
-                    terms.strike_residual(valuation, strike, 0.0)
-                };
-                if strike <= 0.0 {
-                    if sign < 0.0 {
-                        0.0
-                    } else {
-                        scaled_cash(reference, log_discount + growth)
-                            + scaled_cash(-strike, log_discount)
-                    }
-                } else {
-                    let moneyness = sign * (log_ratio(reference, strike) + growth);
-                    let fraction = -(-moneyness.max(0.0)).exp_m1();
-                    if sign > 0.0 {
-                        scaled_cash(reference * fraction, log_discount + growth)
-                    } else {
-                        scaled_cash(strike * fraction, log_discount)
-                    }
+                    scaled_cash(strike * fraction, log_discount)
                 }
             }
         };
@@ -219,25 +176,23 @@ impl AverageTerms {
         let start = self.averaging_start.max(valuation);
         let period = self.period();
         let spot = context.spot_price();
-        let scaled_average = |reference, growth| {
-            finite_price(growth).map(|growth| DeterministicAverage::Log {
-                reference,
-                growth,
-                geometric,
-            })
-        };
         if geometric {
             let growth = self.geometric_carry(context)?;
             return if self
                 .realized
                 .is_some_and(|realized| realized.to_bits() != spot.to_bits())
             {
-                let moneyness = self.geometric_moneyness(spot, valuation) + growth;
-                scaled_average(self.terms.strike(), moneyness)
+                Ok(DeterministicAverage::Geometric {
+                    reference: self.terms.strike(),
+                    growth: self.geometric_moneyness(spot, valuation) + growth,
+                })
             } else if growth == 0.0 {
                 Ok(DeterministicAverage::Cash(spot))
             } else {
-                scaled_average(spot, growth)
+                Ok(DeterministicAverage::Geometric {
+                    reference: spot,
+                    growth,
+                })
             };
         }
 
@@ -247,8 +202,7 @@ impl AverageTerms {
             Ok(model.dividend_curve().covered_log_factor(from, to)?
                 - model.risk_free_curve().covered_log_factor(from, to)?)
         };
-        let mut arithmetic_change = Some(Sum::default());
-        let mut log_total = f64::NEG_INFINITY;
+        let mut change = Sum::default();
         let mut cumulative = Sum::default();
         cumulative.add(carry(valuation, start)?);
         let mut previous = start;
@@ -268,26 +222,12 @@ impl AverageTerms {
             cumulative.add(delta);
             let weight = from.years_until(to) / period;
             let growth = a + log_mean_exponential(delta);
-            if let Some(change) = &mut arithmetic_change {
-                if growth.abs() <= 0.5 {
-                    change.add(weight * growth.exp_m1());
-                    continue;
-                }
-                // For large moves, sum positive averages in log space so a small
-                // remaining average survives cancellation against the constant spot.
-                log_total = (start.years_until(from) / period + change.total()).ln();
-                arithmetic_change = None;
-            }
-            log_total = log_add(log_total, weight.ln() + growth);
+            change.add(weight * growth.exp_m1());
         }
-        if let Some(change) = arithmetic_change {
-            Ok(DeterministicAverage::ArithmeticChange {
-                reference: spot,
-                change: change.total(),
-            })
-        } else {
-            scaled_average(spot, log_total)
-        }
+        Ok(DeterministicAverage::ArithmeticChange {
+            reference: spot,
+            change: finite_price(change.total())?,
+        })
     }
 
     /// Subtracts the accrued average and an optional constant future spot from the strike.

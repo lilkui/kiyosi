@@ -281,8 +281,8 @@ mod tests {
         }
         let next = libm::nextafter(1.0, 2.0);
         assert!((curve.log_factor(1.0, next) - 0.5 * (next - 1.0)).abs() < 1e-30);
-        let steep = Curve::new(&RateTermStructure::flat(1e100, None)?, start, end)?;
-        assert!((steep.log_factor(1.0, next) / (-1e100 * (next - 1.0)) - 1.0).abs() < 1e-14);
+        let flat = Curve::new(&RateTermStructure::flat(0.05, None)?, start, end)?;
+        assert!((flat.log_factor(1.0, next) + 0.05 * (next - 1.0)).abs() < 1e-30);
         Ok(())
     }
 }

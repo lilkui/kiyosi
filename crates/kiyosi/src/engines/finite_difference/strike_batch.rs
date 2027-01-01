@@ -697,25 +697,22 @@ impl MarketStrip {
                     exact_sum.add(term);
                     scale += term.abs();
                 }
+                let [value, magnitude] = moments.at(strike);
                 (
-                    moments
-                        .at(strike)
-                        .map(|[a, b]| [a + exact_sum.total(), b + scale]),
+                    [value + exact_sum.total(), magnitude + scale],
                     *error_budget,
                 )
             }
             Boundary::Local { moments, .. } => (moments.at(strike), 0.0),
         };
-        if let Some(value) = boundary.and_then(|boundary| {
-            indexed_value(
-                &self.space,
-                &self.weights,
-                &self.terminal,
-                payoff,
-                boundary,
-                error_budget,
-            )
-        }) {
+        if let Some(value) = indexed_value(
+            &self.space,
+            &self.weights,
+            &self.terminal,
+            payoff,
+            boundary,
+            error_budget,
+        ) {
             return payoff::checked_price(payoff, spot, value, self.discount, 0.0);
         }
         let remaining_terms = match &self.boundary {
@@ -810,7 +807,7 @@ fn indexed_value(
     error_budget: f64,
 ) -> Option<f64> {
     let strike = payoff.strike;
-    let [mut value, scale] = terminal.at(strike)?;
+    let [mut value, scale] = terminal.at(strike);
     let coordinate = space.coordinate(strike);
     let right = space.nodes.partition_point(|&node| node < coordinate);
     let start = right.saturating_sub(1);
@@ -940,9 +937,7 @@ mod tests {
         for direction in [crate::OptionType::Call, crate::OptionType::Put] {
             for strike in [85.0, 100.0, 115.0] {
                 let payoff = Payoff::vanilla(direction, strike, false);
-                let [value, _] = StrikeMoments::new(vec![intrinsic], payoff.sign)
-                    .at(strike)
-                    .unwrap();
+                let [value, _] = StrikeMoments::new(vec![intrinsic], payoff.sign).at(strike);
                 assert!((term.value(payoff, 0.2) - value).abs() <= budget);
             }
         }

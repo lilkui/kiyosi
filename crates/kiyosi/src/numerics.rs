@@ -87,15 +87,11 @@ pub(crate) fn checked_with_scale(value: f64, scale: f64) -> Result<f64> {
 
 pub(crate) fn log_ratio(numerator: f64, denominator: f64) -> f64 {
     let relative = (numerator - denominator) / denominator;
-    if relative.abs() < 0.5 {
+    // Subtraction is exact for positive inputs within a factor of two.
+    if (-0.5..=1.0).contains(&relative) {
         relative.ln_1p()
     } else {
-        let ratio = numerator / denominator;
-        if ratio.is_normal() {
-            ratio.ln()
-        } else {
-            numerator.ln() - denominator.ln()
-        }
+        numerator.ln() - denominator.ln()
     }
 }
 

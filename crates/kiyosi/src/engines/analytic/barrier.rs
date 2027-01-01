@@ -302,11 +302,10 @@ fn analytic_price(
             return 0.0;
         }
         if shift == 0.0 {
-            if let Some(survival) = super::binary_barrier::continuous_log_survival(
+            let survival = super::binary_barrier::continuous_log_survival(
                 ratio, forward, carry, sigma, t, false,
-            ) {
-                return scaled_cash(option.rebate(), survival - rate * t);
-            }
+            );
+            return scaled_cash(option.rebate(), survival - rate * t);
         }
         scaled_cdf(option.rebate(), -rate * t, eta * x2 - eta * width)
             - reflected(

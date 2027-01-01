@@ -96,7 +96,7 @@ impl EdgeWeights {
         let [asset, cash, abs_asset, abs_cash] = sums.map(|sum| sum.total());
         let value = self.sign * dividend * (-normalized).mul_add(cash, asset);
         let scale = dividend * normalized.mul_add(abs_cash, abs_asset);
-        (value.is_finite() && scale.is_finite()).then_some([value, scale])
+        Some([value, scale])
     }
 }
 

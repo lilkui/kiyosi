@@ -309,16 +309,11 @@ impl AnalyticHestonEuropeanEngine {
             );
         }
         let terminal_variance = TerminalVariance::new(model, time);
-        if let Some(price) = terminal_variance
-            .filter(|_| {
-                model.initial_variance() == 0.0
-                    && model.long_run_variance().to_bits() == model.vol_of_vol().to_bits()
-            })
-            .and_then(|law| {
-                law.exponential_price(spot, strike, log_moneyness, [dividend, risk], sign)
-            })
-        {
-            return price;
+        if let Some(law) = terminal_variance.filter(|_| {
+            model.initial_variance() == 0.0
+                && model.long_run_variance().to_bits() == model.vol_of_vol().to_bits()
+        }) {
+            return law.exponential_price(spot, strike, log_moneyness, [dividend, risk], sign);
         }
         if strike_outside_terminal_spot_bounds(model, time, log_moneyness, [risk, dividend]) {
             return crate::engines::deterministic::discounted_intrinsic(

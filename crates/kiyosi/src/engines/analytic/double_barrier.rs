@@ -490,25 +490,21 @@ impl AbsorbingDistribution {
             } else {
                 (self.upper_distance, self.initial, -self.drift)
             };
-            let root = self.time.sqrt();
-            let distance = crate::numerics::standardize(near, self.volatility, root);
-            let signed_drift =
-                crate::numerics::standardize(drift * self.time, self.volatility, root);
-            if distance <= 1e-6 && signed_drift.is_finite() {
-                let log_distance = near.ln() - self.volatility.ln() - root.ln();
+            let distance = near / self.deviation;
+            if distance <= 1e-6 {
+                let signed_drift = drift * self.time / self.deviation;
                 let survival = super::binary_barrier::log_survival(
                     distance,
-                    log_distance,
                     signed_drift,
                     signed_drift + distance,
                 );
                 let mut omitted = self.log_hit_bound(far, drift);
-                let step = 0.25 * (self.volatility * root);
+                let step = 0.25 * self.deviation;
                 if step < far {
                     // A surviving path must reach an intermediate level before
                     // it can touch the far wall. Bound the two legs separately.
                     let intermediate = distance + 0.25;
-                    let crossing = log_distance - intermediate.ln()
+                    let crossing = distance.ln() - intermediate.ln()
                         + log_mean_exponential(-2.0 * (signed_drift * distance))
                         - log_mean_exponential(-2.0 * (signed_drift * intermediate));
                     omitted = omitted.min(crossing + self.log_hit_bound(far - step, drift));

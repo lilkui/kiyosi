@@ -1054,7 +1054,7 @@ impl StrikeMoments {
         Self { sign, prefixes }
     }
 
-    pub fn at(&self, strike: f64) -> Option<[f64; 2]> {
+    pub fn at(&self, strike: f64) -> [f64; 2] {
         let count = self
             .prefixes
             .partition_point(|(cutoff, _)| self.sign * (cutoff - strike) > 0.0);
@@ -1063,7 +1063,7 @@ impl StrikeMoments {
             .map_or([0.0; 4], |i| self.prefixes[i].1);
         let value = self.sign * (-strike).mul_add(cash, asset);
         let scale = strike.mul_add(abs_cash, abs_asset);
-        (value.is_finite() && scale.is_finite()).then_some([value, scale])
+        [value, scale]
     }
 }
 

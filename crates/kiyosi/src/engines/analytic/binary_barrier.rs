@@ -207,6 +207,10 @@ impl Contract<'_> {
                     _ => true,
                 }
         });
+        if digital.is_none() && !knock_in && shift == 0.0 {
+            let survival = continuous_log_survival(ratio, forward, carry, sigma, t, asset);
+            return checked(scaled_cash(amount, discount + survival));
+        }
         let strike = digital.map_or(option.barrier_level(), DigitalOption::strike);
         let strike_above = strike > option.barrier_level();
         let direction = digital.map(DigitalOption::option_type);
@@ -231,60 +235,45 @@ impl Contract<'_> {
             -1.0
         };
         let eta = if upper { -1.0 } else { 1.0 };
-        if direction.is_none() && !knock_in && shift == 0.0 {
-            if let Some(survival) = continuous_log_survival(ratio, forward, carry, sigma, t, asset)
-            {
-                return checked(scaled_cash(amount, discount + survival));
-            }
-        }
         let payoff_shift = if asset { 0.0 } else { width };
         let band_normal = barrier_strike / width;
         let strike_normal = payoff_shift - x1;
         let distance = ratio.abs() / width;
-        if !knock_in
-            && direction.is_some()
-            && shift == 0.0
-            && distance <= 1e-6
-            && strike_normal.is_finite()
-            && band_normal.is_finite()
-        {
+        if !knock_in && direction.is_some() && shift == 0.0 && distance <= 1e-6 {
             // Moving the terminal cutoff to the strike multiplies the reflected
             // density by exp(-2xy), with x and y the two distances to the barrier.
             let z = -eta * strike_normal;
             let crossing = 2.0 * distance * band_normal.abs();
-            let log_distance = ratio.abs().ln() - width.ln();
             let tail = log_add(
-                log_survival(distance, log_distance, z - distance, z) - crossing,
+                log_survival(distance, z - distance, z) - crossing,
                 log_normal_cdf(z) + (-(-crossing).exp_m1()).ln(),
             );
             if upper != call {
                 return checked(scaled_cash(amount, discount + tail));
             }
-            if let Some(total) = continuous_log_survival(ratio, forward, carry, sigma, t, asset) {
-                if total - tail > 0.01 {
-                    return checked(scaled_cash(amount, discount + log_difference(total, tail)));
-                }
-                // When the density falls from the strike, trim the band after
-                // forty log units so a remote wall cannot stretch the panels.
-                let span = if z > 0.0 {
-                    band_normal.abs().min(80.0 / (z.hypot(80.0_f64.sqrt()) + z))
-                } else {
-                    band_normal.abs()
-                };
-                return surviving_band_value(
-                    [strike_normal, span.copysign(band_normal)],
-                    distance,
-                    band_normal.abs() - span,
-                    (amount, discount),
-                );
+            let total = continuous_log_survival(ratio, forward, carry, sigma, t, asset);
+            if total - tail > 0.01 {
+                return checked(scaled_cash(amount, discount + log_difference(total, tail)));
             }
+            // When the density falls from the strike, trim the band after
+            // forty log units so a remote wall cannot stretch the panels.
+            let span = if z > 0.0 {
+                band_normal.abs().min(80.0 / (z.hypot(80.0_f64.sqrt()) + z))
+            } else {
+                band_normal.abs()
+            };
+            return surviving_band_value(
+                [strike_normal, span.copysign(band_normal)],
+                distance,
+                band_normal.abs() - span,
+                (amount, discount),
+            );
         }
         if !knock_in
             && direction.is_some()
             && upper == call
             && band_normal != 0.0
             && band_normal.abs() <= 0.01
-            && strike_normal.is_finite()
         {
             return surviving_band_value(
                 [strike_normal, band_normal],
@@ -335,7 +324,7 @@ pub(super) fn continuous_log_survival(
     sigma: f64,
     time: f64,
     asset: bool,
-) -> Option<f64> {
+) -> f64 {
     let root = time.sqrt();
     let width = sigma * root;
     let shift = if asset { 0.5 } else { -0.5 } * width;
@@ -344,17 +333,10 @@ pub(super) fn continuous_log_survival(
     let upper = inward * (standardize(forward, sigma, root) + shift);
     let distance = log_barrier_over_spot.abs();
     let standardized = standardize(distance, sigma, root);
-    (standardized.is_finite() && drift.is_finite()).then(|| {
-        log_survival(
-            standardized,
-            distance.ln() - sigma.ln() - root.ln(),
-            drift,
-            upper,
-        )
-    })
+    log_survival(standardized, drift, upper)
 }
 
-pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64, upper: f64) -> f64 {
+pub(super) fn log_survival(distance: f64, drift: f64, upper: f64) -> f64 {
     let density = -0.5 * drift * drift - 0.5 * (2.0 * std::f64::consts::PI).ln();
     if distance * (1.0 + drift.max(0.0)) <= 1e-6 {
         // The reflected-density difference is proportional to sinh(distance * y).
@@ -373,7 +355,7 @@ pub(super) fn log_survival(distance: f64, log_distance: f64, drift: f64, upper: 
         } else {
             (density.exp() + drift * log_normal_cdf(drift).exp()).ln()
         };
-        return first_moment + std::f64::consts::LN_2 + log_distance
+        return first_moment + std::f64::consts::LN_2 + distance.ln()
             - drift * distance
             - 0.5 * distance * distance;
     }

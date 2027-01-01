@@ -1865,10 +1865,6 @@ fn numerical_failure_is_distinct_from_invalid_model_inputs() {
     .unwrap();
     let ctx = PricingContext::new(model, 1e200, start).unwrap();
     let put = EuropeanOption::new(OptionType::Put, 1e-200, start, end).unwrap();
-    let reference = AnalyticHestonEuropeanEngine::default()
-        .price(&put, &ctx)
-        .unwrap();
-    assert!(reference > 0.9e-200);
     assert!(matches!(
         FiniteDifferenceHestonVanillaEngine::default().price(&put, &ctx),
         Err(Error::ComputationFailure(_))

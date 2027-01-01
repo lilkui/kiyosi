@@ -58,20 +58,17 @@ impl TerminalVariance {
         moneyness: f64,
         [dividend, risk]: [f64; 2],
         sign: f64,
-    ) -> Option<crate::Result<f64>> {
+    ) -> crate::Result<f64> {
         // Zero initial variance and unit gamma shape give an exponential law
         // for V(T)/xi. The asset-weighted law is also exponential.
         let distance = self.offset - moneyness;
-        if !distance.is_finite() {
-            return None;
-        }
         if distance <= 0.0 {
             let price = if sign > 0.0 {
                 scaled_cash(spot * -(-moneyness).exp_m1(), dividend)
             } else {
                 0.0
             };
-            return Some(checked(price));
+            return checked(price);
         }
         let asset_tail = (distance / self.scale) * (-self.elapsed).exp();
         let price = if sign > 0.0 {
@@ -96,7 +93,7 @@ impl TerminalVariance {
             let weight = -(-distance).exp_m1() - distance * (-distance).exp() * exprel;
             scaled_cash(strike * weight, risk)
         };
-        Some(checked(price))
+        checked(price)
     }
 
     pub(super) fn atom_overlap(
