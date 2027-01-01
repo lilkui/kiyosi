@@ -777,16 +777,16 @@ fn terminal_tail_levels(
             |prob| binomial_upper_tail(n, if call { prob } else { 1.0 - prob }, low, visits);
         let discount = n as f64 * log_discount;
         if let Some(payout) = payoff.payout() {
-            return Some(scaled(payout, discount + tail(p)?.ln())).filter(|x| x.is_finite());
+            return Some(scaled(payout * tail(p)?, discount));
         }
         let forward = (2.0 * offset as f64 - removed as f64) * width + n as f64 * log_growth;
         let asset = scaled(spot * tail(tilted)?, discount + forward);
         if payoff.is_digital() {
-            return Some(asset).filter(|x| x.is_finite());
+            return Some(asset);
         }
         let cash = scaled(payoff.strike * tail(p)?, discount);
         let price = payoff.sign * (asset - cash);
-        (price.is_finite() && price > 1e-5 * asset.max(cash)).then_some(price)
+        (price > 1e-5 * asset.max(cash)).then_some(price)
     };
     let price = price_at(0, 0)?;
     let mut nodes = [0.0; 3];

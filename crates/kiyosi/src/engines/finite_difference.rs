@@ -365,11 +365,7 @@ fn inverse_pivot(diagonal: f64) -> Result<f64> {
 }
 
 fn diffusion_upper(relevant: f64, width: f64) -> f64 {
-    if width <= 4.0_f64.ln() {
-        4.0 * relevant
-    } else {
-        (relevant.ln() + width).exp()
-    }
+    relevant * width.exp().max(4.0)
 }
 
 fn barrier_upper(spot: f64, strike: f64, barrier: f64, width: f64) -> f64 {

@@ -320,9 +320,6 @@ pub(in crate::engines) fn narrow_or_tail_price(
     } else {
         0.0
     };
-    if distance.is_infinite() {
-        return intrinsic;
-    }
     // Subtract the Mills ratios before restoring the common weighted density.
     let (upper, lower) = arguments(distance, width);
     let density =

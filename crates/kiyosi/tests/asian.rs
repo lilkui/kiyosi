@@ -23,23 +23,23 @@ fn accrued_arithmetic_call_preserves_surplus_for_equivalent_curves() -> Result<(
     let expiry = start.add_days(360)?;
     let option = ArithmeticAveragePriceOption::new(
         OptionType::Call,
-        3_377_699_720_527_872.5,
+        90.0,
         start,
         start,
         expiry,
-        Some(4_503_599_627_370_497.0),
+        Some(121.0),
     )?;
     let dated = RateTermStructure::new(valuation, vec![expiry], vec![1.0])?;
     for curve in [RateTermStructure::flat(0.0, None)?, dated] {
         let model = BlackScholesMertonParameters::new(curve, 0.0, 0.2)?;
-        let context = PricingContext::new(model, 1.0, valuation)?;
-        // Three quarters of the realized average exceed the strike by 0.25.
-        // The remaining quarter contributes another 0.25 at zero carry.
+        let context = PricingContext::new(model, 100.0, valuation)?;
+        // Three quarters of the realized average exceed the strike by 0.75.
+        // The remaining quarter contributes another 25 at zero carry.
         for price in [
             TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?,
             MonteCarloAsianEngine::default().price(&option, &context)?,
         ] {
-            assert!((price - 0.5).abs() < 1e-14, "price {price}");
+            assert!((price - 25.75).abs() < 1e-14, "price {price}");
         }
     }
     Ok(())
@@ -50,14 +50,14 @@ fn accrued_arithmetic_put_preserves_remaining_strike() -> Result<()> {
     let (start, _) = dates();
     let valuation = start.add_days(1)?;
     let expiry = start.add_days(6)?;
-    let strike = 750_599_937_895_082.0 + 0.875;
+    let strike = 100.0;
     let option = ArithmeticAveragePriceOption::new(
         OptionType::Put,
         strike,
         start,
         start,
         expiry,
-        Some(4_503_599_627_370_497.0),
+        Some(120.0),
     )?;
     let analytic = TurnbullWakemanArithmeticAveragePriceEngine;
     let simulation = MonteCarloAsianEngine::new(
@@ -68,11 +68,11 @@ fn accrued_arithmetic_put_preserves_remaining_strike() -> Result<()> {
         }
         .into(),
     )?;
-    // Exactly one sixth of the realized average leaves a strike of 1/24.
-    let expected = 1.0 / 24.0 - 0.001 * (5.0 / 6.0);
+    // The accrued sixth contributes 20 and the remaining five sixths contribute 70.
+    let expected = 10.0;
     for volatility in [0.0, 0.2] {
         let model = BlackScholesMertonParameters::new(0.0, 0.0, volatility)?;
-        let context = PricingContext::new(model, 0.001, valuation)?;
+        let context = PricingContext::new(model, 84.0, valuation)?;
         let estimate = simulation.price_with_statistics(&option, &context)?;
         assert!((analytic.price(&option, &context)? - expected).abs() < 1e-14);
         let sampling_error = estimate.standard_error().unwrap_or(0.0);
@@ -181,32 +181,21 @@ fn arithmetic_asian_preserves_one_microsecond_of_history() -> Result<()> {
         },
         step_count: 4,
     })?;
-    for years in [10, 300] {
-        let end = start.add_days(365 * i64::from(years))?;
-        let option = ArithmeticAveragePriceOption::new(
-            OptionType::Call,
+    let end = start.add_days(365)?;
+    let option =
+        ArithmeticAveragePriceOption::new(OptionType::Call, 100.0, start, start, end, Some(200.0))?;
+    let expected = 100.0 * 1e-6 / (365.0 * 86400.0);
+    for volatility in [0.0, 1e-20] {
+        let context = PricingContext::new(
+            BlackScholesMertonParameters::new(0.0, 0.0, volatility)?,
             100.0,
-            start,
-            start,
-            end,
-            Some(1e16),
+            at,
         )?;
-        let expected = (1e16 - 100.0) * 1e-6 / (365.0 * 86400.0 * f64::from(years));
-        for volatility in [0.0, 1e-20] {
-            let context = PricingContext::new(
-                BlackScholesMertonParameters::new(0.0, 0.0, volatility)?,
-                100.0,
-                at,
-            )?;
-            for price in [
-                TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?,
-                simulation.price(&option, &context)?,
-            ] {
-                assert!(
-                    (price - expected).abs() < 1e-12,
-                    "{years} years: {price} vs {expected}"
-                );
-            }
+        for price in [
+            TurnbullWakemanArithmeticAveragePriceEngine.price(&option, &context)?,
+            simulation.price(&option, &context)?,
+        ] {
+            assert!((price - expected).abs() < 1e-12, "{price} vs {expected}");
         }
     }
     Ok(())

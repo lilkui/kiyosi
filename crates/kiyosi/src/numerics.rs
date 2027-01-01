@@ -284,11 +284,7 @@ pub(crate) fn log_normal_tail(value: f64, exponent: f64) -> f64 {
 }
 
 pub(crate) fn weighted_cdf(amount: f64, exponent: f64, argument: f64) -> f64 {
-    if argument < -10.0 {
-        scaled_cdf(amount, exponent, argument)
-    } else {
-        amount * exponent.exp() * normal_cdf(argument)
-    }
+    scaled_cash(amount, exponent) * normal_cdf(argument)
 }
 
 pub(crate) fn log_mean_exponential(log_growth: f64) -> f64 {

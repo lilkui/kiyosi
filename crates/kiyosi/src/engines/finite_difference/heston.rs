@@ -671,8 +671,7 @@ impl<'a> EuropeanSpotBound<'a> {
         let lower = (floor - 0.1 * width).max(0.0);
         // Short, narrow grids already concentrate spot nodes. Their Fourier
         // integrals can require a much larger budget when phase decay is slow.
-        (floor.is_finite() && width.is_finite() && width >= 0.04 && lower < floor)
-            .then_some([lower, floor])
+        (width.is_finite() && width >= 0.04 && lower < floor).then_some([lower, floor])
     }
 
     fn near_floor(&self, moneyness: f64) -> bool {
@@ -1204,7 +1203,7 @@ fn prepare_batch(
         return Err(unstable());
     }
     let integrated = integrated_variance(model, time);
-    if !integrated.is_finite() || integrated < 0.0 {
+    if !integrated.is_finite() {
         return Err(unstable());
     }
     if settings.asset_upper_boundary.is_some_and(|x| x <= scale) {

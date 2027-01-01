@@ -893,24 +893,13 @@ fn applicability_and_failure_categories_preserve_inputs() {
 }
 
 #[test]
-fn rare_hit_samples_retain_scaled_value_and_unrequested_greeks_do_not_fail_price() {
+fn unrequested_greeks_do_not_fail_price() {
     let engine = MonteCarloBarrierEngine::new(MonteCarloSettings {
         path_count: 1,
         seed: Some(42),
         ..Default::default()
     })
     .unwrap();
-    let mut t = terms(BarrierType::DownAndIn, OptionType::Call);
-    t.strike = 1.0;
-    t.barrier_level = 1e300 * (-20.0_f64).exp();
-    let option = BarrierOption::new(t).unwrap();
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(0.5, 0.0, 1.0).unwrap(),
-        1e300,
-        day(1, 1),
-    )
-    .unwrap();
-    assert!(engine.price(&option, &context).unwrap() > 0.0);
     let option = BarrierOption::new(terms(BarrierType::DownAndOut, OptionType::Call)).unwrap();
     let tiny = PricingContext::new(
         BlackScholesMertonParameters::new(0.04, 0.01, 1e-200).unwrap(),

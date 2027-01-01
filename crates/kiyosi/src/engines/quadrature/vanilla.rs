@@ -617,7 +617,7 @@ fn continuation_curve(interpolation: &CubicInterpolation, values: &[f64]) -> Vec
         // Bernstein control values bound the entire cubic, including nearly worthless tails.
         if controls
             .iter()
-            .any(|&value| !value.is_finite() || value < lower || value > upper)
+            .any(|value| !(lower..=upper).contains(value))
         {
             *cell = [endpoints[0], endpoints[1] - endpoints[0], 0.0, 0.0];
         }
@@ -628,10 +628,8 @@ fn continuation_curve(interpolation: &CubicInterpolation, values: &[f64]) -> Vec
 fn log_intrinsic(payoff: Payoff, x: f64) -> f64 {
     if payoff.sign * x <= 0.0 {
         0.0
-    } else if x > 0.0 {
-        scaled_cash(payoff.strike, x + (-(-x).exp_m1()).ln())
     } else {
-        payoff.strike * -x.exp_m1()
+        payoff.sign * payoff.strike * x.exp_m1()
     }
 }
 
@@ -669,10 +667,7 @@ fn tail(payoff: Payoff, nodes: &[f64], values: &[f64]) -> Result<TerminalPiece> 
         0
     };
     let asset = scaled_cash(payoff.strike, nodes[first]);
-    let change = scaled_cash(
-        payoff.strike,
-        nodes[first] + (nodes[first + 1] - nodes[first]).exp_m1().ln(),
-    );
+    let change = asset * (nodes[first + 1] - nodes[first]).exp_m1();
     let slope = (values[first + 1] - values[first]) / change;
     let cash = values[first] - slope * asset;
     if !slope.is_finite() || !cash.is_finite() || payoff.sign * slope < 0.0 {

@@ -567,7 +567,7 @@ impl BarrierWalk {
             };
             let survival_log = (-hit_log.exp_m1()).ln();
             let payoff_log = if self.knock_in { hit_log } else { survival_log };
-            if payoff > 0.0 && payoff_log.is_finite() {
+            if payoff > 0.0 {
                 sum.add(scaled(
                     payoff,
                     log_probability + payoff_log + expiry_discount,
@@ -575,12 +575,10 @@ impl BarrierWalk {
             }
             if self.rebate > 0.0 && (self.knock_in || !self.at_hit) {
                 let rebate_log = if self.knock_in { survival_log } else { hit_log };
-                if rebate_log.is_finite() {
-                    sum.add(scaled(
-                        self.rebate,
-                        log_probability + rebate_log + expiry_discount,
-                    ));
-                }
+                sum.add(scaled(
+                    self.rebate,
+                    log_probability + rebate_log + expiry_discount,
+                ));
             }
             if k < steps {
                 log_probability += ((steps - k) as f64 / (k + 1) as f64).ln() + log_odds;
@@ -846,13 +844,14 @@ fn rollback_gap(
         .position(|&value| value > 0.0)
         .unwrap_or(values.len());
     let log_normalization = normalization.ln();
+    let factor = log_discount.exp();
     for i in 0..count {
         if i % 256 == 0 {
             crate::cancellation::check()?;
         }
         let value = payoff[i + gap].re / size as f64;
         values[i] = if value > 1e-8 {
-            scaled(scale, value.ln() + log_discount)
+            scale * value * factor
         } else if i > last || i + gap < first {
             0.0
         } else {

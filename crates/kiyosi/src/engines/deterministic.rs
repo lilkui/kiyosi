@@ -426,9 +426,9 @@ pub(super) fn discounted_intrinsic(
         if payoff.sign * moneyness <= 0.0 {
             0.0
         } else if payoff.sign > 0.0 {
-            scaled_cash(spot, dividend_log + (-(-moneyness).exp_m1()).ln())
+            scaled_cash(spot, dividend_log) * -(-moneyness).exp_m1()
         } else {
-            scaled_cash(payoff.strike, risk_log + (-moneyness.exp_m1()).ln())
+            scaled_cash(payoff.strike, risk_log) * -moneyness.exp_m1()
         }
     };
     checked(price)
@@ -631,11 +631,8 @@ impl KnotEnvelope {
     ) -> Result<Option<Self>> {
         // Bound both workspace and the loss of precision from changing discount origin.
         if !(16..=100_000).contains(&interior.len())
-            || !low.is_finite()
-            || !high.is_finite()
-            || low < -16.0
-            || high > 16.0
-            || low > high
+            || !(-16.0..=16.0).contains(&low)
+            || !(low..=16.0).contains(&high)
             || [risk, dividend]
                 .into_iter()
                 .flat_map(Curve::rate_bounds)
@@ -879,10 +876,7 @@ pub(super) fn continuation_context(
         return Ok((Cow::Borrowed(context), 0.0, 0.0));
     }
     let (carry, discount) = context.forward_factors(start)?;
-    let spot = scaled_cash(context.spot_price(), carry);
-    if !spot.is_finite() || spot <= 0.0 {
-        return Err(invalid());
-    }
+    let spot = spot_after_carry(context.spot_price(), carry)?;
     let rolled = context.replace(PricingContextChanges {
         valuation_time: Some(start),
         spot_price: Some(spot),

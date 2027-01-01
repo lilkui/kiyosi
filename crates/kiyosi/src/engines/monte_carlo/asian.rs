@@ -490,15 +490,14 @@ impl MonteCarloAsianEngine {
                 weight * drift_rate * (lead + future / 2.0)
             };
             let mean = moneyness + drift;
-            let root = weight * variance_time.sqrt();
+            let base_width = sigma * variance_time.sqrt();
             let p = GeometricParameters {
                 spot: context.spot_price(),
-                strike: o.terms.strike(),
+                discounted_strike: scaled_cash(o.terms.strike(), log_discount),
                 weight,
-                log_discount,
                 mean,
-                width: sigma * root,
-                log_base_width: sigma.ln() + 0.5 * variance_time.ln(),
+                width: weight * base_width,
+                base_width,
                 sign: o.sign(),
             };
             if !p.mean.is_finite() || p.width == 0.0 {
@@ -629,8 +628,7 @@ impl ArithmeticGrid {
                 prices.iter_mut().zip(payoffs).zip(totals).zip(controls)
             {
                 if payoff.is_some() {
-                    let mean = crate::numerics::finite_price(total.mean)?;
-                    *price = Some(mean + control.map_or(0.0, |c| c.expected[0]));
+                    *price = Some(total.mean + control.map_or(0.0, |c| c.expected[0]));
                 }
             }
         }
@@ -722,12 +720,11 @@ struct ArithmeticPath {
 
 struct GeometricParameters {
     spot: f64,
-    strike: f64,
+    discounted_strike: f64,
     weight: f64,
-    log_discount: f64,
     mean: f64,
     width: f64,
-    log_base_width: f64,
+    base_width: f64,
     sign: f64,
 }
 
@@ -737,28 +734,18 @@ impl GeometricParameters {
         if self.sign * distance <= 0.0 {
             return [0.0; 3];
         }
-        let log_strike = self.strike.ln();
-        let log_payoff = if self.sign > 0.0 {
-            log_strike + distance + (-(-distance).exp_m1()).ln()
-        } else {
-            log_strike + (-distance.exp_m1()).ln()
-        };
-        let log_asset = log_strike + distance + self.log_discount + self.weight.ln();
-        let delta = if request.has(Greek::Delta) {
-            self.sign * (log_asset - self.spot.ln()).exp()
+        let price = self.sign * self.discounted_strike * distance.exp_m1();
+        let delta = if request.has(Greek::Delta) || request.has(Greek::Gamma) {
+            self.sign * self.discounted_strike * distance.exp() * self.weight / self.spot
         } else {
             0.0
         };
-        let numerator = normal - self.log_base_width.exp();
-        let gamma = if request.has(Greek::Gamma) && numerator != 0.0 {
-            self.sign
-                * (log_asset - 2.0 * self.spot.ln() + numerator.abs().ln() - self.log_base_width)
-                    .exp()
-                    .copysign(numerator)
+        let gamma = if request.has(Greek::Gamma) {
+            delta * (normal / self.base_width - 1.0) / self.spot
         } else {
             0.0
         };
-        [(log_payoff + self.log_discount).exp(), delta, gamma]
+        [price, delta, gamma]
     }
 }
 

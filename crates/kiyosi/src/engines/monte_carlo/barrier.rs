@@ -268,7 +268,13 @@ impl MonteCarloBarrierEngine {
         let up = option.barrier_type().is_up();
         let knock_in = option.barrier_type().is_knock_in();
         let at_hit = option.rebate_timing() == RebateTiming::AtHit;
+        let rebate = if !knock_in && at_hit {
+            0.0
+        } else {
+            option.rebate()
+        };
         let log_discount = -rate * duration;
+        let discount = log_discount.exp();
         // Both normal samplers are bounded by ten standard deviations. Keep
         // per-step representability checks when a path can leave this safe range.
         let bounded_log_path = spot.ln().abs() + 10.0 * width_sum + terminal_drift.abs() < 600.0;
@@ -310,7 +316,7 @@ impl MonteCarloBarrierEngine {
                 }) {
                     touched = true;
                     if condition_on_hit && steps.len() - index > 8 {
-                        let asset = scaled_value(spot, terminal)?;
+                        let asset = scaled_cash(spot, terminal);
                         let remaining = dates[index].years_until(expiry);
                         conditioned = Some(lognormal_price(
                             asset,
@@ -332,7 +338,7 @@ impl MonteCarloBarrierEngine {
                     break;
                 }
             }
-            let asset = scaled_value(spot, terminal)?;
+            let asset = scaled_cash(spot, terminal);
             let distance = moneyness + noise;
             let payoff = if distance.abs() < 0.5 {
                 option.strike() * distance.exp_m1()
@@ -340,8 +346,11 @@ impl MonteCarloBarrierEngine {
                 asset - option.strike()
             };
             let intrinsic = (sign * payoff).max(0.0);
-            let weighted =
-                |amount: f64, log_weight: f64| scaled_cash(amount, log_discount + log_weight);
+            let (live_payoff, hit_payoff) = if knock_in {
+                (rebate, intrinsic)
+            } else {
+                (intrinsic, rebate)
+            };
             let (value, first, second) = if let Some(value) = conditioned {
                 (value, 0.0, 0.0)
             } else if let Some((upper_gap, terminal_upper, band)) = double_barrier {
@@ -352,38 +361,9 @@ impl MonteCarloBarrierEngine {
                     steps[0].1,
                     delta || gamma,
                 )?;
-                let rebate = if !knock_in && at_hit {
-                    0.0
-                } else {
-                    option.rebate()
-                };
-                let value = weighted(
-                    intrinsic,
-                    if knock_in {
-                        (-survival).ln_1p()
-                    } else {
-                        survival.ln()
-                    },
-                ) + weighted(
-                    rebate,
-                    if knock_in {
-                        survival.ln()
-                    } else {
-                        (-survival).ln_1p()
-                    },
-                );
-                let difference = (if knock_in { -1.0 } else { 1.0 }) * (intrinsic - rebate);
-                let derivative =
-                    |weight: f64| weighted(difference * weight.signum(), weight.abs().ln());
-                (
-                    value,
-                    if delta || gamma {
-                        derivative(first)
-                    } else {
-                        0.0
-                    },
-                    if gamma { derivative(second) } else { 0.0 },
-                )
+                let value = discount * (live_payoff * survival + hit_payoff * (1.0 - survival));
+                let difference = discount * (live_payoff - hit_payoff);
+                (value, difference * first, difference * second)
             } else if continuous {
                 let distance_to_barrier = terminal_barrier + noise;
                 let live = if up {
@@ -397,29 +377,16 @@ impl MonteCarloBarrierEngine {
                     0.0
                 };
                 let exponent = -barrier.abs() * slope;
-                let survival = if live {
-                    (-exponent.exp_m1()).ln()
-                } else {
-                    f64::NEG_INFINITY
-                };
-                let rebate = if !knock_in && at_hit {
-                    0.0
-                } else {
-                    option.rebate()
-                };
-                let value = weighted(intrinsic, if knock_in { exponent } else { survival })
-                    + weighted(rebate, if knock_in { survival } else { exponent });
+                let hit = exponent.exp();
+                let survival = -exponent.exp_m1();
+                let value = discount * (live_payoff * survival + hit_payoff * hit);
                 let mut first = 0.0;
                 let mut second = 0.0;
-                if (delta || gamma) && slope > 0.0 && exponent > f64::NEG_INFINITY {
-                    let orientation = if knock_in { -1.0 } else { 1.0 };
-                    let difference = orientation * (intrinsic - rebate);
-                    first = weighted(
-                        if up { -difference } else { difference },
-                        exponent + slope.ln(),
-                    );
+                if (delta || gamma) && hit > 0.0 {
+                    let derivative = discount * (live_payoff - hit_payoff) * hit * slope;
+                    first = if up { -derivative } else { derivative };
                     if gamma {
-                        second = weighted(-difference, exponent + 2.0 * slope.ln());
+                        second = -derivative * slope;
                     }
                 }
                 (value, first, second)
@@ -428,14 +395,7 @@ impl MonteCarloBarrierEngine {
                     if touched && !knock_in {
                         knocked_out
                     } else {
-                        weighted(
-                            if touched == knock_in {
-                                intrinsic
-                            } else {
-                                option.rebate()
-                            },
-                            0.0,
-                        )
+                        discount * if touched { hit_payoff } else { live_payoff }
                     },
                     0.0,
                     0.0,

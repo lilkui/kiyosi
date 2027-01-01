@@ -460,9 +460,6 @@ fn negligible_wing(
     let xi = model.vol_of_vol();
     let variance =
         time * (model.initial_variance() + (0.5 * time * kappa) * model.long_run_variance());
-    if !variance.is_finite() {
-        return false;
-    }
     // Short expiries can require high orders even when the Riccati bound is valid.
     let mut upper = (0.5 * (distance / variance - 1.0))
         .round()
@@ -744,9 +741,6 @@ fn difference_from_black(log_heston: Complex64, log_black: f64) -> Complex64 {
 
 fn affine_tail_decay(model: &HestonParameters, time: f64, frequency: f64) -> f64 {
     let xi_squared = model.vol_of_vol().powi(2);
-    if !xi_squared.is_normal() {
-        return 0.0;
-    }
     let (b, discriminant) = riccati_terms(model, frequency);
     let b = b.re;
     // The real part of the Riccati square root increases with frequency and
@@ -754,7 +748,7 @@ fn affine_tail_decay(model: &HestonParameters, time: f64, frequency: f64) -> f64
     let a =
         (0.5 * discriminant.norm() + 0.5 * discriminant.re).sqrt() * (1.0 - 64.0 * f64::EPSILON);
     let elapsed = a * time;
-    if !elapsed.is_finite() || elapsed < 1.0 || a <= b.abs() {
+    if elapsed < 1.0 || a <= b.abs() {
         return 0.0;
     }
     // For d = sqrt(discriminant) and g = (b_complex - d)/(b_complex + d),
@@ -886,11 +880,9 @@ fn panel(f: &mut Integrand<'_>, left: f64, right: f64) -> Result<Panel> {
         // Both modulus bounds decrease with frequency. Integrate the payoff
         // denominator without sampling panels that cannot resolve the phase.
         let upper = f.frequency_scale * right / (1.0 - right);
-        let angle = if upper.is_finite() && frequency_width.is_finite() {
-            (0.5 * (frequency_width / upper)).atan2(frequency + 0.25 / upper)
-        } else {
-            0.5_f64.atan2(frequency)
-        };
+        // Cancel the common (1 - right) denominator, including the infinite endpoint.
+        let relative_width = (right - left) / (right * (1.0 - left));
+        let angle = (0.5 * relative_width).atan2(frequency + 0.25 / upper);
         if let Some(remaining) = f.batch_work {
             charge_batch_work(remaining, 1)?;
         }

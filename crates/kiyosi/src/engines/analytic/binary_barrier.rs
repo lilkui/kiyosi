@@ -273,7 +273,7 @@ impl Contract<'_> {
                 };
                 return surviving_band_value(
                     [strike_normal, span.copysign(band_normal)],
-                    log_distance,
+                    distance,
                     band_normal.abs() - span,
                     (amount, discount),
                 );
@@ -288,7 +288,7 @@ impl Contract<'_> {
         {
             return surviving_band_value(
                 [strike_normal, band_normal],
-                ratio.abs().ln() - width.ln(),
+                distance,
                 shift / width,
                 (amount, discount),
             );

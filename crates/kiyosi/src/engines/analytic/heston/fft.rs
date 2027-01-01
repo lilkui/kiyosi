@@ -64,8 +64,7 @@ pub(super) fn price_strikes(
         let moneyness = moneyness(strike);
         let weight = (spot.ln() + dividend).midpoint(strike.ln() + risk).exp() / PI;
         let scale = scaled_cash(spot, dividend).max(scaled_cash(strike, risk));
-        if !moneyness.is_finite()
-            || moneyness.abs() > 16.0
+        if moneyness.abs() > 16.0
             || !weight.is_normal()
             || !scale.is_normal()
             || strike_outside_terminal_spot_bounds(model, time, moneyness, [risk, dividend])

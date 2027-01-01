@@ -293,46 +293,17 @@ impl AverageTerms {
     /// Subtracts the accrued average and an optional constant future spot from the strike.
     #[expect(
         clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        reason = "Time conversion retains the rounded high part and the exact integer remainder."
+        reason = "Time weights use elapsed microseconds as in Timestamp::years_until."
     )]
     pub(crate) fn strike_residual(&self, valuation: Timestamp, strike: f64, spot: f64) -> f64 {
-        // Scale the time weights together so large cash amounts can be multiplied before division.
-        const TIME_SCALE: f64 = 1.0 / (1_u64 << 61) as f64;
-
-        let period = self.averaging_start.micros_until(self.terms.expiry_time());
-        let elapsed = self.averaging_start.micros_until(valuation).min(period);
+        let elapsed = self.averaging_start.micros_until(valuation);
         let Some(realized) = self.realized.filter(|_| elapsed > 0) else {
             return strike - spot;
         };
-        let parts = |micros: i64| {
-            let high = micros as f64;
-            [
-                high * TIME_SCALE,
-                (micros - high as i64) as f64 * TIME_SCALE,
-            ]
-        };
-        let [total, total_low] = parts(period);
-        let [past, past_low] = parts(elapsed);
-        let [future, future_low] = parts(period - elapsed);
-        let full = strike * total;
-        let accrued = realized * past;
-        let remaining = spot * future;
-        let mut difference = Sum::default();
-        for term in [
-            full,
-            -accrued,
-            -remaining,
-            strike.mul_add(total, -full),
-            -realized.mul_add(past, -accrued),
-            -spot.mul_add(future, -remaining),
-            strike * total_low,
-            -realized * past_low,
-            -spot * future_low,
-        ] {
-            difference.add(term);
-        }
-        difference.total() / total
+        let period = self.averaging_start.micros_until(self.terms.expiry_time());
+        // Weight the two price differences to preserve near-strike fixings.
+        (strike - realized).mul_add(elapsed as f64, (strike - spot) * (period - elapsed) as f64)
+            / period as f64
     }
 }
 

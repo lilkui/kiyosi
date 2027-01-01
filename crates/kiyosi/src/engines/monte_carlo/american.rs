@@ -1069,11 +1069,8 @@ impl MonteCarloVanillaEngine {
         });
         let log_discount = parameters.map(|[rate, _, _]| -rate * dt);
         let discount = log_discount.map(f64::exp);
-        if growth
-            .iter()
-            .flatten()
-            .chain(&discount)
-            .any(|v| !v.is_finite())
+        if growth.iter().any(|[drift, _]| !drift.is_finite())
+            || discount.iter().any(|factor| !factor.is_finite())
         {
             return Err(unstable());
         }
@@ -1332,9 +1329,6 @@ impl MonteCarloVanillaEngine {
                             let spot = strike_spot(*spots, index);
                             let strike = strikes[index];
                             *cash *= discount[index];
-                            if !cash.is_finite() {
-                                return Err(unstable());
-                            }
                             if payoff(spot, strike) > 0.0 {
                                 let x = spot / strike;
                                 let square = x * x;

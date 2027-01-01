@@ -1,8 +1,8 @@
 use crate::instruments::monitoring::{Monitoring, validate_life};
 use crate::numerics::{
-    LOG_DENSITY, adaptive_simpson, checked, checked_with_scale, log_add, log_difference,
-    log_interval_mass, log_narrow_interval_mass, log_normal_cdf, log_normal_tail, log_ratio,
-    scaled_cash, scaled_cdf, standardize,
+    LOG_DENSITY, adaptive_simpson, checked, checked_with_scale, log_difference, log_interval_mass,
+    log_narrow_interval_mass, log_normal_cdf, log_normal_tail, log_ratio, scaled_cash, scaled_cdf,
+    standardize,
 };
 use crate::{AnalyticEuropeanEngine, Error, OptionType, PricingContext, PricingEngine, Result};
 use crate::{BarrierOption, RebateTiming};
@@ -441,9 +441,6 @@ pub(super) fn expiry_touch_adjustment(
     let root = time.sqrt();
     let width = sigma * root;
     let terminal = standardize(-forward, sigma, root) + if asset { -0.5 } else { 0.5 } * width;
-    if terminal.is_infinite() {
-        return Ok(0.0);
-    }
     let band = shift / width;
     let lower = terminal * shift.signum();
     let span = band.abs();
@@ -470,7 +467,7 @@ pub(super) fn expiry_touch_adjustment(
     // An initial spot near the shifted wall can make the two masses nearly equal.
     surviving_band_value(
         [terminal, band],
-        initial_wall_distance.ln() - width.ln(),
+        initial_wall_distance / width,
         0.0,
         payment,
     )
@@ -478,27 +475,10 @@ pub(super) fn expiry_touch_adjustment(
 
 pub(super) fn surviving_band_value(
     [strike_normal, band_normal]: [f64; 2],
-    log_initial_wall_distance: f64,
+    initial_wall_distance: f64,
     terminal_wall_distance: f64,
     (amount, discount): (f64, f64),
 ) -> Result<f64> {
-    let wall = strike_normal + band_normal;
-    let peak = 0.0_f64.clamp(strike_normal.min(wall), strike_normal.max(wall));
-    // Factor out the largest density and survival weights before integrating.
-    let log_survival = |log_exponent: f64| {
-        if log_exponent < -36.0 {
-            log_exponent
-        } else {
-            (-(-log_exponent.exp()).exp_m1()).ln()
-        }
-    };
-    let log_band = band_normal.abs().ln();
-    let log_terminal = terminal_wall_distance.abs().ln();
-    let log_crossing = std::f64::consts::LN_2 + log_initial_wall_distance;
-    let survival = |fraction: f64| {
-        log_survival(log_crossing + log_add(log_band + (-fraction).ln_1p(), log_terminal))
-    };
-    let survival_scale = survival(0.0);
     let mass = crate::engines::quadrature::integrate_barrier_band(
         strike_normal,
         band_normal,
@@ -507,12 +487,13 @@ pub(super) fn surviving_band_value(
         } else {
             128
         },
-        |z, fraction| (-0.5 * (z - peak) * (z + peak) + survival(fraction) - survival_scale).exp(),
+        |z, fraction| {
+            let distance = terminal_wall_distance.abs() + band_normal.abs() * (1.0 - fraction);
+            let survival = -(-2.0 * initial_wall_distance * distance).exp_m1();
+            (-0.5 * z * z).exp() * survival
+        },
     )?;
-    checked(scaled_cash(
-        amount,
-        discount - 0.5 * peak * peak + LOG_DENSITY + log_band + survival_scale + mass.ln(),
-    ))
+    checked(scaled_cash(amount, discount + LOG_DENSITY) * band_normal.abs() * mass)
 }
 
 pub(super) fn log_hit_bound(distance: f64, toward: f64, volatility: f64, time: f64) -> f64 {
