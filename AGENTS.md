@@ -14,34 +14,42 @@ Kiyosi is a derivatives pricing library with a standalone Rust core and a Python
 
 ## Build and development
 
-Requires Rust 1.85+ and Python 3.12+. Run commands from the repository root and use a virtual environment for Python.
+Requires Rust 1.85+ and Python 3.12+. Run commands from the repository root using a Python virtual environment.
 
 - Build the Rust core (default workspace member): `cargo build --locked`
-- Build the native extension with Maturin and install the editable Python package with test dependencies: `python -m pip install -e '.[test]'` (rerun after changing Rust code used by Python)
-- Exercise the installed Python API: `python examples/python/european_option.py`
+- Build the native extension with Maturin and install the Python package editable with test dependencies: `python -m pip install -e '.[test]'` (rerun after changing Rust code used by Python)
+- Run the example against the installed Python API: `python examples/python/european_option.py`
 
 ## Coding style
 
 - Use four-space indentation, `snake_case` for modules and functions, and `PascalCase` for types.
 - Keep `_native.pyi` and Python exports in sync with public bindings.
 - Run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
-- CI runs Ruff for Python linting and formatting and ty for the package and typing fixtures. See [the CI workflow](.github/workflows/ci.yml) for exact checks.
+- CI runs Ruff for Python linting and formatting and ty for the package and typing fixtures; see [the CI workflow](.github/workflows/ci.yml) for the exact checks.
 
 ## Documentation
 
-- Describe current behavior in the present tense. Omit transitional language about changes or continuity.
+- Describe current behavior in the present tense; avoid transitional phrasing about changes or continuity.
 - Follow [RFC 1574](https://rust-lang.github.io/rfcs/1574-more-api-documentation-conventions.html) and the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/documentation.html) for Rust API docs.
 - Write Python docstrings in [NumPy style](https://numpydoc.readthedocs.io/en/latest/format.html).
 
+## Numerical stability and performance
+
+- Prioritize accurate prices and Greeks for realistic market inputs, stress scenarios, and boundary cases (expiry, zero volatility, barrier touches).
+- Reject invalid and non-finite inputs at API boundaries. Reuse validated invariants internally and hoist loop-invariant checks when behavior is unchanged.
+- Prefer simple, numerically stable formulas. Keep expensive fallbacks off the common pricing path.
+- Return an explicit error when an engine cannot compute a reliable price, and use `GreekStatus` for unavailable sensitivities where applicable.
+- Add specialized algorithms for extreme inputs or floating-point overflow/underflow only when a practical use case justifies the complexity. Do not expand numerical coverage beyond these priorities without evidence of a practical failure.
+
 ## Testing
 
-Check existing coverage before adding a regression. Put it in the suite that owns the behavior, and use multiple suites only when each catches a different failure.
+Check existing coverage before adding a regression. Put it in the suite that owns the behavior; add it to multiple suites only when each catches a different failure.
 
 ### Placement
 
 - **Rust core (`crates/kiyosi`)**: pricing and risk calculations, convergence, numerical edge cases, and domain rules (validation, calendars, settlement). Use it by default for broad parameter sweeps and numerical reference comparisons.
-- **PyO3 bindings (`crates/kiyosi-python`)**: Rust unit tests for internals you can call directly, such as dispatch helpers.
-- **Python (`python/tests/`)**: imports, signatures, defaults, input conversion, exception mapping, engine dispatch, and return types and fields. Use small end-to-end cases (for example, verify a grid setting reaches the engine in Python and test grid convergence in Rust). Numerical tests requiring Python tools, such as live QuantLib comparisons, also belong here.
+- **PyO3 bindings (`crates/kiyosi-python`)**: Rust unit tests for directly callable internals, such as dispatch helpers.
+- **Python (`python/tests/`)**: imports, signatures, defaults, input conversion, exception mapping, engine dispatch, and return types and fields. Use small end-to-end checks (for example, confirm a grid setting reaches the engine in Python and test grid convergence in Rust). Keep numerical tests that need Python tools, such as live QuantLib comparisons, here too.
 
 ### Conventions
 
@@ -62,12 +70,11 @@ CI checks benchmark case coverage with `unittest`.
 
 ## QuantLib benchmarks
 
-Use `benchmarks/quantlib/` only to compare native Kiyosi and QuantLib latency for the reviewed cases in `cases/` under matching accuracy thresholds. Expand the suite or CLI only for an explicit comparison need, and focus fixes on accuracy, timing fairness, and reproducibility rather than speculative hardening for inputs or workflows outside those cases.
+Use `benchmarks/quantlib/` only to compare native Kiyosi and QuantLib latency for the reviewed cases in `cases/` under matching accuracy thresholds. Expand the suite or CLI only for an explicit comparison need, and do not add hardening for inputs or workflows outside those cases.
 
-- **References**: generate references and calibrate settings offline, treating checked-in files as fixed inputs. When changing a case, verify its references and document reproduction steps in [methodology.md](benchmarks/quantlib/methodology.md).
-- **Checks and limits**: limit case integrity checks to required case IDs, uniqueness, and matching reference families and inputs. Leave financial validation to pricing engines and native adapters, and numerical edge cases to the Rust core. Limit benchmark tests to case integrity, adapter execution, accuracy checks, timing, and reporting.
-- **Timing and reporting**: preserve native timing, warmups, adaptive batches, and alternating paired samples. Record raw samples, settings, build and machine details, and failures needed to reproduce and interpret results. Publish a latency ratio only when both adapters pass every applicable price and Greeks check across validation, adaptive batching, and timing (including multi-seed Monte Carlo checks where applicable), with reference uncertainty in each error budget.
-- **Runner changes**: after simplifying the runner, verify the full checked-in suite against the previous version.
+- **References**: treat checked-in `cases/` and `references/` as fixed inputs. Generate or recalibrate them offline and document reproduction steps in [methodology.md](benchmarks/quantlib/methodology.md).
+- **Scope**: keep case checks to required IDs, uniqueness, and matching reference families/inputs. Keep benchmark tests to case integrity, adapter execution, accuracy, timing, and reporting. Leave financial validation to engines/adapters and numerical edge cases to the Rust core.
+- **Invariants**: preserve the timing fairness, reproducibility metadata, and accuracy-gating rules in [README.md](benchmarks/quantlib/README.md) (never emit a `ratio` when a required check fails). When simplifying the runner, verify the full checked-in suite against the previous version.
 
 ## Workflow
 
