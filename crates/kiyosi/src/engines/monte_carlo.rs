@@ -1356,14 +1356,14 @@ impl PricingEngine for MonteCarloVanillaEngine {
         use crate::risk::numerical::{complete_greeks_with_pair, greek_scenarios};
 
         let scalar = || crate::numerical_greeks(self, option, context, request, settings);
+        if request == GreeksRequest::new([]) {
+            return scalar();
+        }
         let rate_applicability = |scenario: &PricingContext| {
             <Self as PricingEngine>::validate_applicability(self, scenario)
         };
         rate_applicability(context)?;
         settings.validate()?;
-        if request == GreeksRequest::new([]) {
-            return scalar();
-        }
         let EuropeanPayoff::Sampled(base) = EuropeanPayoff::new(option, context)? else {
             return scalar();
         };

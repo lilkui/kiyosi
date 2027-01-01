@@ -514,9 +514,6 @@ fn american_curve(
     let drift_step = drift / intervals;
     let discount = -rate * time / intervals;
     let extent = settings.integration_standard_deviations * width + drift.abs();
-    if !discount.is_finite() {
-        return Err(invalid_transition());
-    }
     let nodes = integration_nodes(-extent, extent, settings.asset_step_count, &[0.0], 1)?;
     let mut cache = TransitionCache::new(&nodes, nodes.capacity(), 1, settings.asset_step_count)?;
     // Narrow transitions can require the strike-anchored correction in integrate_terminal.

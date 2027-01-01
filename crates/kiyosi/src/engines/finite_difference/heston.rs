@@ -1095,7 +1095,7 @@ fn prepare(
     let time = context.valuation_time().years_until(expiry);
     let model = context.model_parameters().as_heston()?;
     let width = integrated_variance(model, time).sqrt();
-    let concentrated_scale = (0.01 * width).max(f64::EPSILON);
+    let concentrated_scale = 0.01 * width;
     let drift_dominated = drift_dominated_grid(payoff, settings, model, time, width);
     let shift = if drift_dominated && model.risk_free_curve() != model.dividend_curve() {
         carry_grid_shift(context, expiry, width, model.vol_of_vol() * time)?
@@ -1106,35 +1106,37 @@ fn prepare(
         let strike = scaled_cash(payoff.strike, -carry);
         let scale = strike.max(context.spot_price());
         let original_strike = payoff.strike / scale;
-        if strike.is_normal() && original_strike.is_finite() && original_strike > 0.0 {
-            // Shifting log spot by the accumulated carry removes drift on the
-            // zero-variance row. Discount at the dividend rate to absorb the
-            // corresponding change in payoff units.
-            let adjusted_model = model.replace(HestonParameterChanges {
-                risk_free_rate: Some(model.dividend_curve().clone().into()),
-                ..Default::default()
-            })?;
-            let adjusted_context = context.replace(PricingContextChanges {
-                model_parameters: Some(adjusted_model.into()),
-                ..Default::default()
-            })?;
-            let mut state = solve(
-                &adjusted_context,
-                Payoff { strike, ..payoff },
-                Some(concentrated_scale),
-            )?;
-            if let HestonState::Grid { payoff, .. } = &mut state {
-                // Query-time bounds and parity use the original contract.
-                payoff.strike = original_strike;
-            }
-            return Ok(state);
+        if !original_strike.is_finite() || original_strike == 0.0 {
+            return Err(unstable());
         }
+        // Shifting log spot by the accumulated carry removes drift on the
+        // zero-variance row. Discount at the dividend rate to absorb the
+        // corresponding change in payoff units.
+        let adjusted_model = model.replace(HestonParameterChanges {
+            risk_free_rate: Some(model.dividend_curve().clone().into()),
+            ..Default::default()
+        })?;
+        let adjusted_context = context.replace(PricingContextChanges {
+            model_parameters: Some(adjusted_model.into()),
+            ..Default::default()
+        })?;
+        let mut state = solve(
+            &adjusted_context,
+            Payoff { strike, ..payoff },
+            Some(concentrated_scale),
+        )?;
+        if let HestonState::Grid { payoff, .. } = &mut state {
+            // Query-time bounds and parity use the original contract.
+            payoff.strike = original_strike;
+        }
+        Ok(state)
+    } else {
+        solve(
+            context,
+            payoff,
+            (drift_dominated && width <= NARROW_CARRY_GRID_WIDTH).then_some(concentrated_scale),
+        )
     }
-    solve(
-        context,
-        payoff,
-        (drift_dominated && width <= NARROW_CARRY_GRID_WIDTH).then_some(concentrated_scale),
-    )
 }
 
 fn adjoint_work(assets: u64, rows: u64, steps: u64, expiries: u64, strikes: u64) -> u64 {
@@ -1363,7 +1365,7 @@ fn prepare_batch(
             .first()
             .map_or(width, |&first| integrated_variance(model, first).sqrt());
         let asset_scale = concentrated_scale.unwrap_or(if front_width < 0.04 {
-            (0.3 * front_width).max(f64::EPSILON)
+            0.3 * front_width
         } else {
             0.06
         });

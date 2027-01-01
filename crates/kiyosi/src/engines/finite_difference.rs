@@ -616,8 +616,7 @@ fn solve_model<D: Diffusion>(
         if width > 0.0 && resolve_drift {
             space.resolve_drift_band(payoff.strike, carry, width)?;
         } else if narrow || concentrate || payoff.is_american() || !D::LOCAL {
-            let scale = (0.3 * width).max(f64::EPSILON);
-            grid::concentrate(&mut space, vec![rollback_payoff.strike], scale)?;
+            grid::concentrate(&mut space, vec![rollback_payoff.strike], 0.3 * width)?;
         }
     }
     let mut startup = Vec::new();
