@@ -3,15 +3,13 @@
 import statistics
 import time
 
+from calibrate_monte_carlo import calibration_trial
 from calibrate_numerical import NUMERICAL_REFERENCE, load_american_reference
 from run import (
     HERE,
-    accuracy,
     calibration_adapters,
     load_calibration_inputs,
-    native,
     print_seed_ensemble,
-    seed_ensemble,
     validate_reference,
     write_calibration_report,
 )
@@ -76,34 +74,19 @@ def main():
             )
         baseline = None
         for dimension, scenario, refinement in profiles:
-            profile = scenario["profiles"][backend] | refinement
-            experiment = scenario | {"profiles": {backend: profile}}
-            ensemble = seed_ensemble(
-                experiment,
-                reference,
-                executable,
-                backend,
-                warmup=libraries[backend].get("skip_warmup") is not True,
+            row = calibration_trial(
+                scenario, reference, executable, backend, libraries[backend], refinement
             )
-            timing = native(executable, experiment, backend, 1)
-            row = {
-                "case_id": experiment["id"],
-                "backend": backend,
-                "dimension": dimension,
-                "profile": profile,
-                "seed_ensemble": ensemble,
-                "timing_seed_accuracy": accuracy(
-                    timing["price"], reference, experiment["error_budget"]
-                ),
-            }
+            row.update(case_id=scenario["id"], dimension=dimension)
+            ensemble = row["seed_ensemble"]
             if dimension == "baseline":
                 if not ensemble["passed"]:
                     raise RuntimeError(
-                        f"selected {experiment['id']}/{backend} profile failed the seed ensemble"
+                        f"selected {scenario['id']}/{backend} profile failed the seed ensemble"
                     )
                 if not row["timing_seed_accuracy"]["passed"]:
                     raise RuntimeError(
-                        f"selected {experiment['id']}/{backend} profile failed the timing seed"
+                        f"selected {scenario['id']}/{backend} profile failed the timing seed"
                     )
             if dimension == "pricing_paths":
                 baseline = ensemble
@@ -121,7 +104,7 @@ def main():
                     "maximum_absolute": max(map(abs, deltas)),
                 }
             document["experiments"].append(row)
-            print_seed_ensemble(experiment["id"], backend, dimension, ensemble)
+            print_seed_ensemble(scenario["id"], backend, dimension, ensemble)
 
     document["wall_seconds"] = time.monotonic() - started
     document["selection_rule"] = "Configured profiles pass both accuracy gates."

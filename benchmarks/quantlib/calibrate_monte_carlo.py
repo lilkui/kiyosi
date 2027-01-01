@@ -39,6 +39,26 @@ def analytic_checks(cases, references, executables):
     return rows
 
 
+def calibration_trial(
+    case, reference, executable, backend, info, refinement, *, repeat=False
+):
+    """Measure the seed ensemble and timing seed for one refined profile."""
+    profile = case["profiles"][backend] | refinement
+    experiment = case | {"profiles": {backend: profile}}
+    warmup = info.get("skip_warmup") is not True
+    ensemble = seed_ensemble(experiment, reference, executable, backend, warmup=warmup)
+    price = native(executable, experiment, backend, 1)["price"]
+    row = {
+        "backend": backend,
+        "profile": profile,
+        "seed_ensemble": ensemble,
+        "timing_seed_accuracy": accuracy(price, reference, case["error_budget"]),
+    }
+    if repeat:
+        row["repeatable"] = price == native(executable, experiment, backend, 1)["price"]
+    return row
+
+
 def main():
     started = time.monotonic()
     destination = HERE / "calibration/monte_carlo.json"
@@ -51,7 +71,9 @@ def main():
     selected_profiles = {}
     for case in cases.values():
         selected = {}
+        reference = references[case["id"]]
         for backend, executable in executables.items():
+            info = libraries[backend]
             quantlib_barrier = (
                 backend == "quantlib" and case["family"] == "mc_barrier_bsm"
             )
@@ -64,29 +86,11 @@ def main():
                     {"path_count": 262144, "step_count": steps} for steps in (2, 4, 8)
                 )
             for refinement in profiles:
-                profile = case["profiles"][backend] | refinement
-                experiment = case | {"profiles": {backend: profile}}
-                ensemble = seed_ensemble(
-                    experiment,
-                    references[case["id"]],
-                    executable,
-                    backend,
-                    warmup=libraries[backend].get("skip_warmup") is not True,
+                row = calibration_trial(
+                    case, reference, executable, backend, info, refinement, repeat=True
                 )
-                timing_batch = native(executable, experiment, backend, 1)
-                repeat = native(executable, experiment, backend, 1)
-                row = {
-                    "id": case["id"],
-                    "backend": backend,
-                    "profile": profile,
-                    "seed_ensemble": ensemble,
-                    "timing_seed_accuracy": accuracy(
-                        timing_batch["price"],
-                        references[case["id"]],
-                        case["error_budget"],
-                    ),
-                    "repeatable": timing_batch["price"] == repeat["price"],
-                }
+                row["id"] = case["id"]
+                ensemble = row["seed_ensemble"]
                 rows.append(row)
                 if (
                     refinement.get("step_count", 1) == 1

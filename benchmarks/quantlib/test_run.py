@@ -2619,9 +2619,9 @@ class ReportWriteTests(unittest.TestCase):
             }
 
         with (
+            patch.object(calibrate_american_monte_carlo, "HERE", root),
             patch.multiple(
-                calibrate_american_monte_carlo,
-                HERE=root,
+                calibrate_monte_carlo,
                 seed_ensemble=sample,
                 native=lambda *_: {"price": 7.0},
             ),
@@ -2763,9 +2763,9 @@ class ReportWriteTests(unittest.TestCase):
                     return {"price": 7.04995 if scenario is parallel else 7.09995}
 
                 with (
+                    patch.object(calibrate_american_monte_carlo, "HERE", root),
                     patch.multiple(
-                        calibrate_american_monte_carlo,
-                        HERE=root,
+                        calibrate_monte_carlo,
                         seed_ensemble=ensemble,
                         native=price,
                     ),
@@ -2813,6 +2813,7 @@ class ReportWriteTests(unittest.TestCase):
                     )
                     for backend, trial in parallel_trials.items():
                         self.assertEqual(trial["profile"], parallel["profiles"][backend])
+                        self.assertNotIn("repeatable", trial)
                         self.assertTrue(trial["seed_ensemble"]["passed"])
                         self.assertTrue(trial["timing_seed_accuracy"]["passed"])
                     self.assertEqual(
