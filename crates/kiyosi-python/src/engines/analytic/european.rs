@@ -6,9 +6,11 @@ use pyo3::prelude::*;
 fn short(context: &kiyosi::PricingContext) -> ShortPricing {
     // Native Greeks use point lookups. Zero-volatility stencils can inspect curve knots.
     if matches!(context.model_parameters(), kiyosi::ModelParameters::BlackScholesMerton(model)
-        if model.volatility() > 0.0)
+        if model.volatility() > 0.0
+            || (model.risk_free_curve().nodes().is_empty()
+                && model.dividend_curve().nodes().is_empty()))
     {
-        ShortPricing::Bounded
+        ShortPricing::AnalyticEuropean
     } else {
         ShortPricing::Scalar
     }
@@ -42,6 +44,27 @@ mod tests {
     use super::*;
     use crate::engines::{NativeGreeksRequest, NumericalGreeksRequest, ScalarRequest};
     use kiyosi::{BlackScholesMertonParameters, Date, RateTermStructure};
+
+    #[test]
+    fn flat_european_solves_dispatch_inline_with_bounded_iterations() -> kiyosi::Result<()> {
+        let solver = |settings| ScalarRequest::ImpliedVolatility {
+            observed_price: 10.0,
+            settings,
+        };
+        for volatility in [0.0, 0.2] {
+            let context = kiyosi::PricingContext::new(
+                BlackScholesMertonParameters::new(0.05, 0.02, volatility)?,
+                100.0,
+                Date::new(2025, 1, 1)?.start_of_day(),
+            )?;
+            let mut settings = kiyosi::ImpliedVolatilitySettings::new(0.1, 0.4);
+            assert!(short(&context).allows_inline(solver(settings), &context));
+            assert!(!ShortPricing::Scalar.allows_inline(solver(settings), &context));
+            settings.max_iterations += 1;
+            assert!(!short(&context).allows_inline(solver(settings), &context));
+        }
+        Ok(())
+    }
 
     #[test]
     fn native_european_greeks_dispatch_inline_with_dense_curves() -> kiyosi::Result<()> {

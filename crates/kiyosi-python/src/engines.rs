@@ -178,7 +178,7 @@ const SHORT_CURVE_NODES: usize = 1024;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShortPricing {
     Never,
-    Bounded,
+    AnalyticEuropean,
     WholeCurves,
     Scalar,
     ScalarOnly,
@@ -204,7 +204,16 @@ impl ShortPricing {
             return true;
         }
         let short = match self {
-            Self::Bounded => true,
+            Self::AnalyticEuropean if request.is_short_solver() => {
+                let model = context.model_parameters();
+                return matches!(
+                    model.variance_time_convention(),
+                    kiyosi::VarianceTimeConvention::Actual365Fixed
+                ) && [model.risk_free_curve(), model.dividend_curve()]
+                    .iter()
+                    .all(|curve| curve.nodes().is_empty() && curve.calendar_quote().is_none());
+            }
+            Self::AnalyticEuropean => true,
             Self::WholeCurves | Self::Scalar => {
                 let model = context.model_parameters();
                 [model.risk_free_curve(), model.dividend_curve()]
@@ -259,6 +268,9 @@ pub(crate) enum ScalarRequest {
 }
 
 pub(crate) trait PricingRequest<R>: Copy + Sync {
+    fn is_short_solver(self) -> bool {
+        false
+    }
     fn is_single_price(self) -> bool {
         false
     }
@@ -274,6 +286,11 @@ pub(crate) trait PricingRequest<R>: Copy + Sync {
 }
 
 impl PricingRequest<f64> for ScalarRequest {
+    fn is_short_solver(self) -> bool {
+        matches!(self, Self::ImpliedVolatility { settings, .. }
+            if settings.max_iterations <= kiyosi::ImpliedVolatilitySettings::DEFAULT_MAX_ITERATIONS)
+    }
+
     fn is_single_price(self) -> bool {
         matches!(self, Self::Price)
     }
