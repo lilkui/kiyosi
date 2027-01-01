@@ -237,6 +237,23 @@ fn expiry_short_pricing(
     }
 }
 
+fn range_accrual_short_pricing(
+    option: &kiyosi::RangeAccrualOption,
+    context: &kiyosi::PricingContext,
+) -> ShortPricing {
+    let valuation = context.valuation_time();
+    if valuation >= option.expiry_time() {
+        return expiry_short_pricing(option, context);
+    }
+    let times = option.observation_schedule().times();
+    let remaining = times.len() - times.partition_point(|&time| time <= valuation);
+    if remaining <= 512 {
+        ShortPricing::ScalarOnly
+    } else {
+        ShortPricing::Never
+    }
+}
+
 pub(crate) fn evaluate<I: kiyosi::instruments::OptionContract + Sync, R: Send>(
     py: Python<'_>,
     engine: &(impl kiyosi::PricingEngine<I> + Sync),
@@ -457,15 +474,6 @@ mod tests {
         let european = EuropeanOption::new(OptionType::Call, 100.0, start, expiry)?;
         let american = AmericanOption::new(OptionType::Put, 100.0, start, expiry)?;
         let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, expiry)?;
-        let range = RangeAccrualOption::new(RangeAccrualTerms::new(
-            100.0,
-            0.12,
-            90.0,
-            110.0,
-            start,
-            expiry,
-            TimeOfDay::new(0, 0, 0, 0)?,
-        ))?;
         let times = (1..=1025)
             .map(|day| start.add_days(day))
             .collect::<kiyosi::Result<Vec<_>>>()?;
@@ -496,11 +504,39 @@ mod tests {
                 assert_eq!(policy.allows_inline(SeededPriceRequest, &context), inline);
                 assert_eq!(policy.allows_inline(StatisticsRequest, &context), inline);
             }
-            assert_eq!(
-                expiry_short_pricing(&range, &context)
-                    .allows_inline(ScalarRequest::Price, &context),
-                inline
-            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn range_accrual_dispatch_counts_only_future_fixings() -> kiyosi::Result<()> {
+        let start = Date::new(2025, 1, 1)?.start_of_day();
+        let expiry = start.add_days(730)?;
+        let option = RangeAccrualOption::new(RangeAccrualTerms::new(
+            100.0,
+            0.12,
+            90.0,
+            110.0,
+            start,
+            expiry,
+            TimeOfDay::new(0, 0, 0, 0)?,
+        ))?;
+        let times = option.observation_schedule().times();
+        let cutoff = times[times.len() - 513];
+        let model = BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?;
+        let greeks = NativeGreeksRequest {
+            request: kiyosi::GreeksRequest::all(),
+            settings: Default::default(),
+        };
+        for (time, inline) in [
+            (cutoff.add_micros(-1)?, false),
+            (cutoff, true),
+            (expiry, true),
+        ] {
+            let context = kiyosi::PricingContext::new(model.clone(), 100.0, time)?;
+            let policy = range_accrual_short_pricing(&option, &context);
+            assert_eq!(policy.allows_inline(ScalarRequest::Price, &context), inline);
+            assert_eq!(policy.allows_inline(greeks, &context), time == expiry);
         }
         Ok(())
     }

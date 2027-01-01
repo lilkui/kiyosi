@@ -12,5 +12,5 @@ analytic_engine!(
     AnalyticRangeAccrualEngine,
     PyRef<'_, RangeAccrualOption>,
     with_contract,
-    |option, context| crate::engines::expiry_short_pricing(&option.0, context)
+    |option, context| crate::engines::range_accrual_short_pricing(&option.0, context)
 );
