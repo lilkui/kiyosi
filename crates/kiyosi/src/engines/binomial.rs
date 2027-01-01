@@ -861,6 +861,11 @@ fn native(
     };
     if no_early_exercise {
         crate::cancellation::check()?;
+        // When even the least favorable node pays, differencing slopes only adds roundoff.
+        let linear = tail_level > 0
+            && !payoff.is_digital()
+            && payoff.sign * log_ratio(spot, payoff.strike) >= steps as f64 * width;
+        let tail_level = if linear { 0 } else { tail_level };
         let mut visits = 0;
         let terminal = terminal_tail_levels(
             payoff,
@@ -910,6 +915,20 @@ fn native(
                 log_payoffs[node]
             })?
         };
+        let price = if payoff.is_american() {
+            price.max(payoff.value(spot))
+        } else {
+            price
+        };
+        if linear {
+            let mut result = PricingResult::new(price)?;
+            let delta = payoff.sign * (-dividend * dt * (steps - 1) as f64).exp();
+            result.set(request, Greek::Delta, delta)?;
+            if steps >= 2 {
+                result.set(request, Greek::Gamma, 0.0)?;
+            }
+            return Ok(result);
+        }
         let first = if tail_level == 2 {
             [
                 discount.rollback(second[0], second[1], p),
@@ -917,11 +936,6 @@ fn native(
             ]
         } else {
             [second[0], second[1]]
-        };
-        let price = if payoff.is_american() {
-            price.max(payoff.value(spot))
-        } else {
-            price
         };
         return tree_result(
             price,

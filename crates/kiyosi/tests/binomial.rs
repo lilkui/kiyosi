@@ -54,6 +54,28 @@ fn flat_curve_knots_do_not_limit_binomial_batch_time_resolution() -> Result<()> 
 }
 
 #[test]
+fn linear_terminal_payoffs_have_exact_node_slopes_near_expiry() -> Result<()> {
+    let (start, end) = dates();
+    let engine = CoxRossRubinsteinVanillaEngine::default();
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    for (expiry, sigma, dividend) in [(start.add_micros(10)?, 0.2, 0.0), (end, 0.001, 0.02)] {
+        let context = market(100.0, dividend, dividend, sigma);
+        // The first tree level has 255 of 256 discount periods left.
+        let slope = (-dividend * 255.0 / 256.0).exp();
+        for (direction, strike, sign) in [
+            (OptionType::Call, 90.0, 1.0),
+            (OptionType::Put, 110.0, -1.0),
+        ] {
+            let option = EuropeanOption::new(direction, strike, start, expiry)?;
+            let result = engine.price_with_greeks(&option, &context, request)?;
+            assert!((result.require(Greek::Delta)? - sign * slope).abs() < 1e-14);
+            assert_eq!(result.require(Greek::Gamma)?, 0.0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn european_tree_preserves_tiny_terminal_price_moves() -> Result<()> {
     let (start, end) = dates();
     let spot = 1e12;
