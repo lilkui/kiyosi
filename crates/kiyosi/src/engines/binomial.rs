@@ -390,7 +390,7 @@ fn banded_american(
     // Each side of the centered walk has a maximal Hoeffding bound of
     // exp(-2*r²/steps). Two extra nodes cover the first two Greek levels.
     let radius = (0.5 * steps as f64 * log_bound.max(0.0)).sqrt().ceil() + 2.0;
-    if !radius.is_finite() || 2.0 * radius >= steps as f64 {
+    if 2.0 * radius >= steps as f64 {
         return Ok(None);
     }
     let radius = radius as usize;
