@@ -227,9 +227,6 @@ impl SpatialGrid {
         let low = log_ratio(lower, reference);
         let high = log_ratio(upper, reference);
         let spacing = (high - low) / f64::from(count);
-        if !spacing.is_finite() || spacing <= 0.0 {
-            return Err(invalid_grid("finite-difference spacing is invalid"));
-        }
         let mut grid = Self {
             lower,
             upper,
