@@ -17,7 +17,7 @@ use crate::numerics::{checked_with_scale, discounted_product, log_ratio, scaled_
 use crate::{
     AmericanOption, Error, EuropeanOption, GreeksRequest, HestonParameterChanges, HestonParameters,
     PricingContext, PricingContextChanges, PricingEngine, PricingResult, Result, Timestamp,
-    VanillaOptionChanges, instruments::OptionContract,
+    instruments::OptionContract,
 };
 
 use super::edge_weights::{self, EdgeWeights};
@@ -337,12 +337,8 @@ impl FiniteDifferenceHestonVanillaEngine {
         expiries: &[Timestamp],
         strikes: &[f64],
     ) -> Result<Vec<Vec<f64>>> {
-        context.model_parameters().as_heston()?;
-        let Some(super::SurfaceAxes {
-            ordered,
-            end,
-            strike_range,
-        }) = super::surface_axes(
+        let model = context.model_parameters().as_heston()?;
+        let Some(axes) = super::surface_axes(
             template,
             context,
             expiries,
@@ -353,44 +349,28 @@ impl FiniteDifferenceHestonVanillaEngine {
             return Ok(vec![Vec::new(); expiries.len()]);
         };
         super::quote_surface_strikes(strikes, |strikes| {
-            self.european_surface_rows(
-                template,
-                context,
-                expiries,
-                strikes,
-                &ordered,
-                end,
-                strike_range,
-            )
+            self.european_surface_rows(template, context, model, expiries, strikes, axes)
         })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Validates the original axes before compressing strikes."
-    )]
     fn european_surface_rows(
         &self,
         template: &EuropeanOption,
         context: &PricingContext,
+        model: &HestonParameters,
         expiries: &[Timestamp],
         strikes: &[f64],
-        ordered: &[Timestamp],
-        end: Timestamp,
-        strike_range: [f64; 2],
+        super::SurfaceAxes {
+            ordered,
+            end,
+            strike_range,
+        }: super::SurfaceAxes,
     ) -> Result<Vec<Vec<f64>>> {
-        let model = context.model_parameters().as_heston()?;
         let valuation = context.valuation_time();
         let first = strikes[0];
         let rest = &strikes[1..];
         let payoff = Payoff::vanilla(template.option_type(), first, false);
-        let contract = |expiry, strike| {
-            template.replace(VanillaOptionChanges {
-                expiry_time: Some(expiry),
-                strike: Some(strike),
-                ..Default::default()
-            })
-        };
+        let contract = |expiry| template.at_expiry(expiry).at_strike(first);
         let live = ordered.partition_point(|&expiry| expiry <= valuation);
         let remaining = &ordered[live..];
         // The shared forward grid needs 24 resolvable startup steps before its first quote.
@@ -450,11 +430,15 @@ impl FiniteDifferenceHestonVanillaEngine {
         let budget = RollbackWork::default();
         let mut surface = Vec::new();
         let extend_independent = |surface: &mut Vec<f64>, expiries: &[Timestamp]| -> Result<()> {
+            if !expiries.is_empty() {
+                super::validate_finite_difference_strike_batch_size(strikes.len())?;
+            }
             for &expiry in expiries {
-                let option = contract(expiry, first)?;
-                surface.extend(price_strikes(
+                let option = contract(expiry);
+                surface.extend(price_distinct_strikes(
                     &option,
                     context,
+                    model,
                     payoff,
                     self.settings,
                     strikes,
@@ -479,7 +463,7 @@ impl FiniteDifferenceHestonVanillaEngine {
                 .iter()
                 .map(|&expiry| valuation.years_until(expiry))
                 .collect::<Vec<_>>();
-            let option = contract(end, first)?;
+            let option = contract(end);
             match prepare_batch(
                 &option,
                 context,
@@ -502,9 +486,11 @@ impl FiniteDifferenceHestonVanillaEngine {
                         let mut recovered = if missing.is_empty() {
                             Vec::new()
                         } else {
-                            price_strikes(
-                                &contract(expiry, first)?,
+                            super::validate_finite_difference_strike_batch_size(missing.len())?;
+                            price_distinct_strikes(
+                                &contract(expiry),
                                 context,
+                                model,
                                 payoff,
                                 self.settings,
                                 &missing,
@@ -529,7 +515,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         }
         super::assemble_surface_rows(
             expiries,
-            ordered,
+            &ordered,
             live,
             strikes,
             |strike| {
@@ -649,8 +635,7 @@ impl<'a> EuropeanSpotBound<'a> {
             return Ok(None);
         }
         crate::cancellation::check()?;
-        let risk = model.risk_free_curve().log_factor(start, expiry)?;
-        let dividend = model.dividend_curve().log_factor(start, expiry)?;
+        let (risk, dividend) = context.log_discounts(expiry)?;
         Ok(Some(Self {
             context,
             model,
@@ -828,19 +813,14 @@ fn with_grid_retry<T>(
     let narrow = variance <= NARROW_EUROPEAN_VARIANCE;
     let payoff_bound_failure = matches!(quote, Err(crate::Error::NonConvergence(_)));
     if narrow && payoff_bound_failure {
-        let [risk, dividend] = [model.risk_free_curve(), model.dividend_curve()]
-            .map(|curve| curve.log_factor(context.valuation_time(), expiry));
+        let (risk, dividend) = context.log_discounts(expiry)?;
         let in_the_money = if payoff.sign > 0.0 {
             std::cmp::Ordering::Greater
         } else {
             std::cmp::Ordering::Less
         };
-        if context.forward_spot_cmp(
-            expiry,
-            least_favorable_spot,
-            payoff.strike,
-            dividend? - risk?,
-        ) == Some(in_the_money)
+        if context.forward_spot_cmp(expiry, least_favorable_spot, payoff.strike, dividend - risk)
+            == Some(in_the_money)
         {
             let opposite = Payoff {
                 sign: -payoff.sign,
@@ -908,8 +888,22 @@ fn price_strikes(
     if strikes.is_empty() {
         return Ok(Vec::new());
     }
-    let expiry = option.expiry_time();
     crate::engines::validate_strikes(strikes)?;
+    crate::engines::quote_distinct_strikes(strikes, |unique| {
+        price_distinct_strikes(option, context, model, payoff, settings, unique, budget)
+    })
+}
+
+fn price_distinct_strikes(
+    option: &impl OptionContract,
+    context: &PricingContext,
+    model: &HestonParameters,
+    payoff: Payoff,
+    settings: HestonFiniteDifferenceSettings,
+    strikes: &[f64],
+    budget: &RollbackWork,
+) -> Result<Vec<f64>> {
+    let expiry = option.expiry_time();
     if context.valuation_time() == expiry {
         let spot = context.spot_price();
         return strikes
@@ -934,32 +928,30 @@ fn price_strikes(
             })
             .collect();
     }
-    crate::engines::quote_distinct_strikes(strikes, |unique| {
-        let price_grid =
-            |strikes| grid_strike_prices(option, context, payoff, settings, strikes, budget);
-        if !payoff.is_american() {
-            if let Some(bound) = EuropeanSpotBound::new(context, model, expiry, settings)? {
-                let mut prices = vec![0.0; unique.len()];
-                let mut pending = Vec::new();
-                let mut positions = Vec::new();
-                for (index, &strike) in unique.iter().enumerate() {
-                    crate::cancellation::check()?;
-                    if let Some(price) = bound.price(option, Payoff { strike, ..payoff }, budget)? {
-                        prices[index] = price;
-                    } else {
-                        pending.push(strike);
-                        positions.push(index);
-                    }
-                }
-                for (index, price) in positions.into_iter().zip(price_grid(&pending)?) {
-                    crate::cancellation::check()?;
+    let price_grid =
+        |strikes| grid_strike_prices(option, context, payoff, settings, strikes, budget);
+    if !payoff.is_american() {
+        if let Some(bound) = EuropeanSpotBound::new(context, model, expiry, settings)? {
+            let mut prices = vec![0.0; strikes.len()];
+            let mut pending = Vec::new();
+            let mut positions = Vec::new();
+            for (index, &strike) in strikes.iter().enumerate() {
+                crate::cancellation::check()?;
+                if let Some(price) = bound.price(option, Payoff { strike, ..payoff }, budget)? {
                     prices[index] = price;
+                } else {
+                    pending.push(strike);
+                    positions.push(index);
                 }
-                return Ok(prices);
             }
+            for (index, price) in positions.into_iter().zip(price_grid(&pending)?) {
+                crate::cancellation::check()?;
+                prices[index] = price;
+            }
+            return Ok(prices);
         }
-        price_grid(unique)
-    })
+    }
+    price_grid(strikes)
 }
 
 fn grid_strike_prices(
@@ -995,7 +987,7 @@ fn grid_strike_prices(
         }
     }
     let shared = if share {
-        let anchor = super::solution::at_spot(context, high)?;
+        let anchor = context.at_spot(high);
         match prepare(option, &anchor, payoff, settings, low, Some(budget)) {
             Ok(state) => Some(state),
             Err(crate::Error::ComputationFailure(_) | crate::Error::NonConvergence(_)) => None,
@@ -1010,7 +1002,7 @@ fn grid_strike_prices(
             crate::cancellation::check()?;
             if let Some(state) = &shared {
                 let ratio = payoff.strike / strike;
-                let query = super::solution::at_spot(context, spot * ratio)?;
+                let query = context.at_spot(spot * ratio);
                 let shared_price = state
                     .price(option, &query)
                     .and_then(|value| crate::numerics::checked(value / ratio));
@@ -2301,8 +2293,8 @@ macro_rules! heston_solution {
                 let model = context.model_parameters().as_heston()?;
                 super::solution::validate_range(&range)?;
                 crate::cancellation::check()?;
-                let anchor = super::solution::at_spot(context, *range.end())?;
-                let low = super::solution::at_spot(context, *range.start())?;
+                let anchor = context.at_spot(*range.end());
+                let low = context.at_spot(*range.start());
                 let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
                 let budget = RollbackWork::default();
                 let mut band = None;

@@ -141,11 +141,11 @@ impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
     ///
     /// Reuses [`crate::numerical_greeks`] validation and propagates [`Self::price`] errors.
     fn price(&self, option: &BarrierOption, context: &PricingContext) -> Result<f64> {
-        self.validate_applicability(context)?;
-        validate_life(option, context)?;
-        if crate::engines::deterministic::enabled(context) {
+        let market = crate::engines::flat_bsm(context)?;
+        if market.2 == 0.0 {
             return crate::engines::deterministic::barrier(option, context);
         }
+        validate_life(option, context)?;
         if let Some(value) = resolved_price(option, context)? {
             return Ok(value);
         }
@@ -155,18 +155,18 @@ impl PricingEngine<BarrierOption> for AnalyticBarrierEngine {
             .future_observation_times(context.valuation_time())
             == [option.expiry_time()]
         {
-            return crate::engines::quadrature::expiry_barrier_price(option, context);
+            return crate::engines::quadrature::expiry_barrier_price(option, context, market.2);
         }
-        analytic_price(option, context)
+        analytic_price(option, context, market)
     }
 }
-fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f64> {
+fn analytic_price(
+    option: &BarrierOption,
+    context: &PricingContext,
+    (rate, dividend, sigma): (f64, f64, f64),
+) -> Result<f64> {
     let t = context.valuation_time().years_until(option.expiry_time());
     let spot = context.spot_price();
-    let model = context.natural_bsm_parameters()?;
-    let rate = model.flat_risk_free_rate()?;
-    let dividend = model.flat_dividend_yield()?;
-    let sigma = model.volatility();
     let upper = option.barrier_type().is_up();
     let knock_in = option.barrier_type().is_knock_in();
     let shift = analytic_log_shift(&option.monitoring, context, sigma)?;
@@ -345,7 +345,12 @@ fn analytic_price(option: &BarrierOption, context: &PricingContext) -> Result<f6
                 settings.asset_step_count = 8192;
             }
             let payoff = crate::engines::quadrature::continuous_barrier_price(
-                option, context, settings, 0.0, shift,
+                option,
+                context,
+                settings,
+                (rate, dividend, sigma),
+                0.0,
+                shift,
             )?;
             return Ok(payoff + rebate());
         }

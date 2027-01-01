@@ -47,8 +47,8 @@ impl MonteCarloDigitalEngine {
         request: GreeksRequest,
         statistics: bool,
     ) -> Result<(PricingResult, Option<f64>)> {
-        self.validate_applicability(context)?;
-        if crate::engines::deterministic::enabled(context) {
+        let (rate, dividend, sigma) = crate::engines::flat_bsm(context)?;
+        if sigma == 0.0 {
             let error = (statistics && self.settings.sampling == MonteCarloSampling::PseudoRandom)
                 .then_some(0.0);
             return Ok((
@@ -72,11 +72,7 @@ impl MonteCarloDigitalEngine {
                 .then_some(0.0);
             return Ok((result, error));
         }
-        let model = context.natural_bsm_parameters()?;
-        context.validate_curve_coverage(option.expiry_time())?;
-        let rate = model.flat_risk_free_rate()?;
-        let dividend = model.flat_dividend_yield()?;
-        let sigma = model.volatility();
+        context.validate_curve_coverage(expiry)?;
         let root = time.sqrt();
         let width = sigma * root;
         let carry = (rate - dividend) * time;

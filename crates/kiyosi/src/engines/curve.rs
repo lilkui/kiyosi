@@ -78,29 +78,36 @@ impl Curve {
         valuation: crate::Timestamp,
         expiry: crate::Timestamp,
     ) -> Result<Self> {
-        curve.validate_horizon(valuation, expiry)?;
-        crate::cancellation::check()?;
+        curve.validate_time(expiry)?;
         let nodes = Self::interior_nodes(curve, valuation, expiry);
         let count = nodes.len() + 1;
         let mut segments = Vec::with_capacity(count);
         let mut from_start = Vec::with_capacity(count);
         let mut previous = valuation;
+        let mut start = 0.0;
         let mut log = 0.0;
         for (index, end) in nodes.iter().copied().chain([expiry]).enumerate() {
             if index % 1024 == 0 {
                 crate::cancellation::check()?;
             }
+            let time = valuation.years_until(end);
+            if previous < end && time <= start {
+                return Err(crate::Error::ComputationFailure(
+                    "curve knots are not distinct in pricing time".into(),
+                ));
+            }
             let segment = Segment {
-                start: valuation.years_until(previous),
-                end: valuation.years_until(end),
+                start,
+                end: time,
                 // Keep the segment width independent of rounding in the absolute coordinates.
                 width: previous.years_until(end),
-                rate: curve.forward_rate(previous)?,
+                rate: curve.covered_forward_rate(previous),
             };
             from_start.push(log);
             log -= segment.rate * segment.width;
             segments.push(segment);
             previous = end;
+            start = time;
         }
         let mut to_end = vec![0.0; count];
         log = 0.0;

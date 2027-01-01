@@ -110,6 +110,10 @@ impl GreeksRequest {
     pub fn has(self, greek: Greek) -> bool {
         self.0[greek as usize]
     }
+
+    pub(crate) fn intersection(self, other: Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] && other.0[i]))
+    }
 }
 
 /// Describes whether a sensitivity was requested and could be calculated.
@@ -346,11 +350,7 @@ pub(crate) fn vanilla_expiry_greeks(
     context: &PricingContext,
     mut result: PricingResult,
 ) -> Result<PricingResult> {
-    let request = GreeksRequest::new(
-        Greek::ALL
-            .into_iter()
-            .filter(|&greek| result.requested().has(greek) && result.supported().has(greek)),
-    );
+    let request = result.requested().intersection(result.supported());
     for greek in [Greek::Vega, Greek::Volga, Greek::Rho, Greek::DividendRho] {
         result.set(request, greek, 0.0)?;
     }
@@ -438,20 +438,21 @@ impl NumericalShiftSettings {
                 crate::error::finite(value, true, name)?;
             }
         }
-        self.time_shift_micros()?;
-        Ok(())
-    }
-
-    pub(crate) fn time_shift_micros(self) -> Result<i64> {
-        let shift = self
+        if self
             .time_shift
-            .unwrap_or(std::time::Duration::from_secs(86_400));
-        if shift.is_zero() || shift.subsec_nanos() % 1000 != 0 {
+            .is_some_and(|shift| shift.is_zero() || shift.subsec_nanos() % 1000 != 0)
+        {
             return Err(Error::InvalidInput(
                 "time_shift must be positive with whole-microsecond precision".into(),
             ));
         }
-        Ok(i64::try_from(shift.as_micros()).unwrap_or(i64::MAX))
+        Ok(())
+    }
+
+    pub(crate) fn time_shift_micros(self) -> i64 {
+        self.time_shift.map_or(86_400_000_000, |shift| {
+            i64::try_from(shift.as_micros()).unwrap_or(i64::MAX)
+        })
     }
 }
 

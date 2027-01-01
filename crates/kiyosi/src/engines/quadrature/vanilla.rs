@@ -10,10 +10,7 @@ use crate::instruments::monitoring::validate_life;
 use crate::numerics::{
     Sum, checked, checked_with_scale, discounted_product, log_interval_mass, log_ratio, scaled_cash,
 };
-use crate::{
-    AmericanOption, Error, EuropeanOption, PricingContext, PricingEngine, Result,
-    VanillaOptionChanges,
-};
+use crate::{AmericanOption, Error, EuropeanOption, PricingContext, PricingEngine, Result};
 
 /// Configures vanilla spatial quadrature and American exercise intervals.
 ///
@@ -184,13 +181,13 @@ impl QuadratureVanillaEngine {
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
         crate::binding_support::validate_strike_batch_count(strikes.len())?;
-        let (rate, dividend) = flat_rates(context)?;
+        let market = crate::engines::flat_bsm(context)?;
         validate_life(option, context)?;
         let expiry = option.expiry_time();
         context.validate_curve_coverage(expiry)?;
         crate::engines::validate_strikes(strikes)?;
         crate::engines::quote_distinct_strikes(strikes, |strikes| {
-            self.price_distinct_strikes(option, context, strikes, (rate, dividend))
+            self.price_distinct_strikes(option, context, strikes, market)
         })
     }
 
@@ -199,13 +196,13 @@ impl QuadratureVanillaEngine {
         option: &AmericanOption,
         context: &PricingContext,
         strikes: &[f64],
-        (rate, dividend): (f64, f64),
+        (rate, dividend, sigma): (f64, f64, f64),
     ) -> Result<Vec<f64>> {
         let expiry = option.expiry_time();
         let time = context.valuation_time().years_until(expiry);
         let unit = Payoff::vanilla(option.option_type(), 1.0, true);
         let work = Rc::new(Cell::new(WORK_BUDGET));
-        if !strikes.is_empty() && crate::engines::deterministic::enabled(context) {
+        if !strikes.is_empty() && sigma == 0.0 {
             let market =
                 crate::engines::deterministic::AmericanExerciseMarket::new(context, expiry)?;
             charge_work(&work, market.interval_count().saturating_mul(strikes.len()))?;
@@ -227,7 +224,7 @@ impl QuadratureVanillaEngine {
             && !no_early_exercise(unit.sign > 0.0, rate, dividend)
         {
             let carry = (rate - dividend) * time;
-            let (width, half_variance) = log_transition(context, time, carry)?;
+            let (width, half_variance) = log_transition(sigma, time, carry)?;
             match american_curve(
                 unit,
                 time,
@@ -247,10 +244,7 @@ impl QuadratureVanillaEngine {
         let spot = context.spot_price();
         for &strike in strikes {
             crate::cancellation::check()?;
-            let contract = option.replace(VanillaOptionChanges {
-                strike: Some(strike),
-                ..Default::default()
-            })?;
+            let contract = option.at_strike(strike);
             let ratio = spot / strike;
             if let Some(curve) = curve.as_ref().filter(|_| ratio.is_normal()) {
                 let value = match curve
@@ -272,7 +266,7 @@ impl QuadratureVanillaEngine {
                 &contract,
                 context,
                 self.settings,
-                (rate, dividend),
+                (rate, dividend, sigma),
                 None,
                 Some(&work),
             )?);
@@ -292,20 +286,24 @@ impl PricingEngine<EuropeanOption> for QuadratureVanillaEngine {
     }
 
     fn price(&self, option: &EuropeanOption, context: &PricingContext) -> Result<f64> {
-        let (rate, dividend) = flat_rates(context)?;
+        let (rate, dividend, sigma) = crate::engines::flat_bsm(context)?;
         validate_life(option, context)?;
         let expiry = option.expiry_time();
         context.validate_curve_coverage(expiry)?;
         let payoff = Payoff::vanilla(option.option_type(), option.strike(), false);
-        if crate::engines::deterministic::enabled(context) {
-            return crate::engines::deterministic::vanilla(option, payoff, context);
+        if sigma == 0.0 {
+            return crate::engines::deterministic::vanilla_to_expiry(
+                payoff,
+                context,
+                option.expiry_time(),
+            );
         }
         let time = context.valuation_time().years_until(expiry);
         if time == 0.0 {
-            return checked(payoff.value(context.spot_price()));
+            return Ok(payoff.value(context.spot_price()));
         }
         let carry = (rate - dividend) * time;
-        let (width, half_variance) = log_transition(context, time, carry)?;
+        let (width, half_variance) = log_transition(sigma, time, carry)?;
         let forward = context.log_forward_moneyness(expiry, payoff.strike, carry);
         let discount = if payoff.sign > 0.0 {
             (context.spot_price(), -dividend * time)
@@ -372,29 +370,33 @@ fn price_american(
     settings: QuadratureVanillaSettings,
     cache: Option<&mut Vec<(AmericanCurveKey, AmericanCurve)>>,
 ) -> Result<f64> {
-    let rates = flat_rates(context)?;
+    let market = crate::engines::flat_bsm(context)?;
     validate_life(option, context)?;
     context.validate_curve_coverage(option.expiry_time())?;
-    price_american_validated(option, context, settings, rates, cache, None)
+    price_american_validated(option, context, settings, market, cache, None)
 }
 
 fn price_american_validated(
     option: &AmericanOption,
     context: &PricingContext,
     settings: QuadratureVanillaSettings,
-    (rate, dividend): (f64, f64),
+    (rate, dividend, sigma): (f64, f64, f64),
     cache: Option<&mut Vec<(AmericanCurveKey, AmericanCurve)>>,
     work: Option<&Rc<Cell<usize>>>,
 ) -> Result<f64> {
     let payoff = Payoff::vanilla(option.option_type(), option.strike(), true);
-    if crate::engines::deterministic::enabled(context) {
-        return crate::engines::deterministic::vanilla(option, payoff, context);
+    if sigma == 0.0 {
+        return crate::engines::deterministic::vanilla_to_expiry(
+            payoff,
+            context,
+            option.expiry_time(),
+        );
     }
     let spot = context.spot_price();
     let valuation = context.valuation_time();
     let time = valuation.years_until(option.expiry_time());
     if time == 0.0 {
-        return checked(payoff.value(spot));
+        return Ok(payoff.value(spot));
     }
     let european = || crate::AnalyticEuropeanEngine.price(option.vanilla(), context);
     if no_early_exercise(payoff.sign > 0.0, rate, dividend) {
@@ -404,7 +406,7 @@ fn price_american_validated(
         return Ok(european()?.max(payoff.value(spot)));
     }
     let carry = (rate - dividend) * time;
-    let (width, half_variance) = log_transition(context, time, carry)?;
+    let (width, half_variance) = log_transition(sigma, time, carry)?;
     let build = || {
         american_curve(
             payoff,
@@ -443,10 +445,10 @@ fn price_american_validated(
     Ok(price.max(european()?))
 }
 
-fn log_transition(context: &PricingContext, time: f64, carry: f64) -> Result<(f64, f64)> {
-    let width = context.natural_bsm_parameters()?.volatility() * time.sqrt();
+fn log_transition(sigma: f64, time: f64, carry: f64) -> Result<(f64, f64)> {
+    let width = sigma * time.sqrt();
     let half_variance = (0.5 * width) * width;
-    if !(carry - half_variance).is_finite() || !width.is_finite() || width <= 0.0 {
+    if !(carry - half_variance).is_finite() || width <= 0.0 {
         return Err(invalid_transition());
     }
     Ok((width, half_variance))

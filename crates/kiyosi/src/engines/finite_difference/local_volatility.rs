@@ -17,20 +17,12 @@ pub(super) fn greek_method(
     Ok(GreekMethod::for_valuation(option, context, method))
 }
 
-pub(super) fn validate_request(
-    context: &PricingContext,
-    request: GreeksRequest,
-) -> Result<GreeksRequest> {
-    validate_model(context)?;
-    Ok(if local_model(context).is_some() {
-        GreeksRequest::new(
-            [Greek::Delta, Greek::Gamma]
-                .into_iter()
-                .filter(|&g| request.has(g)),
-        )
+pub(super) fn supported_request(context: &PricingContext, request: GreeksRequest) -> GreeksRequest {
+    if local_model(context).is_some() {
+        request.intersection(GreeksRequest::new([Greek::Delta, Greek::Gamma]))
     } else {
         request
-    })
+    }
 }
 
 pub(super) fn validate_model(context: &PricingContext) -> Result<()> {

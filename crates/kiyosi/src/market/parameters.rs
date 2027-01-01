@@ -28,10 +28,7 @@ impl From<RateTermStructure> for Rate {
 impl Rate {
     pub(super) fn into_curve(self, field: &str) -> Result<RateTermStructure> {
         match self {
-            Self::Flat(rate) => {
-                finite(rate, false, field)?;
-                RateTermStructure::flat(rate, None)
-            }
+            Self::Flat(rate) => RateTermStructure::flat_rate(rate, None, field),
             Self::Curve(curve) => Ok(curve),
         }
     }
@@ -69,6 +66,32 @@ pub struct BlackScholesMertonParameters {
 }
 
 impl BlackScholesMertonParameters {
+    pub(crate) fn validate_volatility(volatility: f64) -> Result<()> {
+        finite(volatility, false, "volatility")?;
+        if volatility < 0.0 {
+            return Err(Error::InvalidInput("volatility must be nonnegative".into()));
+        }
+        Ok(())
+    }
+
+    // Callers bound spot and volatility and stay within both curves.
+    pub(crate) fn scenario(
+        &self,
+        spot_price: f64,
+        volatility: f64,
+        valuation_time: Timestamp,
+    ) -> PricingContext {
+        PricingContext {
+            model_parameters: Self {
+                volatility,
+                ..self.clone()
+            }
+            .into(),
+            spot_price,
+            valuation_time,
+        }
+    }
+
     /// Borrows the variance clock. The rate curves define `r` and `q` accrual.
     ///
     /// See [`Self::new_with_variance_time_convention`] for construction.
@@ -144,10 +167,7 @@ impl BlackScholesMertonParameters {
     ) -> Result<Self> {
         let risk_free_curve = risk_free_rate.into().into_curve("risk_free_rate")?;
         let dividend_curve = dividend_yield.into().into_curve("dividend_yield")?;
-        finite(volatility, false, "volatility")?;
-        if volatility < 0.0 {
-            return Err(Error::InvalidInput("volatility must be nonnegative".into()));
-        }
+        Self::validate_volatility(volatility)?;
         Ok(Self {
             variance_time_convention,
             risk_free_curve,
@@ -175,6 +195,14 @@ impl BlackScholesMertonParameters {
                 .unwrap_or_else(|| self.variance_time_convention.clone()),
         )
     }
+    pub(crate) fn flat_inputs(&self) -> Result<(f64, f64, f64)> {
+        Ok((
+            self.flat_risk_free_rate()?,
+            self.flat_dividend_yield()?,
+            self.volatility,
+        ))
+    }
+
     /// Returns the constant risk-free rate.
     ///
     /// This scalar omits coverage bounds; use [`Self::risk_free_curve`] when
@@ -400,6 +428,14 @@ impl PricingContext {
         )
     }
 
+    // The caller has already bounded the spot by a valid stencil or solution range.
+    pub(crate) fn at_spot(&self, spot_price: f64) -> Self {
+        Self {
+            spot_price,
+            ..self.clone()
+        }
+    }
+
     /// Borrows the concrete model selection; see [`Self::new`].
     ///
     /// Match [`ModelParameters`] or use [`ModelParameters::as_bsm`] before reading
@@ -431,13 +467,12 @@ impl PricingContext {
     // can move an interpolated forward across a barrier by one rounding step.
     pub(crate) fn forward_factors(&self, time: Timestamp) -> Result<(f64, f64)> {
         crate::cancellation::check()?;
-        let model = self.model_parameters();
-        let q = model
-            .dividend_curve()
-            .log_factor(self.valuation_time, time)?;
-        let r = model
-            .risk_free_curve()
-            .log_factor(self.valuation_time, time)?;
+        self.validate_curve_coverage(time)?;
+        self.covered_forward_factors(time)
+    }
+
+    pub(crate) fn covered_forward_factors(&self, time: Timestamp) -> Result<(f64, f64)> {
+        let (r, q) = self.covered_log_discounts(time)?;
         Ok((crate::numerics::finite_price(q - r)?, r))
     }
 
@@ -582,6 +617,17 @@ impl PricingContext {
             _ => risk.next(),
         })
         .chain([end])
+    }
+
+    pub(crate) fn log_discounts(&self, expiry: Timestamp) -> Result<(f64, f64)> {
+        self.validate_curve_coverage(expiry)?;
+        self.covered_log_discounts(expiry)
+    }
+
+    pub(crate) fn covered_log_discounts(&self, expiry: Timestamp) -> Result<(f64, f64)> {
+        let log = |curve: &RateTermStructure| curve.covered_log_factor(self.valuation_time, expiry);
+        let model = self.model_parameters();
+        Ok((log(model.risk_free_curve())?, log(model.dividend_curve())?))
     }
 
     pub(crate) fn validate_curve_coverage(&self, expiry: Timestamp) -> Result<()> {

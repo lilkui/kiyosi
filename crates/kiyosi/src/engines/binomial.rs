@@ -1,4 +1,4 @@
-use super::{Payoff, RollbackWork, flat_rates};
+use super::{Payoff, RollbackWork, flat_bsm, flat_rates};
 use crate::numerics::{log_ratio, scaled_cash as scaled};
 
 mod barrier;
@@ -224,10 +224,10 @@ impl CoxRossRubinsteinVanillaEngine {
         budget: Option<&RollbackWork>,
     ) -> Result<PricingResult> {
         let exact = || native(option, payoff, context, self.settings, request, budget);
+        let market @ (rate, dividend, sigma) = flat_bsm(context)?;
         let dt = time_step(option, context, self.settings)?;
-        let (rate, dividend) = flat_rates(context)?;
         if dt == 0.0
-            || crate::engines::deterministic::enabled(context)
+            || sigma == 0.0
             || tolerance == 0.0
             || super::no_early_exercise(payoff.sign > 0.0, rate, dividend)
         {
@@ -235,7 +235,7 @@ impl CoxRossRubinsteinVanillaEngine {
         }
         let spot = context.spot_price();
         let steps = self.settings.step_count.unsigned_abs() as usize;
-        let (width, up, down, discount, p) = parameters(context, dt)?;
+        let (width, up, down, discount, p) = parameters(market, dt)?;
         let h = spot * (up - 1.0);
         let tolerance = if request.has(Greek::Gamma) {
             tolerance * h.min(1.0).powi(2) * 0.125
@@ -279,7 +279,6 @@ impl CoxRossRubinsteinVanillaEngine {
         let request = GreeksRequest::new([]);
         let result =
             if let Some(tolerance) = self.rollback_tolerance.filter(|_| payoff.is_american()) {
-                flat_rates(context)?;
                 self.banded_native(option, payoff, context, tolerance, request, budget)?
             } else {
                 native(option, payoff, context, self.settings, request, budget)?
@@ -836,11 +835,13 @@ fn native(
     request: GreeksRequest,
     budget: Option<&RollbackWork>,
 ) -> Result<PricingResult> {
-    let (rate, dividend) = flat_rates(context)?;
+    let market @ (rate, dividend, sigma) = flat_bsm(context)?;
     let dt = time_step(option, context, settings)?;
-    if crate::engines::deterministic::enabled(context) {
-        return PricingResult::new(crate::engines::deterministic::vanilla(
-            option, payoff, context,
+    if sigma == 0.0 {
+        return PricingResult::new(crate::engines::deterministic::vanilla_to_expiry(
+            payoff,
+            context,
+            option.expiry_time(),
         )?);
     }
     let spot = context.spot_price();
@@ -852,7 +853,7 @@ fn native(
     if !no_early_exercise {
         settings.validate_rollback()?;
     }
-    let (width, up, down, discount, p) = parameters(context, dt)?;
+    let (width, up, down, discount, p) = parameters(market, dt)?;
     let steps = settings.step_count as usize;
     let tail_level = if request.has(Greek::Gamma) {
         2.min(steps)
@@ -1167,7 +1168,6 @@ macro_rules! vanilla_pricing {
                 request: GreeksRequest,
                 settings: crate::NumericalShiftSettings,
             ) -> Result<PricingResult> {
-                context.natural_bsm_parameters()?;
                 flat_rates(context)?;
                 settings.validate()?;
                 if let Some(tolerance) = self.rollback_tolerance.filter(|_| $american) {
@@ -1298,7 +1298,6 @@ impl PricingEngine<DigitalOption> for CoxRossRubinsteinDigitalEngine {
     ///
     /// Reuses [`CoxRossRubinsteinVanillaEngine::price`] errors and validation order.
     fn price(&self, option: &DigitalOption, context: &PricingContext) -> Result<f64> {
-        context.natural_bsm_parameters()?;
         Ok(self
             .native(option, context, GreeksRequest::new([]))?
             .price())
@@ -1383,9 +1382,11 @@ impl StepDiscount {
     }
 }
 
-fn parameters(context: &PricingContext, dt: f64) -> Result<(f64, f64, f64, StepDiscount, f64)> {
-    let (rate, dividend) = flat_rates(context)?;
-    let width = context.natural_bsm_parameters()?.volatility() * dt.sqrt();
+fn parameters(
+    (rate, dividend, sigma): (f64, f64, f64),
+    dt: f64,
+) -> Result<(f64, f64, f64, StepDiscount, f64)> {
+    let width = sigma * dt.sqrt();
     tree_parameters(rate, (rate - dividend) * dt, width, dt)
 }
 
@@ -1410,7 +1411,6 @@ fn tree_parameters(
         (carry - width).exp() * -(-(carry + width)).exp_m1()
     };
     if !up.is_finite()
-        || !down.is_finite()
         || up == down
         || !log_factor.is_finite()
         || !(0.0..=1.0).contains(&p)

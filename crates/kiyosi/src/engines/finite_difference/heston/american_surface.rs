@@ -6,8 +6,8 @@ use super::super::{SurfaceAxes, quote_surface_strikes, surface_axes};
 use super::{
     AmericanOption, FiniteDifferenceHestonVanillaEngine, Payoff, PricingContext, Result,
     RollbackWork, SpatialGrid, Spline, Timestamp, WORKSPACE_BUDGET, deterministic_surface_work,
-    grid_price, integrated_variance, prepare_batch, price_strikes, rollback_pool, unstable,
-    validate_work,
+    grid_price, integrated_variance, prepare_batch, price_distinct_strikes, rollback_pool,
+    unstable, validate_work,
 };
 
 impl FiniteDifferenceHestonVanillaEngine {
@@ -18,8 +18,8 @@ impl FiniteDifferenceHestonVanillaEngine {
         expiries: &[Timestamp],
         strikes: &[f64],
     ) -> Result<Vec<Vec<f64>>> {
-        context.model_parameters().as_heston()?;
-        let Some(SurfaceAxes { ordered, end, .. }) = surface_axes(
+        let model = context.model_parameters().as_heston()?;
+        let Some(axes) = surface_axes(
             template,
             context,
             expiries,
@@ -31,7 +31,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         };
 
         quote_surface_strikes(strikes, |strikes| {
-            self.american_surface_rows(template, context, expiries, strikes, &ordered, end)
+            self.american_surface_rows(template, context, model, expiries, strikes, axes)
         })
     }
 
@@ -39,12 +39,11 @@ impl FiniteDifferenceHestonVanillaEngine {
         &self,
         template: &AmericanOption,
         context: &PricingContext,
+        model: &super::HestonParameters,
         expiries: &[Timestamp],
         strikes: &[f64],
-        ordered: &[Timestamp],
-        end: Timestamp,
+        SurfaceAxes { ordered, end, .. }: SurfaceAxes,
     ) -> Result<Vec<Vec<f64>>> {
-        let model = context.model_parameters().as_heston()?;
         let valuation = context.valuation_time();
         let spot = context.spot_price();
         let payoff = Payoff::vanilla(template.option_type(), spot, true);
@@ -73,12 +72,6 @@ impl FiniteDifferenceHestonVanillaEngine {
                 queries.push((normalized, ratio));
             }
         }
-        let contract = |expiry| {
-            template.replace(crate::VanillaOptionChanges {
-                expiry_time: Some(expiry),
-                ..Default::default()
-            })
-        };
         let times = if homogeneous {
             live.iter()
                 .map(|&expiry| expiry.years_until(end))
@@ -100,9 +93,9 @@ impl FiniteDifferenceHestonVanillaEngine {
                 queries: SurfaceQueries::Normalized(queries),
                 rows: Vec::with_capacity(live.len() - first),
             };
-            let anchor = super::super::solution::at_spot(context, high)?;
+            let anchor = context.at_spot(high);
             prepare_batch(
-                &contract(end)?,
+                &template.at_expiry(end),
                 &anchor,
                 payoff,
                 self.settings,
@@ -152,7 +145,7 @@ impl FiniteDifferenceHestonVanillaEngine {
         };
         super::super::assemble_surface_rows(
             expiries,
-            ordered,
+            &ordered,
             active,
             strikes,
             |strike| Payoff { strike, ..payoff }.value(spot),
@@ -184,7 +177,7 @@ impl FiniteDifferenceHestonVanillaEngine {
             high = high.max(normalized);
             queries.push((normalized, ratio));
         }
-        let anchor = super::super::solution::at_spot(context, high)?;
+        let anchor = context.at_spot(high);
         let first = live.partition_point(|&expiry| {
             integrated_variance(model, valuation.years_until(expiry)).sqrt() < 0.04
         });
@@ -228,10 +221,7 @@ impl FiniteDifferenceHestonVanillaEngine {
             if tile.len() == 1 {
                 return self.expiry_rows(template, context, tile, strikes, budget);
             }
-            let option = template.replace(crate::VanillaOptionChanges {
-                expiry_time: tile.last().copied(),
-                ..Default::default()
-            })?;
+            let option = template.at_expiry(tile[tile.len() - 1]);
             let mut surface = AmericanSurface {
                 times: tile
                     .iter()
@@ -285,21 +275,15 @@ impl FiniteDifferenceHestonVanillaEngine {
         budget: &RollbackWork,
     ) -> Result<Vec<Vec<f64>>> {
         let spot = context.spot_price();
-        let mut ordered = strikes.to_vec();
-        ordered.sort_unstable_by(f64::total_cmp);
-        ordered.dedup();
-        if spot.max(ordered[ordered.len() - 1]) >= upper {
+        if spot.max(strikes[strikes.len() - 1]) >= upper {
             return self.expiry_rows(template, context, live, strikes, budget);
         }
-        let last = template.replace(crate::VanillaOptionChanges {
-            expiry_time: live.last().copied(),
-            ..Default::default()
-        })?;
+        let last = template.at_expiry(live[live.len() - 1]);
         let mut rows: Vec<_> = live
             .iter()
-            .map(|_| Vec::with_capacity(ordered.len()))
+            .map(|_| Vec::with_capacity(strikes.len()))
             .collect();
-        let mut remaining = ordered.as_slice();
+        let mut remaining = strikes;
         while let Some(&first) = remaining.first() {
             crate::cancellation::check()?;
             let low = first.min(spot);
@@ -343,26 +327,7 @@ impl FiniteDifferenceHestonVanillaEngine {
                 }
             }
         }
-        let indices = strikes
-            .iter()
-            .map(|strike| {
-                crate::cancellation::check()?;
-                ordered
-                    .binary_search_by(|part| part.total_cmp(strike))
-                    .map_err(|_| unstable())
-            })
-            .collect::<Result<Vec<_>>>()?;
-        rows.iter()
-            .map(|row| {
-                indices
-                    .iter()
-                    .map(|&index| {
-                        crate::cancellation::check()?;
-                        Ok(row[index])
-                    })
-                    .collect()
-            })
-            .collect()
+        Ok(rows)
     }
 
     fn expiry_rows(
@@ -373,15 +338,17 @@ impl FiniteDifferenceHestonVanillaEngine {
         strikes: &[f64],
         budget: &RollbackWork,
     ) -> Result<Vec<Vec<f64>>> {
+        let model = context.model_parameters().as_heston()?;
+        if !live.is_empty() {
+            super::super::validate_finite_difference_strike_batch_size(strikes.len())?;
+        }
         let price = |&expiry| {
             crate::cancellation::check()?;
-            let option = template.replace(crate::VanillaOptionChanges {
-                expiry_time: Some(expiry),
-                ..Default::default()
-            })?;
-            price_strikes(
+            let option = template.at_expiry(expiry);
+            price_distinct_strikes(
                 &option,
                 context,
+                model,
                 Payoff::vanilla(option.option_type(), option.strike(), true),
                 self.settings,
                 strikes,
@@ -389,7 +356,6 @@ impl FiniteDifferenceHestonVanillaEngine {
             )
         };
         let settings = self.settings;
-        let model = context.model_parameters().as_heston()?;
         let curves = [model.risk_free_curve(), model.dividend_curve()];
         let knots: u64 = curves.iter().map(|curve| curve.nodes().len() as u64).sum();
         let assets = u64::from(settings.asset_step_count.unsigned_abs()) + 1;

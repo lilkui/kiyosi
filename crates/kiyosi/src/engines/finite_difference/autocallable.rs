@@ -118,6 +118,7 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>>
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &AutocallableNote<T>, context: &PricingContext) -> Result<f64> {
+        local_volatility::validate_model(context)?;
         Ok(native(
             option,
             context,
@@ -206,7 +207,8 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>>
         request: GreeksRequest,
         shifts: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        <Self as PricingEngine<AutocallableNote<T>>>::validate_applicability(self, context)?;
+        local_volatility::validate_model(context)?;
+        shifts.validate()?;
         analysis(
             option,
             context,
@@ -344,7 +346,6 @@ fn native<T: AutocallableTerms>(
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
 ) -> Result<(PricingResult, Option<f64>)> {
-    let request = local_volatility::validate_request(context, request)?;
     validate_life(note, context)?;
     if deterministic::enabled_until(context, note.expiry_time())? {
         return Ok((
@@ -1279,7 +1280,7 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
         local_volatility::validate_model(context)?;
         super::solution::validate_range(&range)?;
         crate::cancellation::check()?;
-        let anchor = super::solution::at_spot(context, *range.end())?;
+        let anchor = context.at_spot(*range.end());
         validate(note, &anchor)?;
         let start = context.deterministic_until(note.expiry_time())?;
         let valuation = context.valuation_time();
@@ -1311,7 +1312,7 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
         let mut pending = false;
         let mut starting_knocked = true;
         if start < note.expiry_time() {
-            let low = super::solution::at_spot(context, *range.start())?;
+            let low = context.at_spot(*range.start());
             let state = solution.through(note, &low)?;
             if state.settlement.is_none() {
                 pending = fixed[usize::from(state.knocked_in)].is_none();
@@ -1327,7 +1328,7 @@ impl<T: AutocallableTerms> super::FiniteDifferenceEngine<AutocallableNote<T>>
                     let mut bits = hi;
                     while bits > lo {
                         crate::cancellation::check()?;
-                        let probe = super::solution::at_spot(context, f64::from_bits(bits))?;
+                        let probe = context.at_spot(f64::from_bits(bits));
                         let state = solution.through(note, &probe)?;
                         if state.settlement.is_some() {
                             hi = bits - 1;

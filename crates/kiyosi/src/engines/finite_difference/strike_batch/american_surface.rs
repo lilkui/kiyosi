@@ -1,8 +1,8 @@
 use super::super::{RollbackWork, StrikeGroups, SurfaceAxes, surface_axes};
 use super::{
     AmericanExerciseMarket, AmericanOption, FiniteDifferenceScheme, FiniteDifferenceVanillaEngine,
-    Payoff, PricingContext, Result, SpatialGrid, VanillaOptionChanges, american, deterministic,
-    diffusion, local_volatility, payoff, strike_group_len,
+    Payoff, PricingContext, Result, SpatialGrid, american, deterministic, diffusion,
+    local_volatility, payoff, strike_group_len,
     surface::{strike_rollback_work, validate_expiry_work},
 };
 
@@ -26,18 +26,13 @@ impl FiniteDifferenceVanillaEngine {
         else {
             return Ok(vec![Vec::new(); expiries.len()]);
         };
-        let contract = |expiry| {
-            template.replace(VanillaOptionChanges {
-                expiry_time: Some(expiry),
-                ..Default::default()
-            })
-        };
         let groups = StrikeGroups::new(strikes)?;
         let unique = groups.unique()?;
         let budget = RollbackWork::default();
         let local = local_volatility::local_model(context);
         let settings = self.settings;
         let scalar = |dates: &[crate::Timestamp], strikes: &[f64]| {
+            super::super::validate_finite_difference_strike_batch_size(strikes.len())?;
             if strikes.len() == 1
                 || deterministic::enabled(context)
                 || settings.asset_step_count < 128
@@ -57,7 +52,7 @@ impl FiniteDifferenceVanillaEngine {
                 .map(|&expiry| {
                     crate::cancellation::check()?;
                     self.price_american_strikes_with_budget(
-                        &contract(expiry)?,
+                        &template.at_expiry(expiry),
                         context,
                         strikes,
                         &budget,
@@ -112,7 +107,7 @@ impl FiniteDifferenceVanillaEngine {
             {
                 return Ok(None);
             }
-            let anchor = super::super::solution::at_spot(context, high)?;
+            let anchor = context.at_spot(high);
             let payoff = Payoff::vanilla(template.option_type(), reference, true);
             super::super::solve_model(
                 end,

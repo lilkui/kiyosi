@@ -74,9 +74,9 @@ impl PricingEngine<DoubleTouchOption> for AnalyticDoubleTouchEngine {
     /// Reuses [`crate::numerical_greeks`] validation and propagates pricing failures.
     ///
     fn price(&self, option: &DoubleTouchOption, context: &PricingContext) -> Result<f64> {
-        self.validate_applicability(context)?;
+        let market @ (rate, _, sigma) = crate::engines::flat_bsm(context)?;
         validate_life(option, context)?;
-        if crate::engines::deterministic::enabled(context) {
+        if sigma == 0.0 {
             return crate::engines::deterministic::binary(&option.contract(), context);
         }
         let at_hit = option.settlement_timing() == SettlementTiming::AtHit;
@@ -98,8 +98,8 @@ impl PricingEngine<DoubleTouchOption> for AnalyticDoubleTouchEngine {
             option.upper_barrier(),
             option.expiry_time(),
             context,
+            market,
         )?;
-        let rate = context.natural_bsm_parameters()?.flat_risk_free_rate()?;
         if at_hit {
             density.hit_value(option.payout(), rate)
         } else {

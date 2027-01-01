@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 use crate::engines::deterministic::{self, AmericanExerciseMarket};
 use crate::engines::quote_distinct_strikes;
 use crate::{
-    AmericanOption, FiniteDifferenceHestonVanillaEngine, Timestamp, VanillaOptionChanges,
+    AmericanOption, FiniteDifferenceHestonVanillaEngine, Timestamp,
     engines::FiniteDifferenceSolution,
 };
 
@@ -141,6 +141,24 @@ vanilla_batch!(
     price_american_surface
 );
 
+fn quote_batch(
+    option: &impl crate::instruments::OptionContract,
+    context: &PricingContext,
+    strikes: &[f64],
+    quote: impl FnOnce(&[f64]) -> Result<Vec<f64>>,
+) -> Result<Vec<f64>> {
+    local_volatility::validate_model(context)?;
+    validate_life(option, context)?;
+    super::validate_finite_difference_strike_batch_size(strikes.len())?;
+    crate::engines::validate_strikes(strikes)?;
+    if strikes.is_empty() {
+        context.validate_curve_coverage(option.expiry_time())?;
+        local_volatility::validate_coverage(context, option.expiry_time())?;
+        return Ok(Vec::new());
+    }
+    quote_distinct_strikes(strikes, quote)
+}
+
 impl FiniteDifferenceVanillaEngine {
     fn price_european_strikes(
         &self,
@@ -148,7 +166,14 @@ impl FiniteDifferenceVanillaEngine {
         context: &PricingContext,
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
-        self.price_european_strikes_with_budget(option, context, strikes, &RollbackWork::default())
+        quote_batch(option, context, strikes, |strikes| {
+            self.price_european_strikes_with_budget(
+                option,
+                context,
+                strikes,
+                &RollbackWork::default(),
+            )
+        })
     }
 
     fn price_european_strikes_with_budget(
@@ -158,23 +183,11 @@ impl FiniteDifferenceVanillaEngine {
         strikes: &[f64],
         budget: &RollbackWork,
     ) -> Result<Vec<f64>> {
-        local_volatility::validate_model(context)?;
-        validate_life(option, context)?;
-        super::validate_finite_difference_strike_batch_size(strikes.len())?;
-        crate::engines::validate_strikes(strikes)?;
-        if strikes.is_empty() {
-            context.validate_curve_coverage(option.expiry_time())?;
-            local_volatility::validate_coverage(context, option.expiry_time())?;
-            return Ok(Vec::new());
-        }
         let work = surface::strike_rollback_work(context, self.settings, option.expiry_time())?;
         let scalar = |strike| {
             crate::cancellation::check()?;
             budget.charge(work)?;
-            let contract = option.replace(crate::VanillaOptionChanges {
-                strike: Some(strike),
-                ..Default::default()
-            })?;
+            let contract = option.at_strike(strike);
             self.price(&contract, context)
         };
         if strikes.len() < 4
@@ -200,7 +213,7 @@ impl FiniteDifferenceVanillaEngine {
             } else {
                 root_time
             };
-            let width = surface.volatility(valuation, spot)? * root;
+            let width = surface.at_year(valuation, 0.0, spot) * root;
             if width >= 0.04
                 && (business_time
                     || surface
@@ -242,10 +255,7 @@ impl FiniteDifferenceVanillaEngine {
             } else {
                 normalized_strikes(spot, group, prices, |range| {
                     budget.charge(work)?;
-                    let option = option.replace(crate::VanillaOptionChanges {
-                        strike: Some(spot),
-                        ..Default::default()
-                    })?;
+                    let option = option.at_strike(spot);
                     self.solve(&option, context, range)
                 })
             }
@@ -258,7 +268,14 @@ impl FiniteDifferenceVanillaEngine {
         context: &PricingContext,
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
-        self.price_american_strikes_with_budget(option, context, strikes, &RollbackWork::default())
+        quote_batch(option, context, strikes, |strikes| {
+            self.price_american_strikes_with_budget(
+                option,
+                context,
+                strikes,
+                &RollbackWork::default(),
+            )
+        })
     }
 
     fn price_american_strikes_with_budget(
@@ -268,15 +285,6 @@ impl FiniteDifferenceVanillaEngine {
         strikes: &[f64],
         budget: &RollbackWork,
     ) -> Result<Vec<f64>> {
-        local_volatility::validate_model(context)?;
-        validate_life(option, context)?;
-        super::validate_finite_difference_strike_batch_size(strikes.len())?;
-        crate::engines::validate_strikes(strikes)?;
-        if strikes.is_empty() {
-            context.validate_curve_coverage(option.expiry_time())?;
-            local_volatility::validate_coverage(context, option.expiry_time())?;
-            return Ok(Vec::new());
-        }
         let expiry = option.expiry_time();
         if context.valuation_time() < expiry && deterministic::enabled_until(context, expiry)? {
             return deterministic_american_strikes(
@@ -288,16 +296,10 @@ impl FiniteDifferenceVanillaEngine {
             );
         }
         let work = surface::strike_rollback_work(context, self.settings, expiry)?;
-        let at_strike = |strike| {
-            option.replace(VanillaOptionChanges {
-                strike: Some(strike),
-                ..Default::default()
-            })
-        };
         let scalar = |strike| {
             crate::cancellation::check()?;
             budget.charge(work)?;
-            self.price(&at_strike(strike)?, context)
+            self.price(&option.at_strike(strike), context)
         };
         if strikes.len() < 4
             || self.settings.asset_step_count < 128
@@ -327,7 +329,7 @@ impl FiniteDifferenceVanillaEngine {
         batch_strikes(spot, strikes, scalar, |group, prices| {
             normalized_strikes(spot, group, prices, |range| {
                 budget.charge(work)?;
-                self.solve(&at_strike(spot)?, context, range)
+                self.solve(&option.at_strike(spot), context, range)
             })
         })
     }
@@ -357,16 +359,14 @@ fn scalar_strikes(
     work: u64,
     mut scalar: impl FnMut(f64) -> Result<f64>,
 ) -> Result<Vec<f64>> {
-    quote_distinct_strikes(strikes, |unique| {
-        validate_work(work, unique.len() as u64)?;
-        unique
-            .iter()
-            .map(|&strike| {
-                crate::cancellation::check()?;
-                scalar(strike)
-            })
-            .collect()
-    })
+    validate_work(work, strikes.len() as u64)?;
+    strikes
+        .iter()
+        .map(|&strike| {
+            crate::cancellation::check()?;
+            scalar(strike)
+        })
+        .collect()
 }
 
 // A grid is sized for this strike group and the quoted spot.
@@ -386,33 +386,32 @@ fn batch_strikes(
     scalar: impl Fn(f64) -> Result<f64>,
     shared: impl Fn(&[f64], &mut [f64]) -> Result<()>,
 ) -> Result<Vec<f64>> {
-    quote_distinct_strikes(strikes, |mut remaining| {
-        let mut prices = Vec::new();
-        prices
-            .try_reserve_exact(remaining.len())
-            .map_err(|_| super::unstable())?;
-        while !remaining.is_empty() {
-            crate::cancellation::check()?;
-            let count = strike_group_len(spot, remaining);
-            let (group, tail) = remaining.split_at(count);
-            remaining = tail;
-            let start = prices.len();
-            prices.resize(start + count, 0.0);
-            let output = &mut prices[start..];
-            if count >= 4 {
-                match shared(group, output) {
-                    Ok(()) => continue,
-                    Err(error @ crate::Error::Io(_)) => return Err(error),
-                    // A shared grid can fail even when individual grids are representable.
-                    Err(_) => {}
-                }
-            }
-            for (&strike, price) in group.iter().zip(output) {
-                *price = scalar(strike)?;
+    let mut remaining = strikes;
+    let mut prices = Vec::new();
+    prices
+        .try_reserve_exact(remaining.len())
+        .map_err(|_| super::unstable())?;
+    while !remaining.is_empty() {
+        crate::cancellation::check()?;
+        let count = strike_group_len(spot, remaining);
+        let (group, tail) = remaining.split_at(count);
+        remaining = tail;
+        let start = prices.len();
+        prices.resize(start + count, 0.0);
+        let output = &mut prices[start..];
+        if count >= 4 {
+            match shared(group, output) {
+                Ok(()) => continue,
+                Err(error @ crate::Error::Io(_)) => return Err(error),
+                // A shared grid can fail even when individual grids are representable.
+                Err(_) => {}
             }
         }
-        Ok(prices)
-    })
+        for (&strike, price) in group.iter().zip(output) {
+            *price = scalar(strike)?;
+        }
+    }
+    Ok(prices)
 }
 
 fn normalized_strikes(

@@ -3,8 +3,8 @@ use crate::engines::curve::Curve;
 use crate::instruments::asian::AverageTerms;
 use crate::numerics::{Sum, checked, log_add, log_mean_exponential, log_ratio, scaled_cash};
 use crate::{
-    ArithmeticAveragePriceOption, AveragePriceOptionChanges, Error, GeometricAveragePriceOption,
-    Greek, GreeksRequest, PricingContext, PricingEngine, PricingResult, Result,
+    ArithmeticAveragePriceOption, Error, GeometricAveragePriceOption, Greek, GreeksRequest,
+    PricingContext, PricingEngine, PricingResult, Result,
     engines::{MonteCarloEstimate, MonteCarloSampling, MonteCarloSettings},
 };
 
@@ -188,10 +188,10 @@ impl MonteCarloAsianEngine {
         context: &PricingContext,
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
-        context.natural_bsm_parameters()?;
+        let model = context.natural_bsm_parameters()?;
         let option = &template.0;
         let tau = option.validate(context)?;
-        let stochastic = tau > 0.0 && !crate::engines::deterministic::enabled(context);
+        let stochastic = tau > 0.0 && model.volatility() > 0.0;
         if tau > 0.0 {
             let expiry = option.terms.expiry_time();
             if context.model_parameters().has_flat_rate_curves() {
@@ -256,9 +256,9 @@ impl MonteCarloAsianEngine {
             }
         }
         let contract = |strike| {
-            template.replace(AveragePriceOptionChanges {
-                strike: Some(strike),
-                ..Default::default()
+            ArithmeticAveragePriceOption(AverageTerms {
+                terms: option.terms.at_strike(strike),
+                ..*option
             })
         };
         let mut affine = None;
@@ -271,7 +271,7 @@ impl MonteCarloAsianEngine {
                 };
                 average.price(option.sign(), context.spot_price(), remaining)
             } else {
-                engine.price(&contract(strike)?, context)
+                engine.price(&contract(strike), context)
             }
         };
         let mut prices = Vec::new();
@@ -294,7 +294,7 @@ impl MonteCarloAsianEngine {
         };
         let request = GreeksRequest::new([]);
         let Prepared::Arithmetic(grid) =
-            self.prepare(&contract(first)?.0, context, false, request)?
+            self.prepare(&contract(first).0, context, false, request)?
         else {
             return Err(super::unstable());
         };
@@ -408,15 +408,20 @@ impl MonteCarloAsianEngine {
         request: GreeksRequest,
     ) -> Result<Prepared> {
         let step_count = self.settings.step_count;
+        let model = context.natural_bsm_parameters()?;
         let tau = o.validate(context)?;
         if tau == 0.0 {
             return Ok(Prepared::Known(PricingResult::new(o.settlement(context)?)?));
         }
-        let model = context.natural_bsm_parameters()?;
-        let geometric_rates = geometric
-            .then(|| crate::engines::flat_rates(context))
-            .transpose()?;
-        if crate::engines::deterministic::enabled(context) {
+        let rates = if geometric {
+            Some((model.flat_risk_free_rate()?, model.flat_dividend_yield()?))
+        } else {
+            model
+                .risk_free_curve()
+                .exact_flat_rate()
+                .zip(model.dividend_curve().exact_flat_rate())
+        };
+        if model.volatility() == 0.0 {
             return Ok(Prepared::Known(PricingResult::new(
                 crate::engines::deterministic::average(o, context, geometric)?,
             )?));
@@ -424,7 +429,7 @@ impl MonteCarloAsianEngine {
         let valuation = context.valuation_time();
         let start = o.averaging_start;
         let expiry = o.terms.expiry_time();
-        let flat = context.model_parameters().has_flat_rate_curves();
+        let flat = rates.is_some();
         if flat {
             context.validate_curve_coverage(expiry)?;
         } else {
@@ -459,17 +464,13 @@ impl MonteCarloAsianEngine {
             0.0
         };
         let sigma = model.volatility();
-        let (rate, dividend) = if let Some(rates) = geometric_rates {
-            rates
-        } else if flat {
-            (model.flat_risk_free_rate()?, model.flat_dividend_yield()?)
-        } else {
-            (0.0, 0.0)
-        };
+        let (rate, dividend) = rates.unwrap_or_default();
         let carry = rate - dividend;
         let drift_rate = carry - 0.5 * sigma * sigma;
-        let log_discount = model.risk_free_curve().log_factor(valuation, expiry)?;
-        let curves = if flat || geometric || single {
+        let log_discount = model
+            .risk_free_curve()
+            .covered_log_factor(valuation, expiry)?;
+        let curves = if flat || single {
             None
         } else {
             Some([
@@ -484,7 +485,10 @@ impl MonteCarloAsianEngine {
         if geometric || single {
             let variance_time = if single { tau } else { lead + future / 3.0 };
             let moneyness = if single {
-                let carry = model.dividend_curve().log_factor(valuation, expiry)? - log_discount;
+                let carry = model
+                    .dividend_curve()
+                    .covered_log_factor(valuation, expiry)?
+                    - log_discount;
                 context.log_forward_moneyness(expiry, o.terms.strike(), carry)
             } else {
                 weight * log_ratio(context.spot_price(), o.terms.strike())
@@ -845,7 +849,6 @@ macro_rules! asian_pricing {
                 option: &$option,
                 context: &PricingContext,
             ) -> Result<(f64, Option<u64>)> {
-                context.natural_bsm_parameters()?;
                 let (result, _) = self.native(
                     &option.0,
                     context,
@@ -895,7 +898,6 @@ macro_rules! asian_pricing {
                 option: &$option,
                 context: &PricingContext,
             ) -> Result<MonteCarloEstimate> {
-                context.natural_bsm_parameters()?;
                 let (result, error) =
                     self.native(&option.0, context, $geometric, GreeksRequest::new([]), true)?;
                 MonteCarloEstimate::from_sampling(

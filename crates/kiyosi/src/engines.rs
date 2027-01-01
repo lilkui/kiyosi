@@ -181,8 +181,12 @@ fn rollback_pool() -> Option<(&'static rayon::ThreadPool, usize)> {
 }
 
 fn flat_rates(context: &PricingContext) -> Result<(f64, f64)> {
-    let model = context.natural_bsm_parameters()?;
-    Ok((model.flat_risk_free_rate()?, model.flat_dividend_yield()?))
+    let (rate, dividend, _) = flat_bsm(context)?;
+    Ok((rate, dividend))
+}
+
+fn flat_bsm(context: &PricingContext) -> Result<(f64, f64, f64)> {
+    context.natural_bsm_parameters()?.flat_inputs()
 }
 
 fn spot_greek_method(
@@ -206,18 +210,14 @@ fn greeks<I: OptionContract>(
     shifts: NumericalShiftSettings,
     native: impl FnOnce() -> Result<PricingResult>,
 ) -> Result<PricingResult> {
-    engine.validate_applicability(context)?;
-    shifts.validate()?;
     let supported = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
     if deterministic::enabled(context) {
-        let supported_request = GreeksRequest::new(
-            [Greek::Delta, Greek::Gamma]
-                .into_iter()
-                .filter(|&greek| request.has(greek)),
-        );
+        let supported_request = request.intersection(supported);
         return crate::numerical_greeks(engine, option, context, supported_request, shifts)
             .map(|result| result.with_request(request, supported));
     }
+    engine.validate_applicability(context)?;
+    shifts.validate()?;
     let result = native()?.with_request(request, supported);
     crate::risk::numerical::expiry_greeks(option, context, shifts, result, |context| {
         engine.price(option, context)

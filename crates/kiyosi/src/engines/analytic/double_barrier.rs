@@ -69,11 +69,11 @@ impl PricingEngine<DoubleBarrierOption> for AnalyticDoubleBarrierEngine {
     ///
     /// Reuses [`crate::numerical_greeks`] validation and propagates pricing failures.
     fn price(&self, option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
-        self.validate_applicability(context)?;
-        validate_life(&option.lower, context)?;
-        if crate::engines::deterministic::enabled(context) {
+        let market = crate::engines::flat_bsm(context)?;
+        if market.2 == 0.0 {
             return crate::engines::deterministic::double_barrier(option, context);
         }
+        validate_life(&option.lower, context)?;
         if let Some(value) = resolved_price(option, context)? {
             return Ok(value);
         }
@@ -82,7 +82,7 @@ impl PricingEngine<DoubleBarrierOption> for AnalyticDoubleBarrierEngine {
                 "analytic double-barrier pricing requires continuous monitoring".into(),
             ));
         }
-        analytic_price(option, context)
+        analytic_price(option, context, market)
     }
 }
 
@@ -118,15 +118,14 @@ impl AbsorbingDistribution {
         upper: f64,
         expiry: Timestamp,
         context: &PricingContext,
+        (rate, dividend, sigma): (f64, f64, f64),
     ) -> Result<Self> {
-        let model = context.natural_bsm_parameters()?;
         context.validate_curve_coverage(expiry)?;
-        let sigma = model.volatility();
         let time = context.valuation_time().years_until(expiry);
         let initial = log_ratio(context.spot_price(), lower);
         let upper_distance = log_ratio(upper, context.spot_price());
         let half_variance = 0.5 * sigma * sigma;
-        let drift = model.flat_risk_free_rate()? - model.flat_dividend_yield()? - half_variance;
+        let drift = rate - dividend - half_variance;
         // Keep the mean log spot relative to each wall before scaling by tiny volatility.
         let terminal = |wall, log_spot| {
             context
@@ -859,14 +858,19 @@ fn vanilla_payoff_underflows(
         && log_scale - 0.5 * argument * argument < f64::from_bits(1).ln() - 2.0
 }
 
-fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
+fn analytic_price(
+    option: &DoubleBarrierOption,
+    context: &PricingContext,
+    market: (f64, f64, f64),
+) -> Result<f64> {
     let density = AbsorbingDistribution::new(
         option.lower_barrier(),
         option.upper_barrier(),
         option.expiry_time(),
         context,
+        market,
     )?;
-    let (rate, dividend) = crate::engines::flat_rates(context)?;
+    let (rate, dividend, _) = market;
     let discount = -rate * density.time;
     let call = option.option_type() == OptionType::Call;
     let strike = option.strike();
@@ -927,16 +931,15 @@ fn analytic_price(option: &DoubleBarrierOption, context: &PricingContext) -> Res
 }
 
 pub(crate) fn hit_value(option: &DoubleBarrierOption, context: &PricingContext) -> Result<f64> {
+    let market = crate::engines::flat_bsm(context)?;
     AbsorbingDistribution::new(
         option.lower_barrier(),
         option.upper_barrier(),
         option.expiry_time(),
         context,
+        market,
     )?
-    .hit_value(
-        option.rebate(),
-        context.natural_bsm_parameters()?.flat_risk_free_rate()?,
-    )
+    .hit_value(option.rebate(), market.0)
 }
 
 #[cfg(test)]

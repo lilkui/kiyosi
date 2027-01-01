@@ -159,9 +159,8 @@ impl MonteCarloBarrierEngine {
             Contract::Single(_) => None,
             Contract::Double(option) => Some(option.upper_barrier()),
         };
-        crate::engines::flat_rates(context)?;
-        validate_life(option, context)?;
-        if crate::engines::deterministic::enabled(context) {
+        let (rate, dividend, sigma) = crate::engines::flat_bsm(context)?;
+        if sigma == 0.0 {
             let value = match contract {
                 Contract::Single(option) => {
                     crate::engines::deterministic::barrier(option, context)?
@@ -174,6 +173,7 @@ impl MonteCarloBarrierEngine {
                 .then_some(0.0);
             return Ok((PricingResult::new(value)?, error));
         }
+        validate_life(option, context)?;
         let time = context.valuation_time();
         let expiry = option.expiry_time();
         let radius = crate::risk::numerical::symmetric_shift(
@@ -213,11 +213,7 @@ impl MonteCarloBarrierEngine {
             result.set(request, Greek::Gamma, 0.0)?;
             return Ok((result, error));
         }
-        let model = context.natural_bsm_parameters()?;
-        context.validate_curve_horizon(expiry)?;
-        let rate = model.flat_risk_free_rate()?;
-        let dividend = model.flat_dividend_yield()?;
-        let sigma = model.volatility();
+        context.validate_curve_coverage(expiry)?;
         let duration = time.years_until(expiry);
         let carry_rate = rate - dividend;
         let half_variance_rate = 0.5 * sigma * sigma;

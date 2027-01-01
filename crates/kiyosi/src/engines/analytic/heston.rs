@@ -287,14 +287,14 @@ impl AnalyticHestonEuropeanEngine {
             return Ok((sign * (spot - strike)).max(0.0));
         }
         if model.variance_stays_zero() {
-            return crate::engines::deterministic::vanilla(
-                option,
+            return crate::engines::deterministic::vanilla_to_expiry(
                 crate::engines::Payoff::vanilla(option.option_type(), strike, false),
                 context,
+                end,
             );
         }
-        let risk = model.risk_free_curve().log_factor(start, end)?;
-        let dividend = model.dividend_curve().log_factor(start, end)?;
+        let risk = model.risk_free_curve().covered_log_factor(start, end)?;
+        let dividend = model.dividend_curve().covered_log_factor(start, end)?;
         let log_moneyness = context.log_forward_moneyness(end, strike, dividend - risk);
         let terminal_variance = TerminalVariance::new(model, time);
         if let Some(price) = terminal_variance

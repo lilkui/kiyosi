@@ -55,6 +55,18 @@ pub struct VanillaOptionChanges {
 }
 
 impl EuropeanOption {
+    // Batch pricing validates both axes before constructing individual quotes.
+    pub(crate) fn at_strike(&self, strike: f64) -> Self {
+        Self { strike, ..*self }
+    }
+
+    pub(crate) fn at_expiry(&self, expiry_time: Timestamp) -> Self {
+        Self {
+            expiry_time,
+            ..*self
+        }
+    }
+
     /// Creates a positive-strike contract between ordered timestamps.
     ///
     /// # Errors
@@ -476,6 +488,18 @@ pub struct AmericanOption {
 }
 
 impl AmericanOption {
+    pub(crate) fn at_strike(&self, strike: f64) -> Self {
+        Self {
+            terms: self.terms.at_strike(strike),
+        }
+    }
+
+    pub(crate) fn at_expiry(&self, expiry: Timestamp) -> Self {
+        Self {
+            terms: self.terms.at_expiry(expiry),
+        }
+    }
+
     pub(crate) fn vanilla(&self) -> &EuropeanOption {
         &self.terms
     }

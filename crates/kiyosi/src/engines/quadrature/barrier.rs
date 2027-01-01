@@ -152,19 +152,28 @@ fn price(
     settings: QuadratureSettings,
     prepared: Option<&mut Option<PreparedCurve>>,
 ) -> Result<f64> {
-    flat_rates(context)?;
-    if crate::engines::deterministic::enabled(context) {
+    let model = context.natural_bsm_parameters()?;
+    let market = model.flat_inputs()?;
+    if market.2 == 0.0 {
         return crate::engines::deterministic::barrier(option, context);
     }
     validate_life(option, context)?;
     if let Some(value) = resolved_price(option, context)? {
         return Ok(value);
     }
-    context.validate_curve_horizon(option.expiry_time())?;
+    context.validate_curve_coverage(option.expiry_time())?;
     if option.observation_mode() == crate::ObservationMode::Continuous {
-        continuous_price(option, context, settings, option.rebate(), 0.0)
+        continuous_price(option, context, settings, market, option.rebate(), 0.0)
     } else {
-        scheduled_price(option, context, grid_context, settings, prepared)
+        scheduled_price(
+            option,
+            context,
+            grid_context,
+            settings,
+            prepared,
+            model,
+            market,
+        )
     }
 }
 
@@ -209,12 +218,11 @@ pub(in crate::engines) fn continuous_price(
     option: &BarrierOption,
     context: &PricingContext,
     settings: QuadratureSettings,
+    (rate, dividend, sigma): (f64, f64, f64),
     rebate: f64,
     shift: f64,
 ) -> Result<f64> {
-    let (rate, dividend) = flat_rates(context)?;
     let time = context.valuation_time().years_until(option.expiry_time());
-    let sigma = context.natural_bsm_parameters()?.volatility();
     let width = sigma * time.sqrt();
     let drift = (rate - dividend - 0.5 * sigma * sigma) * time;
     let barrier = log_ratio(option.barrier_level(), context.spot_price()) + shift;
@@ -355,14 +363,13 @@ pub(in crate::engines) fn integrate_barrier_band(
 pub(in crate::engines) fn expiry_barrier_price(
     option: &BarrierOption,
     context: &PricingContext,
+    sigma: f64,
 ) -> Result<f64> {
     let valuation = context.valuation_time();
     let expiry = option.expiry_time();
     let time = valuation.years_until(expiry);
-    let model = context.natural_bsm_parameters()?;
-    let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
-    let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
-    let deviation = model.volatility() * time.sqrt();
+    let (risk, dividend) = context.covered_log_discounts(expiry)?;
+    let deviation = sigma * time.sqrt();
     if deviation <= 0.0 || !deviation.is_finite() {
         return Err(invalid_transition());
     }
@@ -431,41 +438,10 @@ use super::gaussian::{
     integration_nodes,
 };
 
-fn event_limit(
-    option: &BarrierOption,
-    remaining: f64,
-    context: &PricingContext,
-    high: bool,
-) -> Result<[f64; 2]> {
-    let (rate, dividend) = flat_rates(context)?;
-    let hit = option.barrier_type().is_up() == high;
-    if hit == option.barrier_type().is_knock_in() {
-        let sign = if option.option_type() == OptionType::Call {
-            1.0
-        } else {
-            -1.0
-        };
-        return Ok(if (sign > 0.0) == high {
-            [
-                -sign * scaled_signed_cash(option.strike(), -rate * remaining),
-                sign * (-dividend * remaining).exp(),
-            ]
-        } else {
-            [0.0; 2]
-        });
-    }
-    let discount =
-        if !option.barrier_type().is_knock_in() && option.rebate_timing() == RebateTiming::AtHit {
-            0.0
-        } else {
-            -rate * remaining
-        };
-    Ok([scaled_signed_cash(option.rebate(), discount), 0.0])
-}
-
 fn event_layer(
     option: &BarrierOption,
-    context: &PricingContext,
+    model: &crate::BlackScholesMertonParameters,
+    (rate, dividend): (f64, f64),
     date: crate::Timestamp,
     nodes: &[f64],
     interpolation: &CubicInterpolation,
@@ -473,7 +449,6 @@ fn event_layer(
 ) -> Result<Layer> {
     let remaining = date.years_until(option.expiry_time());
     let knock_in = option.barrier_type().is_knock_in();
-    let (rate, _) = flat_rates(context)?;
     let rebate = scaled_signed_cash(
         option.rebate(),
         if !knock_in && option.rebate_timing() == RebateTiming::AtHit {
@@ -511,11 +486,7 @@ fn event_layer(
                         "quadrature asset grid is not representable".into(),
                     ));
                 }
-                let shifted = context.replace(crate::PricingContextChanges {
-                    spot_price: Some(spot),
-                    valuation_time: Some(date),
-                    ..Default::default()
-                })?;
+                let shifted = model.scenario(spot, model.volatility(), date);
                 crate::AnalyticEuropeanEngine.price(vanilla, &shifted)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -545,8 +516,21 @@ fn event_layer(
             };
         }
     }
-    let low = event_limit(option, remaining, context, false)?;
-    let high = event_limit(option, remaining, context, true)?;
+    let limit = |high| {
+        let hit = option.barrier_type().is_up() == high;
+        if hit != knock_in {
+            [rebate, 0.0]
+        } else if (option.option_type() == OptionType::Call) == high {
+            let sign = if high { 1.0 } else { -1.0 };
+            [
+                -sign * scaled_signed_cash(option.strike(), -rate * remaining),
+                sign * (-dividend * remaining).exp(),
+            ]
+        } else {
+            [0.0; 2]
+        }
+    };
+    let [low, high] = [false, true].map(limit);
     Ok(Layer {
         cells: curve,
         exact: vec![
@@ -583,6 +567,8 @@ fn scheduled_price(
     grid_context: &PricingContext,
     settings: QuadratureSettings,
     prepared: Option<&mut Option<PreparedCurve>>,
+    model: &crate::BlackScholesMertonParameters,
+    (rate, dividend, sigma): (f64, f64, f64),
 ) -> Result<f64> {
     let current = log_ratio(context.spot_price(), option.strike());
     let mean = |date, drift, deviation| {
@@ -604,7 +590,7 @@ fn scheduled_price(
     };
     if let Some(curve) = prepared.as_deref().and_then(Option::as_ref) {
         if curve.option == *option
-            && curve.model == *context.natural_bsm_parameters()?
+            && curve.model == *model
             && curve.valuation == context.valuation_time()
         {
             return evaluate(
@@ -621,16 +607,13 @@ fn scheduled_price(
         .monitoring
         .future_observation_times(context.valuation_time());
     if dates == [option.expiry_time()] {
-        return expiry_barrier_price(option, context);
+        return expiry_barrier_price(option, context, sigma);
     }
-    let (rate, dividend) = flat_rates(context)?;
-    let sigma = context.natural_bsm_parameters()?.volatility();
     let drift_rate = rate - dividend - 0.5 * sigma * sigma;
     let transition = |time| super::transition(time, drift_rate, sigma, rate);
     // Fix the integration nodes across the stencil so a moving node cannot
     // cross the barrier. Transition probabilities still use the scenario.
-    let (grid_rate, grid_dividend) = flat_rates(grid_context)?;
-    let grid_sigma = grid_context.natural_bsm_parameters()?.volatility();
+    let (grid_rate, grid_dividend, grid_sigma) = crate::engines::flat_bsm(grid_context)?;
     let horizon = grid_context
         .valuation_time()
         .years_until(option.expiry_time());
@@ -658,7 +641,8 @@ fn scheduled_price(
         } else {
             event_layer(
                 option,
-                context,
+                model,
+                (rate, dividend),
                 dates[event],
                 &nodes,
                 &interpolation,
@@ -676,7 +660,7 @@ fn scheduled_price(
             if let Some(prepared) = prepared {
                 *prepared = Some(PreparedCurve {
                     option: option.clone(),
-                    model: context.natural_bsm_parameters()?.clone(),
+                    model: model.clone(),
                     valuation: context.valuation_time(),
                     first_date: dates[0],
                     nodes,

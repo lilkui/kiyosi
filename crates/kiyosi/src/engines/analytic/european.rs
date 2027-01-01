@@ -64,7 +64,6 @@ impl PricingEngine for AnalyticEuropeanEngine {
             return crate::engines::deterministic::vanilla(option, payoff, context);
         }
         if time == 0.0 {
-            context.validate_curve_coverage(option.expiry_time())?;
             return Ok(payoff.value(context.spot_price()));
         }
         Ok(european_value(option, context, model.volatility(), time.sqrt())?.price)
@@ -93,15 +92,17 @@ impl PricingEngine for AnalyticEuropeanEngine {
         settings: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
         let model = context.natural_bsm_parameters()?;
-        settings.validate()?;
         let valuation = context.valuation_time();
         let expiry = option.expiry_time();
         let time = valuation.years_until(expiry);
         if time > 0.0 && model.volatility() == 0.0 {
             return crate::numerical_greeks(self, option, context, request, settings);
         }
+        settings.validate()?;
         if time == 0.0 {
-            let result = PricingResult::new(self.price(option, context)?)?
+            let payoff =
+                crate::engines::Payoff::vanilla(option.option_type(), option.strike(), false);
+            let result = PricingResult::new(payoff.value(context.spot_price()))?
                 .with_request(request, GreeksRequest::all());
             return crate::risk::analytics::vanilla_expiry_greeks(
                 option.option_type(),
@@ -157,8 +158,8 @@ impl PricingEngine for AnalyticEuropeanEngine {
         {
             return Ok(result);
         }
-        let rate = model.risk_free_curve().forward_rate(valuation)?;
-        let dividend = model.dividend_curve().forward_rate(valuation)?;
+        let rate = model.risk_free_curve().covered_forward_rate(valuation);
+        let dividend = model.dividend_curve().covered_forward_rate(valuation);
         let log_density = -0.5 * d1 * d1 - 0.5 * (2.0 * PI).ln();
         let regular = log_density.is_finite() && d2.is_finite() && (d1 * d2).is_finite();
         // Scale before exponentiation so representable derivatives survive tail underflow.
@@ -311,13 +312,9 @@ fn european_value(
     sigma: f64,
     root: f64,
 ) -> Result<LognormalValue> {
-    let valuation = context.valuation_time();
     let expiry = option.expiry_time();
     crate::instruments::monitoring::validate_life(option, context)?;
-    context.validate_curve_coverage(expiry)?;
-    let model = context.model_parameters();
-    let risk_log = model.risk_free_curve().log_factor(valuation, expiry)?;
-    let dividend_log = model.dividend_curve().log_factor(valuation, expiry)?;
+    let (risk_log, dividend_log) = context.log_discounts(expiry)?;
     let sign = match option.option_type() {
         OptionType::Call => 1.0,
         OptionType::Put => -1.0,

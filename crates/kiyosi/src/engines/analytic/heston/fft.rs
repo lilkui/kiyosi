@@ -46,8 +46,8 @@ pub(super) fn price_strikes(
     if !variance.is_normal() {
         return Ok(None);
     }
-    let risk = model.risk_free_curve().log_factor(start, end)?;
-    let dividend = model.dividend_curve().log_factor(start, end)?;
+    let risk = model.risk_free_curve().covered_log_factor(start, end)?;
+    let dividend = model.dividend_curve().covered_log_factor(start, end)?;
     let spot = context.spot_price();
     let moneyness = |strike| context.log_forward_moneyness(end, strike, dividend - risk);
     let sign = if option.option_type() == OptionType::Call {
@@ -105,18 +105,15 @@ pub(super) fn price_strikes(
     let mut count = 128;
     let mut tail_error;
     loop {
+        if count > 16_384 || count * 2 > settings.max_evaluations {
+            return Ok(None);
+        }
         let limit = frequency_step * (count - 1) as f64;
         tail_error = tail_bound(model, time, variance, limit);
         if tail_error <= target {
             break;
         }
         count *= 2;
-        if count > 16_384 || count * 2 > settings.max_evaluations {
-            return Ok(None);
-        }
-    }
-    if count * 2 > settings.max_evaluations {
-        return Ok(None);
     }
 
     // Oversampling bounds the interpolation error through the highest retained

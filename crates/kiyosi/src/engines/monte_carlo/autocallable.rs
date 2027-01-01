@@ -12,8 +12,8 @@ use crate::instruments::autocallable::pricing::{
 use crate::numerics::log_ratio;
 use crate::risk::analytics::CouponPricer;
 use crate::{
-    Error, Greek, GreeksRequest, NumericalShiftSettings, PricingContext, PricingContextChanges,
-    PricingEngine, PricingResult, Result, Timestamp,
+    Error, Greek, GreeksRequest, NumericalShiftSettings, PricingContext, PricingEngine,
+    PricingResult, Result, Timestamp,
     instruments::{AutocallableNote, AutocallableTerms, OptionContract},
 };
 
@@ -279,25 +279,21 @@ impl MonteCarloAutocallableEngine {
         note: &'a AutocallableNote<T>,
         context: &PricingContext,
     ) -> Result<Sample<'a, T>> {
-        self.prepare_sample_on_grid::<T, N>(note, context, None, |_| Ok(()))
+        let market = crate::engines::flat_bsm(context)?;
+        if market.2 == 0.0 {
+            return crate::engines::deterministic::autocallable(note, context).map(Sample::Fixed);
+        }
+        self.prepare_sample_on_grid::<T, N>(note, context, market, None, |_| Ok(()))
     }
 
     fn prepare_sample_on_grid<'a, T: AutocallableTerms, const N: usize>(
         &self,
         note: &'a AutocallableNote<T>,
         context: &PricingContext,
+        (rate, dividend, sigma): (f64, f64, f64),
         shared: Option<&mut portfolio::DailyGrids<'a>>,
         charge: impl Fn(u64) -> Result<()>,
     ) -> Result<Sample<'a, T>> {
-        let model = context.natural_bsm_parameters()?;
-        let rate = model.flat_risk_free_rate()?;
-        let dividend = model.flat_dividend_yield()?;
-        if crate::engines::deterministic::enabled(context) {
-            return crate::engines::deterministic::autocallable_with_work_check(
-                note, context, charge,
-            )
-            .map(Sample::Fixed);
-        }
         validate_with_work_check(note, context, &charge)?;
         let state = initial(note, context);
         let terms = note.view();
@@ -315,18 +311,8 @@ impl MonteCarloAutocallableEngine {
                 Err(unstable())
             };
         }
-        let curve_knots = [model.risk_free_curve(), model.dividend_curve()]
-            .into_iter()
-            .map(|curve| {
-                curve
-                    .rate_change_nodes_after(valuation)
-                    .partition_point(|&node| node <= expiry) as u64
-            })
-            .sum();
-        charge(curve_knots)?;
-        context.validate_curve_horizon(expiry)?;
+        context.validate_curve_coverage(expiry)?;
         let daily = terms.daily_knock_in() && !state.knocked_in && note.knock_in_affects_payoff();
-        let sigma = model.volatility();
         let initial_spot = context.spot_price();
         let safe_returns = super::safe_log_returns(initial_spot);
         // Near a fixing forward, adding the drift can erase all sampled variation.
@@ -346,13 +332,14 @@ impl MonteCarloAutocallableEngine {
                 [rate, dividend, sigma],
                 &charge,
             )? {
-                self.settings
-                    .validate_scheduled_workspace::<[PathStep; N]>(steps.len())?;
                 if safe_returns.contains(&excursion) && safe_returns.contains(&-excursion) {
                     self.settings
                         .validate_scheduled_workspace::<[(PathStep, BridgeInterval, [f64; 2]); N]>(
                             steps.len(),
                         )?;
+                } else {
+                    self.settings
+                        .validate_scheduled_workspace::<[PathStep; N]>(steps.len())?;
                 }
                 return Ok(Sample::Path(PathPlan {
                     note,
@@ -377,13 +364,11 @@ impl MonteCarloAutocallableEngine {
                 .validate_scheduled_workspace::<[(PathStep, [f64; 2]); N]>(dates.len())?;
             Some(Vec::with_capacity(dates.len()))
         } else {
-            None
-        };
-        if N > 1 {
             self.settings
                 .validate_scheduled_workspace::<[PathStep; N]>(dates.len())?;
-        }
-        let mut steps = self.settings.scheduled_steps(dates.len())?;
+            None
+        };
+        let mut steps = Vec::with_capacity(dates.len());
         let mut next = note.events().partition_point(|r| r.time() <= valuation);
         let mut excursion = 0.0;
         for &date in &dates {
@@ -972,7 +957,6 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>> for MonteCarloAuto
         request: GreeksRequest,
         settings: NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        context.bsm_parameters()?;
         <Self as PricingEngine<AutocallableNote<T>>>::validate_applicability(self, context)?;
         settings.validate()?;
         let spot = context.spot_price();
@@ -987,14 +971,8 @@ impl<T: AutocallableTerms> PricingEngine<AutocallableNote<T>> for MonteCarloAuto
             && !option.all_greeks_unavailable(context)
             && !option.at_spot_discontinuity(context, shift)
         {
-            let shifted = |spot| {
-                context.replace(PricingContextChanges {
-                    spot_price: Some(spot),
-                    ..Default::default()
-                })
-            };
-            let high = shifted(spot + shift)?;
-            let low = shifted(spot - shift)?;
+            let high = context.at_spot(spot + shift);
+            let low = context.at_spot(spot - shift);
             match engine.spot_prices(option, [context, &high, &low]) {
                 Ok(Some((prices, seed))) => spot_batch = Some((high, low, prices, seed)),
                 Ok(None) | Err(Error::InvalidInput(_)) => {}

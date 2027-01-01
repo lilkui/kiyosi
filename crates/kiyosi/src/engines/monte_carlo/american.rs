@@ -12,10 +12,7 @@ use super::{
 };
 use crate::engines::{Payoff, deterministic::AmericanExerciseMarket};
 use crate::risk::numerical::symmetric_shift;
-use crate::{
-    AmericanOption, BlackScholesMertonParameterChanges, Greek, PricingContextChanges, Timestamp,
-    VanillaOptionChanges, instruments::OptionContract,
-};
+use crate::{AmericanOption, Greek, instruments::OptionContract};
 
 const WORKSPACE_BUDGET: usize = 1 << 30;
 const WORK_BUDGET: usize = 1_000_000_000;
@@ -35,15 +32,6 @@ fn validate_exercise_intervals(step_count: i32) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-fn validate_curve_coverage(context: &PricingContext, expiry: Timestamp) -> Result<()> {
-    if crate::engines::deterministic::enabled(context) {
-        // Exact exercise can use the dated intervals. Simulation uses constant rates.
-        context.validate_curve_horizon(expiry)
-    } else {
-        context.validate_curve_coverage(expiry)
-    }
 }
 
 #[derive(PartialEq)]
@@ -630,14 +618,12 @@ impl MonteCarloVanillaEngine {
         let mut training = *self;
         training.settings.sampling.path_count = training_path_count;
         training.settings.sampling.validate()?;
-        let (rate, dividend) = crate::engines::flat_rates(context)?;
-        if context.valuation_time() == option.expiry_time()
-            || crate::engines::deterministic::enabled(context)
-        {
+        let (rate, dividend, sigma) = crate::engines::flat_bsm(context)?;
+        if context.valuation_time() == option.expiry_time() || sigma == 0.0 {
             return self.price(option, context);
         }
         if uses_terminal_sampling(option, rate, dividend) {
-            validate_curve_coverage(context, option.expiry_time())?;
+            context.validate_curve_coverage(option.expiry_time())?;
             crate::instruments::monitoring::validate_life(option, context)?;
             validate_exercise_intervals(self.settings.step_count)?;
             return <Self as PricingEngine<EuropeanOption>>::price(self, option.vanilla(), context);
@@ -666,7 +652,6 @@ impl MonteCarloVanillaEngine {
         if immediate > 0.0 && training_price <= immediate {
             return Ok(immediate);
         }
-        let sigma = context.natural_bsm_parameters()?.volatility();
         let time = context.valuation_time().years_until(option.expiry_time());
         let dt = time / f64::from(intervals);
         let drift = (rate - dividend - 0.5 * sigma * sigma) * dt;
@@ -737,24 +722,22 @@ impl MonteCarloVanillaEngine {
         context: &PricingContext,
         strikes: &[f64],
     ) -> Result<Vec<f64>> {
-        crate::engines::flat_rates(context)?;
+        let market = crate::engines::flat_bsm(context)?;
         crate::instruments::monitoring::validate_life(option, context)?;
-        validate_curve_coverage(context, option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         super::validate_monte_carlo_strike_batch_size(strikes.len())?;
         crate::engines::validate_strikes(strikes)?;
         if strikes.is_empty() {
             return Ok(Vec::new());
         }
-        let engine = if crate::engines::deterministic::enabled(context)
-            || context.valuation_time() == option.expiry_time()
-        {
+        let engine = if market.2 == 0.0 || context.valuation_time() == option.expiry_time() {
             *self
         } else {
             validate_exercise_intervals(self.settings.step_count)?;
             self.with_resolved_seed()?
         };
         super::quote_distinct_strikes(strikes, |unique| {
-            engine.price_distinct_american_strikes(option, context, unique)
+            engine.price_distinct_american_strikes(option, context, unique, market)
         })
     }
 
@@ -763,6 +746,7 @@ impl MonteCarloVanillaEngine {
         option: &AmericanOption,
         context: &PricingContext,
         strikes: &[f64],
+        (rate, dividend, sigma): (f64, f64, f64),
     ) -> Result<Vec<f64>> {
         let time = context.valuation_time().years_until(option.expiry_time());
         let payoff = |strike| Payoff::vanilla(option.option_type(), strike, true);
@@ -776,7 +760,7 @@ impl MonteCarloVanillaEngine {
                 })
                 .collect();
         }
-        if crate::engines::deterministic::enabled(context) {
+        if sigma == 0.0 {
             let market = AmericanExerciseMarket::new(context, option.expiry_time())?;
             return strikes
                 .iter()
@@ -786,12 +770,10 @@ impl MonteCarloVanillaEngine {
                 })
                 .collect();
         }
-        let (rate, dividend) = crate::engines::flat_rates(context)?;
         let work_per_path = if uses_terminal_sampling(option, rate, dividend) {
-            let sigma = context.natural_bsm_parameters()?.volatility();
             1 + usize::from(sigma * time.sqrt() > TERMINAL_PEAK_SCALING_WIDTH)
         } else {
-            (self.settings.step_count.unsigned_abs() as usize).saturating_sub(1)
+            self.settings.step_count.unsigned_abs() as usize - 1
         };
         validate_work(
             strikes
@@ -1016,12 +998,6 @@ impl MonteCarloVanillaEngine {
         let initial = contexts.map(PricingContext::spot_price);
         let settings = self.settings.sampling;
         let step_count = self.settings.step_count;
-        let contract = |strike| {
-            option.replace(VanillaOptionChanges {
-                strike: Some(strike),
-                ..Default::default()
-            })
-        };
         let scalar = || {
             let mut prices = [0.0; N];
             let mut seed = None;
@@ -1044,13 +1020,9 @@ impl MonteCarloVanillaEngine {
             if scenario.valuation_time() != context.valuation_time() {
                 return scalar();
             }
-            let model = scenario.natural_bsm_parameters()?;
-            validate_curve_coverage(scenario, option.expiry_time())?;
-            *values = [
-                model.flat_risk_free_rate()?,
-                model.flat_dividend_yield()?,
-                model.volatility(),
-            ];
+            let (rate, dividend, sigma) = crate::engines::flat_bsm(scenario)?;
+            scenario.validate_curve_coverage(option.expiry_time())?;
+            *values = [rate, dividend, sigma];
         }
         let same_growth = parameters
             .iter()
@@ -1063,16 +1035,20 @@ impl MonteCarloVanillaEngine {
         {
             return scalar();
         }
-        let [rate, dividend, _] = parameters[0];
-        if crate::engines::deterministic::enabled(context) {
+        crate::instruments::monitoring::validate_life(option, context)?;
+        let [rate, dividend, sigma] = parameters[0];
+        if sigma == 0.0 {
             let mut prices = [0.0; N];
             for ((price, context), strike) in prices.iter_mut().zip(contexts).zip(strikes) {
                 let payoff = crate::engines::Payoff::vanilla(option.option_type(), strike, true);
-                *price = crate::engines::deterministic::vanilla(option, payoff, context)?;
+                *price = crate::engines::deterministic::vanilla_to_expiry(
+                    payoff,
+                    context,
+                    option.expiry_time(),
+                )?;
             }
             return Ok((prices, None));
         }
-        crate::instruments::monitoring::validate_life(option, context)?;
         let valuation = context.valuation_time();
         let expiry = option.expiry_time();
         let sign = if option.option_type() == OptionType::Call {
@@ -1099,7 +1075,7 @@ impl MonteCarloVanillaEngine {
                 charge_work(batch_work, paths * passes)?;
                 let (value, seed) = <Self as PricingEngine<EuropeanOption>>::price_with_seed(
                     self,
-                    contract(strikes[0])?.vanilla(),
+                    &option.vanilla().at_strike(strikes[0]),
                     context,
                 )?;
                 prices[0] = prices[0].max(value);
@@ -1108,7 +1084,7 @@ impl MonteCarloVanillaEngine {
             let mut payoffs = Vec::with_capacity(N);
             for (scenario, strike) in contexts.into_iter().zip(strikes) {
                 let super::EuropeanPayoff::Sampled(payoff) =
-                    super::EuropeanPayoff::new(contract(strike)?.vanilla(), scenario)?
+                    super::EuropeanPayoff::new(&option.vanilla().at_strike(strike), scenario)?
                 else {
                     return scalar();
                 };
@@ -1557,7 +1533,6 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
     ) -> Result<PricingResult> {
         let _sampling = super::RequestCache::new();
         let _growth = AmericanPathCache::for_greeks(request);
-        context.natural_bsm_parameters()?;
         <Self as PricingEngine<AmericanOption>>::validate_applicability(self, context)?;
         settings.validate()?;
         if context.valuation_time() == option.expiry_time() {
@@ -1591,7 +1566,6 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
         let shift = symmetric_shift(spot, settings.spot_shift_at(spot));
         let speed_shift = 2.0 * shift;
         let speed = request.has(Greek::Speed)
-            && speed_shift.is_finite()
             && spot > speed_shift
             && symmetric_shift(spot, speed_shift).to_bits() == speed_shift.to_bits()
             && !option.at_spot_discontinuity(context, speed_shift);
@@ -1602,14 +1576,8 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
             && !option.all_greeks_unavailable(context)
             && !option.at_spot_discontinuity(context, shift)
         {
-            let shifted = |spot| {
-                context.replace(PricingContextChanges {
-                    spot_price: Some(spot),
-                    ..Default::default()
-                })
-            };
-            let up = shifted(spot + shift)?;
-            let down = shifted(spot - shift)?;
+            let up = context.at_spot(spot + shift);
+            let down = context.at_spot(spot - shift);
             let (prices, seed) =
                 engine.american_spots(option, [context, &up, &down], true, None)?;
             Some((up, down, prices, seed))
@@ -1625,28 +1593,13 @@ impl PricingEngine<AmericanOption> for MonteCarloVanillaEngine {
             let model = context.natural_bsm_parameters()?;
             let volatility = model.volatility();
             let shift = symmetric_shift(volatility, settings.volatility_shift_at(volatility));
-            if shift > 0.0 && volatility > shift && (2.0 * shift).is_finite() {
-                let shifted = |volatility| {
-                    context.replace(PricingContextChanges {
-                        model_parameters: Some(
-                            model
-                                .replace(BlackScholesMertonParameterChanges {
-                                    volatility: Some(volatility),
-                                    ..Default::default()
-                                })?
-                                .into(),
-                        ),
-                        ..Default::default()
-                    })
-                };
-                if let (Ok(up), Ok(down)) =
-                    (shifted(volatility + shift), shifted(volatility - shift))
-                {
-                    match engine.american_spots(option, [context, &up, &down], true, None) {
-                        Ok((prices, seed)) => volatility_batch = Some((up, down, prices, seed)),
-                        Err(error @ Error::Io(_)) => return Err(error),
-                        Err(_) => {} // Preserve scalar validation and error ordering.
-                    }
+            if shift > 0.0 && volatility > shift {
+                let up = model.scenario(spot, volatility + shift, context.valuation_time());
+                let down = model.scenario(spot, volatility - shift, context.valuation_time());
+                match engine.american_spots(option, [context, &up, &down], true, None) {
+                    Ok((prices, seed)) => volatility_batch = Some((up, down, prices, seed)),
+                    Err(error @ Error::Io(_)) => return Err(error),
+                    Err(_) => {} // Preserve scalar validation and error ordering.
                 }
             }
         }

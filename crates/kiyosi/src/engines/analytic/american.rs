@@ -367,8 +367,8 @@ impl PricingEngine<AmericanOption> for BjerksundStenslandVanillaEngine {
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &AmericanOption, context: &PricingContext) -> Result<f64> {
-        let (rate, dividend) = crate::engines::flat_rates(context)?;
-        if crate::engines::deterministic::enabled(context) {
+        let (rate, dividend, volatility) = crate::engines::flat_bsm(context)?;
+        if volatility == 0.0 {
             return crate::engines::deterministic::vanilla(
                 option,
                 crate::engines::Payoff::vanilla(option.option_type(), option.strike(), true),
@@ -380,7 +380,6 @@ impl PricingEngine<AmericanOption> for BjerksundStenslandVanillaEngine {
         let expiry = option.expiry_time();
         let time = valuation.years_until(expiry);
         context.validate_curve_coverage(option.expiry_time())?;
-        let volatility = context.bsm_parameters()?.volatility();
         let call = option.option_type() == OptionType::Call;
         if time > 0.0 && (if call { rate } else { dividend }) < 0.0 {
             return Err(Error::UnsupportedOperation(

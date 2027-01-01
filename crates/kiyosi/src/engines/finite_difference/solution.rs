@@ -10,8 +10,7 @@ use std::{
 use super::{SpatialGrid, grid::Spline, local_volatility};
 use crate::{
     Error, EuropeanOption, Greek, GreeksRequest, NumericalShiftSettings, PricingContext,
-    PricingContextChanges, PricingEngine, PricingResult, Result, Timestamp,
-    instruments::OptionContract,
+    PricingEngine, PricingResult, Result, Timestamp, instruments::OptionContract,
 };
 
 const MAX_BATCH_SPOTS: usize = 1 << 18;
@@ -331,21 +330,16 @@ impl FiniteDifferenceSolution {
         budget: &QueryBudget,
     ) -> Result<PricingResult> {
         crate::cancellation::check()?;
-        let context = at_spot(&self.context, spot_price)?;
-        let active = GreeksRequest::new(
-            Greek::ALL
-                .into_iter()
-                .filter(|&g| request.has(g) && self.supported.has(g)),
-        );
-        if active == GreeksRequest::new([]) {
+        let context = self.context.at_spot(spot_price);
+        let active = request.intersection(self.supported);
+        if active == GreeksRequest::new([]) || self.at_spot_discontinuity(&context, 0.0) {
             return Ok(self
                 .value
-                .evaluate(&context, active, shifts, budget)?
+                .evaluate(&context, GreeksRequest::new([]), shifts, budget)?
                 .with_request(request, self.supported));
         }
         let h =
             crate::risk::numerical::symmetric_shift(spot_price, shifts.spot_shift_at(spot_price));
-        let undefined = self.at_spot_discontinuity(&context, 0.0);
         let stencil = h > 0.0
             && self.range.contains(&(spot_price - h))
             && self.range.contains(&(spot_price + h))
@@ -353,12 +347,9 @@ impl FiniteDifferenceSolution {
         let native = GreeksRequest::new(
             Greek::ALL
                 .into_iter()
-                .filter(|&g| active.has(g) && !undefined && (g != Greek::Speed || stencil)),
+                .filter(|&g| active.has(g) && (g != Greek::Speed || stencil)),
         );
         let mut result = self.value.evaluate(&context, native, shifts, budget)?;
-        if undefined {
-            return Ok(PricingResult::new(result.price())?.with_request(request, self.supported));
-        }
         if stencil
             && [Greek::Delta, Greek::Gamma, Greek::Speed]
                 .into_iter()
@@ -366,8 +357,7 @@ impl FiniteDifferenceSolution {
         {
             let two_h = 2.0 * h;
             let wide_stencil = || {
-                two_h.is_finite()
-                    && self.range.contains(&(spot_price - two_h))
+                self.range.contains(&(spot_price - two_h))
                     && self.range.contains(&(spot_price + two_h))
                     && crate::risk::numerical::symmetric_shift(spot_price, two_h) == two_h
                     && !self.at_spot_discontinuity(&context, two_h)
@@ -385,7 +375,7 @@ impl FiniteDifferenceSolution {
             let sample_request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
             let sample = |spot| {
                 self.value
-                    .evaluate(&at_spot(&context, spot)?, sample_request, shifts, budget)
+                    .evaluate(&context.at_spot(spot), sample_request, shifts, budget)
             };
             let up = sample(spot_price + h)?;
             let down = sample(spot_price - h)?;
@@ -489,8 +479,8 @@ impl FiniteDifferenceSolution {
     }
 
     fn validate_spot(&self, spot: f64) -> Result<()> {
-        crate::error::finite(spot, true, "spot_price")?;
         if !self.range.contains(&spot) {
+            crate::error::finite(spot, true, "spot_price")?;
             return Err(Error::InvalidInput(
                 "spot_price is outside the solution interval".into(),
             ));
@@ -508,13 +498,6 @@ pub(super) fn validate_range(range: &RangeInclusive<f64>) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-pub(super) fn at_spot(context: &PricingContext, spot: f64) -> Result<PricingContext> {
-    context.replace(PricingContextChanges {
-        spot_price: Some(spot),
-        ..Default::default()
-    })
 }
 
 pub(super) fn monitoring_query_work(

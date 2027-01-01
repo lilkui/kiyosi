@@ -131,8 +131,9 @@ fn price(
     settings: QuadratureSettings,
     prepared: Option<&mut Option<PreparedCurve>>,
 ) -> Result<f64> {
-    let (rate, dividend) = flat_rates(context)?;
-    if crate::engines::deterministic::enabled(context) {
+    let model = context.natural_bsm_parameters()?;
+    let (rate, dividend, sigma) = model.flat_inputs()?;
+    if sigma == 0.0 {
         return crate::engines::deterministic::accumulator(option, context);
     }
     option.validate_pricing(context)?;
@@ -141,9 +142,9 @@ fn price(
         return finite_price(value);
     }
     if option.can_price_fixings_independently(context.valuation_time()) {
-        return unmonitored_accumulator_value(option, context, quantity, [rate, dividend]);
+        return unmonitored_accumulator_value(option, context, quantity, (rate, dividend, sigma));
     }
-    context.validate_curve_horizon(option.expiry_time())?;
+    context.validate_curve_coverage(option.expiry_time())?;
     let horizon = context.valuation_time().years_until(option.expiry_time());
     let strike = option.strike();
     let current = log_ratio(context.spot_price(), strike);
@@ -153,11 +154,7 @@ fn price(
         finite_price(quantity * value(&layers[0]) + value(&layers[1]))
     };
     if let Some(curve) = prepared.as_deref().and_then(Option::as_ref).filter(|c| {
-        c.option == *option
-            && context
-                .natural_bsm_parameters()
-                .is_ok_and(|m| c.model == *m)
-            && c.valuation == context.valuation_time()
+        c.option == *option && c.model == *model && c.valuation == context.valuation_time()
     }) {
         return evaluate(
             &curve.nodes,
@@ -179,7 +176,6 @@ fn price(
         OptionType::Put => -1.0,
     };
     let knocks_out = |point: f64| sign * point >= sign * knock_out;
-    let sigma = context.natural_bsm_parameters()?.volatility();
     let drift_rate = rate - dividend - 0.5 * sigma * sigma;
     let transition = |time| super::transition(time, drift_rate, sigma, rate);
     let count = if option.accrues(context) { 2 } else { 1 };
@@ -436,7 +432,7 @@ fn price(
             if let Some(prepared) = prepared {
                 *prepared = Some(PreparedCurve {
                     option: option.clone(),
-                    model: context.natural_bsm_parameters()?.clone(),
+                    model: model.clone(),
                     valuation: context.valuation_time(),
                     nodes,
                     layers,
@@ -488,13 +484,12 @@ pub(in crate::engines) fn unmonitored_accumulator_value(
     option: &Accumulator,
     context: &PricingContext,
     quantity: f64,
-    [rate, dividend]: [f64; 2],
+    (rate, dividend, sigma): (f64, f64, f64),
 ) -> Result<f64> {
     let valuation = context.valuation_time();
     let expiry = option.expiry_time();
-    context.validate_curve_horizon(expiry)?;
+    context.validate_curve_coverage(expiry)?;
     let strike = option.strike();
-    let sigma = context.natural_bsm_parameters()?.volatility();
     let carry = rate - dividend;
     let horizon = valuation.years_until(expiry);
     let discount = -rate * horizon;

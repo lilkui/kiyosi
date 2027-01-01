@@ -438,8 +438,8 @@ fn coupon_pricer<'a, T: AutocallableTerms>(
     upper: &AutocallableNote<T>,
     context: &'a PricingContext,
 ) -> Result<Option<CouponPricer<'a, AutocallableNote<T>>>> {
-    let rates = flat_rates(context)?;
-    if crate::engines::deterministic::enabled(context) {
+    let market = crate::engines::flat_bsm(context)?;
+    if market.2 == 0.0 {
         return Ok(None);
     }
     validate(lower, context)?;
@@ -457,9 +457,9 @@ fn coupon_pricer<'a, T: AutocallableTerms>(
     {
         return Ok(None);
     }
-    context.validate_curve_horizon(lower.expiry_time())?;
+    context.validate_curve_coverage(lower.expiry_time())?;
     let anchor = lower.view().reference_spot();
-    let rollback = prepare_rollback(&[lower, upper], context, settings, rates, low.knocked_in)?;
+    let rollback = prepare_rollback(&[lower, upper], context, settings, market, low.knocked_in)?;
     let low_price = rollback.price(0, context, anchor, 0.0)?;
     let high_price = rollback.price(1, context, anchor, 0.0)?;
     Ok(Some(Box::new(move |note, fraction| {
@@ -487,8 +487,9 @@ fn price<T: AutocallableTerms>(
     settings: QuadratureSettings,
     prepared: Option<&mut Option<PreparedCurve<T>>>,
 ) -> Result<f64> {
-    let rates = flat_rates(context)?;
-    if crate::engines::deterministic::enabled(context) {
+    let model = context.natural_bsm_parameters()?;
+    let market = model.flat_inputs()?;
+    if market.2 == 0.0 {
         return crate::engines::deterministic::autocallable(note, context);
     }
     validate(note, context)?;
@@ -506,24 +507,22 @@ fn price<T: AutocallableTerms>(
                 },
         );
     }
-    context.validate_curve_horizon(note.expiry_time())?;
+    context.validate_curve_coverage(note.expiry_time())?;
     let anchor = note.view().reference_spot();
     if let Some(curve) = prepared.as_deref().and_then(Option::as_ref).filter(|c| {
         c.option == *note
-            && context
-                .natural_bsm_parameters()
-                .is_ok_and(|m| c.model == *m)
+            && c.model == *model
             && c.valuation == context.valuation_time()
             && c.knocked_in == state.knocked_in
     }) {
         return curve.rollback.price(0, context, anchor, state.coupon);
     }
-    let rollback = prepare_rollback(&[note], context, settings, rates, state.knocked_in)?;
+    let rollback = prepare_rollback(&[note], context, settings, market, state.knocked_in)?;
     let value = rollback.price(0, context, anchor, state.coupon)?;
     if let Some(prepared) = prepared {
         *prepared = Some(PreparedCurve {
             option: note.clone(),
-            model: context.natural_bsm_parameters()?.clone(),
+            model: model.clone(),
             valuation: context.valuation_time(),
             knocked_in: state.knocked_in,
             rollback,
@@ -536,7 +535,7 @@ fn prepare_rollback<T: AutocallableTerms>(
     notes: &[&AutocallableNote<T>],
     context: &PricingContext,
     settings: QuadratureSettings,
-    (rate, dividend): (f64, f64),
+    (rate, dividend, sigma): (f64, f64, f64),
     knocked_in: bool,
 ) -> Result<PreparedRollback> {
     let note = notes[0];
@@ -576,7 +575,6 @@ fn prepare_rollback<T: AutocallableTerms>(
         prices.sort_unstable_by(f64::total_cmp);
         prices.dedup();
     }
-    let sigma = context.natural_bsm_parameters()?.volatility();
     let drift_rate = rate - dividend - 0.5 * sigma * sigma;
     let horizon = context.valuation_time().years_until(note.expiry_time());
     let transition = |time| super::transition(time, drift_rate, sigma, rate);

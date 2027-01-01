@@ -117,7 +117,7 @@ impl HestonParameters {
                 ));
             }
         }
-        if !correlation.is_finite() || !(-1.0..=1.0).contains(&correlation) {
+        if !(-1.0..=1.0).contains(&correlation) {
             return Err(Error::InvalidInput(
                 "correlation must be finite and in [-1, 1]".into(),
             ));

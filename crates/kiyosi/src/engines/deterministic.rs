@@ -76,7 +76,6 @@ pub(super) fn vanilla_to_expiry(
     context: &PricingContext,
     end: Timestamp,
 ) -> Result<f64> {
-    let model = context.model_parameters();
     let start = context.valuation_time();
     let spot = context.spot_price();
     if start == end {
@@ -85,9 +84,7 @@ pub(super) fn vanilla_to_expiry(
     if payoff.is_american() {
         return AmericanExerciseMarket::new(context, end)?.price(payoff, context);
     }
-    context.validate_curve_coverage(end)?;
-    let risk_log = model.risk_free_curve().log_factor(start, end)?;
-    let dividend_log = model.dividend_curve().log_factor(start, end)?;
+    let (risk_log, dividend_log) = context.log_discounts(end)?;
     if risk_log == 0.0 && dividend_log == 0.0 {
         return Ok(payoff.value(spot));
     }
@@ -887,8 +884,7 @@ pub(super) fn continuation_context(
     if start == context.valuation_time() {
         return Ok((Cow::Borrowed(context), 0.0, 0.0));
     }
-    let carry = context.forward_carry(start)?;
-    let discount = discount(context, start)?;
+    let (carry, discount) = context.forward_factors(start)?;
     let spot = scaled_cash(context.spot_price(), carry);
     if !spot.is_finite() || spot <= 0.0 {
         return Err(invalid());
@@ -1347,7 +1343,6 @@ pub(super) fn barrier_value(
 
 pub(super) fn binary(contract: &Contract<'_>, context: &PricingContext) -> Result<f64> {
     let monitoring = contract.monitoring;
-    validate_life(monitoring, context)?;
     match contract.settlement(context)? {
         Settlement::Value(value) => return checked(scaled_cash(value, 0.0)),
         Settlement::AtExpiry => {}
@@ -2046,16 +2041,12 @@ pub(super) fn average(
     context: &PricingContext,
     geometric: bool,
 ) -> Result<f64> {
-    let tau = terms.validate(context)?;
-    if tau == 0.0 {
-        return terms.settlement(context);
-    }
     if terms.period() == 0.0 {
         let option = &terms.terms;
-        return vanilla(
-            option,
+        return vanilla_to_expiry(
             Payoff::vanilla(option.option_type(), option.strike(), false),
             context,
+            option.expiry_time(),
         );
     }
     if !geometric && !context.model_parameters().has_flat_rate_curves() {

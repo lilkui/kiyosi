@@ -1,8 +1,8 @@
 use super::{
     BinomialSettings, Error, Greek, GreeksRequest, ImpliedVolatilitySettings, OptionContract,
     OptionType, PricingContext, PricingEngine, PricingResult, Result, StepDiscount,
-    european_levels, first_admissible_volatility, flat_rates, parameters, prepare_implied, scaled,
-    time_step, unstable,
+    european_levels, first_admissible_volatility, flat_bsm, flat_rates, parameters,
+    prepare_implied, scaled, unstable,
 };
 use crate::engines::analytic::barrier::{monitoring_resolved, resolved_price};
 use crate::{AnalyticBarrierEngine, AnalyticEuropeanEngine, BarrierOption, RebateTiming};
@@ -57,10 +57,11 @@ impl CoxRossRubinsteinBarrierEngine {
         self,
         option: &BarrierOption,
         context: &PricingContext,
-    ) -> Result<Option<BinomialSettings>> {
+        market: (f64, f64, f64),
+    ) -> Option<BinomialSettings> {
         let settings = self.settings;
         if !self.aligns(option) {
-            return Ok(Some(settings));
+            return Some(settings);
         }
         let time = context.valuation_time().years_until(option.expiry_time());
         let spot = context.spot_price();
@@ -71,35 +72,35 @@ impl CoxRossRubinsteinBarrierEngine {
             spot > barrier
         };
         if time <= 0.0 || !live {
-            return Ok(Some(settings));
+            return Some(settings);
         }
-        let deviation = context.bsm_parameters()?.volatility() * time.sqrt();
+        let deviation = market.2 * time.sqrt();
         let distance = crate::numerics::log_ratio(spot, barrier).abs();
         let jumps = distance / (deviation / f64::from(settings.step_count).sqrt());
         if !jumps.is_finite() || jumps <= 0.0 {
-            return Ok(Some(settings));
+            return Some(settings);
         }
         // Boyle–Lau alignment. Round down so the aligned node reaches the barrier.
         let aligned = (jumps.ceil() / distance * deviation).powi(2).floor();
         if aligned <= f64::from(settings.step_count) {
-            return Ok(Some(settings));
+            return Some(settings);
         }
         if aligned > f64::from(MAX_BARRIER_ALIGNMENT_STEPS) {
-            return Ok(None);
+            return None;
         }
         let aligned = BinomialSettings {
             step_count: aligned as i32,
         };
         if aligned.step_count > BinomialSettings::MAX_FULL_ROLLBACK_STEPS
-            && !parameters(context, time / f64::from(aligned.step_count)).is_ok_and(
+            && !parameters(market, time / f64::from(aligned.step_count)).is_ok_and(
                 |(width, _, _, discount, p)| {
                     can_reflect(option, spot, aligned.step_count, width, discount, p)
                 },
             )
         {
-            return Ok(None);
+            return None;
         }
-        Ok(Some(aligned))
+        Some(aligned)
     }
 
     #[expect(
@@ -114,8 +115,8 @@ impl CoxRossRubinsteinBarrierEngine {
         request: GreeksRequest,
         shifts: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        let (rate, _) = flat_rates(context)?;
-        if crate::engines::deterministic::enabled(context) {
+        let market @ (rate, _, sigma) = flat_bsm(context)?;
+        if sigma == 0.0 {
             return PricingResult::new(crate::engines::deterministic::barrier(option, context)?);
         }
         crate::instruments::monitoring::validate_life(option, context)?;
@@ -143,8 +144,8 @@ impl CoxRossRubinsteinBarrierEngine {
             result.set(request, Greek::Gamma, 0.0)?;
             return Ok(result);
         }
-        context.validate_curve_horizon(option.expiry_time())?;
-        let Some(settings) = self.aligned_settings(option, context)? else {
+        context.validate_curve_coverage(option.expiry_time())?;
+        let Some(settings) = self.aligned_settings(option, context, market) else {
             return AnalyticBarrierEngine
                 .price_with_greeks_with_settings(option, context, request, shifts);
         };
@@ -179,8 +180,8 @@ impl CoxRossRubinsteinBarrierEngine {
                 observed[(scaled / i128::from(duration)) as usize] = true;
             }
         }
-        let dt = time_step(option, context, settings)?;
-        let (width, up, down, discount, p) = parameters(context, dt)?;
+        let dt = time.years_until(option.expiry_time()) / f64::from(settings.step_count);
+        let (width, up, down, discount, p) = parameters(market, dt)?;
         let spot = context.spot_price();
         let log_barrier = crate::numerics::log_ratio(spot, option.barrier_level());
         let upper = option.barrier_type().is_up();
@@ -954,9 +955,8 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
         option: &BarrierOption,
         context: &PricingContext,
     ) -> Result<crate::GreekMethod> {
-        <Self as PricingEngine<BarrierOption>>::validate_applicability(self, context)?;
-        let method = if crate::engines::deterministic::enabled(context)
-            || self.aligned_settings(option, context)?.is_none()
+        let market = flat_bsm(context)?;
+        let method = if market.2 == 0.0 || self.aligned_settings(option, context, market).is_none()
         {
             crate::GreekMethod::NumericalWithSpotControl
         } else {
@@ -966,7 +966,6 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
     }
 
     fn validate_applicability(&self, context: &PricingContext) -> Result<()> {
-        context.natural_bsm_parameters()?;
         flat_rates(context).map(|_| ())
     }
     /// Prices after validating flat rates, inclusive life and prior history.
@@ -1003,7 +1002,6 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &BarrierOption, context: &PricingContext) -> Result<f64> {
-        context.natural_bsm_parameters()?;
         Ok(self
             .native(option, context, GreeksRequest::new([]), Default::default())?
             .price())
@@ -1049,24 +1047,19 @@ impl PricingEngine<BarrierOption> for CoxRossRubinsteinBarrierEngine {
             return Ok(settings);
         }
         if self.aligns(option) {
-            let model = context.bsm_parameters()?;
+            let (rate, dividend) = flat_rates(context)?;
+            let time = context.valuation_time().years_until(option.expiry_time());
+            context.validate_curve_coverage(option.expiry_time())?;
             let admissible = |volatility| -> Result<bool> {
                 if volatility == 0.0 {
                     return Ok(false);
                 }
-                let model = model.replace(crate::BlackScholesMertonParameterChanges {
-                    volatility: Some(volatility),
-                    ..Default::default()
-                })?;
-                let trial = context.replace(crate::PricingContextChanges {
-                    model_parameters: Some(model.into()),
-                    ..Default::default()
-                })?;
-                let Some(tree) = self.aligned_settings(option, &trial)? else {
+                crate::error::finite(volatility, true, "volatility")?;
+                let market = (rate, dividend, volatility);
+                let Some(tree) = self.aligned_settings(option, context, market) else {
                     return Ok(true);
                 };
-                let dt = time_step(option, &trial, tree)?;
-                Ok(parameters(&trial, dt).is_ok())
+                Ok(parameters(market, time / f64::from(tree.step_count)).is_ok())
             };
             if admissible(settings.lower_bound)? {
                 return Ok(settings);

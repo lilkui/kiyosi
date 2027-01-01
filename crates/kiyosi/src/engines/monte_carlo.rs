@@ -1234,10 +1234,10 @@ impl EuropeanPayoff {
         }
         let sigma = model.volatility();
         if sigma == 0.0 {
-            return crate::engines::deterministic::vanilla(
-                option,
+            return crate::engines::deterministic::vanilla_to_expiry(
                 crate::engines::Payoff::vanilla(option.option_type(), option.strike(), false),
                 context,
+                expiry,
             )
             .map(Self::Known);
         }
@@ -1403,7 +1403,6 @@ impl PricingEngine for MonteCarloVanillaEngine {
         let rate_applicability = |scenario: &PricingContext| {
             <Self as PricingEngine>::validate_applicability(self, scenario)
         };
-        context.bsm_parameters()?;
         rate_applicability(context)?;
         settings.validate()?;
         if request == GreeksRequest::new([]) {

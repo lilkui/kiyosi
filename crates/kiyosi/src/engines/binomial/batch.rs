@@ -6,7 +6,8 @@ use super::super::deterministic::{self, AmericanExerciseMarket};
 use super::super::{no_early_exercise, validate_rollback_work};
 use super::{
     AmericanOption, CoxRossRubinsteinVanillaEngine, EuropeanOption, Payoff, PricingContext, Result,
-    RollbackWork, flat_rates, full_american, parameters, rollback_nodes, time_step, unstable,
+    RollbackWork, flat_bsm, flat_rates, full_american, parameters, rollback_nodes, time_step,
+    unstable,
 };
 use crate::instruments::monitoring::validate_life;
 
@@ -105,10 +106,10 @@ impl CoxRossRubinsteinVanillaEngine {
         context: &PricingContext,
     ) -> Result<Vec<f64>> {
         const LANES: usize = 4;
-        let budget = RollbackWork::default();
         if !options.is_empty() && deterministic::enabled(context) {
-            return self.price_deterministic_many(options, context, &budget);
+            return Self::price_deterministic_many(options, context);
         }
+        let budget = RollbackWork::default();
         let scalar = |option| match option {
             BinomialVanilla::European(option) => self.price_vanilla(
                 option,
@@ -155,13 +156,13 @@ impl CoxRossRubinsteinVanillaEngine {
         {
             return serial();
         }
-        let can_tile = self
+        let tile_market = self
             .rollback_tolerance
             .is_none()
-            .then(|| flat_rates(context).ok())
+            .then(|| flat_bsm(context).ok())
             .flatten();
-        let exercise_option = |option| match (can_tile, option) {
-            (Some((rate, dividend)), BinomialVanilla::American(option))
+        let exercise_option = |option| match (tile_market, option) {
+            (Some((rate, dividend, _)), BinomialVanilla::American(option))
                 if !no_early_exercise(
                     option.option_type() == crate::OptionType::Call,
                     rate,
@@ -187,7 +188,7 @@ impl CoxRossRubinsteinVanillaEngine {
         let evaluate =
             |indices: &[usize]| -> std::result::Result<[f64; LANES], (usize, crate::Error)> {
                 crate::cancellation::check().map_err(|error| (indices[0], error))?;
-                if let &[a, b, c, d] = indices {
+                if let (Some(market), &[a, b, c, d]) = (tile_market, indices) {
                     if let [
                         BinomialVanilla::American(a),
                         BinomialVanilla::American(b),
@@ -196,7 +197,8 @@ impl CoxRossRubinsteinVanillaEngine {
                     ] = [options[a], options[b], options[c], options[d]]
                     {
                         if expiry(indices[0]).is_some() {
-                            match self.price_american_lanes([a, b, c, d], context, &budget) {
+                            match self.price_american_lanes([a, b, c, d], context, market, &budget)
+                            {
                                 Ok(Some(prices)) => return Ok(prices),
                                 Err(error @ crate::Error::Io(_)) => {
                                     return Err((indices[0], error));
@@ -263,36 +265,12 @@ impl CoxRossRubinsteinVanillaEngine {
     }
 
     fn price_deterministic_many(
-        &self,
         options: &[BinomialVanilla<'_>],
         context: &PricingContext,
-        budget: &RollbackWork,
     ) -> Result<Vec<f64>> {
-        // Retain a single large market or several small markets across interleaved expiries.
-        const CACHED_INTERVALS: u64 = 1 << 18;
+        // Flat curves give each contract one interval, already bounded by the batch limit.
         flat_rates(context)?;
-        let valuation = context.valuation_time();
-        for instrument in options {
-            crate::cancellation::check()?;
-            let (expiry, life) = match instrument {
-                BinomialVanilla::American(option) => {
-                    (option.expiry_time(), validate_life(*option, context))
-                }
-                BinomialVanilla::European(option) => {
-                    (option.expiry_time(), validate_life(*option, context))
-                }
-            };
-            if life.is_err() || context.validate_curve_coverage(expiry).is_err() {
-                // The pricing pass reports the first error, including any in this prefix.
-                break;
-            }
-            if matches!(instrument, BinomialVanilla::American(_)) && expiry > valuation {
-                budget.charge(AmericanExerciseMarket::estimate_intervals(context, expiry))?;
-            }
-        }
-
         let mut prepared: BTreeMap<_, AmericanExerciseMarket> = BTreeMap::new();
-        let mut retained = 0;
         options
             .iter()
             .map(|&instrument| {
@@ -300,34 +278,28 @@ impl CoxRossRubinsteinVanillaEngine {
                 let option = match instrument {
                     BinomialVanilla::American(option) => option,
                     BinomialVanilla::European(option) => {
-                        return self.price_vanilla(
+                        return deterministic::vanilla(
                             option,
                             Payoff::vanilla(option.option_type(), option.strike(), false),
                             context,
-                            Some(budget),
                         );
                     }
                 };
+                validate_life(option, context)?;
                 let expiry = option.expiry_time();
                 let payoff = Payoff::vanilla(option.option_type(), option.strike(), true);
-                if let Some(market) = prepared.get(&expiry) {
-                    validate_life(option, context)?;
-                    return market.price(payoff, context);
-                }
-                context.validate_curve_horizon(expiry)?;
-                validate_life(option, context)?;
-                if expiry == valuation {
+                if expiry == context.valuation_time() {
                     return Ok(payoff.value(context.spot_price()));
                 }
-                let intervals = AmericanExerciseMarket::estimate_intervals(context, expiry);
-                if retained + intervals > CACHED_INTERVALS {
+                if let Some(market) = prepared.get(&expiry) {
+                    return market.price(payoff, context);
+                }
+                if prepared.len() == 1 << 18 {
                     prepared.clear();
-                    retained = 0;
                 }
                 let market = AmericanExerciseMarket::new(context, expiry)?;
                 let price = market.price(payoff, context)?;
                 prepared.insert(expiry, market);
-                retained += intervals;
                 Ok(price)
             })
             .collect()
@@ -337,29 +309,19 @@ impl CoxRossRubinsteinVanillaEngine {
         &self,
         options: [&AmericanOption; N],
         context: &PricingContext,
+        market: (f64, f64, f64),
         budget: &RollbackWork,
     ) -> Result<Option<[f64; N]>> {
-        let (rate, dividend) = flat_rates(context)?;
-        let expiry = options[0].expiry_time();
-        if options.iter().any(|option| {
-            option.expiry_time() != expiry
-                || no_early_exercise(
-                    option.option_type() == crate::OptionType::Call,
-                    rate,
-                    dividend,
-                )
-        }) {
-            return Ok(None);
-        }
+        // The batch groups early-exercise contracts by expiry.
         let dt = time_step(options[0], context, self.settings)?;
         for option in &options[1..] {
-            time_step(*option, context, self.settings)?;
+            validate_life(*option, context)?;
         }
         if dt == 0.0 {
             return Ok(None);
         }
         self.settings.validate_rollback()?;
-        let (_, up, down, discount, probability) = parameters(context, dt)?;
+        let (_, up, down, discount, probability) = parameters(market, dt)?;
         if !discount.factor.is_normal() {
             return Ok(None);
         }
@@ -377,8 +339,8 @@ impl CoxRossRubinsteinVanillaEngine {
 }
 
 #[test]
-fn deterministic_binomial_batch_charges_each_live_quote_once_for_flat_rates() -> Result<()> {
-    use crate::{BlackScholesMertonParameters, Date, Error, OptionType, RateTermStructure};
+fn deterministic_binomial_batch_uses_one_interval_per_live_flat_rate_quote() -> Result<()> {
+    use crate::{BlackScholesMertonParameters, Date, OptionType, RateTermStructure};
 
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let middle = start.add_days(1)?;
@@ -392,20 +354,14 @@ fn deterministic_binomial_batch_charges_each_live_quote_once_for_flat_rates() ->
     let live = AmericanOption::new(OptionType::Put, 108.0, start, end)?;
     let terminal = AmericanOption::new(OptionType::Put, 102.0, start, start)?;
     let engine = CoxRossRubinsteinVanillaEngine::default();
-    let budget = RollbackWork::default();
-    budget.charge(999_999_998)?;
+    assert_eq!(AmericanExerciseMarket::estimate_intervals(&context, end), 1);
     let live = BinomialVanilla::American(&live);
     assert_eq!(
-        engine.price_deterministic_many(
+        engine.price_many(
             &[live, BinomialVanilla::American(&terminal), live],
-            &context,
-            &budget,
+            &context
         )?,
         [8.0, 2.0, 8.0]
     );
-    assert!(matches!(
-        engine.price_deterministic_many(&[live], &context, &budget),
-        Err(Error::InvalidInput(message)) if message.contains("one billion grid updates")
-    ));
     Ok(())
 }

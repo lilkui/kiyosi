@@ -15,11 +15,12 @@ use crate::{
 pub struct AnalyticDigitalEngine;
 
 impl AnalyticDigitalEngine {
-    pub(crate) fn native(
+    fn native(
         option: &DigitalOption,
         context: &PricingContext,
         request: GreeksRequest,
     ) -> Result<PricingResult> {
+        let model = context.natural_bsm_parameters()?;
         let valuation = context.valuation_time();
         let expiry = option.expiry_time();
         crate::instruments::monitoring::validate_life(option, context)?;
@@ -28,11 +29,10 @@ impl AnalyticDigitalEngine {
         if time == 0.0 {
             return PricingResult::new(payoff.value(context.spot_price()));
         }
-        let model = context.natural_bsm_parameters()?;
         let sigma = model.volatility();
         if sigma == 0.0 {
-            return PricingResult::new(crate::engines::deterministic::vanilla(
-                option, payoff, context,
+            return PricingResult::new(crate::engines::deterministic::vanilla_to_expiry(
+                payoff, context, expiry,
             )?);
         }
         Self::lognormal(payoff, context, expiry, (sigma, time.sqrt()), request)
@@ -45,13 +45,9 @@ impl AnalyticDigitalEngine {
         (sigma, root): (f64, f64),
         request: GreeksRequest,
     ) -> Result<PricingResult> {
-        context.validate_curve_coverage(expiry)?;
-        let model = context.model_parameters();
-        let valuation = context.valuation_time();
+        let (risk_log, dividend_log) = context.log_discounts(expiry)?;
         let spot = context.spot_price();
         let sign = payoff.sign;
-        let risk_log = model.risk_free_curve().log_factor(valuation, expiry)?;
-        let dividend_log = model.dividend_curve().log_factor(valuation, expiry)?;
         let width = sigma * root;
         let moneyness =
             context.log_forward_moneyness(expiry, payoff.strike, dividend_log - risk_log);
@@ -180,7 +176,6 @@ impl PricingEngine<DigitalOption> for AnalyticDigitalEngine {
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &DigitalOption, context: &PricingContext) -> Result<f64> {
-        context.natural_bsm_parameters()?;
         Ok(Self::native(option, context, GreeksRequest::new([]))?.price())
     }
 

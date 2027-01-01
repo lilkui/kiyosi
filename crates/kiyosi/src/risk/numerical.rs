@@ -52,12 +52,7 @@ pub(crate) fn expiry_greeks(
             result.with_unavailable_stencils(GreeksRequest::new([Greek::Delta, Greek::Gamma]))
         });
     }
-    settings.validate()?;
-    let request = GreeksRequest::new(
-        Greek::ALL
-            .into_iter()
-            .filter(|&greek| result.requested().has(greek) && result.supported().has(greek)),
-    );
+    let request = result.requested().intersection(result.supported());
     // Terminal payments are independent of volatility and discount rates.
     for greek in [Greek::Vega, Greek::Volga, Greek::Rho, Greek::DividendRho] {
         result.set(request, greek, 0.0)?;
@@ -85,7 +80,6 @@ pub(crate) fn expiry_greeks(
     {
         let two_h = 2.0 * h;
         let speed_available = request.has(Greek::Speed)
-            && two_h.is_finite()
             && spot > two_h
             && symmetric_shift(spot, two_h) == two_h
             && !option.at_spot_discontinuity(context, two_h);
@@ -97,12 +91,7 @@ pub(crate) fn expiry_greeks(
             }
             return Ok(result);
         }
-        let shifted_price = |spot| {
-            price(&context.replace(PricingContextChanges {
-                spot_price: Some(spot),
-                ..Default::default()
-            })?)
-        };
+        let shifted_price = |spot| price(&context.at_spot(spot));
         let up = shifted_price(spot + h)?;
         let down = shifted_price(spot - h)?;
         let center = result.price();
@@ -275,7 +264,7 @@ pub(crate) fn time_stencil(
         lower = lower.max(nodes[..split].last().copied().unwrap_or(lower));
         upper = upper.min(nodes.get(split).copied().unwrap_or(upper));
     }
-    let radius = settings.time_shift_micros()?;
+    let radius = settings.time_shift_micros();
     let window_start = time.add_micros(-radius.min(lower.micros_until(time).max(0)))?;
     let window_end = time.add_micros(radius.min(time.micros_until(upper).max(0)))?;
     for boundary in model
@@ -452,29 +441,12 @@ pub(crate) fn complete_greeks_with_pair(
     let two_h = 2.0 * h;
     let scalar_speed_ok = want(Greek::Speed)
         && spot_ok
-        && two_h.is_finite()
         && spot > two_h
         && symmetric_shift(spot, two_h) == two_h
         && !option.at_spot_discontinuity(context, two_h);
     let speed_ok = spot_ok && (native_spot_greeks || scalar_speed_ok);
-    let shifted = |spot, volatility, rate_shift, valuation_time| -> Result<PricingContext> {
-        let parameters = model.replace(BlackScholesMertonParameterChanges {
-            volatility: Some(volatility),
-            risk_free_rate: if rate_shift == 0.0 {
-                None
-            } else {
-                Some(model.risk_free_curve().shifted(rate_shift)?.into())
-            },
-            ..Default::default()
-        })?;
-        context.replace(PricingContextChanges {
-            model_parameters: Some(parameters.into()),
-            spot_price: Some(spot),
-            valuation_time: Some(valuation_time),
-        })
-    };
-    let price = |s, vol, r, t| -> Result<f64> {
-        Ok(native(&shifted(s, vol, r, t)?, GreeksRequest::new([]))?.price())
+    let price = |vol, t| -> Result<f64> {
+        Ok(native(&model.scenario(spot, vol, t), GreeksRequest::new([]))?.price())
     };
     let evaluate_pair = |high: &PricingContext,
                          low: &PricingContext,
@@ -486,8 +458,8 @@ pub(crate) fn complete_greeks_with_pair(
         Ok((native(high, measures)?, native(low, measures)?))
     };
     let pair = |distance, vol, t, measures| {
-        let high = shifted(spot + distance, vol, 0.0, t)?;
-        let low = shifted(spot - distance, vol, 0.0, t)?;
+        let high = model.scenario(spot + distance, vol, t);
+        let low = model.scenario(spot - distance, vol, t);
         evaluate_pair(&high, &low, measures)
     };
     let spot_samples = |vol, t, center| -> Result<(f64, f64, f64)> {
@@ -519,10 +491,7 @@ pub(crate) fn complete_greeks_with_pair(
             let (first, last) = if gamma {
                 match prices {
                     Some((first, last)) => (first.price(), last.price()),
-                    None => (
-                        price(spot, first_vol, 0.0, first_time)?,
-                        price(spot, last_vol, 0.0, last_time)?,
-                    ),
+                    None => (price(first_vol, first_time)?, price(last_vol, last_time)?),
                 }
             } else {
                 (p0, p0)
@@ -536,8 +505,8 @@ pub(crate) fn complete_greeks_with_pair(
         let (first, last) = match prices {
             Some(prices) => prices,
             None => evaluate_pair(
-                &shifted(spot, first_vol, 0.0, first_time)?,
-                &shifted(spot, last_vol, 0.0, last_time)?,
+                &model.scenario(spot, first_vol, first_time),
+                &model.scenario(spot, last_vol, last_time),
                 measures,
             )?,
         };
@@ -587,7 +556,6 @@ pub(crate) fn complete_greeks_with_pair(
     }
     if v > 0.0
         && vol > v
-        && (2.0 * v).is_finite()
         && (want(Greek::Vega)
             || want(Greek::Volga)
             || (spot_ok && (want(Greek::Vanna) || want(Greek::Zomma))))
@@ -595,8 +563,8 @@ pub(crate) fn complete_greeks_with_pair(
         let measures = spot_request(spot_ok && want(Greek::Vanna), spot_ok && want(Greek::Zomma));
         let prices = if want(Greek::Vega) || want(Greek::Volga) {
             Some(evaluate_pair(
-                &shifted(spot, vol + v, 0.0, time)?,
-                &shifted(spot, vol - v, 0.0, time)?,
+                &model.scenario(spot, vol + v, time),
+                &model.scenario(spot, vol - v, time),
                 measures,
             )?)
         } else {
@@ -646,34 +614,32 @@ pub(crate) fn complete_greeks_with_pair(
             Err(error) => Err(error),
         }
     };
-    if want(Greek::Rho) {
-        let r = symmetric_shift(model.risk_free_curve().shift_origin(), settings.rate_shift);
-        if r > 0.0 && (2.0 * r).is_finite() {
-            let low = shifted(spot, vol, -r, time)?;
-            let high = shifted(spot, vol, r, time)?;
-            if let Some(value) = rate_derivative(&low, &high, r)? {
-                result.set(request, Greek::Rho, value)?;
-            }
+    for (greek, curve) in [
+        (Greek::Rho, model.risk_free_curve()),
+        (Greek::DividendRho, model.dividend_curve()),
+    ] {
+        if !want(greek) {
+            continue;
         }
-    }
-    if want(Greek::DividendRho) {
-        let dividend = model.dividend_curve().shift_origin();
-        let q = symmetric_shift(dividend, settings.rate_shift);
-        if q > 0.0 && (2.0 * q).is_finite() {
-            let evaluate = |shift| -> Result<PricingContext> {
-                let model = model.replace(BlackScholesMertonParameterChanges {
-                    dividend_yield: Some(model.dividend_curve().shifted(shift)?.into()),
-                    ..Default::default()
-                })?;
+        let bump = symmetric_shift(curve.shift_origin(), settings.rate_shift);
+        if bump > 0.0 && (2.0 * bump).is_finite() {
+            let shifted = |shift| {
+                let mut changes = BlackScholesMertonParameterChanges::default();
+                let rate = Some(curve.shifted(shift)?.into());
+                if greek == Greek::Rho {
+                    changes.risk_free_rate = rate;
+                } else {
+                    changes.dividend_yield = rate;
+                }
                 context.replace(PricingContextChanges {
-                    model_parameters: Some(model.into()),
+                    model_parameters: Some(model.replace(changes)?.into()),
                     ..Default::default()
                 })
             };
-            let low = evaluate(-q)?;
-            let high = evaluate(q)?;
-            if let Some(value) = rate_derivative(&low, &high, q)? {
-                result.set(request, Greek::DividendRho, value)?;
+            let low = shifted(-bump)?;
+            let high = shifted(bump)?;
+            if let Some(value) = rate_derivative(&low, &high, bump)? {
+                result.set(request, greek, value)?;
             }
         }
     }
@@ -683,7 +649,7 @@ pub(crate) fn complete_greeks_with_pair(
             let mut mixed_spot_ok = spot_ok && (want(Greek::Charm) || want(Greek::Color));
             if mixed_spot_ok {
                 for at in [before, after] {
-                    if at != time && option.at_spot_discontinuity(&shifted(spot, vol, 0.0, at)?, h)
+                    if at != time && option.at_spot_discontinuity(&model.scenario(spot, vol, at), h)
                     {
                         mixed_spot_ok = false;
                         break;
@@ -703,7 +669,7 @@ pub(crate) fn complete_greeks_with_pair(
                     {
                         return Ok(result.clone());
                     }
-                    native(&shifted(spot, vol, 0.0, at)?, measures)
+                    native(&model.scenario(spot, vol, at), measures)
                 };
                 Some((evaluate(after)?, evaluate(before)?))
             } else {

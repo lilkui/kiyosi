@@ -248,7 +248,7 @@ impl LocalVolatilitySurface {
         start: Timestamp,
         end: Timestamp,
     ) -> Result<Option<f64>> {
-        if self.validate_time(start).is_err() || self.validate_time(end).is_err() || start >= end {
+        if start >= end || end > self.times[self.times.len() - 1] {
             return Ok(None);
         }
         if let Some(volatility) = self.constant_volatility() {

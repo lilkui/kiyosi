@@ -41,6 +41,26 @@ fn snowball_coupon_preserves_small_quotes_and_equal_spreads() -> Result<()> {
 }
 
 #[test]
+fn snowball_rejects_overflow_in_shifted_observation_or_maturity_coupon() -> Result<()> {
+    let start = date(1, 1);
+    let end = start.add_days(365)?;
+    for (later, maturity) in [(f64::MAX, 0.0), (0.0, f64::MAX)] {
+        let note = BinarySnowballOption::new(BinarySnowballTerms::new(
+            maturity,
+            start,
+            end,
+            SnowballObservation::from_columns(&[start, end], &[110.0; 2], &[0.0, later])?,
+            TradingCalendar::all_days(),
+        ))?;
+        assert!(matches!(
+            note.with_coupon(f64::MAX, CouponQuoteConvention::ShiftMaturityCoupon),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn prepared_quadrature_coupon_matches_scalar_daily_knock_in_prices() -> Result<()> {
     let start = date(1, 1);
     let end = date(4, 1);

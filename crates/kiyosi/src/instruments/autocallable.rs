@@ -106,13 +106,13 @@ impl SnowballObservation {
     /// # Ok(()) }
     /// ```
     pub fn new(time: Timestamp, knock_out_level: f64, coupon_rate: f64) -> Result<Self> {
-        let record = Self {
+        finite(knock_out_level, true, "knock_out_level")?;
+        finite(coupon_rate, false, "coupon_rate")?;
+        Ok(Self {
             time,
             knock_out_level,
             coupon_rate,
-        };
-        record.validate()?;
-        Ok(record)
+        })
     }
 
     /// Associates parallel sequences with explicit snowball knock-out coupons.
@@ -213,12 +213,6 @@ impl SnowballObservation {
     /// See [`Self::new`] for an example.
     pub fn coupon_rate(&self) -> f64 {
         self.coupon_rate
-    }
-
-    fn validate(&self) -> Result<()> {
-        finite(self.knock_out_level, true, "knock_out_level")?;
-        finite(self.coupon_rate, false, "coupon_rate")?;
-        Ok(())
     }
 }
 
@@ -667,20 +661,8 @@ macro_rules! snowball_coupon {
     ($($terms:ty),+) => {$(
         impl SnowballCouponTerms for $terms {}
         impl sealed::SnowballCoupon for $terms {
-            fn with_coupon(&self, coupon: f64, convention: crate::CouponQuoteConvention) -> Result<Self> {
-                let mut terms = self.clone();
-                finite(coupon, false, "first_observation_coupon")?;
-                let anchor = terms.autocall_observations.first().map_or(0.0, SnowballObservation::coupon_rate);
-                for chunk in terms.autocall_observations.chunks_mut(1024) {
-                    crate::cancellation::check()?;
-                    for record in chunk {
-                        record.coupon_rate = reanchor_coupon(record.coupon_rate, anchor, coupon);
-                    }
-                }
-                if convention == crate::CouponQuoteConvention::ShiftMaturityCoupon {
-                    terms.maturity_coupon_rate = reanchor_coupon(terms.maturity_coupon_rate, anchor, coupon);
-                }
-                Ok(terms)
+            fn coupons_mut(&mut self) -> (&mut [SnowballObservation], &mut f64) {
+                (&mut self.autocall_observations, &mut self.maturity_coupon_rate)
             }
         }
     )+};
@@ -727,7 +709,26 @@ impl<T: SnowballCouponTerms> AutocallableNote<T> {
         first_observation_coupon: f64,
         convention: crate::CouponQuoteConvention,
     ) -> Result<Self> {
-        Self::new(self.0.with_coupon(first_observation_coupon, convention)?)
+        finite(first_observation_coupon, false, "first_observation_coupon")?;
+        crate::cancellation::check()?;
+        let mut note = self.clone();
+        let (records, maturity) = note.0.coupons_mut();
+        let anchor = records[0].coupon_rate;
+        // Snowballs have exactly one event per observation, in schedule order.
+        for (index, (record, event)) in records.iter_mut().zip(&mut note.1).enumerate() {
+            if index % 1024 == 0 {
+                crate::cancellation::check()?;
+            }
+            let rate = reanchor_coupon(record.coupon_rate, anchor, first_observation_coupon);
+            finite(rate, false, "coupon_rate")?;
+            record.coupon_rate = rate;
+            event.coupon_rate = rate;
+        }
+        if convention == crate::CouponQuoteConvention::ShiftMaturityCoupon {
+            *maturity = reanchor_coupon(*maturity, anchor, first_observation_coupon);
+            note.view().validate_maturity_coupon()?;
+        }
+        Ok(note)
     }
 }
 
@@ -739,12 +740,8 @@ mod sealed {
     pub trait Terms {
         fn view(&self) -> View<'_>;
     }
-    pub trait SnowballCoupon: Sized {
-        fn with_coupon(
-            &self,
-            coupon: f64,
-            convention: crate::CouponQuoteConvention,
-        ) -> crate::Result<Self>;
+    pub trait SnowballCoupon {
+        fn coupons_mut(&mut self) -> (&mut [SnowballObservation], &mut f64);
     }
     #[derive(Clone, Copy, PartialEq)]
     pub struct Downside {
@@ -1037,6 +1034,10 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
             sorted.push(event);
         }
         crate::cancellation::check()?;
+        // Only Phoenix merges two independently ordered schedules.
+        if view.coupon_observations.is_empty() || view.knock_out_observations.is_empty() {
+            return Ok(Self(terms, sorted));
+        }
         sorted.sort_unstable_by_key(|event| event.time);
         crate::cancellation::check()?;
         sorted.dedup_by(|later, earlier| {
@@ -1932,29 +1933,30 @@ impl sealed::View<'_> {
                 terms.autocall_observations.iter().map(|record| record.time),
             )?;
         }
-        for chunk in terms.autocall_observations.chunks(1024) {
-            crate::cancellation::check()?;
-            for record in chunk {
-                record.validate()?;
-            }
-        }
         terms.validate_history(terms.barrier_state)?;
         if let Some(ki) = terms.knock_in {
             finite(ki.level, true, "knock_in_level")?;
         }
-        if let Coupon::Snowball(coupon) = terms.coupon {
-            finite(coupon, false, "maturity_coupon_rate")?;
+        match terms.coupon {
+            Coupon::Snowball(_) => terms.validate_maturity_coupon(),
+            Coupon::Phoenix(coupon) => finite(coupon, false, "coupon_per_period"),
         }
-        if let Redemption::FixedCoupon(coupon) = terms.redemption() {
-            finite(coupon, false, "minimum_coupon_rate")?;
-            if coupon > terms.maturity_coupon_rate() {
+    }
+
+    fn validate_maturity_coupon(&self) -> Result<()> {
+        let maturity = self.maturity_coupon_rate();
+        finite(maturity, false, "maturity_coupon_rate")?;
+        if let Some(KnockIn {
+            redemption: Redemption::FixedCoupon(minimum),
+            ..
+        }) = self.knock_in
+        {
+            finite(minimum, false, "minimum_coupon_rate")?;
+            if minimum > maturity {
                 return Err(Error::InvalidInput(
                     "minimum coupon exceeds maturity coupon".into(),
                 ));
             }
-        }
-        if let Coupon::Phoenix(coupon) = terms.coupon {
-            finite(coupon, false, "coupon_per_period")?;
         }
         Ok(())
     }
@@ -2096,10 +2098,11 @@ impl PhoenixOption {
     ///
     /// See [`crate::implied_phoenix_coupon`] for solving and applying a quote.
     pub fn with_coupon(&self, coupon_per_period: f64) -> Result<Self> {
-        self.replace(PhoenixOptionChanges {
-            coupon_per_period: Some(coupon_per_period),
-            ..Default::default()
-        })
+        finite(coupon_per_period, false, "coupon_per_period")?;
+        crate::cancellation::check()?;
+        let mut note = self.clone();
+        note.0.coupon_per_period = coupon_per_period;
+        Ok(note)
     }
 
     /// Returns a validated copy with the supplied terms applied.

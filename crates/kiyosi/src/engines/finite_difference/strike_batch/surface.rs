@@ -52,15 +52,10 @@ impl FiniteDifferenceVanillaEngine {
         let live = ordered.partition_point(|&expiry| expiry == valuation);
         let active = &ordered[live..];
         let payoff = Payoff::vanilla(template.option_type(), anchor, false);
-        let contract = |expiry| {
-            template.replace(crate::VanillaOptionChanges {
-                expiry_time: Some(expiry),
-                ..Default::default()
-            })
-        };
         let budget = RollbackWork::default();
         let settings = self.settings;
         let scalar = |expiries: &[Timestamp]| {
+            super::super::validate_finite_difference_strike_batch_size(strikes.len())?;
             if limits[0].to_bits() == limits[1].to_bits() {
                 validate_expiry_work(expiries, 1, |expiry| {
                     strike_rollback_work(context, settings, expiry)
@@ -71,7 +66,7 @@ impl FiniteDifferenceVanillaEngine {
                 .map(|&expiry| {
                     crate::cancellation::check()?;
                     self.price_european_strikes_with_budget(
-                        &contract(expiry)?,
+                        &template.at_expiry(expiry),
                         context,
                         strikes,
                         &budget,
@@ -101,7 +96,7 @@ impl FiniteDifferenceVanillaEngine {
                         let surface = model.surface();
                         (
                             StripModel::Local(surface),
-                            surface.volatility(valuation, anchor)?,
+                            surface.at_year(valuation, 0.0, anchor),
                         )
                     }
                     ModelParameters::Heston(_) => return Err(unstable()),

@@ -90,16 +90,15 @@ impl PricingEngine<DigitalOption> for QuadratureDigitalEngine {
     }
 
     fn price(&self, option: &DigitalOption, context: &PricingContext) -> Result<f64> {
-        self.validate_applicability(context)?;
+        let (_, _, sigma) = crate::engines::flat_bsm(context)?;
         validate_life(option, context)?;
-        if crate::engines::deterministic::enabled(context) {
-            return crate::engines::deterministic::vanilla(
-                option,
+        if sigma == 0.0 {
+            return crate::engines::deterministic::vanilla_to_expiry(
                 crate::engines::Payoff::digital(option),
                 context,
+                option.expiry_time(),
             );
         }
-        context.validate_curve_coverage(option.expiry_time())?;
         let spot = context.spot_price();
         let call = option.option_type() == OptionType::Call;
         let valuation = context.valuation_time();
@@ -108,10 +107,7 @@ impl PricingEngine<DigitalOption> for QuadratureDigitalEngine {
         if time == 0.0 {
             return Ok(crate::engines::Payoff::digital(option).value(spot));
         }
-        let model = context.natural_bsm_parameters()?;
-        let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
-        let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
-        let sigma = model.volatility();
+        let (risk, dividend) = context.log_discounts(expiry)?;
         let root = time.sqrt();
         let width = sigma * root;
         let forward = context.log_forward_moneyness(expiry, option.strike(), dividend - risk);

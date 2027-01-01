@@ -107,7 +107,6 @@ impl PricingEngine<BarrierOption> for FiniteDifferenceBarrierEngine {
         request: GreeksRequest,
         shifts: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        <Self as PricingEngine<BarrierOption>>::validate_applicability(self, context)?;
         analysis(option, context, self.settings, request, shifts)
     }
 }
@@ -173,6 +172,7 @@ fn scalar_price(
     context: &PricingContext,
     settings: FiniteDifferenceSettings,
 ) -> Result<f64> {
+    local_volatility::validate_model(context)?;
     Ok(native_barrier(
         option,
         center,
@@ -291,7 +291,6 @@ impl PricingEngine<DoubleBarrierOption> for FiniteDifferenceDoubleBarrierEngine 
         request: GreeksRequest,
         shifts: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        <Self as PricingEngine<DoubleBarrierOption>>::validate_applicability(self, context)?;
         analysis(option, context, self.settings, request, shifts)
     }
 }
@@ -451,7 +450,6 @@ fn native_barrier(
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
 ) -> Result<(PricingResult, Option<f64>)> {
-    let request = local_volatility::validate_request(context, request)?;
     let terms = option.monitoring();
     validate_life(terms, context)?;
     if crate::engines::deterministic::enabled_until(context, terms.expiry_time())? {
@@ -1213,7 +1211,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
     local_volatility::validate_model(context)?;
     super::solution::validate_range(&range)?;
     crate::cancellation::check()?;
-    let anchor = super::solution::at_spot(context, *range.end())?;
+    let anchor = context.at_spot(*range.end());
     validate_life(option, &anchor)?;
     let terms = option.monitoring();
     let local = uses_local_diffusion(context);
@@ -1227,7 +1225,7 @@ fn prepare_solution<I: Contract + Clone + PartialEq + Send + Sync + 'static>(
         &range,
     )?;
     for spot in super::solution::probes(&range, levels) {
-        let probe = super::solution::at_spot(context, spot)?;
+        let probe = context.at_spot(spot);
         if local {
             let prefix = option.prefix(&probe, &mut window)?;
             let (touched, finished) = (prefix.touched, prefix.finished);

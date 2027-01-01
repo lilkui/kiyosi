@@ -268,8 +268,8 @@ fn price_batch<T: AutocallableTerms>(
         .try_reserve_exact(notes.len())
         .map_err(|_| Error::ComputationFailure("cannot reserve Monte Carlo batch output".into()))?;
     prices.resize(notes.len(), 0.0);
-    // Empty batches still validate the market without preparing a simulation.
-    if notes.is_empty() || deterministic::enabled(context) {
+    let market = crate::engines::flat_bsm(context)?;
+    if market.2 == 0.0 {
         return price_deterministic(notes, context, prices, &work);
     }
     let mut groups: Vec<Vec<IndexedPlan<'_, T>>> = Vec::new();
@@ -289,6 +289,7 @@ fn price_batch<T: AutocallableTerms>(
         let plan = match engine.prepare_sample_on_grid::<_, PLAN_RESERVATION>(
             note,
             context,
+            market,
             share_daily_grid.then_some(&mut daily_grids),
             |visits| work.charge_visits(visits),
         ) {
@@ -422,7 +423,6 @@ fn price_deterministic<T: AutocallableTerms>(
     mut prices: Vec<f64>,
     work: &BatchWork,
 ) -> Result<Vec<f64>> {
-    crate::engines::flat_rates(context)?;
     for (note, price) in notes.iter().zip(&mut prices) {
         crate::cancellation::check()?;
         *price = deterministic::autocallable_with_work_check(note, context, |visits| {
@@ -619,9 +619,13 @@ fn scalar_quote<T: AutocallableTerms>(
     context: &PricingContext,
     work: &BatchWork,
 ) -> Result<(f64, Option<u64>)> {
-    match engine
-        .prepare_sample_on_grid::<_, 1>(note, context, None, |visits| work.charge_visits(visits))?
-    {
+    match engine.prepare_sample_on_grid::<_, 1>(
+        note,
+        context,
+        crate::engines::flat_bsm(context)?,
+        None,
+        |visits| work.charge_visits(visits),
+    )? {
         Sample::Fixed(price) => Ok((price, None)),
         Sample::Path(plan) => {
             let (price, seed) = sample_scalar(&plan, engine.settings, work)?;
@@ -1780,6 +1784,7 @@ mod tests {
             let Sample::Path(plan) = engine.prepare_sample_on_grid::<_, 1>(
                 &note,
                 &context,
+                crate::engines::flat_bsm(&context)?,
                 Some(&mut DailyGrids::default()),
                 |_| Ok(()),
             )?

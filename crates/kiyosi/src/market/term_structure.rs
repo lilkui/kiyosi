@@ -61,19 +61,21 @@ impl CalendarAccrual {
             / (MICROS_PER_DAY as f64 * f64::from(self.calendar.trading_days_per_year()))
     }
 
+    fn open_rate(&self) -> f64 {
+        self.rate * (365.0 / f64::from(self.calendar.trading_days_per_year()))
+    }
+
     fn forward_rate(&self, segment: usize) -> f64 {
         if self.is_open(segment) {
-            self.rate * (365.0 / f64::from(self.calendar.trading_days_per_year()))
+            self.open_rate()
         } else {
             0.0
         }
     }
 
-    fn validate_rate(&self, has_transitions: bool) -> Result<()> {
-        finite(self.rate, false, "rate")?;
-        finite(self.forward_rate(0), false, "forward_rate")?;
-        if has_transitions {
-            finite(self.forward_rate(1), false, "forward_rate")?;
+    fn validate_forward_rate(&self, has_transitions: bool) -> Result<()> {
+        if self.starts_open || has_transitions {
+            finite(self.open_rate(), false, "forward_rate")?;
         }
         Ok(())
     }
@@ -129,7 +131,11 @@ impl RateTermStructure {
     /// # Ok(()) }
     /// ```
     pub fn flat(rate: f64, reference: Option<Timestamp>) -> Result<Self> {
-        finite(rate, false, "rate")?;
+        Self::flat_rate(rate, reference, "rate")
+    }
+
+    pub(super) fn flat_rate(rate: f64, reference: Option<Timestamp>, field: &str) -> Result<Self> {
+        finite(rate, false, field)?;
         Ok(Self {
             reference,
             upper_bound: None,
@@ -241,7 +247,7 @@ impl RateTermStructure {
             starts_open,
             open_micros_at_nodes: open_micros_at_nodes.into(),
         };
-        accrual.validate_rate(!nodes.is_empty())?;
+        accrual.validate_forward_rate(!nodes.is_empty())?;
         curve.rate = None;
         curve.nodes = nodes.into();
         curve.calendar_accrual = Some(accrual);
@@ -447,6 +453,15 @@ impl RateTermStructure {
         if end_time < start_time {
             return Err(Error::InvalidInput("curve interval is reversed".into()));
         }
+        self.covered_log_factor(start_time, end_time)
+    }
+
+    // Both endpoints belong to an ordered interval within the curve's coverage.
+    pub(crate) fn covered_log_factor(
+        &self,
+        start_time: Timestamp,
+        end_time: Timestamp,
+    ) -> Result<f64> {
         let mut value = -self.rate.unwrap_or(self.spread) * start_time.years_until(end_time);
         if let Some(accrual) = &self.calendar_accrual {
             value = -accrual.rate * self.accrual_year_fraction(start_time, end_time);
@@ -577,16 +592,20 @@ impl RateTermStructure {
     /// Returns [`Error::InvalidInput`] outside curve coverage.
     pub fn forward_rate(&self, time: Timestamp) -> Result<f64> {
         self.validate_time(time)?;
+        Ok(self.covered_forward_rate(time))
+    }
+
+    pub(crate) fn covered_forward_rate(&self, time: Timestamp) -> f64 {
         if let Some(accrual) = &self.calendar_accrual {
-            return Ok(accrual.forward_rate(self.nodes.partition_point(|&node| node <= time)));
+            return accrual.forward_rate(self.nodes.partition_point(|&node| node <= time));
         }
-        Ok(self.rate.unwrap_or_else(|| {
+        self.rate.unwrap_or_else(|| {
             let index = self
                 .nodes
                 .partition_point(|&node| node <= time)
                 .min(self.nodes.len() - 1);
             self.forwards[index] + self.spread
-        }))
+        })
     }
     pub(crate) fn shift_origin(&self) -> f64 {
         self.calendar_quote()
@@ -622,7 +641,8 @@ impl RateTermStructure {
         let mut copy = self.clone();
         if let Some(accrual) = &mut copy.calendar_accrual {
             accrual.rate += shift;
-            accrual.validate_rate(!self.nodes.is_empty())?;
+            finite(accrual.rate, false, "rate")?;
+            accrual.validate_forward_rate(!self.nodes.is_empty())?;
         } else if let Some(rate) = self.rate {
             let rate = rate + shift;
             finite(rate, false, "rate")?;

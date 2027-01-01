@@ -76,8 +76,7 @@ pub(crate) fn fixing_mass(
 ) -> Result<(f64, f64)> {
     let model = context.bsm_parameters()?;
     let valuation = context.valuation_time();
-    let risk = model.risk_free_curve().log_factor(valuation, expiry)?;
-    let dividend = model.dividend_curve().log_factor(valuation, expiry)?;
+    let (risk, dividend) = context.log_discounts(expiry)?;
     let root = model
         .variance_time_convention()
         .year_fraction(valuation, expiry)?
@@ -140,12 +139,10 @@ impl Contract<'_> {
 
     fn price(&self, context: &PricingContext) -> Result<f64> {
         let option = self.monitoring;
-        let model = context.natural_bsm_parameters()?;
-        let rate = model.flat_risk_free_rate()?;
-        let dividend = model.flat_dividend_yield()?;
+        let (rate, dividend, sigma) = crate::engines::flat_bsm(context)?;
         let valuation = context.valuation_time();
         validate_life(option, context)?;
-        if crate::engines::deterministic::enabled(context) {
+        if sigma == 0.0 {
             return crate::engines::deterministic::binary(self, context);
         }
         let t = valuation.years_until(option.expiry_time());
@@ -168,7 +165,6 @@ impl Contract<'_> {
             return self.expiry_fixing_price(context);
         }
         let spot = context.spot_price();
-        let sigma = model.volatility();
         let upper = option.barrier_type().is_up();
         let shift = analytic_log_shift(option, context, sigma)?;
         let terminal_ratio = log_ratio(option.barrier_level(), spot);

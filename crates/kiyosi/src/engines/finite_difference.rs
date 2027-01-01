@@ -274,12 +274,15 @@ fn surface_axes(
     };
     let valuation = context.valuation_time();
     let first_expiry = valuation.max(template.effective_time());
-    let early_valuation = template
+    if template
         .valuation_start()
-        .is_some_and(|start| valuation < start);
+        .is_some_and(|start| valuation < start)
+    {
+        return Err(invalid_grid(expiry_error));
+    }
     for &expiry in expiries {
         crate::cancellation::check()?;
-        if expiry < first_expiry || early_valuation {
+        if expiry < first_expiry {
             return Err(invalid_grid(expiry_error));
         }
         end = end.max(expiry);
@@ -415,7 +418,6 @@ fn native(
     shifts: NumericalShiftSettings,
     concentrate: bool,
 ) -> Result<(PricingResult, Option<f64>)> {
-    let request = local_volatility::validate_request(context, request)?;
     validate_life(option, context)?;
     let expiry = option.expiry_time();
     if crate::engines::deterministic::enabled_until(context, expiry)? {
@@ -913,10 +915,10 @@ impl<I: OptionContract> solution::Backend<I> for VanillaState {
             }
             return Ok(result);
         }
-        PricingResult::new(crate::engines::deterministic::vanilla(
-            option,
+        PricingResult::new(crate::engines::deterministic::vanilla_to_expiry(
             self.payoff,
             context,
+            option.expiry_time(),
         )?)
     }
 
@@ -957,7 +959,6 @@ fn prepare_vanilla_state(
     concentrate: bool,
     minimum_spot: f64,
 ) -> Result<VanillaState> {
-    local_volatility::validate_model(context)?;
     validate_life(option, context)?;
     let expiry = option.expiry_time();
     let at_expiry = context.valuation_time() == expiry;
@@ -1024,7 +1025,7 @@ macro_rules! vanilla_solution {
                 solution::validate_range(&range)?;
                 crate::cancellation::check()?;
                 let payoff: Payoff = ($payoff)(option);
-                let anchor = solution::at_spot(context, *range.end())?;
+                let anchor = context.at_spot(*range.end());
                 let state = prepare_vanilla_state(
                     option,
                     payoff,
@@ -1326,8 +1327,9 @@ fn complete_greeks(
                 .with_unavailable_stencils(GreeksRequest::new([Greek::Speed]))
         });
     }
-    result = result.with_request(request, GreeksRequest::new([Greek::Delta, Greek::Gamma]));
-    let request = local_volatility::validate_request(context, request)?;
+    let supported = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    result = result.with_request(request, supported);
+    let request = request.intersection(supported);
     if context.valuation_time() == option.expiry_time() {
         return crate::risk::numerical::expiry_greeks(option, context, shifts, result, |context| {
             Ok(native(context, GreeksRequest::new([]))?.price())
@@ -1344,11 +1346,7 @@ fn complete_greeks(
         && !option.at_spot_discontinuity(context, h)
     {
         let price = |spot| -> Result<f64> {
-            let shifted = context.replace(crate::PricingContextChanges {
-                spot_price: Some(spot),
-                ..Default::default()
-            })?;
-            Ok(native(&shifted, GreeksRequest::new([]))?.price())
+            Ok(native(&context.at_spot(spot), GreeksRequest::new([]))?.price())
         };
         let up = price(spot + h)?;
         let down = price(spot - h)?;
@@ -1404,7 +1402,6 @@ fn vanilla_time_analysis(
     if model.volatility() == 0.0 {
         return Ok(None);
     }
-    shifts.validate()?;
     validate_life(option, context)?;
     let Some((before, after)) = crate::risk::numerical::time_stencil(option, context, shifts)?
     else {
@@ -1455,7 +1452,10 @@ fn vanilla_time_analysis(
             let elapsed = valuation.years_until(at);
             let (scenario, log_scale, log_spot) = if slices.remove_carry {
                 let log_spot = (dividend - rate) * elapsed;
-                let scenario = solution::at_spot(context, scaled(context.spot_price(), log_spot))?;
+                let scenario = context.replace(crate::PricingContextChanges {
+                    spot_price: Some(scaled(context.spot_price(), log_spot)),
+                    ..Default::default()
+                })?;
                 (Some(scenario), rate * elapsed - dividend * time, log_spot)
             } else {
                 (None, 0.0, 0.0)
@@ -1541,8 +1541,8 @@ fn analysis<I: OptionContract + Sync>(
     ) -> Result<(PricingResult, Option<f64>)>
     + Sync,
 ) -> Result<PricingResult> {
-    shifts.validate()?;
-    let (result, upper) = native(option, context, settings, request, shifts)?;
+    let active = local_volatility::supported_request(context, request);
+    let (result, upper) = native(option, context, settings, active, shifts)?;
     let upper = upper.filter(|_| {
         settings.asset_upper_boundary.is_some() || !diffusion::uses_business_time(context)
     });
@@ -1571,8 +1571,10 @@ fn barrier_analysis(
     ) -> Result<(PricingResult, Option<f64>)>
     + Sync,
 ) -> Result<PricingResult> {
+    local_volatility::validate_model(context)?;
     shifts.validate()?;
-    let (result, upper) = native(context, settings, request)?;
+    let active = local_volatility::supported_request(context, request);
+    let (result, upper) = native(context, settings, active)?;
     let upper = upper.filter(|&edge| {
         // A continuous upper barrier can replace the configured grid edge.
         local_volatility::local_model(context).is_none()
@@ -1920,6 +1922,7 @@ macro_rules! vanilla_pricing {
                 local_volatility::validate_model(context)
             }
             fn price(&self, option: &$option, context: &PricingContext) -> Result<f64> {
+                local_volatility::validate_model(context)?;
                 Ok(native(
                     option,
                     Payoff::vanilla(option.option_type(), option.strike(), $american),
@@ -1939,15 +1942,16 @@ macro_rules! vanilla_pricing {
                 request: GreeksRequest,
                 shifts: crate::NumericalShiftSettings,
             ) -> Result<PricingResult> {
-                <Self as PricingEngine<$option>>::validate_applicability(self, context)?;
+                local_volatility::validate_model(context)?;
+                shifts.validate()?;
+                let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
                 if context.valuation_time() == option.expiry_time() {
-                    shifts.validate()?;
                     let supported = if local_volatility::local_model(context).is_some() {
                         GreeksRequest::new([Greek::Delta, Greek::Gamma])
                     } else {
                         GreeksRequest::all()
                     };
-                    let result = PricingResult::new(self.price(option, context)?)?
+                    let result = PricingResult::new(payoff.value(context.spot_price()))?
                         .with_request(request, supported);
                     return crate::risk::analytics::vanilla_expiry_greeks(
                         option.option_type(),
@@ -1956,7 +1960,6 @@ macro_rules! vanilla_pricing {
                         result,
                     );
                 }
-                let payoff = Payoff::vanilla(option.option_type(), option.strike(), $american);
                 if let Some(result) =
                     vanilla_time_analysis(option, payoff, context, self.settings, request, shifts, true)?
                 {
@@ -2032,6 +2035,7 @@ impl PricingEngine<DigitalOption> for FiniteDifferenceDigitalEngine {
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &DigitalOption, context: &PricingContext) -> Result<f64> {
+        local_volatility::validate_model(context)?;
         Ok(native(
             option,
             Payoff::digital(option),
@@ -2051,7 +2055,8 @@ impl PricingEngine<DigitalOption> for FiniteDifferenceDigitalEngine {
         request: GreeksRequest,
         shifts: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        <Self as PricingEngine<DigitalOption>>::validate_applicability(self, context)?;
+        local_volatility::validate_model(context)?;
+        shifts.validate()?;
         let payoff = Payoff::digital(option);
         analysis(
             option,

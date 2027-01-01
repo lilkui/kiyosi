@@ -103,7 +103,7 @@ impl PricingEngine<GeometricAveragePriceOption> for AnalyticGeometricAveragePric
         if tau == 0.0 {
             return o.settlement(context);
         }
-        if crate::engines::deterministic::enabled(context) {
+        if model.volatility() == 0.0 {
             return crate::engines::deterministic::average(o, context, true);
         }
         if o.period() == 0.0 {
@@ -212,8 +212,8 @@ impl PricingEngine<ArithmeticAveragePriceOption> for TurnbullWakemanArithmeticAv
         if tau == 0.0 {
             return o.settlement(context);
         }
-        let (rate, dividend) = crate::engines::flat_rates(context)?;
-        if crate::engines::deterministic::enabled(context) {
+        let (rate, dividend) = (model.flat_risk_free_rate()?, model.flat_dividend_yield()?);
+        if model.volatility() == 0.0 {
             return crate::engines::deterministic::average(o, context, false);
         }
         if o.period() == 0.0 {

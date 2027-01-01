@@ -45,6 +45,7 @@ macro_rules! binary_pricing {
                 )
             }
             fn price(&self, option: &$option, context: &PricingContext) -> Result<f64> {
+                local_volatility::validate_model(context)?;
                 Ok(native(
                     &option.contract(),
                     context,
@@ -62,7 +63,6 @@ macro_rules! binary_pricing {
                 request: GreeksRequest,
                 shifts: crate::NumericalShiftSettings,
             ) -> Result<PricingResult> {
-                <Self as PricingEngine<$option>>::validate_applicability(self, context)?;
                 let contract = option.contract();
                 super::barrier_analysis(
                     option,
@@ -105,7 +105,6 @@ fn native(
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
 ) -> Result<(PricingResult, Option<f64>)> {
-    let request = local_volatility::validate_request(context, request)?;
     validate_life(contract.monitoring, context)?;
     let digital = |digital: &DigitalOption, request| {
         Ok(super::native(
@@ -746,7 +745,7 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     super::solution::validate_range(&range)?;
     crate::cancellation::check()?;
     let contract = option.saved_contract();
-    let anchor = super::solution::at_spot(context, *range.end())?;
+    let anchor = context.at_spot(*range.end());
     validate_life(contract.monitoring, &anchor)?;
     let mut pending = None;
     let mut cached = None;
@@ -762,7 +761,7 @@ fn prepare_solution<I: BinaryInstrument + Clone + PartialEq + Send + Sync + 'sta
     )?;
     levels.extend(contract.digital.map(DigitalOption::strike));
     for spot in super::solution::probes(&range, levels) {
-        let probe = super::solution::at_spot(context, spot)?;
+        let probe = context.at_spot(spot);
         let (settlement, window) = priced_settlement(&contract, &probe, &mut cached)?;
         match settlement {
             Settlement::Pending => pending = Some(window),

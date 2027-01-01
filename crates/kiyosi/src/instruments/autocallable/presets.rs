@@ -200,6 +200,8 @@ impl SnowballPresetTerms {
                 observation_clock_time,
             },
         };
+        finite(self.knock_out_level, true, "knock_out_level")?;
+        finite(self.coupon_rate, false, "coupon_rate")?;
         let observations = self
             .autocall_times
             .into_iter()
@@ -236,6 +238,7 @@ impl SnowballPresetTerms {
                 for (i, r) in terms.autocall_observations.iter_mut().enumerate() {
                     crate::cancellation::check()?;
                     r.knock_out_level -= i as f64 * knock_out_level_decrement;
+                    finite(r.knock_out_level, true, "knock_out_level")?;
                 }
             }
             SnowballPreset::BothDown {
@@ -245,7 +248,9 @@ impl SnowballPresetTerms {
                 for (i, r) in terms.autocall_observations.iter_mut().enumerate() {
                     crate::cancellation::check()?;
                     r.knock_out_level -= i as f64 * knock_out_level_decrement;
+                    finite(r.knock_out_level, true, "knock_out_level")?;
                     r.coupon_rate -= i as f64 * coupon_rate_decrement;
+                    finite(r.coupon_rate, false, "coupon_rate")?;
                 }
                 terms.maturity_coupon_rate = terms
                     .autocall_observations
@@ -259,6 +264,7 @@ impl SnowballPresetTerms {
                 final_knock_out_level,
             } => {
                 if let Some(last) = terms.autocall_observations.last_mut() {
+                    finite(final_knock_out_level, true, "knock_out_level")?;
                     last.knock_out_level = final_knock_out_level;
                 }
             }

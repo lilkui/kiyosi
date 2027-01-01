@@ -5,25 +5,25 @@ use super::{
 };
 use crate::{Accumulator, GreekMethod, Timestamp, engines::deterministic};
 
-fn direct_fixing_rates(
+fn direct_fixing_market(
     option: &Accumulator,
     context: &PricingContext,
     settings: FiniteDifferenceSettings,
-) -> Option<[f64; 2]> {
+) -> Option<(f64, f64, f64)> {
     if settings != FiniteDifferenceSettings::default() {
         return None;
     }
-    let (rate, dividend) = crate::engines::flat_rates(context).ok()?;
+    let market = crate::engines::flat_bsm(context).ok()?;
     option
         .can_price_fixings_independently(context.valuation_time())
-        .then_some([rate, dividend])
+        .then_some(market)
 }
 
 impl PricingEngine<Accumulator> for FiniteDifferenceAccumulatorEngine {
     fn greek_method(&self, option: &Accumulator, context: &PricingContext) -> Result<GreekMethod> {
         let method = local_volatility::greek_method(option, context)?;
         if method == GreekMethod::Mixed
-            && direct_fixing_rates(option, context, self.settings).is_some()
+            && direct_fixing_market(option, context, self.settings).is_some()
         {
             return Ok(GreekMethod::Numerical);
         }
@@ -104,6 +104,7 @@ impl PricingEngine<Accumulator> for FiniteDifferenceAccumulatorEngine {
     /// # Ok(()) }
     /// ```
     fn price(&self, option: &Accumulator, context: &PricingContext) -> Result<f64> {
+        local_volatility::validate_model(context)?;
         Ok(native(
             option,
             context,
@@ -121,7 +122,8 @@ impl PricingEngine<Accumulator> for FiniteDifferenceAccumulatorEngine {
         request: GreeksRequest,
         shifts: crate::NumericalShiftSettings,
     ) -> Result<PricingResult> {
-        <Self as PricingEngine<Accumulator>>::validate_applicability(self, context)?;
+        local_volatility::validate_model(context)?;
+        shifts.validate()?;
         analysis(
             option,
             context,
@@ -141,7 +143,6 @@ fn native(
     request: GreeksRequest,
     shifts: NumericalShiftSettings,
 ) -> Result<(PricingResult, Option<f64>)> {
-    let request = local_volatility::validate_request(context, request)?;
     option.validate_pricing(context)?;
     let start = context.deterministic_until(option.expiry_time())?;
     let mut upper = None;
@@ -153,9 +154,9 @@ fn native(
         request,
         shifts,
         |rolled, quantity, request, shifts| {
-            if let Some(rates) = direct_fixing_rates(option, rolled, settings) {
+            if let Some(market) = direct_fixing_market(option, rolled, settings) {
                 let price = crate::engines::quadrature::unmonitored_accumulator_value(
-                    option, rolled, quantity, rates,
+                    option, rolled, quantity, market,
                 )?;
                 return PricingResult::new(price);
             }
@@ -558,7 +559,7 @@ impl super::FiniteDifferenceEngine<Accumulator> for FiniteDifferenceAccumulatorE
         local_volatility::validate_model(context)?;
         super::solution::validate_range(&range)?;
         crate::cancellation::check()?;
-        let anchor = super::solution::at_spot(context, *range.end())?;
+        let anchor = context.at_spot(*range.end());
         option.validate_pricing(&anchor)?;
         let start = anchor.deterministic_until(option.expiry_time())?;
         let prefix = deterministic::prepare_accumulator_prefix(option, context, start)?;
@@ -568,7 +569,7 @@ impl super::FiniteDifferenceEngine<Accumulator> for FiniteDifferenceAccumulatorE
         let points = super::solution::probes(&range, [option.strike(), option.knock_out_level()]);
         let mut pending = false;
         for spot in points {
-            let probe = super::solution::at_spot(context, spot)?;
+            let probe = context.at_spot(spot);
             if deterministic::accumulator_through_prepared(
                 option,
                 &probe,

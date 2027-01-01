@@ -79,10 +79,8 @@ impl MonteCarloAccumulatorEngine {
         context: &PricingContext,
         statistics: bool,
     ) -> Result<(Moments, Moments, bool, Option<u64>)> {
-        let model = context.natural_bsm_parameters()?;
-        let rate = model.flat_risk_free_rate()?;
-        let dividend = model.flat_dividend_yield()?;
-        if crate::engines::deterministic::enabled(context) {
+        let (rate, dividend, sigma) = crate::engines::flat_bsm(context)?;
+        if sigma == 0.0 {
             let mut sample = Moments::default();
             sample.add(
                 crate::engines::deterministic::accumulator(option, context)?,
@@ -103,9 +101,8 @@ impl MonteCarloAccumulatorEngine {
         if !quantity.is_finite() {
             return Err(unstable());
         }
-        context.validate_curve_horizon(option.expiry_time())?;
+        context.validate_curve_coverage(option.expiry_time())?;
         let valuation = context.valuation_time();
-        let sigma = model.volatility();
         let initial_spot = context.spot_price();
         let safe_returns = super::safe_log_returns(initial_spot);
         let spot_at = |log_return| {

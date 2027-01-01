@@ -1,6 +1,6 @@
 use crate::{
-    BlackScholesMertonParameterChanges, Error, PricingContext, PricingContextChanges,
-    PricingEngine, Result, instruments::OptionContract,
+    BlackScholesMertonParameters, Error, PricingContext, PricingEngine, Result,
+    instruments::OptionContract,
 };
 
 /// Configures a nonnegative volatility bracket and convergence tolerances.
@@ -93,7 +93,7 @@ pub fn implied_volatility<I: OptionContract, E: PricingEngine<I> + ?Sized>(
     settings: ImpliedVolatilitySettings,
 ) -> Result<f64> {
     let _sampling = crate::engines::monte_carlo::RequestCache::new();
-    context.bsm_parameters()?;
+    let base = context.bsm_parameters()?;
     engine.validate_applicability(context)?;
     let s = settings;
     crate::error::finite(observed_price, false, "observed_price")?;
@@ -112,9 +112,16 @@ pub fn implied_volatility<I: OptionContract, E: PricingEngine<I> + ?Sized>(
     if let Some(prepared) = engine.prepare_request()? {
         prepared.validate_applicability(context)?;
         prepared.validate_solver_seed()?;
-        solve(prepared.as_ref(), option, context, observed_price, settings)
+        solve(
+            prepared.as_ref(),
+            option,
+            context,
+            base,
+            observed_price,
+            settings,
+        )
     } else {
-        solve(engine, option, context, observed_price, settings)
+        solve(engine, option, context, base, observed_price, settings)
     }
 }
 
@@ -126,21 +133,13 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
     engine: &E,
     option: &I,
     context: &PricingContext,
+    base: &BlackScholesMertonParameters,
     observed_price: f64,
     s: ImpliedVolatilitySettings,
 ) -> Result<f64> {
     let price_at = |volatility| -> Result<f64> {
         crate::cancellation::check()?;
-        let model = context
-            .bsm_parameters()?
-            .replace(BlackScholesMertonParameterChanges {
-                volatility: Some(volatility),
-                ..Default::default()
-            })?;
-        let shifted = context.replace(PricingContextChanges {
-            model_parameters: Some(model.into()),
-            ..Default::default()
-        })?;
+        let shifted = base.scenario(context.spot_price(), volatility, context.valuation_time());
         engine.price(option, &shifted)
     };
     let residual = |price: f64| {
@@ -194,7 +193,10 @@ fn solve<I: OptionContract, E: PricingEngine<I> + ?Sized>(
         return Ok(0.0);
     }
     let s = engine.prepare_implied_volatility(option, context, s)?;
+    // A custom engine can supply a new bracket. Interior trials stay inside it.
     let (mut a, mut b) = (s.lower_bound, s.upper_bound);
+    BlackScholesMertonParameters::validate_volatility(a)?;
+    BlackScholesMertonParameters::validate_volatility(b)?;
     let mut fa = if let Some(value) = zero_residual.filter(|_| a == 0.0) {
         value
     } else {

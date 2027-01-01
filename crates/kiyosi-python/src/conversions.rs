@@ -121,7 +121,10 @@ pub(crate) fn real(value: &Bound<'_, PyAny>) -> PyResult<f64> {
             Some(decimal)
         };
     let converted: f64 = value.extract()?;
-    if converted.is_infinite() && !value.is_instance_of::<PyFloat>() {
+    if value.is_instance_of::<PyFloat>() || converted.is_nan() {
+        return Ok(converted);
+    }
+    if converted.is_infinite() {
         let overflowed = if decimal.is_some() {
             value.call_method0("is_finite")?.extract::<bool>()?
         } else {
@@ -132,6 +135,7 @@ pub(crate) fn real(value: &Bound<'_, PyAny>) -> PyResult<f64> {
                 "number is outside the float range",
             ));
         }
+        return Ok(converted);
     }
     // Integer scalar equality may round both operands (for example, NumPy integers).
     let exact = if value.is_instance(&numbers.getattr("Integral")?)? {
@@ -139,16 +143,13 @@ pub(crate) fn real(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     } else {
         value.clone()
     };
-    if converted.is_finite() && !value.is_instance_of::<PyFloat>() {
-        let equal = if let Some(decimal) = decimal {
-            // Decimal-to-Decimal equality avoids signaling FloatOperation in the caller's context.
-            exact.eq(decimal.call_method1("from_float", (converted,))?)?
-        } else {
-            exact.eq(converted)?
-        };
-        return require_exact(converted, equal);
-    }
-    Ok(converted)
+    let equal = if let Some(decimal) = decimal {
+        // Decimal-to-Decimal equality avoids signaling FloatOperation in the caller's context.
+        exact.eq(decimal.call_method1("from_float", (converted,))?)?
+    } else {
+        exact.eq(converted)?
+    };
+    require_exact(converted, equal)
 }
 
 pub(crate) fn boolean(value: &Bound<'_, PyAny>) -> PyResult<bool> {
