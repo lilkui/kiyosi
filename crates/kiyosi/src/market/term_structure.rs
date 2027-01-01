@@ -295,7 +295,6 @@ impl RateTermStructure {
             validate_rate_curve_factor(factor)?;
             let forward =
                 -crate::numerics::log_ratio(factor, previous_factor) / previous.years_until(node);
-            finite(forward, false, "forward_rate")?;
             node_flat_rate = if index == 0 {
                 Some(forward)
             } else {
