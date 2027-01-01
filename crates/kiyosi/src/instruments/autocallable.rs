@@ -767,11 +767,30 @@ mod sealed {
 use sealed::Coupon;
 use sealed::{Downside, KnockIn, Redemption};
 
+macro_rules! snowball_view {
+    ($terms:expr, $knock_in:expr) => {
+        sealed::View {
+            calendar: &$terms.calendar,
+            knock_in: $knock_in,
+            coupon: Coupon::Snowball($terms.maturity_coupon_rate),
+            barrier_state: $terms.barrier_state,
+            principal_redemption_ratio: $terms.principal_redemption_ratio,
+            rebate_rate: $terms.rebate_rate,
+            annual_rebate_rate: $terms.annual_rebate_rate,
+            effective_time: $terms.effective_time,
+            expiry_time: $terms.expiry_time,
+            autocall_observations: &$terms.autocall_observations,
+            knock_out_observations: &[],
+            coupon_observations: &[],
+        }
+    };
+}
+
 impl sealed::Terms for SnowballTerms {
     fn view(&self) -> sealed::View<'_> {
-        sealed::View {
-            calendar: &self.calendar,
-            knock_in: Some(KnockIn {
+        snowball_view!(
+            self,
+            Some(KnockIn {
                 level: self.knock_in_level,
                 observation: self.knock_in_observation,
                 redemption: Redemption::Downside(Downside {
@@ -779,18 +798,8 @@ impl sealed::Terms for SnowballTerms {
                     upper_strike: self.upper_strike,
                     lower_strike: self.lower_strike,
                 }),
-            }),
-            coupon: Coupon::Snowball(self.maturity_coupon_rate),
-            barrier_state: self.barrier_state,
-            principal_redemption_ratio: self.principal_redemption_ratio,
-            rebate_rate: self.rebate_rate,
-            annual_rebate_rate: self.annual_rebate_rate,
-            effective_time: self.effective_time,
-            expiry_time: self.expiry_time,
-            autocall_observations: &self.autocall_observations,
-            knock_out_observations: &[],
-            coupon_observations: &[],
-        }
+            })
+        )
     }
 }
 
@@ -823,43 +832,20 @@ impl sealed::Terms for PhoenixTerms {
 
 impl sealed::Terms for BinarySnowballTerms {
     fn view(&self) -> sealed::View<'_> {
-        sealed::View {
-            calendar: &self.calendar,
-            knock_in: None,
-            coupon: Coupon::Snowball(self.maturity_coupon_rate),
-            barrier_state: self.barrier_state,
-            principal_redemption_ratio: self.principal_redemption_ratio,
-            rebate_rate: self.rebate_rate,
-            annual_rebate_rate: self.annual_rebate_rate,
-            effective_time: self.effective_time,
-            expiry_time: self.expiry_time,
-            autocall_observations: &self.autocall_observations,
-            knock_out_observations: &[],
-            coupon_observations: &[],
-        }
+        snowball_view!(self, None)
     }
 }
 
 impl sealed::Terms for TernarySnowballTerms {
     fn view(&self) -> sealed::View<'_> {
-        sealed::View {
-            calendar: &self.calendar,
-            knock_in: Some(KnockIn {
+        snowball_view!(
+            self,
+            Some(KnockIn {
                 level: self.knock_in_level,
                 observation: self.knock_in_observation,
                 redemption: Redemption::FixedCoupon(self.minimum_coupon_rate),
-            }),
-            coupon: Coupon::Snowball(self.maturity_coupon_rate),
-            barrier_state: self.barrier_state,
-            principal_redemption_ratio: self.principal_redemption_ratio,
-            rebate_rate: self.rebate_rate,
-            annual_rebate_rate: self.annual_rebate_rate,
-            effective_time: self.effective_time,
-            expiry_time: self.expiry_time,
-            autocall_observations: &self.autocall_observations,
-            knock_out_observations: &[],
-            coupon_observations: &[],
-        }
+            })
+        )
     }
 }
 
