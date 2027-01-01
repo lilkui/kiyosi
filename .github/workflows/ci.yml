@@ -51,9 +51,7 @@ jobs:
       - name: Check the Rust benchmark adapter against independent references
         if: runner.os == 'Linux'
         working-directory: benchmarks/quantlib
-        run: >-
-          python -m unittest test_run.NativeRustTests test_digitals_asian.DigitalAsianTests
-          test_fd.FiniteDifferenceTests test_local_vol.LocalVolatilityTests
+        run: python -m unittest test_run.NativeRustTests
 
   python-style:
     runs-on: ubuntu-26.04
@@ -67,9 +65,7 @@ jobs:
       - run: uv run --no-project --with ty -- ty check --extra-search-path python/src --error unused-ignore-comment python/src python/tests/typing
       - name: Check benchmark coverage and report handling
         working-directory: benchmarks/quantlib
-        run: >-
-          python3 -m unittest test_coverage test_run.CommandTests test_run.ReportWriteTests
-          test_run.ReportTests test_monte_carlo.MonteCarloReportTests
+        run: python3 -m unittest test_run.SuiteTests test_run.RunnerTests
 
   distributions:
     strategy:

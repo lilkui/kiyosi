@@ -2,7 +2,7 @@
 
 Run with the project's editable Python build, for example::
 
-    python benchmarks/quantlib/fd_solution.py --counts 1 10 100 --repeats 3
+    python benchmarks/fd_solution.py --counts 1 10 100 --repeats 3
 
 Independent accuracy checks gate all reported timings. RSS is the process
 high-water mark, including solver workspaces and allocator retention, not
