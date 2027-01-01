@@ -20,8 +20,11 @@ pub(crate) fn black_scholes_arguments(
     volatility: f64,
     root_time: f64,
 ) -> (f64, f64) {
-    let width = volatility * root_time;
     let standardized = standardize(log_moneyness, volatility, root_time);
+    arguments(standardized, volatility * root_time)
+}
+
+fn arguments(standardized: f64, width: f64) -> (f64, f64) {
     (standardized + 0.5 * width, standardized - 0.5 * width)
 }
 
@@ -55,38 +58,16 @@ impl PricingEngine for AnalyticEuropeanEngine {
     ///
     fn price(&self, option: &EuropeanOption, context: &PricingContext) -> Result<f64> {
         let model = context.natural_bsm_parameters()?;
-        if crate::engines::deterministic::enabled(context) {
-            return crate::engines::deterministic::vanilla(
-                option,
-                crate::engines::Payoff::vanilla(option.option_type(), option.strike(), false),
-                context,
-            );
+        let time = context.valuation_time().years_until(option.expiry_time());
+        let payoff = crate::engines::Payoff::vanilla(option.option_type(), option.strike(), false);
+        if model.volatility() == 0.0 {
+            return crate::engines::deterministic::vanilla(option, payoff, context);
         }
-        let valuation = context.valuation_time();
-        let expiry = option.expiry_time();
-        crate::instruments::monitoring::validate_life(option, context)?;
-        context.validate_curve_coverage(expiry)?;
-        let spot = context.spot_price();
-        let strike = option.strike();
-        let sign = match option.option_type() {
-            OptionType::Call => 1.0,
-            OptionType::Put => -1.0,
-        };
-        let time = valuation.years_until(expiry);
         if time == 0.0 {
-            return Ok((sign * (spot - strike)).max(0.0));
+            context.validate_curve_coverage(option.expiry_time())?;
+            return Ok(payoff.value(context.spot_price()));
         }
-        let risk_log = model.risk_free_curve().log_factor(valuation, expiry)?;
-        let dividend_log = model.dividend_curve().log_factor(valuation, expiry)?;
-        lognormal_price(
-            spot,
-            strike,
-            context.log_forward_moneyness(expiry, strike, dividend_log - risk_log),
-            (dividend_log, risk_log),
-            model.volatility(),
-            time.sqrt(),
-            sign,
-        )
+        Ok(european_value(option, context, model.volatility(), time.sqrt())?.price)
     }
 
     /// Returns the price and selected analytic Greeks.
@@ -119,9 +100,9 @@ impl PricingEngine for AnalyticEuropeanEngine {
         if time > 0.0 && model.volatility() == 0.0 {
             return crate::numerical_greeks(self, option, context, request, settings);
         }
-        let mut result = PricingResult::new(self.price(option, context)?)?
-            .with_request(request, GreeksRequest::all());
         if time == 0.0 {
+            let result = PricingResult::new(self.price(option, context)?)?
+                .with_request(request, GreeksRequest::all());
             return crate::risk::analytics::vanilla_expiry_greeks(
                 option.option_type(),
                 option.strike(),
@@ -134,15 +115,16 @@ impl PricingEngine for AnalyticEuropeanEngine {
         let sigma = model.volatility();
         let root = time.sqrt();
         let width = sigma * root;
-        let dividend_log = model.dividend_curve().log_factor(valuation, expiry)?;
-        let risk_log = model.risk_free_curve().log_factor(valuation, expiry)?;
-        let moneyness = context.log_forward_moneyness(expiry, strike, dividend_log - risk_log);
-        let (d1, d2) = black_scholes_arguments(moneyness, sigma, root);
-        let sign = if option.option_type() == OptionType::Call {
-            1.0
-        } else {
-            -1.0
-        };
+        let LognormalValue {
+            price,
+            sign,
+            risk_log,
+            dividend_log,
+            moneyness,
+            d1,
+            d2,
+        } = european_value(option, context, sigma, root)?;
+        let mut result = PricingResult::new(price)?.with_request(request, GreeksRequest::all());
         let want = |g| request.has(g);
         let probability =
             |factor: f64| weighted_cdf(factor.abs(), dividend_log, sign * d1).copysign(factor);
@@ -323,7 +305,57 @@ impl PricingEngine for AnalyticEuropeanEngine {
     }
 }
 
+struct LognormalValue {
+    price: f64,
+    sign: f64,
+    risk_log: f64,
+    dividend_log: f64,
+    moneyness: f64,
+    d1: f64,
+    d2: f64,
+}
+
+fn european_value(
+    option: &EuropeanOption,
+    context: &PricingContext,
+    sigma: f64,
+    root: f64,
+) -> Result<LognormalValue> {
+    let valuation = context.valuation_time();
+    let expiry = option.expiry_time();
+    crate::instruments::monitoring::validate_life(option, context)?;
+    context.validate_curve_coverage(expiry)?;
+    let model = context.model_parameters();
+    let risk_log = model.risk_free_curve().log_factor(valuation, expiry)?;
+    let dividend_log = model.dividend_curve().log_factor(valuation, expiry)?;
+    let sign = match option.option_type() {
+        OptionType::Call => 1.0,
+        OptionType::Put => -1.0,
+    };
+    lognormal_value(
+        context.spot_price(),
+        option.strike(),
+        context.log_forward_moneyness(expiry, option.strike(), dividend_log - risk_log),
+        (dividend_log, risk_log),
+        sigma,
+        root,
+        sign,
+    )
+}
+
 pub(crate) fn lognormal_price(
+    spot: f64,
+    strike: f64,
+    moneyness: f64,
+    discounts: (f64, f64),
+    sigma: f64,
+    root: f64,
+    sign: f64,
+) -> Result<f64> {
+    Ok(lognormal_value(spot, strike, moneyness, discounts, sigma, root, sign)?.price)
+}
+
+fn lognormal_value(
     spot: f64,
     strike: f64,
     log_moneyness: f64,
@@ -331,7 +363,7 @@ pub(crate) fn lognormal_price(
     volatility: f64,
     root_time: f64,
     sign: f64,
-) -> Result<f64> {
+) -> Result<LognormalValue> {
     let (asset_log, risk_log) = log_discounts;
     let width = volatility * root_time;
     if !width.is_finite() {
@@ -339,8 +371,8 @@ pub(crate) fn lognormal_price(
             "unstable volatility limit".into(),
         ));
     }
-    let (d1, d2) = black_scholes_arguments(log_moneyness, volatility, root_time);
     let standardized = standardize(log_moneyness, volatility, root_time);
+    let (d1, d2) = arguments(standardized, width);
     let distance = standardized.abs();
     let lower = distance - 0.5 * width;
     let value = if lower >= 10.0 || (width < 1e-5 && distance >= 10.0) {
@@ -401,7 +433,15 @@ pub(crate) fn lognormal_price(
             (strike.ln() + risk_log + difference).exp()
         }
     };
-    checked(value)
+    Ok(LognormalValue {
+        price: checked(value)?,
+        sign,
+        risk_log,
+        dividend_log: asset_log,
+        moneyness: log_moneyness,
+        d1,
+        d2,
+    })
 }
 
 fn mills_difference_factor(lower: f64, upper: f64) -> f64 {
