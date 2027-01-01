@@ -1,6 +1,6 @@
 # 基准测试方法
 
-误差预算、数值参数和蒙特卡洛验证门限见 `cases/*.json`，参考值、不确定度和来源见 `references/*.json`。文中的生成脚本和 `calibration/` 路径均相对于[离线归档](#维护)的 `benchmarks/quantlib/`。运行器只读取固定输入。
+误差预算、数值参数和蒙特卡洛验证门限见 `cases/*.json`，参考值、不确定度和来源见 `references/*.json`。运行器只读取固定输入。文中的生成脚本和 `calibration/` 路径均相对于离线工作树的 `benchmarks/quantlib/`。
 
 两个适配器均采用 Actual/365 Fixed 日计数与连续复利利率。两端的数值方法、网格区域、区间/节点数及随机数流可以不同，但须先通过相同的精度门限，再对比延迟。
 
@@ -95,20 +95,16 @@ Kiyosi 使用基函数 `1, S/K, (S/K)^2` 拟合实值定价路径，并带低阶
 
 ## 维护
 
-离线归档 `quantlib-benchmark-offline` 对应 Git 提交 `e77caee7f71e8c2c8714311077864a16c93abc78` 为准。生成脚本会覆盖所在工作树的产物。以下示例在单独的工作树中复现障碍期权参考值，环境要求见 [README](README.md#运行)。
+生成脚本会覆盖所在工作树的产物。请在包含生成和校准脚本的独立工作树根目录运行以下命令，复现障碍期权参考值。环境要求见 [README](README.md#运行)。
 
 ```sh
-git worktree add --detach ../kiyosi-offline e77caee7f71e8c2c8714311077864a16c93abc78
-(
-    cd ../kiyosi-offline || exit 1
-    python benchmarks/quantlib/run.py --validate-only --case european-bsm-atm-call
-    python benchmarks/quantlib/generate_barrier_references.py
-    python benchmarks/quantlib/calibrate_barriers.py
-    git diff -- benchmarks/quantlib/references/barriers.json
-)
+python benchmarks/quantlib/run.py --validate-only --case european-bsm-atm-call
+python benchmarks/quantlib/generate_barrier_references.py
+python benchmarks/quantlib/calibrate_barriers.py
+git diff -- benchmarks/quantlib/references/barriers.json
 ```
 
-参考值文件记录独立计算结果，校准证据记录特定版本的实测结果。例如归档的障碍校准使用 Kiyosi 0.19.0。复核时请按精度门限判断，库版本和浮点尾数可能不同。
+参考值文件记录独立计算结果，校准证据记录特定版本的实测结果。例如障碍校准使用 Kiyosi 0.19.0。复核时请按精度门限判断，库版本和浮点尾数可能不同。
 
 表中脚本均在离线工作树根目录通过 `python benchmarks/quantlib/<脚本名>` 执行。原生校准依赖上例的构建命令。先运行 `calibrate_numerical.py` 生成共用美式有限差分证据，再生成 BSM 有限差分、美式蒙特卡洛和相关 Greeks 参考值。
 
