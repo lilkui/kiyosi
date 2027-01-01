@@ -52,6 +52,37 @@ fn continuous_upper_edge_uses_barrier_for_scalar_and_saved_prices() -> Result<()
 }
 
 #[test]
+fn explicit_grid_edge_blocks_only_the_speed_bump() -> Result<()> {
+    let engine = FiniteDifferenceBarrierEngine::new(FiniteDifferenceSettings {
+        asset_upper_boundary: Some(101.0),
+        ..Default::default()
+    })?;
+    let context = market(100.0);
+    for kind in [BarrierType::DownAndOut, BarrierType::UpAndOut] {
+        let option = BarrierOption::new(terms(kind, OptionType::Call))?;
+        let result = engine.price_with_greeks_with_settings(
+            &option,
+            &context,
+            GreeksRequest::new([Greek::Delta, Greek::Speed]),
+            NumericalShiftSettings {
+                spot_shift: Some(2.0),
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(result.price(), engine.price(&option, &context)?);
+        assert_eq!(result.status(Greek::Delta), GreekStatus::Available);
+        // The continuous up barrier sets its own edge above the shifted spot.
+        let expected = if kind == BarrierType::UpAndOut {
+            GreekStatus::Available
+        } else {
+            GreekStatus::StencilUnavailable
+        };
+        assert_eq!(result.status(Greek::Speed), expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn expiry_knock_ins_preserve_zero_and_narrow_payoff_bands() -> Result<()> {
     let context = market(100.0);
     let engine = FiniteDifferenceBarrierEngine::default();

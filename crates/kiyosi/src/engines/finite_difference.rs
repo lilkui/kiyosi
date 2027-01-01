@@ -1573,8 +1573,12 @@ fn barrier_analysis(
 ) -> Result<PricingResult> {
     shifts.validate()?;
     let (result, upper) = native(context, settings, request)?;
-    let upper = upper.filter(|_| {
-        settings.asset_upper_boundary.is_none() && local_volatility::local_model(context).is_none()
+    let upper = upper.filter(|&edge| {
+        // A continuous upper barrier can replace the configured grid edge.
+        local_volatility::local_model(context).is_none()
+            && settings
+                .asset_upper_boundary
+                .is_none_or(|bound| bound.to_bits() == edge.to_bits())
     });
     complete_greeks(
         option,
