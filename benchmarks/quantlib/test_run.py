@@ -2320,6 +2320,11 @@ class ReportWriteTests(unittest.TestCase):
         case_id = "mc-barrier-down-out-call"
         for directory in ("cases", "references"):
             entry = run.load_entries(run.HERE / directory / "monte_carlo.json")[case_id]
+            if directory == "cases":
+                policy = entry["mc_validation"]
+                policy.update(seeds=list(range(100, 116)), timing_seed=200)
+                for profile in entry["profiles"].values():
+                    profile["seed"] = policy["timing_seed"]
             write_report(
                 root / directory / "monte_carlo.json",
                 {"schema_version": 1, "cases": [entry]},
@@ -2377,7 +2382,9 @@ class ReportWriteTests(unittest.TestCase):
         ):
             calibrate_monte_carlo.main()
             previous = output.read_bytes()
-            selected = json.loads(previous)["selected_profiles"][case_id]
+            report = json.loads(previous)
+            self.assertEqual(report["mc_validation"], {case_id: policy})
+            selected = report["selected_profiles"][case_id]
             self.assertEqual(selected["kiyosi"]["path_count"], 131072)
             self.assertEqual(selected["quantlib"]["path_count"], 262144)
             self.assertEqual(selected["quantlib"]["step_count"], 1)
