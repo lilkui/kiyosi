@@ -1527,6 +1527,12 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                 || pricing::fixed_expiry_payment(self, context.valuation_time(), knocked_in)
                     .is_none()
         };
+        let early_knock_out_changes_payoff = |record: &ObservationEvent| {
+            // Daily knock-ins through this fixing have not yet been resolved.
+            !knocked_in && self.view().daily_knock_in() && self.knock_in_affects_payoff()
+                || pricing::fixed_value_at(self, context, record.time, knocked_in)
+                    != Some(self.knock_out_payment(record))
+        };
         let mut expiry_crossing = None;
         if let Some(record) = self.event_at(context.valuation_time()) {
             if include_current
@@ -1544,7 +1550,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                 }
                 if crosses(level) {
                     if !at_expiry {
-                        return true;
+                        return early_knock_out_changes_payoff(record);
                     }
                     expiry_crossing = Some(record);
                 }
@@ -1579,7 +1585,7 @@ impl<T: AutocallableTerms> AutocallableNote<T> {
                         }
                         if compare(upper_spot).is_some_and(std::cmp::Ordering::is_ge) {
                             if record.time != self.expiry_time() {
-                                return true;
+                                return early_knock_out_changes_payoff(record);
                             }
                             // Compare settlement after resolving earlier deterministic knock-ins.
                             expiry_crossing = Some(record);

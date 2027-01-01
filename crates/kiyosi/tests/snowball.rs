@@ -104,6 +104,41 @@ fn daily_knock_in_can_recover_above_the_cap_until_the_last_fixing() -> Result<()
 }
 
 #[test]
+fn early_knock_out_preserves_spot_greeks_only_when_redemption_matches_continuation() -> Result<()> {
+    let start = date(1, 1);
+    let fixing = date(1, 2);
+    let expiry = date(4, 1);
+    let note = BinarySnowballOption::new(BinarySnowballTerms::new(
+        0.0,
+        start,
+        expiry,
+        SnowballObservation::from_columns(&[fixing, expiry], &[100.0, 110.0], &[0.0, 0.0])?,
+        TradingCalendar::weekdays(),
+    ))?;
+    let engine = QuadratureAutocallableEngine::default();
+    let request = GreeksRequest::new([Greek::Delta, Greek::Gamma]);
+    let context = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.2)?,
+        100.0,
+        fixing,
+    )?;
+    let flat = engine.price_with_greeks(&note, &context, request)?;
+    let before = PricingContext::new(
+        BlackScholesMertonParameters::new(0.0, 0.0, 0.0)?,
+        100.0,
+        start,
+    )?;
+    let projected = engine.price_with_greeks(&note, &before, request)?;
+    let jump = engine.price_with_greeks(&note, &market(100.0, fixing), request)?;
+    for greek in [Greek::Delta, Greek::Gamma] {
+        assert!(flat.require(greek)?.abs() < 1e-12);
+        assert!(projected.require(greek)?.abs() < 1e-12);
+        assert_eq!(jump.status(greek), GreekStatus::Undefined);
+    }
+    Ok(())
+}
+
+#[test]
 fn expiry_greeks_follow_payoff_on_both_sides_of_knock_out() -> Result<()> {
     let mut t = terms();
     t.knock_in_observation = KnockInObservation::AtExpiry;
