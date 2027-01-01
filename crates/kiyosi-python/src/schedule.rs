@@ -9,6 +9,18 @@ use pyo3::exceptions::{PyIndexError, PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PySlice, PyTuple};
 
+fn schedule_iterator<'py>(
+    schedule: &Bound<'py, ObservationSchedule>,
+    reverse: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let builtins = schedule.py().import("builtins")?;
+    let mut indices = builtins.call_method1("range", (schedule.borrow().0.len(),))?;
+    if reverse {
+        indices = builtins.call_method1("reversed", (indices,))?;
+    }
+    builtins.call_method1("map", (schedule.getattr("__getitem__")?, indices))
+}
+
 /// Ordered observation times with sequence access.
 ///
 /// Parameters
@@ -109,11 +121,11 @@ impl ObservationSchedule {
     fn __len__(&self) -> usize {
         self.0.len()
     }
+    fn __iter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
+        schedule_iterator(slf, false)
+    }
     fn __reversed__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        let builtins = slf.py().import("builtins")?;
-        let indices = builtins.call_method1("range", (slf.borrow().0.len(),))?;
-        let indices = builtins.call_method1("reversed", (indices,))?;
-        builtins.call_method1("map", (slf.getattr("__getitem__")?, indices))
+        schedule_iterator(slf, true)
     }
     fn __getitem__<'py>(
         &self,
@@ -167,12 +179,6 @@ impl ObservationSchedule {
             .ok_or_else(|| PyIndexError::new_err("schedule index out of range"))?;
         python_timestamp(py, *timestamp)
     }
-    fn __iter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        let builtins = slf.py().import("builtins")?;
-        let indices = builtins.call_method1("range", (slf.borrow().0.len(),))?;
-        builtins.call_method1("map", (slf.getattr("__getitem__")?, indices))
-    }
-
     /// Create adjusted observations at positive fixed calendar-day intervals.
     ///
     /// Parameters
