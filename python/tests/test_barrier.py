@@ -290,25 +290,12 @@ def test_analytic_barrier_price_and_greeks_match_quantlib(subtests):
     assert sigma == pytest.approx(0.2, rel=0, abs=1e-7)
 
 
-def test_analysis_representation_errors_validation_and_concurrency():
+def test_analysis_validation_and_concurrency():
     from concurrent.futures import ThreadPoolExecutor
 
     engine = AnalyticBarrierEngine()
     option = BarrierOption(**make_terms(touch_state="untouched"))
     context = make_context()
-    for field, value, error in (
-        ("spot_shift", True, TypeError),
-        ("time_shift", 1.5, TypeError),
-        ("time_shift", 2**40, TypeError),
-    ):
-        with pytest.raises(error):
-            numerical_greeks(
-                engine,
-                option,
-                context,
-                "delta",
-                **{field: value},
-            )
     for fields in (
         {"spot_shift": 0},
         {"volatility_shift": float("nan")},

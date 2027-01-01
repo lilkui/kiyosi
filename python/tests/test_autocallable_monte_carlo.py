@@ -140,24 +140,6 @@ def test_defaults_strict_representations_and_validation(subtests):
     for operation in (
         lambda: engine.price(object(), context),
         lambda: engine.price_with_statistics(object(), context),
-        lambda: numerical_greeks(engine, note, context, "delta", spot_shift=True),
-        lambda: implied_volatility(
-            engine,
-            note,
-            context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        ),
-        lambda: implied_volatility(
-            engine,
-            note,
-            context,
-            1,
-            max_iterations=2.5,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        ),
         lambda: implied_coupon(engine, note, context, True),
         lambda: implied_coupon(engine, note, context, 1, max_iterations=True),
         lambda: implied_coupon(

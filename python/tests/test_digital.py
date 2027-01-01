@@ -12,9 +12,8 @@ import QuantLib as ql
 from kiyosi import (
     InvalidInputError,
     RootNotBracketedError,
-    UnsupportedOperationError,
 )
-from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption, EuropeanOption
+from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption
 from kiyosi.market import (
     BlackScholesMertonParameters,
     PricingContext,
@@ -22,7 +21,6 @@ from kiyosi.market import (
 )
 from kiyosi.pricing import (
     AnalyticDigitalEngine,
-    AnalyticEuropeanEngine,
     implied_volatility,
     numerical_greeks,
 )
@@ -229,17 +227,10 @@ def test_constructor_domains_and_native_representation_errors(base_terms, subtes
 
 
 def test_requests_settings_solver_errors_and_failure_state(
-    base_context, base_engine, base_terms, make_options
+    base_context, base_engine, make_options
 ):
     for option in make_options():
         quote = base_engine.price(option, base_context)
-        for changes in (
-            {},
-            {"greeks": True},
-            {"greeks": [1]},
-        ):
-            with pytest.raises(TypeError):
-                numerical_greeks(base_engine, option, base_context, **changes)
         assert_rejection(
             ValueError, base_engine.price_with_greeks, option, base_context, "Delta"
         )
@@ -249,15 +240,6 @@ def test_requests_settings_solver_errors_and_failure_state(
             "rate_shift",
             "time_shift",
         ):
-            for value in (True, "1") + (
-                ()
-                if field in ("spot_shift", "volatility_shift", "time_shift")
-                else (None,)
-            ):
-                with pytest.raises(TypeError):
-                    numerical_greeks(
-                        base_engine, option, base_context, "delta", **{field: value}
-                    )
             for value in (0, -1):
                 assert_rejection(
                     InvalidInputError,
@@ -269,12 +251,6 @@ def test_requests_settings_solver_errors_and_failure_state(
                         field: timedelta(days=value) if field == "time_shift" else value
                     },
                 )
-        with pytest.raises(TypeError):
-            numerical_greeks(base_engine, option, base_context, "delta", time_shift=1.5)
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                base_engine, option, base_context, "delta", time_shift=2**40
-            )
         for settings in (
             {"lower_bound": -0.1},
             {"lower_bound": 4},
@@ -307,21 +283,8 @@ def test_requests_settings_solver_errors_and_failure_state(
                 lower_bound=0.0,
                 upper_bound=4.0,
             )
-        for settings in ({"lower_bound": True}, {"max_iterations": 1.0}):
-            with pytest.raises(TypeError):
-                implied_volatility(
-                    base_engine,
-                    option,
-                    base_context,
-                    quote,
-                    **{"lower_bound": 0.0, "upper_bound": 4.0, **settings},
-                )
         assert base_engine.price(option, base_context) == quote
         assert base_context.model_parameters.volatility == 0.2
-        with pytest.raises(UnsupportedOperationError):
-            AnalyticEuropeanEngine().price(option, base_context)
-    with pytest.raises(UnsupportedOperationError):
-        base_engine.price(EuropeanOption(**base_terms), base_context)
 
 
 def test_curves_coverage_time_knots_and_concurrency(

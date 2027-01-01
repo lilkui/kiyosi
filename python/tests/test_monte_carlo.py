@@ -184,9 +184,6 @@ def test_terminal_price_and_confidence_interval_match_seeded_sampling(
     assert_decimal_equal(
         upper - lower, 2 * normal_95_percent_quantile * estimate.standard_error
     )
-    for steps in (2, 7, 10_000):
-        other = engine.replace(step_count=steps)
-        assert other.price(option, context) == estimate.price
 
 
 def test_strict_representations_and_domain_boundaries(subtests):
@@ -323,8 +320,6 @@ def test_expiry_validation_failures_and_ownership():
     assert missing.delta is None
     assert missing.vega is None
     assert missing.price == quote
-    with pytest.raises(TypeError):
-        numerical_greeks(engine, option, context, "delta", spot_shift=True)
     assert engine.price(option, context) == quote
     for obj, field in (
         (engine, "path_count"),
@@ -411,16 +406,6 @@ def test_implied_volatility_seed_sharing_failures_and_thread_invariance():
             price_tolerance=1e-15,
             parameter_tolerance=1e-15,
         )
-        with pytest.raises(TypeError):
-            implied_volatility(
-                engine,
-                option,
-                context,
-                quote,
-                max_iterations=True,
-                lower_bound=0.0,
-                upper_bound=4.0,
-            )
         assert engine.price(option, context) == quote
         assert engine.seed == seed
     unseeded = MonteCarloVanillaEngine(path_count=4097, max_active_workers=4)

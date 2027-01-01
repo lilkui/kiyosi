@@ -15,7 +15,6 @@ from kiyosi import (
     InvalidInputError,
     NonConvergenceError,
     RootNotBracketedError,
-    UnsupportedOperationError,
 )
 from kiyosi.instruments import (
     AmericanOption,
@@ -183,29 +182,11 @@ def test_analysis_requests_shifts_failures_and_input_ownership(kind):
             "delta",
             **settings,
         )
-    for settings in (
-        {"spot_shift": True},
-        {"rate_shift": "1"},
-        {"time_shift": True},
-        {"time_shift": 1.5},
-        {"unknown": 1},
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(engine, option, context, "delta", **settings)
-    with pytest.raises(TypeError):
-        numerical_greeks(engine, option, context, "delta", time_shift=2**31)
     with pytest.raises(TypeError):
         engine.price_with_greeks(option, context)
     with pytest.raises(TypeError):
         engine.price_with_greeks(option, context, "delta", greeks="all")
     assert_rejection(ValueError, engine.price_with_greeks, option, context, "unknown")
-    other = contract(CashOrNothingOption if kind in VANILLA else EuropeanOption)
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(other, context)
-    with pytest.raises(UnsupportedOperationError):
-        implied_volatility(
-            engine, other, context, baseline, lower_bound=0.0, upper_bound=4.0
-        )
     for shift in (1e-300, 100):
         assert (
             numerical_greeks(engine, option, context, "speed", spot_shift=shift).speed

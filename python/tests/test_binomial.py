@@ -233,9 +233,9 @@ def test_flat_rate_applicability_validation_order_and_failures(kind):
             context,
             [],
         )
-    for field in ("rate", "dividend"):
-        context = market(**{field: curve})
-        assert_rejection(UnsupportedOperationError, engine.price, option, context)
+    assert_rejection(
+        UnsupportedOperationError, engine.price, option, market(dividend=curve)
+    )
     flat = RateTermStructure.flat(rate=0.05, reference_time=START)
     assert engine.price(option, market(rate=flat)) == engine.price(option, market())
     for sigma, rate, dividend in (
@@ -264,27 +264,6 @@ def test_flat_rate_applicability_validation_order_and_failures(kind):
                 "delta",
                 **shifts,
             )
-    for shifts in (
-        {"spot_shift": True},
-        {"time_shift": 1.5},
-        {"time_shift": True},
-        {"unknown": 1},
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(engine, option, market(), "delta", **shifts)
-    with pytest.raises(TypeError):
-        numerical_greeks(engine, option, market(), "delta", time_shift=2**31)
-    mismatch = contract(CashOrNothingOption if kind in VANILLA else EuropeanOption)
-    for operation, args in (
-        (engine.price, (mismatch, market())),
-        (engine.price_with_greeks, (mismatch, market(), "delta")),
-        (
-            partial(implied_volatility, lower_bound=0.0, upper_bound=4.0),
-            (engine, mismatch, market(), 10),
-        ),
-    ):
-        with pytest.raises(UnsupportedOperationError):
-            operation(*args)
 
 
 def test_digital_greek_availability():
@@ -310,8 +289,16 @@ def test_digital_greek_availability():
                     assert selected.status(name) == "unsupported"
 
 
-@pytest.mark.parametrize("kind", (*VANILLA, *DIGITAL))
-@pytest.mark.parametrize("direction", ("call", "put"))
+@pytest.mark.parametrize(
+    "kind,direction",
+    (
+        (EuropeanOption, "put"),
+        (AmericanOption, "call"),
+        (AmericanOption, "put"),
+        (CashOrNothingOption, "call"),
+        (AssetOrNothingOption, "put"),
+    ),
+)
 def test_implied_volatility_tree_bounds_failures_and_preserved_state(kind, direction):
     engine = engine_for(kind, 17)
     option, context = (

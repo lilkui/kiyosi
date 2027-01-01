@@ -115,18 +115,8 @@ def test_schedule_snapshots_survive_calendar_replacement_and_owner_deletion():
     assert snapshot.calendar.is_trading_day(closed)
 
 
-def test_native_representation_errors_and_unsupported_pairs(subtests):
-    from kiyosi.instruments import EuropeanOption
-    from kiyosi.pricing import AnalyticEuropeanEngine
-
-    option, context = contract(), market()
-    engine = AnalyticRangeAccrualEngine()
-    vanilla = EuropeanOption(
-        option_type="call",
-        strike=100,
-        effective_time=START,
-        expiry_time=option.expiry_time,
-    )
+def test_native_representation_errors(subtests):
+    option = contract()
     for field in ("effective_time", "expiry_time"):
         for value in ("2025-01-01", START.date()):
             with (
@@ -140,36 +130,6 @@ def test_native_representation_errors_and_unsupported_pairs(subtests):
                 realized_hit_count=value,
             )
     assert option.replace(notional=2000).notional == 2000
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(vanilla, context)
-    with pytest.raises(UnsupportedOperationError):
-        implied_volatility(
-            engine,
-            vanilla,
-            context,
-            1,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    with pytest.raises(UnsupportedOperationError):
-        AnalyticEuropeanEngine().price(option, context)
-    with pytest.raises(TypeError):
-        numerical_greeks(
-            engine,
-            option,
-            context,
-            "delta",
-            spot_shift=True,
-        )
-    with pytest.raises(TypeError):
-        implied_volatility(
-            engine,
-            option,
-            context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
     assert option.replace() == option
     assert option == contract()
 

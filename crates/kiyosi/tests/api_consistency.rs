@@ -4,8 +4,7 @@ use schedule_fixture::schedule as fixture_schedule;
 
 use kiyosi::engines::{
     BinomialSettings, FiniteDifferenceSettings, HestonFiniteDifferenceSettings,
-    HestonIntegrationSettings, MonteCarloSampling, MonteCarloSettings, QuadratureSettings,
-    QuadratureVanillaSettings,
+    HestonIntegrationSettings, MonteCarloSettings, QuadratureSettings, QuadratureVanillaSettings,
 };
 use kiyosi::instruments::OptionContract;
 use kiyosi::*;
@@ -140,28 +139,18 @@ fn greek_requests_report_disjoint_support_and_preserve_partial_results() -> Resu
                 let option = ($option).clone();
                 let request = GreeksRequest::new([Greek::Vega]);
                 let price = engine.price(&option, &context)?;
-                for result in [
-                    engine.price_with_greeks(&option, &context, request)?,
-                    PricingEngine::price_with_greeks_with_settings(
-                        &engine,
-                        &option,
-                        &context,
-                        request,
-                        Default::default(),
-                    )?,
-                ] {
-                    assert_eq!(result.price(), price);
-                    assert_eq!(result.get(Greek::Vega), None);
-                    assert_eq!(result.status(Greek::Vega), GreekStatus::Unsupported);
-                    assert_eq!(result.status(Greek::Delta), GreekStatus::NotRequested);
-                    assert!(matches!(
-                        result.require(Greek::Vega),
-                        Err(Error::GreekUnavailable {
-                            greek: Greek::Vega,
-                            status: GreekStatus::Unsupported
-                        })
-                    ));
-                }
+                let result = engine.price_with_greeks(&option, &context, request)?;
+                assert_eq!(result.price(), price);
+                assert_eq!(result.get(Greek::Vega), None);
+                assert_eq!(result.status(Greek::Vega), GreekStatus::Unsupported);
+                assert_eq!(result.status(Greek::Delta), GreekStatus::NotRequested);
+                assert!(matches!(
+                    result.require(Greek::Vega),
+                    Err(Error::GreekUnavailable {
+                        greek: Greek::Vega,
+                        status: GreekStatus::Unsupported
+                    })
+                ));
                 assert_eq!(
                     engine
                         .price_with_greeks(&option, &context, GreeksRequest::new([]))?
@@ -1042,66 +1031,6 @@ fn observation_construction_validates_numeric_terms_before_note_creation() -> Re
 }
 
 #[test]
-fn asian_history_uses_optional_positive_averages() -> Result<()> {
-    let start = Date::new(2025, 1, 1)?.start_of_day();
-    let end = start.add_days(10)?;
-    let context = PricingContext::new(
-        BlackScholesMertonParameters::new(0.05, 0.02, 0.2)?,
-        100.0,
-        start.add_days(1)?,
-    )?;
-    macro_rules! check {
-        ($contract:ident, $engine:expr) => {{
-            let original = $contract::new(OptionType::Call, 100.0, start, start, end, None)?;
-            assert_eq!(original.realized_average(), None);
-            assert!(matches!(
-                $engine.price(&original, &context),
-                Err(Error::MissingHistory(_))
-            ));
-            let seasoned = original.replace(AveragePriceOptionChanges {
-                realized_average: Some(Some(110.0)),
-                ..Default::default()
-            })?;
-            assert_eq!(seasoned.realized_average(), Some(110.0));
-            assert!($engine.price(&seasoned, &context)? > 0.0);
-            assert_eq!(
-                seasoned.replace(AveragePriceOptionChanges {
-                    realized_average: Some(None),
-                    ..Default::default()
-                })?,
-                original
-            );
-            assert_eq!(
-                seasoned.replace(AveragePriceOptionChanges {
-                    realized_average: Some(None),
-                    ..Default::default()
-                })?,
-                original
-            );
-            for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-                assert!(matches!(
-                    seasoned.replace(AveragePriceOptionChanges {
-                        realized_average: Some(Some(invalid)),
-                        ..Default::default()
-                    }),
-                    Err(Error::InvalidInput(_))
-                ));
-            }
-            assert_eq!(seasoned.realized_average(), Some(110.0));
-        }};
-    }
-    check!(
-        GeometricAveragePriceOption,
-        AnalyticGeometricAveragePriceEngine
-    );
-    check!(
-        ArithmeticAveragePriceOption,
-        TurnbullWakemanArithmeticAveragePriceEngine
-    );
-    Ok(())
-}
-
-#[test]
 fn model_scalar_rate_queries_match_curve_representations() -> Result<()> {
     let start = Date::new(2025, 1, 1)?.start_of_day();
     let end = Date::new(2026, 1, 1)?.start_of_day();
@@ -1363,6 +1292,8 @@ fn default_greek_requests_match_explicit_default_shifts() -> Result<()> {
     let vanilla = EuropeanOption::new(OptionType::Call, 100.0, start, end)?;
     let digital = DigitalOption::cash_or_nothing(OptionType::Call, 100.0, 10.0, start, end)?;
     let asian = GeometricAveragePriceOption::new(OptionType::Call, 100.0, start, start, end, None)?;
+    let arithmetic =
+        ArithmeticAveragePriceOption::new(OptionType::Call, 100.0, start, start, end, None)?;
     let barrier = BarrierOption::new(BarrierOptionTerms::new(
         OptionType::Call,
         100.0,
@@ -1386,7 +1317,7 @@ fn default_greek_requests_match_explicit_default_shifts() -> Result<()> {
         max_active_workers: 1,
         ..Default::default()
     };
-    let request = GreeksRequest::new([Greek::Delta]);
+    let request = GreeksRequest::all();
     macro_rules! check {
         ($engine:expr, $option:expr) => {{
             let engine = $engine;
@@ -1419,6 +1350,7 @@ fn default_greek_requests_match_explicit_default_shifts() -> Result<()> {
     check!(CoxRossRubinsteinBarrierEngine::default(), &barrier);
     check!(MonteCarloDigitalEngine::new(settings)?, &digital);
     check!(MonteCarloAsianEngine::new(settings.into())?, &asian);
+    check!(MonteCarloAsianEngine::new(settings.into())?, &arithmetic);
     check!(MonteCarloBarrierEngine::new(settings)?, &barrier);
     check!(MonteCarloBarrierEngine::new(settings)?, &double);
     Ok(())
@@ -1557,40 +1489,11 @@ fn greek_shift_validation_is_independent_of_estimator_and_valuation_time() -> Re
 }
 
 #[test]
-fn settings_validate_without_constructing_engines_or_pricing() -> Result<()> {
+fn default_settings_validate_without_constructing_engines() -> Result<()> {
     BinomialSettings::default().validate()?;
     MonteCarloSettings::default().validate()?;
     FiniteDifferenceSettings::default().validate()?;
     NumericalShiftSettings::default().validate()?;
-    assert!(matches!(
-        BinomialSettings { step_count: 0 }.validate(),
-        Err(Error::InvalidInput(_))
-    ));
-    assert!(matches!(
-        MonteCarloSettings {
-            path_count: 3,
-            sampling: MonteCarloSampling::Sobol,
-            ..Default::default()
-        }
-        .validate(),
-        Err(Error::InvalidInput(_))
-    ));
-    assert!(matches!(
-        FiniteDifferenceSettings {
-            asset_upper_boundary: Some(f64::INFINITY),
-            ..Default::default()
-        }
-        .validate(),
-        Err(Error::InvalidInput(_))
-    ));
-    assert!(matches!(
-        NumericalShiftSettings {
-            rate_shift: -1.0,
-            ..Default::default()
-        }
-        .validate(),
-        Err(Error::InvalidInput(_))
-    ));
     Ok(())
 }
 

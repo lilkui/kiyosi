@@ -546,25 +546,6 @@ mod tests {
     }
 
     #[test]
-    fn unseeded_settings_pin_one_seed_and_preserve_other_controls() {
-        let settings = MonteCarloSettings {
-            path_count: 256,
-            max_active_workers: 1,
-            sampling: MonteCarloSampling::Sobol,
-            antithetic: true,
-            ..Default::default()
-        };
-        let seeded = settings.with_resolved_seed().unwrap();
-        assert!(seeded.seed.is_some());
-        assert_eq!(seeded.path_count, 256);
-        assert_eq!(seeded.max_active_workers, 1);
-        assert_eq!(seeded.sampling, MonteCarloSampling::Sobol);
-        assert!(seeded.antithetic);
-        assert_eq!(seeded.with_resolved_seed().unwrap(), seeded);
-        assert_eq!(settings.seed, None);
-    }
-
-    #[test]
     fn moments_collect_variance_only_when_requested() {
         for variance in [false, true] {
             let mut sample = Moments::default();

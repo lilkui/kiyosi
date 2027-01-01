@@ -517,7 +517,6 @@ fn unresolved_schedules_reject_after_calendar_history_and_settlement_validation(
     t.rebate = 3.0;
     let option = DoubleBarrierOption::new(t.clone()).unwrap();
     assert_eq!(option.observation_schedule().unwrap().times(), &[first]);
-    assert_eq!(option.observation_schedule().unwrap().times(), &[first]);
     assert!(matches!(
         engine.price(&option, &context).unwrap_err(),
         Error::UnsupportedOperation(_)

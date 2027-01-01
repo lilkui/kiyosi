@@ -10,14 +10,13 @@ from kiyosi import (
     InvalidInputError,
     UnsupportedOperationError,
 )
-from kiyosi.instruments import AmericanOption, CashOrNothingOption
+from kiyosi.instruments import AmericanOption
 from kiyosi.market import (
     RateTermStructure,
 )
 from kiyosi.pricing import (
     CoxRossRubinsteinVanillaEngine,
     MonteCarloVanillaEngine,
-    implied_volatility,
     numerical_greeks,
 )
 from support.assertions import assert_rejection
@@ -41,14 +40,11 @@ def test_american_strike_batch_stops_reading_at_workspace_limit():
         MonteCarloVanillaEngine().price_strikes(contract(), market(), strikes=strikes())
 
 
-def test_validation_representations_and_failure_state():
+def test_shift_validation_and_failure_state():
     engine = MonteCarloVanillaEngine(path_count=127, step_count=6, seed=42)
     option, context = contract(), market()
     price = engine.price(option, context)
     for name in ("spot_shift", "volatility_shift", "rate_shift"):
-        for value in (True, "1", object()):
-            with pytest.raises(TypeError):
-                numerical_greeks(engine, option, context, "delta", **{name: value})
         for value in (0, -1, math.inf, math.nan):
             assert_rejection(
                 InvalidInputError,
@@ -58,11 +54,6 @@ def test_validation_representations_and_failure_state():
                 "delta",
                 **{name: value},
             )
-    for value in (True, 1.5, 2.0):
-        with pytest.raises(TypeError):
-            numerical_greeks(engine, option, context, "theta", time_shift=value)
-    with pytest.raises(TypeError):
-        numerical_greeks(engine, option, context, "theta", time_shift=2**31)
     curve = RateTermStructure(
         reference_time=START,
         times=[END, END + (END - START)],
@@ -87,21 +78,6 @@ def test_validation_representations_and_failure_state():
         "rho",
         rate_shift=1000,
     )
-    digital = CashOrNothingOption(
-        option_type="call",
-        strike=100,
-        payout=1,
-        effective_time=START,
-        expiry_time=END,
-    )
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(digital, context)
-    with pytest.raises(UnsupportedOperationError):
-        engine.price_with_greeks(digital, context, "delta")
-    with pytest.raises(UnsupportedOperationError):
-        implied_volatility(
-            engine, digital, context, 1, lower_bound=0.0, upper_bound=4.0
-        )
     assert engine.price(option, context) == price
     assert context.model_parameters.volatility == 0.2
     with pytest.raises(AttributeError):

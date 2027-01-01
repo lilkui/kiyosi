@@ -488,15 +488,6 @@ macro_rules! contract_tests {
                 })?;
                 assert_eq!(combined.strike(), 101.0);
                 assert_eq!(combined.realized_average(), Some(105.0));
-                assert_eq!(
-                    refreshed
-                        .replace(AveragePriceOptionChanges {
-                            realized_average: Some(None),
-                            ..Default::default()
-                        })?
-                        .realized_average(),
-                    None
-                );
                 assert!(matches!(
                     original.replace(AveragePriceOptionChanges {
                         strike: Some(101.0),
@@ -560,15 +551,25 @@ macro_rules! contract_tests {
                 assert_eq!(updated.averaging_start_time(), start);
                 assert_eq!(updated.expiry_time(), end);
                 assert_eq!(updated.realized_average(), Some(110.0));
-                assert!(matches!(
-                    original
+                assert_eq!(
+                    updated
                         .replace(AveragePriceOptionChanges {
-                            realized_average: Some(Some(-1.0)),
+                            realized_average: Some(None),
                             ..Default::default()
                         })
-                        .unwrap_err(),
-                    Error::InvalidInput(_)
-                ));
+                        .unwrap(),
+                    original
+                );
+                for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+                    assert!(matches!(
+                        updated.replace(AveragePriceOptionChanges {
+                            realized_average: Some(Some(invalid)),
+                            ..Default::default()
+                        }),
+                        Err(Error::InvalidInput(_))
+                    ));
+                }
+                assert_eq!(updated.realized_average(), Some(110.0));
                 assert_eq!(original.realized_average(), None);
             }
             #[test]
@@ -591,7 +592,7 @@ macro_rules! contract_tests {
                     ));
                 }
                 for at in [Date::new(2025, 6, 1).unwrap().start_of_day(), end] {
-                    assert!($engine.price(&seasoned, &market(at)).is_ok());
+                    assert!($engine.price(&seasoned, &market(at)).unwrap() > 0.0);
                     assert!(matches!(
                         $engine.price(&original, &market(at)).unwrap_err(),
                         Error::MissingHistory(_)

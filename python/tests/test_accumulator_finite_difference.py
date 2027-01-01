@@ -9,7 +9,6 @@ from kiyosi import (
     UnsupportedOperationError,
     pricing,
 )
-from kiyosi.instruments import EuropeanOption
 from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
 from test_accumulator import START, contract, market
@@ -58,23 +57,6 @@ def test_settings_protocols_defaults_exports_and_ownership(subtests):
         pricing.FiniteDifferenceAccumulatorEngine(extra=1)
     with pytest.raises(AttributeError):
         engine.asset_step_count = 400
-    wrong = EuropeanOption(
-        option_type="call",
-        strike=100,
-        effective_time=START,
-        expiry_time=datetime(2025, 2, 3),
-    )
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(wrong, market())
-    with pytest.raises(UnsupportedOperationError):
-        pricing.implied_volatility(
-            engine,
-            wrong,
-            market(),
-            1,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
 
 
 def test_native_interpolation_mixed_greeks_and_event_availability():
@@ -214,7 +196,7 @@ def test_accumulator_joint_and_single_greek_requests_return_the_same_values(subt
             assert single.require(greek) == joint.require(greek)
 
 
-def test_implied_solver_identifiability_protocols_and_failure_state():
+def test_implied_solver_identifiability_and_failure_state():
     engine = pricing.FiniteDifferenceAccumulatorEngine()
     option = contract(datetime(2025, 1, 6))
     context = market(100, datetime(2025, 1, 3, 12), volatility=0.4)
@@ -263,37 +245,6 @@ def test_implied_solver_identifiability_protocols_and_failure_state():
             instrument,
             scenario,
             engine.price(instrument, scenario),
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    for value in (None, True, "1"):
-        with pytest.raises(TypeError):
-            pricing.implied_volatility(
-                engine,
-                option,
-                context,
-                value,
-                lower_bound=0.0,
-                upper_bound=4.0,
-            )
-    for value in (True, 1.5):
-        with pytest.raises(TypeError):
-            pricing.implied_volatility(
-                engine,
-                option,
-                context,
-                quote,
-                max_iterations=value,
-                lower_bound=0.0,
-                upper_bound=4.0,
-            )
-    with pytest.raises(OverflowError):
-        pricing.implied_volatility(
-            engine,
-            option,
-            context,
-            quote,
-            max_iterations=2**40,
             lower_bound=0.0,
             upper_bound=4.0,
         )

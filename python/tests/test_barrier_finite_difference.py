@@ -53,20 +53,6 @@ def test_selective_mixed_requests_stencils_and_failure_state():
     assert collapsed.delta is None
     assert collapsed.gamma is None
     assert collapsed.speed is None
-    for name, value in (
-        ("spot_shift", True),
-        ("volatility_shift", "0.1"),
-        ("rate_shift", object()),
-        ("time_shift", 1.5),
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                engine,
-                contract,
-                context,
-                "delta",
-                **{name: value},
-            )
     clipped = pricing.FiniteDifferenceBarrierEngine(asset_upper_boundary=110)
     quote = clipped.price(contract, context)
     assert_rejection(

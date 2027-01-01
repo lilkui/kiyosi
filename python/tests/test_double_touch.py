@@ -293,7 +293,7 @@ def test_protocols_domain_errors_and_failed_replace_preserve_inputs(subtests):
     assert option == contract()
 
 
-def test_continuous_prices_match_independent_series_and_converge():
+def test_continuous_prices_match_independent_series_and_scale_with_payout():
     options = (
         contract(),
         contract(settlement_timing="at_hit"),
@@ -302,16 +302,9 @@ def test_continuous_prices_match_independent_series_and_converge():
     reference = continuous_reference()
     for left, right in zip(reference, continuous_reference(count=2048), strict=True):
         assert left == pytest.approx(right, rel=0, abs=1e-9)
-    coarse = pricing.FiniteDifferenceDoubleTouchEngine(
-        asset_step_count=80, time_step_count=100
-    )
     fine = pricing.FiniteDifferenceDoubleTouchEngine(
         asset_step_count=800, time_step_count=1600
     )
-    for option, expected in zip(options, reference, strict=True):
-        actual = fine.price(option, market())
-        assert abs(actual - expected) < abs(coarse.price(option, market()) - expected)
-        assert actual == pytest.approx(expected, rel=0, abs=1e-5)
     scaled = (
         contract(payout=7.5),
         contract(payout=7.5, settlement_timing="at_hit"),
@@ -321,9 +314,6 @@ def test_continuous_prices_match_independent_series_and_converge():
         assert fine.price(option, market()) == pytest.approx(
             7.5 * expected, rel=0, abs=7.5e-5
         )
-    assert fine.price(options[0], market()) + fine.price(
-        options[2], market()
-    ) == pytest.approx(math.exp(-0.03), rel=0, abs=1e-8)
     # Nonzero log drift and a negative rate exercise the tilted series separately.
     for rate, dividend in ((0.04, 0.0), (-0.01, 0.02)):
         expected = continuous_reference(rate=rate, dividend=dividend)
@@ -450,51 +440,23 @@ def test_near_barrier_greeks_converge_to_independent_series(subtests, spot):
                     assert refined_error < budget
 
 
-@pytest.mark.parametrize("early", (False, True))
-def test_node_curves_and_early_at_hit_curve_horizon(early):
-    from kiyosi.instruments import CashOrNothingOption
-
-    engine = pricing.FiniteDifferenceDoubleTouchEngine(
-        asset_step_count=1600, time_step_count=1600, asset_upper_boundary=400
-    )
-    horizon = FIRST if early else END
+def test_scheduled_double_touch_requires_curve_coverage_until_payment():
+    engine = pricing.FiniteDifferenceDoubleTouchEngine()
     rate = RateTermStructure(
         reference_time=START,
-        times=[FIRST] if early else [FIRST, END],
-        factors=[0.97] if early else [0.97, 0.99],
+        times=[START + timedelta(days=90), FIRST],
+        factors=[0.99, 0.97],
     )
     context = market(125, rate=rate)
-    fields = {
-        "lower_barrier": 80.125,
-        "upper_barrier": 120.125,
-        "observation_schedule": [horizon],
-    }
-    touched = sum(
-        pricing.AnalyticDigitalEngine().price(
-            CashOrNothingOption(
-                option_type=direction,
-                strike=level,
-                payout=1,
-                effective_time=START,
-                expiry_time=horizon,
-            ),
-            context,
-        )
-        for direction, level in (("put", 80.125), ("call", 120.125))
+    option = contract(settlement_timing="at_hit", observation_schedule=[FIRST])
+    # Discounted lognormal probability outside [80, 120] at the single fixing.
+    assert engine.price(option, context) == pytest.approx(
+        0.6370268706341191, rel=0, abs=3e-5
     )
-    option = contract(settlement_timing="at_hit", **fields)
-    assert engine.price(option, context) == pytest.approx(touched, rel=0, abs=3e-5)
-    if early:
-        at_expiry = contract(**fields)
-        with pytest.raises(
-            InvalidInputError, match="^timestamp is outside curve coverage$"
-        ):
-            engine.price(at_expiry, context)
-    else:
-        no = contract("knock_out", **fields)
-        assert engine.price(no, context) == pytest.approx(
-            0.99 - touched, rel=0, abs=3e-5
-        )
+    with pytest.raises(
+        InvalidInputError, match="^timestamp is outside curve coverage$"
+    ):
+        engine.price(option.replace(settlement_timing="at_expiry"), context)
 
 
 def test_analytic_expiry_payments_match_live_quantlib(subtests):

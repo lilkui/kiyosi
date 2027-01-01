@@ -98,21 +98,6 @@ def test_implied_volatility_requires_a_bracket_for_nonmonotone_prices(subtests):
         ) == pytest.approx(0.2, rel=0, abs=1e-8)
 
 
-def test_greeks_and_volatility_recovery(base_context, base_engine, base_option):
-    result = base_engine.price_with_greeks(base_option, base_context, greeks="all")
-    assert result.delta == pytest.approx(0.586851146134764, rel=0, abs=1e-12)
-    assert result.gamma == pytest.approx(0.0189505787550087, rel=0, abs=1e-12)
-    assert result.vega == pytest.approx(37.9011575100175, rel=0, abs=1e-10)
-    assert implied_volatility(
-        base_engine,
-        base_option,
-        base_context,
-        result.price,
-        lower_bound=0.0,
-        upper_bound=4.0,
-    ) == pytest.approx(0.2, rel=0, abs=1e-8)
-
-
 def test_all_selection_matches_explicit_greek_names(
     base_context, base_engine, base_option, subtests
 ):
@@ -287,7 +272,6 @@ def test_requests_availability_and_expiry(
         assert selected.gamma is None
         with pytest.raises(UnsupportedOperationError) as error:
             selected.require("gamma")
-        assert isinstance(error.value, UnsupportedOperationError)
         assert error.value.greek == "gamma"
         assert error.value.status == "not_requested"
     expiry = base_context.replace(
@@ -319,10 +303,14 @@ def test_requests_availability_and_expiry(
         {},
         {"greeks": None},
         {"greeks": True},
+        {"greeks": 1},
         {"greeks": [1]},
     ):
         with subtests.test(changes=changes), pytest.raises(TypeError):
             numerical_greeks(base_engine, base_option, base_context, **changes)
+    assert_rejection(
+        ValueError, numerical_greeks, base_engine, base_option, base_context, "Delta"
+    )
     for request in ("Delta", "unknown"):
         assert_rejection(
             ValueError,
@@ -348,13 +336,23 @@ def test_native_greek_controls_and_solver_representations(
         "rate_shift",
         "time_shift",
     ):
-        for bad in (True, "1", complex(1)) + (
-            () if field in ("spot_shift", "volatility_shift", "time_shift") else (None,)
+        for bad in (True, "1", complex(1), object()) + (
+            (None,) if field == "rate_shift" else ()
         ):
             with subtests.test(field=field, bad=bad), pytest.raises(TypeError):
                 numerical_greeks(
                     base_engine, base_option, base_context, "delta", **{field: bad}
                 )
+    for controls in (
+        {"time_shift": 1.5},
+        {"time_shift": 2.0},
+        {"time_shift": 2**31},
+        {"unknown": 1},
+    ):
+        with subtests.test(controls=controls), pytest.raises(TypeError):
+            numerical_greeks(
+                base_engine, base_option, base_context, "delta", **controls
+            )
     supplied = numerical_greeks(
         base_engine,
         base_option,
@@ -405,7 +403,7 @@ def test_native_greek_controls_and_solver_representations(
             base_option,
             base_context,
             9.227,
-            max_iterations=2**40,
+            max_iterations=2**31,
             lower_bound=0.0,
             upper_bound=4.0,
         )

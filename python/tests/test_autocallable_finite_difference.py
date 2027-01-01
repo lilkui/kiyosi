@@ -15,8 +15,6 @@ from kiyosi.instruments import (
 from kiyosi.pricing import FiniteDifferenceAutocallableEngine as FD
 from kiyosi.pricing import (
     implied_coupon,
-    implied_volatility,
-    numerical_greeks,
 )
 from support.assertions import assert_rejection
 from test_phoenix import contract as phoenix
@@ -77,30 +75,6 @@ def test_engine_defaults_and_representation_errors(subtests):
         engine.price(object(), market())
     note = phoenix()
     for operation in (
-        lambda: numerical_greeks(
-            engine,
-            note,
-            market(),
-            "delta",
-            spot_shift=True,
-        ),
-        lambda: implied_volatility(
-            engine,
-            note,
-            market(),
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        ),
-        lambda: implied_volatility(
-            engine,
-            note,
-            market(),
-            1,
-            max_iterations=2.5,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        ),
         lambda: implied_coupon(engine, note, market(), True),
         lambda: implied_coupon(engine, note, market(), 1, max_iterations=True),
         lambda: implied_coupon(

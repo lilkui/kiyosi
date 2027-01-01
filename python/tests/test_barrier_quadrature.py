@@ -4,19 +4,15 @@ import math
 import numbers
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from functools import partial
 
 import pytest
 from kiyosi import (
     InvalidInputError,
     RootNotBracketedError,
-    UnsupportedOperationError,
     pricing,
 )
-from kiyosi.instruments import EuropeanOption
-from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
-from test_barrier_binomial import END, OTHER_GREEKS, START, market, option
+from test_barrier_binomial import OTHER_GREEKS, START, market, option
 
 
 def test_settings_and_representation_errors_keep_native_exceptions():
@@ -55,41 +51,6 @@ def test_settings_and_representation_errors_keep_native_exceptions():
         constructor(512)
     with pytest.raises(TypeError):
         constructor(unknown=8)
-    for changes in (
-        {"spot_shift": True},
-        {"time_shift": 1.5},
-        {"time_shift": True},
-        {"unknown": 1},
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                engine,
-                option(),
-                market(),
-                "delta",
-                **changes,
-            )
-    with pytest.raises(TypeError):
-        numerical_greeks(
-            engine,
-            option(),
-            market(),
-            "delta",
-            time_shift=2**31,
-        )
-    mismatch = EuropeanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    for operation, args in (
-        (engine.price, (mismatch, market())),
-        (engine.price_with_greeks, (mismatch, market(), "delta")),
-        (
-            partial(pricing.implied_volatility, lower_bound=0.0, upper_bound=4.0),
-            (engine, mismatch, market(), 10),
-        ),
-    ):
-        with pytest.raises(UnsupportedOperationError):
-            operation(*args)
 
 
 def test_scheduled_greeks_solver_and_concurrency():
@@ -139,25 +100,6 @@ def test_scheduled_greeks_solver_and_concurrency():
             lower_bound=0.15,
             upper_bound=0.25,
             **controls,
-        )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            contract,
-            context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            contract,
-            context,
-            quote,
-            max_iterations=1.5,
-            lower_bound=0.0,
-            upper_bound=4.0,
         )
     assert engine.price(contract, context) == quote
     assert context.model_parameters.volatility == 0.2

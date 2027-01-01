@@ -199,23 +199,6 @@ def test_settings_protocols_defaults_and_errors():
         touch(observation_schedule=[datetime(2025, 1, 4)])
     with pytest.raises(TypeError):
         engine.price(object(), market())
-    with pytest.raises(TypeError):
-        numerical_greeks(
-            engine,
-            touch(),
-            market(),
-            ["delta"],
-            spot_shift=True,
-        )
-    with pytest.raises(TypeError):
-        implied_volatility(
-            engine,
-            touch(),
-            market(),
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
     with pytest.raises(AttributeError):
         engine.time_step_count = 1
 

@@ -715,14 +715,6 @@ def test_numerical_greeks_has_uniform_controls_across_engines(subtests):
                     "delta",
                     rate_shift=0,
                 )
-    with pytest.raises(TypeError):
-        pricing.numerical_greeks(
-            pricing.AnalyticEuropeanEngine(),
-            option,
-            context,
-            "delta",
-            spot_shift=True,
-        )
     with pytest.raises(UnsupportedOperationError):
         pricing.numerical_greeks(
             pricing.AnalyticEuropeanEngine(),

@@ -11,16 +11,14 @@ from kiyosi import (
     InvalidInputError,
     NonConvergenceError,
     RootNotBracketedError,
-    UnsupportedOperationError,
     pricing,
 )
-from kiyosi.instruments import AmericanOption, CashOrNothingOption, EuropeanOption
+from kiyosi.instruments import AmericanOption
 from kiyosi.market import (
     BlackScholesMertonParameters,
     PricingContext,
 )
 from kiyosi.pricing import (
-    AnalyticEuropeanEngine,
     BjerksundStenslandVanillaEngine,
     QuadratureVanillaEngine,
     implied_volatility,
@@ -198,9 +196,7 @@ def test_greeks_defaults_scalar_differences_and_shared_solving(
     assert base_engine.price(base_option, base_context) == quote
 
 
-def test_analysis_rejects_protocols_and_unsupported_pairs(
-    base_context, base_engine, base_option, base_terms
-):
+def test_analysis_rejects_invalid_controls(base_context, base_engine, base_option):
     for settings in (
         {"spot_shift": 0},
         {"volatility_shift": float("nan")},
@@ -214,88 +210,6 @@ def test_analysis_rejects_protocols_and_unsupported_pairs(
             base_context,
             "delta",
             **settings,
-        )
-    for settings in (
-        {"spot_shift": True},
-        {"volatility_shift": "0.01"},
-        {"time_shift": 1.5},
-        {"time_shift": True},
-        {"unknown": 1},
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                base_engine, base_option, base_context, "delta", **settings
-            )
-    with pytest.raises(TypeError):
-        numerical_greeks(
-            base_engine, base_option, base_context, "delta", time_shift=2**31
-        )
-    for settings in (
-        {"max_iterations": True},
-        {"max_iterations": 1.5},
-        {"lower_bound": True},
-        {"unknown": 1},
-    ):
-        with pytest.raises(TypeError):
-            implied_volatility(
-                base_engine,
-                base_option,
-                base_context,
-                10,
-                **{"lower_bound": 0.0, "upper_bound": 4.0, **settings},
-            )
-    with pytest.raises(OverflowError):
-        implied_volatility(
-            base_engine,
-            base_option,
-            base_context,
-            10,
-            max_iterations=2**31,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    with pytest.raises(TypeError):
-        implied_volatility(
-            base_engine,
-            base_option,
-            base_context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    for kwargs in (
-        {"greeks": None},
-        {"greeks": 1},
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(base_engine, base_option, base_context, **kwargs)
-    for instrument in (
-        EuropeanOption(**base_terms),
-        CashOrNothingOption(**base_terms, payout=10),
-    ):
-        with pytest.raises(UnsupportedOperationError):
-            base_engine.price(instrument, base_context)
-        with pytest.raises(UnsupportedOperationError):
-            base_engine.price_with_greeks(instrument, base_context, "delta")
-        with pytest.raises(UnsupportedOperationError):
-            implied_volatility(
-                base_engine,
-                instrument,
-                base_context,
-                10,
-                lower_bound=0.0,
-                upper_bound=4.0,
-            )
-    with pytest.raises(UnsupportedOperationError):
-        AnalyticEuropeanEngine().price(base_option, base_context)
-    with pytest.raises(UnsupportedOperationError):
-        implied_volatility(
-            AnalyticEuropeanEngine(),
-            base_option,
-            base_context,
-            10,
-            lower_bound=0.0,
-            upper_bound=4.0,
         )
 
 

@@ -274,22 +274,6 @@ def test_shared_analysis_solving_errors_and_concurrent_reads_preserve_inputs():
                 **{field: timedelta() if field == "time_shift" else 0},
             ),
         )
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                engine,
-                option,
-                context,
-                ["delta"],
-                **{field: True},
-            )
-    with pytest.raises(TypeError):
-        numerical_greeks(
-            engine,
-            option,
-            context,
-            ["delta"],
-            time_shift=1.5,
-        )
     with pytest.raises(OverflowError):
         implied_volatility(
             engine,

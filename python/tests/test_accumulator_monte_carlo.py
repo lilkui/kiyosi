@@ -80,33 +80,15 @@ def test_strict_settings_protocols_defaults_and_ownership(subtests):
         assert_rejection(InvalidInputError, lambda fields=fields: MC(**fields))
     with pytest.raises(AttributeError):
         engine.seed = 42
-    note, context = contract(), market()
+    context = market()
     for operation in (
         lambda: engine.price(object(), context),
         lambda: engine.price_with_statistics(object(), context),
-        lambda: numerical_greeks(engine, note, context, "delta", spot_shift=True),
         lambda: pricing.implied_volatility(
             engine,
             object(),
             context,
             1,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        ),
-        lambda: pricing.implied_volatility(
-            engine,
-            note,
-            context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        ),
-        lambda: pricing.implied_volatility(
-            engine,
-            note,
-            context,
-            1,
-            max_iterations=2.5,
             lower_bound=0.0,
             upper_bound=4.0,
         ),

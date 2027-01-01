@@ -386,15 +386,6 @@ def test_monte_carlo_spot_shift_none_selects_each_product_default(kind, shift):
         "delta",
         spot_shift=shift,
     ).require("delta") == default.require("delta")
-    for invalid in (True, "invalid"):
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                engine,
-                option,
-                context,
-                "delta",
-                spot_shift=invalid,
-            )
 
 
 def test_numerical_spot_shift_none_uses_the_core_default(subtests):

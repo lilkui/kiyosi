@@ -248,7 +248,7 @@ def test_continuous_stochastic_rebates_match_independent_exit_time_series(subtes
             assert actual == pytest.approx(expected, rel=0, abs=0.001)
 
 
-def test_requests_representations_and_failures_preserve_inputs():
+def test_greek_requests_and_failures_preserve_inputs():
     engine = pricing.FiniteDifferenceDoubleBarrierEngine(asset_upper_boundary=400)
     instrument = contract(touch_state="untouched")
     context = market()
@@ -268,20 +268,6 @@ def test_requests_representations_and_failures_preserve_inputs():
         assert math.isfinite(getattr(result, name)), name
         selected = engine.price_with_greeks(instrument, context, name)
         assert getattr(result, name) == getattr(selected, name)
-    for name, value in (
-        ("spot_shift", True),
-        ("volatility_shift", "0.1"),
-        ("rate_shift", object()),
-        ("time_shift", 1.5),
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                engine,
-                instrument,
-                context,
-                "delta",
-                **{name: value},
-            )
     for request, controls in (
         ([], {"spot_shift": 0}),
         (["delta"], {"spot_shift": 0}),
@@ -333,29 +319,5 @@ def test_requests_representations_and_failures_preserve_inputs():
             upper_bound=0.25,
         ),
     )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            instrument,
-            context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            instrument,
-            context,
-            result.price,
-            max_iterations=1.5,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    vanilla = EuropeanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(vanilla, context)
     assert engine.price(instrument, context) == result.price
     assert context.model_parameters.volatility == 0.2

@@ -9,7 +9,7 @@ from kiyosi import (
     UnsupportedOperationError,
     pricing,
 )
-from kiyosi.instruments import Accumulator, EuropeanOption
+from kiyosi.instruments import Accumulator
 from kiyosi.market import (
     BlackScholesMertonParameters,
     PricingContext,
@@ -338,16 +338,6 @@ def test_applicability_order_and_unidentifiable_volatility():
         "delta",
         spot_shift=0,
     )
-    for value in (True, "1", None):
-        with pytest.raises(TypeError):
-            pricing.implied_volatility(
-                engine,
-                option,
-                market(),
-                value,
-                lower_bound=0.0,
-                upper_bound=4.0,
-            )
     assert (
         engine.price(
             option,
@@ -383,14 +373,6 @@ def test_configuration_protocols_and_ownership(subtests):
         ):
             pricing.QuadratureAccumulatorEngine(**kwargs)
         assert type(error.value) is InvalidInputError
-    vanilla = EuropeanOption(
-        option_type="call",
-        strike=100,
-        effective_time=START,
-        expiry_time=datetime(2025, 2, 3),
-    )
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(vanilla, market())
 
 
 def test_greek_availability_at_boundaries():

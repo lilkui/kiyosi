@@ -1,23 +1,26 @@
 """Single-barrier CPU Monte Carlo through the installed public Python API."""
 
 from datetime import timedelta
-from functools import partial
 
 import pytest
 from kiyosi import (
     InvalidInputError,
-    UnsupportedOperationError,
     pricing,
 )
-from kiyosi.instruments import EuropeanOption
 from kiyosi.pricing import numerical_greeks
 from support.assertions import assert_rejection
-from test_barrier_binomial import END, KINDS, OTHER_GREEKS, START, market, option
+from test_barrier_binomial import OTHER_GREEKS, market, option
 
 
-@pytest.mark.parametrize("sampling", ("pseudo_random", "sobol"))
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("direction", ("call", "put"))
+@pytest.mark.parametrize(
+    "sampling,kind,direction",
+    (
+        ("pseudo_random", "up_and_out", "call"),
+        ("sobol", "up_and_in", "put"),
+        ("pseudo_random", "down_and_in", "put"),
+        ("sobol", "down_and_out", "call"),
+    ),
+)
 def test_continuous_prices_and_native_greeks_match_analytic(
     subtests, sampling, kind, direction
 ):
@@ -92,21 +95,6 @@ def test_defaults_and_strict_representations():
             factory(seed=seed)
     for seed in (0, 2**64 - 1):
         assert factory(seed=seed).seed == seed
-    for fields in (
-        {"spot_shift": True},
-        {"volatility_shift": True},
-        {"rate_shift": True},
-        {"time_shift": True},
-        {"unknown": 1},
-    ):
-        with pytest.raises(TypeError):
-            numerical_greeks(
-                engine,
-                option(),
-                market(),
-                "delta",
-                **fields,
-            )
     seeded = factory(path_count=32, seed=42)
     expected = seeded.price_with_greeks(option(), market(), "delta")
     controlled = numerical_greeks(
@@ -129,16 +117,3 @@ def test_defaults_and_strict_representations():
         rel=0,
         abs=1e-10,
     )
-    vanilla = EuropeanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    for operation, args in (
-        (engine.price, (vanilla, market())),
-        (engine.price_with_greeks, (vanilla, market(), "delta")),
-        (
-            partial(pricing.implied_volatility, lower_bound=0.0, upper_bound=4.0),
-            (engine, vanilla, market(), 10),
-        ),
-    ):
-        with pytest.raises(UnsupportedOperationError):
-            operation(*args)

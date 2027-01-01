@@ -15,7 +15,6 @@ from kiyosi import (
 )
 from kiyosi.instruments import (
     ArithmeticAveragePriceOption,
-    EuropeanOption,
     GeometricAveragePriceOption,
 )
 from kiyosi.market import (
@@ -71,7 +70,7 @@ def market(at=START, rate=0.04, dividend=0.01, volatility=0.2, spot=100):
 
 
 def test_owned_history_replacement_and_native_representation_errors(subtests):
-    for kind, engine_type in PAIRS:
+    for kind, _ in PAIRS:
         option = kind(**terms())
         assert option.realized_average is None
         assert option.replace() == option
@@ -117,28 +116,6 @@ def test_owned_history_replacement_and_native_representation_errors(subtests):
             kind(**terms(), history_time=START)
         assert not hasattr(option, "replace_history")
         assert not hasattr(option, "history_time")
-        other = PAIRS[1 if kind is GeometricAveragePriceOption else 0][0](**terms())
-        engine = engine_type()
-        for wrong in (
-            other,
-            EuropeanOption(
-                option_type="call",
-                strike=100,
-                effective_time=START,
-                expiry_time=END,
-            ),
-        ):
-            with pytest.raises(UnsupportedOperationError):
-                engine.price(wrong, market())
-            with pytest.raises(UnsupportedOperationError):
-                implied_volatility(
-                    engine,
-                    wrong,
-                    market(),
-                    5,
-                    lower_bound=0.0,
-                    upper_bound=4.0,
-                )
 
 
 @pytest.mark.parametrize("kind,engine_type", PAIRS)
@@ -159,17 +136,6 @@ def test_greek_requests_stencils_and_solver_controls(kind, engine_type):
         selected = engine.price_with_greeks(option, context, request)
         assert selected.delta == full.delta
         assert selected.gamma is None
-    for settings, exception in (
-        ({}, TypeError),
-        ({"greeks": "Delta"}, ValueError),
-        ({"greeks": True}, TypeError),
-        ({"greeks": "delta", "spot_shift": True}, TypeError),
-        ({"greeks": "delta", "time_shift": 1.5}, TypeError),
-        ({"greeks": "delta", "time_shift": 2**40}, TypeError),
-    ):
-        assert_rejection(
-            exception, numerical_greeks, engine, option, context, **settings
-        )
     assert_rejection(
         InvalidInputError,
         partial(numerical_greeks, engine),

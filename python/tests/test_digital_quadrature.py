@@ -8,10 +8,9 @@ import QuantLib as ql
 from kiyosi import (
     InvalidInputError,
     RootNotBracketedError,
-    UnsupportedOperationError,
     pricing,
 )
-from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption, EuropeanOption
+from kiyosi.instruments import AssetOrNothingOption, CashOrNothingOption
 from kiyosi.pricing import numerical_greeks
 from quantlib_reference import digital, oracle
 from test_binomial import END, GREEKS, START, contract, market
@@ -49,8 +48,6 @@ def test_settings_defaults_and_conversion_boundaries(subtests):
             factory(integration_standard_deviations=value)
     with pytest.raises(AttributeError):
         engine.asset_step_count = 1024
-    with pytest.raises(UnsupportedOperationError):
-        engine.price(contract(EuropeanOption), market())
 
 
 def test_cash_and_asset_prices_and_greeks_match_quantlib(subtests):

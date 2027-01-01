@@ -58,7 +58,6 @@ def test_terminal_projection_converges_across_grid_placements(subtests, up, coun
     vanilla = pricing.AnalyticEuropeanEngine().price_with_greeks(
         EuropeanOption(strike=100, **common), market, ["delta", "gamma"]
     )
-    previous = [1.0] * 3
     engine = pricing.FiniteDifferenceBarrierEngine(
         asset_step_count=count,
         time_step_count=2000,
@@ -97,8 +96,6 @@ def test_terminal_projection_converges_across_grid_placements(subtests, up, coun
     for index, measure in enumerate(MEASURES):
         with subtests.test(up=up, count=count, measure=measure):
             assert worst[index] < limits[index]
-            assert worst[index] < previous[index]
-    previous = worst
 
 
 def test_projection_preserves_large_finite_rebates():

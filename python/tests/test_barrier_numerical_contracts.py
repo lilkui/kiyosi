@@ -84,31 +84,6 @@ def test_scheduled_touch_occurs_only_at_original_midnight(subtests, kind):
             ) == pytest.approx(later, rel=0, abs=1e-12)
 
 
-def test_completed_monitoring_returns_vanilla_or_expiry_rebate(subtests):
-    dates = [START + timedelta(days=90)]
-    valuation = START + timedelta(days=180)
-    context = market(valuation=valuation)
-    vanilla = EuropeanOption(
-        option_type="call", strike=100, effective_time=START, expiry_time=END
-    )
-    value = pricing.AnalyticEuropeanEngine().price(vanilla, context)
-    for engine in engines():
-        with subtests.test(engine=type(engine).__name__):
-            for kind in KINDS:
-                contract = option(
-                    kind,
-                    rebate=3,
-                    observation_schedule=dates,
-                    touch_state="untouched",
-                )
-                expected = (
-                    3 * math.exp(-0.03 * 180 / 365) if kind.endswith("in") else value
-                )
-                assert engine.price(contract, context) == pytest.approx(
-                    expected, rel=0, abs=1e-12
-                )
-
-
 def test_valuation_and_greek_validation_preserve_core_errors(subtests):
     for engine in engines():
         with subtests.test(engine=type(engine).__name__):

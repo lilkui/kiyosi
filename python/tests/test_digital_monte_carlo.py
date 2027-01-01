@@ -147,19 +147,8 @@ def test_defaults_representations_and_validation_order():
             pricing.MonteCarloDigitalEngine(seed=seed)
     for seed in (0, 2**64 - 1):
         assert pricing.MonteCarloDigitalEngine(seed=seed).seed == seed
-    from kiyosi.instruments import EuropeanOption
     from kiyosi.market import RateTermStructure
 
-    with pytest.raises(UnsupportedOperationError):
-        mc.price(
-            EuropeanOption(
-                option_type="call",
-                strike=100,
-                effective_time=START,
-                expiry_time=END,
-            ),
-            market(),
-        )
     curve = RateTermStructure(
         reference_time=START,
         times=[END, END + (END - START)],
@@ -271,25 +260,6 @@ def test_strict_expiry_and_solver_failures_leave_inputs_unchanged():
                             **{"lower_bound": 0.0, "upper_bound": 4.0, **bounds},
                         )
                         == sigma
-                    )
-                with pytest.raises(TypeError):
-                    pricing.implied_volatility(
-                        engine,
-                        option,
-                        context,
-                        True,
-                        lower_bound=0.0,
-                        upper_bound=4.0,
-                    )
-                with pytest.raises(TypeError):
-                    pricing.implied_volatility(
-                        engine,
-                        option,
-                        context,
-                        quote,
-                        max_iterations=1.5,
-                        lower_bound=0.0,
-                        upper_bound=4.0,
                     )
                 assert engine.price(option, context) == quote
                 assert context.model_parameters.volatility == 0.2

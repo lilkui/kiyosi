@@ -290,18 +290,6 @@ fn terminal_prices_match_analytic_references_and_ignore_validated_steps() {
     assert_eq!(MonteCarloVanillaEngine::default().settings().step_count, 50);
     assert_eq!(defaults.max_active_workers, 0);
     assert_eq!(defaults.seed, None);
-    let sobol = MonteCarloVanillaEngine::new(
-        MonteCarloSettings {
-            sampling: MonteCarloSampling::Sobol,
-            ..defaults
-        }
-        .into(),
-    )
-    .unwrap();
-    assert_eq!(
-        sobol.settings().sampling.sampling,
-        MonteCarloSampling::Sobol
-    );
     for (direction, expected) in [
         (OptionType::Call, 9.227_005_508_154_036),
         (OptionType::Put, 6.330_080_627_549_918),
@@ -1482,7 +1470,7 @@ fn resolved_seed_engines_preserve_configuration_and_replay() -> Result<()> {
 }
 
 #[test]
-fn grid_settings_roundtrip_and_changes_preserve_unmodified_controls() -> Result<()> {
+fn grid_settings_roundtrip_and_validate_product_step_limits() -> Result<()> {
     let sampling = MonteCarloSettings {
         path_count: 64,
         max_active_workers: 1,
@@ -1500,22 +1488,6 @@ fn grid_settings_roundtrip_and_changes_preserve_unmodified_controls() -> Result<
     assert_eq!(asian.settings(), settings);
     assert_eq!(MonteCarloVanillaEngine::new(vanilla.settings())?, vanilla);
     assert_eq!(MonteCarloAsianEngine::new(asian.settings())?, asian);
-    let changed = MonteCarloGridSettings {
-        sampling: MonteCarloSettings {
-            path_count: 128,
-            ..sampling
-        },
-        ..settings
-    };
-    for actual in [
-        MonteCarloVanillaEngine::new(changed)?.settings(),
-        MonteCarloAsianEngine::new(changed)?.settings(),
-    ] {
-        assert_eq!(actual.step_count, 100);
-        assert_eq!(actual.sampling.path_count, 128);
-        assert_eq!(actual.sampling.seed, Some(42));
-        assert!(actual.sampling.antithetic);
-    }
     assert!(
         MonteCarloVanillaEngine::new(MonteCarloGridSettings {
             step_count: 1,

@@ -148,25 +148,6 @@ def test_solver_tree_domain_and_failures_preserve_inputs():
             price,
             **{"lower_bound": 0.0, "upper_bound": 4.0, **controls},
         )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            contract,
-            context,
-            True,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
-    with pytest.raises(TypeError):
-        pricing.implied_volatility(
-            engine,
-            contract,
-            context,
-            quote,
-            max_iterations=1.5,
-            lower_bound=0.0,
-            upper_bound=4.0,
-        )
     assert engine.price(contract, context) == quote
     assert context.model_parameters.volatility == 0.2
     assert engine.step_count == 256

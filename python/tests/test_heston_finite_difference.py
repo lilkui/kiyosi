@@ -19,24 +19,26 @@ from kiyosi.pricing import (
 from test_heston import END, START, context, model, option
 
 
-def test_american_heston_surface_preserves_iterable_axes():
+def test_american_heston_surface_and_strike_batch_preserve_iterable_order():
     engine = FiniteDifferenceHestonVanillaEngine()
     market = context(model())
     put = AmericanOption(
         option_type="put", strike=100, effective_time=START, expiry_time=END
     )
     expiries = (END, START, START + timedelta(days=90), END)
-    strikes = (110, 90, 110)
+    strikes = (110, 90, 100, 90)
     rows = engine.price_surface(
         put, market, expiries=iter(expiries), strikes=iter(strikes)
     )
     assert rows[0] == rows[-1]
-    assert rows[1] == (10.0, 0.0, 10.0)
+    assert rows[1] == (10.0, 0.0, 0.0, 0.0)
     for expiry, row in zip(expiries[:-1], rows[:-1], strict=True):
-        expected = engine.price_strikes(
-            put.replace(expiry_time=expiry), market, strikes=strikes
+        template = put.replace(expiry_time=expiry)
+        prices = engine.price_strikes(template, market, strikes=iter(strikes))
+        assert row == pytest.approx(prices, rel=0, abs=0.003)
+        assert prices[2] == pytest.approx(
+            engine.price(template, market), rel=0, abs=2e-4
         )
-        assert row == pytest.approx(expected, rel=0, abs=0.003)
 
 
 def test_european_surface_matches_analytic_prices_and_preserves_both_input_orders():
@@ -51,7 +53,7 @@ def test_european_surface_matches_analytic_prices_and_preserves_both_input_order
     )
     assert rows[0] == rows[3]
     assert rows[1] == (0.0, 10.0, 0.0, 10.0)
-    for expiry, row in zip(expiries, rows, strict=True):
+    for expiry, row in zip(expiries[:-1], rows[:-1], strict=True):
         expected = analytic.price_strikes(
             template.replace(expiry_time=expiry), market, strikes=strikes
         )
@@ -69,30 +71,16 @@ def test_european_surface_matches_analytic_prices_and_preserves_both_input_order
         engine.price_surface(unsupported, market, expiries=(END,), strikes=strikes)
 
 
-def test_heston_strike_batches_match_independent_prices_in_input_order():
+def test_european_heston_strike_batch_preserves_iterable_order_and_errors():
     engine = FiniteDifferenceHestonVanillaEngine()
-    market = context(model())
+    market = context()
     strikes = (110, 90, 100, 90)
-    call = option(option_type="call")
-    put = AmericanOption(
-        option_type="put", strike=100, effective_time=START, expiry_time=END
+    call = option()
+    prices = engine.price_strikes(call, market, strikes=iter(strikes))
+    expected = AnalyticHestonEuropeanEngine().price_strikes(
+        call, market, strikes=strikes
     )
-    for contract in (call, put):
-        prices = engine.price_strikes(contract, market, strikes=iter(strikes))
-        if isinstance(contract, AmericanOption):
-            expected = tuple(
-                engine.price(contract.replace(strike=strike), market)
-                for strike in strikes
-            )
-            tolerance = 2e-4
-        else:
-            analytic = AnalyticHestonEuropeanEngine()
-            expected = tuple(
-                analytic.price(contract.replace(strike=strike), market)
-                for strike in strikes
-            )
-            tolerance = 2e-3
-        assert prices == pytest.approx(expected, abs=tolerance, rel=0)
+    assert prices == pytest.approx(expected, abs=2e-3, rel=0)
     assert engine.price_strikes(call, market, strikes=[]) == ()
     with pytest.raises(InvalidInputError):
         engine.price_strikes(call, market, strikes=(90, 0))
